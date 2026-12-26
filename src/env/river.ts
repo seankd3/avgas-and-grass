@@ -1,6 +1,8 @@
 import type { Season } from '../wilderness/seasons'
 import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
+import { eyeClip, solidScene } from '../render/solids'
+import { sunkenReach } from './water/sunken'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
@@ -102,7 +104,8 @@ export function glacialRiver(
     windMap, windScale, discharge, headSea,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
-  material.uniforms.field = { value: field }
+  // The water shares the weather's name for this map. See shader.ts.
+  material.uniforms.field = material.uniforms.wxField = { value: field }
   const sun = scene.children.find((o) => o instanceof T.DirectionalLight)
   const clear = sun?.intensity || 1
   material.uniforms.sun = { value: sunlight }
@@ -110,14 +113,13 @@ export function glacialRiver(
   material.uniforms.time = { value: 0 }
   material.uniforms.stageM = { value: 0 }
   material.uniforms.freeze = { value: false }
-  material.uniforms.submergedSite = { value: new T.Vector2(1e6, 1e6) }
+  const solids = solidScene(), solidReach = { value: 0 }
+  const solidMap: T.IUniform<T.Texture | null> = { value: null }, solidClip = { value: new T.Matrix4() }
+  Object.assign(material.uniforms, { solids: solidMap, solidClip, solidReach })
   function season(next: Season) {
     material.uniforms.stageM.value = next.riverStageM
     material.uniforms.freeze.value = next.frozenLakes
     swell.season(next)
-  }
-  function submergedSite(x: number, z: number) {
-    material.uniforms.submergedSite.value.set(x, z)
   }
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
@@ -135,6 +137,7 @@ export function glacialRiver(
     textures.dispose()
     spectrum?.dispose()
     swell.dispose()
+    solids.dispose()
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
@@ -143,19 +146,23 @@ export function glacialRiver(
   const pooledPatches = new Set<WaterHandle>()
   const frustum = new T.Frustum()
   const projScreen = new T.Matrix4()
-  function hasVisiblePatch(camera: T.Camera) {
+  const eye = new T.Vector3()
+  const inView = (sphere: T.Sphere, within: number) =>
+    sphere.distanceToPoint(eye) < within && frustum.intersectsSphere(sphere)
+  function hasVisiblePatch(camera: T.Camera, within = Infinity) {
     if (!patches.size && !pooledPatches.size) return false
     frustum.setFromProjectionMatrix(
       projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     )
+    eye.setFromMatrixPosition(camera.matrixWorld)
     for (const patch of patches) {
       if (!patch.visible || !patch.parent?.visible) continue
       const sphere = patch.geometry.boundingSphere
-      if (!sphere || frustum.intersectsSphere(sphere)) return true
+      if (!sphere || inView(sphere, within)) return true
     }
     for (const handle of pooledPatches) {
       if (!handle.chunk.visible) continue
-      if (frustum.intersectsSphere(handle.sphere)) return true
+      if (inView(handle.sphere, within)) return true
     }
     return false
   }
@@ -171,6 +178,15 @@ export function glacialRiver(
     }
     swell.render(renderer, material.uniforms.time.value)
     renderReflection(renderer, targetScene, camera)
+  }
+  // The water is the first thing drawn over the finished opaque scene that
+  // needs to look into it. High over the water nothing is copied.
+  const lookUnder: T.Mesh['onBeforeRender'] = (renderer, _, camera) => {
+    const copy = camera instanceof T.PerspectiveCamera && hasVisiblePatch(camera, sunkenReach)
+      ? solids.take(renderer, camera) : undefined
+    solidReach.value = copy ? sunkenReach : 0
+    solidMap.value = copy ?? null
+    if (copy) eyeClip(camera, solidClip.value)
   }
   function createPool(): WaterPool {
     const pool = mergedGeometryPool(
@@ -192,6 +208,7 @@ export function glacialRiver(
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
+    mesh.onBeforeRender = lookUnder
     scene.add(mesh)
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)
@@ -289,5 +306,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare, season, submergedSite, waterControls })
+  return Object.assign(update, { attach, createPool, prepare, season, waterControls })
 }

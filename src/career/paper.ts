@@ -3,7 +3,7 @@
 // becomes a texture on a mesh.
 import { customers } from './cast'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
-import { minimumCeilingFt, equipment, isService, service, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
+import { minimumCeilingFt, isService, service, squawks, forSale, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
 import { estimate, names } from '../sim/damage'
 import { diagnoseSystems, type ServiceJob, type SystemsWear } from '../systems/maintenance'
 import { TRAP } from '../systems/fuel'
@@ -429,13 +429,12 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue, 460)
 }
 
-// The parts catalog lying open on the counter, showing the next thing worth buying, 512 × 640.
-export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], balance: number) {
+// The parts catalog lying open on the counter, at the page the pilot turned to, 512 × 640.
+export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], balance: number, next = forSale(owned).at(0)) {
   paper(c, '#f8f4ea', 91, 0.02)
   c.fillStyle = '#8c1d18'
   c.fillRect(0, 0, 512, 70)
   text(c, 'WAG-AERO / PA-18 PARTS 1997', 20, 44, `bold 22px ${type}`, '#fff3d6')
-  const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !owned.includes(u))
   if (!next) {
     text(c, 'You have it all.', 30, 160, `bold 30px ${type}`)
     return
@@ -446,8 +445,8 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   wrap(c, u.note, 440).forEach((l, i) => text(c, l, 30, 190 + i * 30, `22px ${type}`, '#444'))
   text(c, '$' + u.price.toLocaleString(), 30, 320, `bold 44px ${type}`, '#8c1d18')
   text(c, 'Installed by Hank, 4 hrs', 30, 360, `18px ${type}`, '#555')
-  const kit = equipment(owned)
-  text(c, `Owned: ${Object.entries(kit).filter(([, v]) => v).map(([k]) => upgrades[k as Upgrade].name).join(', ') || 'stock PA-18'}`, 30, 420, `16px ${type}`, '#555', 450)
+  c.font = `16px ${type}`
+  wrap(c, 'Owned: ' + (owned.map((k) => upgrades[k].name).join(', ') || 'stock PA-18'), 450).forEach((l, i) => text(c, l, 30, 410 + i * 20, `16px ${type}`, '#555'))
   c.strokeStyle = ink
   c.strokeRect(30, 470, 452, 120)
   text(c, 'ORDER FORM', 44, 500, `bold 18px ${type}`)

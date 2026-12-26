@@ -2,6 +2,7 @@ import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { hasFreshwater } from '../../worldsim'
+import { trailGap } from '../../wildlife/trails'
 import { plotCache } from '../../render/plots'
 import { dryPlant } from './clearance'
 import { canopy } from '../canopy'
@@ -136,7 +137,7 @@ export function groundPlots(
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
       const freshwater = hasFreshwater(u * 8 - 4, v * 8 - 4, 16)
       function clear(x: number, z: number) {
-        return apron(x, z) >= 3 && !barren(x, z) && (!freshwater || dryPlant(x, z)) &&
+        return apron(x, z) >= 3 && !barren(x, z) && trailGap(x, z) > 0.12 && (!freshwater || dryPlant(x, z)) &&
           !nearSupply(x, z, 0.4) &&
           !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
       }

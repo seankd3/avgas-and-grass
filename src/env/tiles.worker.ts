@@ -1,5 +1,6 @@
 import type * as T from 'three'
 import { altitude, worldReady } from '../land'
+import { trailsReady } from '../wildlife/trails'
 import { crestIndices } from './alpine/crest'
 import { groundBatch } from './groundBatch'
 import { serve } from './lanes'
@@ -36,7 +37,7 @@ export type FinishedTile = { id: number; failed?: boolean; shoreline?: boolean; 
 
 type TileRequest = { id: number; x: number; z: number; size: number; brush?: boolean; crowns?: boolean; crownsOnly?: boolean }
 serve(async ({ x, z, size, brush, crowns, crownsOnly }: TileRequest) => {
-  if (worldReady) await worldReady
+  if (worldReady) await Promise.all([worldReady, trailsReady])
   if (crownsOnly) {
     const generated = tileGroves(x, z)
     return { result: { crowns: generated }, transfer: [generated.roots.buffer, generated.trees.buffer] }

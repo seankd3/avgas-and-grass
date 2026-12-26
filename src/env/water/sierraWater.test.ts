@@ -305,7 +305,7 @@ it('keeps procedural fallbacks until both bed maps arrive and handles disposal d
   }
 })
 
-it('couples controls to local wind and optics while preserving frozen and submerged state', () => {
+it('couples controls to local wind and optics while preserving frozen state', () => {
   const scene = new T.Scene(),
     field = new T.Texture()
   const river = glacialRiver(scene, field, () => -2, false)
@@ -330,7 +330,6 @@ it('couples controls to local wind and optics while preserving frozen and submer
     eye = new T.Vector3()
   wx.set({ wx: 8, wz: -2 }, 0)
   river.season(seasonModifiers('winter'))
-  river.submergedSite(13, 21)
   river.waterControls.set({ wind: 0, flow: 90, clarity: 155, polar: true, light: 'dusk' })
   river(1, eye, wx)
   expect(u.winds.value[4].length()).toBe(0)
@@ -345,7 +344,6 @@ it('couples controls to local wind and optics while preserving frozen and submer
   river.waterControls.preset('drain')
   expect(u.freeze.value).toBe(false)
   expect(u.stageM.value).toBe(0.85)
-  expect(u.submergedSite.value.toArray()).toEqual([13, 21])
   // A cached mirror still needs a fresh wave texture each frame.
   const { renderer, original } = rendererStub('SwiftShader')
   const camera = new T.PerspectiveCamera()

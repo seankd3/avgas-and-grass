@@ -23,7 +23,8 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
-export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline) {
+const wading = 60 // m from a floatplane that the water is no bar to reaching it
+export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline, floating: () => boolean = () => false) {
   await R.init()
   const world = new R.World({ x: 0, y: -9.81, z: 0 })
   world.timestep = 1 / 120
@@ -100,7 +101,11 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   }
   const hullPos = new T.Vector3(),
     hullQuat = new T.Quaternion()
+  // The float hulls are solid only while they are fitted.
+  const hulls = anchors.floats.map((b) => tag(world.createCollider(R.ColliderDesc.cuboid(...b.half).setTranslation(...b.at), hull), 'plane'))
   function syncPlane(teleport = false) {
+    const fitted = floating()
+    if (hulls[0].isEnabled() !== fitted) for (const c of hulls) c.setEnabled(fitted)
     plane.updateWorldMatrix(true, false)
     plane.getWorldPosition(hullPos)
     plane.getWorldQuaternion(hullQuat)
@@ -245,6 +250,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       const deepWater = (w: ReturnType<typeof contact>) => !w.ice && w.top - w.bed > 0.21
       const blockedByWater = (w: ReturnType<typeof contact>, x: number, z: number) => {
         if (w.ice) return false
+        // The pilot wades, or swims, out to a floatplane lying off the shore.
+        if (floating() && Math.hypot(x - hullPos.x, z - hullPos.z) < wading) return false
         if (deepWater(w)) return true
         return w.bed < 0.1
       }

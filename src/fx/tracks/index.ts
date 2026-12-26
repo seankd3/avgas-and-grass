@@ -9,6 +9,8 @@ import { Exposure, type Air } from './exposure'
 import { foot, press, snowfield, type Walker } from './ground'
 import { trackMask } from './mask'
 import { Store, type Press } from './store'
+import { wornTrails } from './worn'
+import type { Trails } from '../../wildlife/trails'
 
 const wheels = ['left', 'right', 'tail'] as const
 const g = 9.81
@@ -19,13 +21,13 @@ const g = 9.81
  * draws them from a small texture that follows the eye (mask.ts, shader.ts).
  * The ground underfoot never moves: this is only what it looks like.
  */
-export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season) {
+export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Trails) {
   const exposure = new Exposure(), store = new Store(exposure)
-  const mask = renderer && trackMask(renderer, store)
-  let left = false, wet = 0
 
   /** Snow lying at a height, m: what has just fallen, or the old snow of the high country. */
   const lying = (height: number) => Math.max(exposure.fresh, snowfield(height, season().snowlineShiftM))
+  const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
+  let left = false, wet = 0
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
     const c = p.wheelContacts[i]
     if (!c.surface || !(c.load > 0) || c.water > 0) return

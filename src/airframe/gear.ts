@@ -197,6 +197,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     depthWrite: false,
     roughness: 1,
   })
+  const first = root.children.length
   const contact = group(root)
   const { main, tail, track, mainAhead, tailBehind, tailwheelRadius } = compile().gear
   const mainY = main[1],
@@ -430,10 +431,13 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       chain.quaternion.setFromUnitVectors(up, delta.normalize())
     }
   })
+  const rolling = root.children.slice(first) // what comes off when the floats go on
   let posed = false,
     lastRudder = 0,
     lastSpring = 0
   return (p: Plane, cockpit: boolean) => {
+    for (const part of rolling) part.visible = !p.floats
+    if (p.floats) return
     contact.visible = !cockpit && p.ground && p.speed < 6 && !!runway(p.x, p.z)
     if (contact.visible) {
       contact.rotation.x = -p.pitch

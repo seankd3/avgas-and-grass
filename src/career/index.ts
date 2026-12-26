@@ -16,7 +16,7 @@ import { cast as roleCast, homes } from './story'
 import type { Conditions } from '../weather/atmosphere'
 import { chatter, type Weather } from './chatter'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
-import { engineHealth, squawks, type Upgrade, upgrades, workOrder } from './economy'
+import { engineHealth, squawks, upgrades, workOrder } from './economy'
 import type { FieldWork } from '../sim/damage'
 import * as machine from './machine'
 import { kneeboard } from './kneeboard'
@@ -522,7 +522,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         break
       }
       case 'catalog': {
-        const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !model.state.upgrades.includes(u))
+        const next = shack.offer(model)
         result = !next
           ? 'All upgrades installed'
           : model.money >= upgrades[next].price && model.buy(next)
@@ -531,6 +531,11 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         dirty.pad = true
         break
       }
+      case 'leaf':
+        shack.turnPage()
+        dirty.money = true
+        result = true
+        break
       case 'tray': {
         const a = [...model.state.active].reverse().find((x) => !x.job.optional && !model.cargoOf(x.job.id).some((c) => c.at === 'aboard' || c.at === 'delivered'))
         if (a) {

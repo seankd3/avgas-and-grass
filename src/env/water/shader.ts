@@ -5,6 +5,7 @@ import { hydraulics } from './hydraulics'
 import { sierraOptics } from './sierraOptics'
 import { seaFragment, seaVertex } from './seaWaves'
 import { reflectionUV } from '../../render/reflection'
+import { sunkenSolids } from './sunken'
 
 export const vertexShader = /* glsl */ `
   uniform mat4 textureMatrix;
@@ -18,8 +19,9 @@ export const vertexShader = /* glsl */ `
   varying vec4 mirror, channel;
   varying vec3 world;
   varying vec2 wind;
-  varying float fall, lake;
-  uniform sampler2D waves, field;
+  varying float fall, lake, heave;
+  uniform sampler2D waves, wxField;
+  #define field wxField
   // Real wind waves here. See seaAt.
   varying vec4 sea;
   ${localWind}
@@ -35,6 +37,7 @@ export const vertexShader = /* glsl */ `
     tributary = lane.x >= 999.5 ? clamp(lane.x - 1000., 0., 1.) : 0.;
     stage = max(0.,response) * stageM;
     if(flow.w>=0.) world.y += stage;
+    float still = world.y;
     lake = response < 0. ? 1. : 0.;
     fall = max(0.,abs(lane.y)-1.);
     float range = distance(position,cameraPosition);
@@ -59,6 +62,7 @@ export const vertexShader = /* glsl */ `
         world.y += .085*nearGrid*energy*standingTrain(position.xz,axis,diagonal,blend,reach,0.).z;
       }
     }
+    heave = world.y-still;
     // Reflector has local +Z up, terrain patches have world +Y up.
     mirror = textureMatrix * vec4(position.x,-position.z,position.y+stage,1.);
     // MSAA can shade a covered sample at a pixel centre just outside
@@ -72,27 +76,34 @@ export const vertexShader = /* glsl */ `
 `
 
 export const fragmentShader = /* glsl */ `
-  uniform sampler2D tDiffuse, field, waves, stones;
+  uniform sampler2D tDiffuse, waves, stones;
+  // The weather reads the same noise. One name for both leaves a texture
+  // for the solids, and WebGL 2 promises only sixteen.
+  #ifndef WX_CLOUD_LIGHT
+    uniform sampler2D wxField;
+  #endif
+  #define field wxField
   uniform mat4 textureMatrix;
   uniform vec3 sun;
   uniform float time, direct;
   varying vec3 world;
   varying vec2 wind;
-  varying float fall, lake;
+  varying float fall, lake, heave;
   varying vec4 mirror, channel, sea;
 
   varying float frozen, stage, tributary;
   flat varying float gravelPass;
-  uniform vec2 submergedSite;
   uniform sampler2D mirrorDepth;
   uniform vec4 inverseRow, eyeOffset;
   ${reflectionUV}
   ${windSea}
   ${hydraulics}
   ${seaFragment}
-  float beam, wxReflW;
+  float beam, wxReflW, solidShare;
+  vec2 bedFall;
   vec3 wxReflCol;
   ${sierraOptics}
+  ${sunkenSolids}
   ${wetLine}
   uniform bool pebblesReady;
   uniform sampler2D stoneNormal, frothMap;
@@ -445,9 +456,8 @@ export const fragmentShader = /* glsl */ `
     // Dissolved organics absorb blue in lowland lakes. Keep high tarns
     // clear and use the same two legs as the rest of the water column.
     float tannin = lake*(1.-smoothstep(80.,320.,world.y));
-    vec3 tau = lakeOpticalDepth(path,downPath,depth)
-             + vec3(.03,.085,.24)*tannin*(path+downPath)/climate.z;
-    vec3 transmission = exp(-mix(tau,flourLoss*(path+downPath),load));
+    vec3 tau = columnLoss(path,downPath,depth,load,tannin,flourLoss);
+    vec3 transmission = exp(-tau);
     vec3 veil = 1.-exp(-mix(lakeExtinction/climate.z,flourLoss,load)*path);
     vec3 emerald = vec3(.0032,.0195,.0175) + vec3(.009,.026,.019)*exp(-.85*depth);
     float openLake = (1.-load)*smoothstep(.35,1.9,depth);
@@ -467,6 +477,8 @@ export const fragmentShader = /* glsl */ `
     float wash = depth<.65 ? swash(reach.b,knots,river*fast,frozen) : 0.;
     float exposed = 0.;
     vec3 cobble = vec3(0.);
+    // Light that gets back out through the surface.
+    float leaving = mix(.56278*mix(.934,1.-sunWater.y,clearSun),1.,load);
     float bedLight = max(transmission.r,max(transmission.g,transmission.b));
     if(bedLight>.008){
       // Wet stone at the toe of the bank, then fine sediment settles over
@@ -500,11 +512,33 @@ export const fragmentShader = /* glsl */ `
                      * mix(1., caustic, 1. - .55*settle);
         bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
       }
-      float emerge = mix(.56278*mix(.934,1.-sunWater.y,clearSun),1.,load)*smoothstep(.008,.024,bedLight);
+      float emerge = leaving*smoothstep(.008,.024,bedLight);
       body += bottom * vec3(1.02,1.015,.955) * transmission * emerge;
     }
 
     body = mix(body,cobble,exposed);
+
+    // Whatever really stands on the bed, through its own depth of this water.
+    solidShare = 0.;
+    vec3 solidColor = vec3(0.), solidLight = vec3(0.);
+    if(dist<solidReach && depth>.02 && fresnel<.97){
+      vec3 rel = world-cameraPosition;
+      // Look no deeper than light returns from.
+      float seen = path*min(1.,4.8/max(.001,min(tau.r,min(tau.g,tau.b))));
+      vec4 solid = solidBelow(rel,transmitted,seen,rel.y-heave-depth,bedFall,dist);
+      if(solidShare>0.){
+        float drop = solid.a, back = drop/max(.4,-transmitted.y);
+        float down = min(back*1.95,drop*mix(1.193,invCosSun,clearSun));
+        solidColor = solid.rgb;
+        solidLight = leaving*exp(-columnLoss(back,down,drop,load,tannin,flourLoss));
+        vec3 between = mix(pool,riverBody,load)*(1.-exp(-mix(lakeExtinction/climate.z,flourLoss,load)*back));
+        vec3 lit = solidColor;
+        #ifdef WX_CLOUD_LIGHT
+          lit /= max(wxLight,vec3(.001)); // already lit, and the water is not yet
+        #endif
+        body = mix(body,between+lit*solidLight,solidShare);
+      }
+    }
 
     float rough = .010 + (.016+.052*breeze+.016*catspaw)*smoothstep(6.,110.,dist) + .016*riffle + .034*variance;
     vec3 water = mix(body,sky,fresnel) + openWater*directSun(view,n,longSlope,force,1.-river,rough,fresnel,dist,pDx,pDy);
@@ -585,22 +619,19 @@ export const fragmentShader = /* glsl */ `
     // catspaw contrast attenuate cleanly with foreground fog transmittance.
     wxReflW = fresnel*(1.-foamCover);
     wxReflCol = rawSky;
+    if(solidShare>0.){
+      // The solids were drawn with the air in front of them too.
+      vec3 through = solidLight*solidShare*(1.-fresnel)*(1.-foamCover);
+      vec3 drawn = wxReflW*wxReflCol+through*solidColor;
+      wxReflW += dot(through,vec3(1./3.));
+      wxReflCol = drawn/max(.0001,wxReflW);
+    }
     // Keep the zero crossing fixed, including dry fragments passing a
     // quantized depth test. Water is fully opaque before the bed LOD cut.
     float edge = min(.17,.068+.5*depthPixel);
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
     opacity = mix(opacity,creekCoverage(depth,depthPixel),creek);
-    // The usual bed is procedural. Near a real submerged hull, admit the
-    // opaque pass along the transmitted ray, fading to full reflection at
-    // grazing angles. The canopy and wing stand about 1.5 m above the bed.
-    float rangeToHull = length(p-submergedSite);
-    if(rangeToHull < 13.){
-      float hullPath = max(.12,depth-1.5)/max(.4,-transmitted.y);
-      float drop = max(.12,depth-1.5);
-      vec3 hullTrans = exp(-lakeOpticalDepth(hullPath,drop*invCosSun,drop));
-      opacity *= 1.-(1.-smoothstep(7.,13.,rangeToHull))*(1.-fresnel)*hullTrans.b;
-    }
     return vec4(water,opacity);
   }
 
@@ -616,8 +647,9 @@ export const fragmentShader = /* glsl */ `
     float depth = channel.z;
     // Derive the bed slope in world space so rotating the camera does
     // not change the sediment band. Take derivatives before branching.
-    vec3 bedPoint = vec3(world.x,world.y-depth,world.z);
+    vec3 bedPoint = vec3(world.x,world.y-heave-depth,world.z);
     vec3 face = cross(dFdx(bedPoint),dFdy(bedPoint));
+    bedFall = clamp(-face.xz/(abs(face.y)>.000001 ? face.y : .000001),-1.5,1.5);
     float grade = length(face.xz) / max(.000001,abs(face.y));
     vec2 depthGrad = vec2(dFdx(depth),dFdy(depth));
     float depthPixel = min(.6,abs(depthGrad.x)+abs(depthGrad.y));

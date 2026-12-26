@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { altitude, bank, random, stripDistance, strips } from '../../land'
 import { inland } from '../../worldsim'
 import { groundBatch } from '../groundBatch'
-import { block, tone, type Stone } from './talus'
+import { block, talus, tone, type Stone } from './talus'
 
 function recorder() {
   const points: number[][] = []
@@ -25,6 +25,46 @@ it('buries every block skirt on the slopes below the Needle Pass headwall', () =
       for (const p of [c, d]) expect(p[1]).toBeGreaterThan(altitude(p[0], p[2]) - 0.3)
     }
   }
+})
+
+/** Metres down from the nearest wall above, on ground too steep to hold rock at 16 m. */
+function belowWall(x: number, z: number) {
+  const rise = (u: number, v: number) => [(altitude(u + 16, v) - altitude(u - 16, v)) / 32, (altitude(u, v + 16) - altitude(u, v - 16)) / 32]
+  const [gx, gz] = rise(x, z), run = Math.hypot(gx, gz)
+  if (run > 0.05) for (let s = 0; s <= 68; s += 4)
+    if (Math.hypot(...rise(x + (gx / run) * s, z + (gz / run) * s)) > 1.08) return s
+}
+
+it('sorts the fall below a wall, small pieces near it and large ones at the bottom', () => {
+  const near: number[] = [], far: number[] = []
+  // The walls around Needle Pass, and granite country north of home.
+  for (const [a, b] of [[strips[7].x, strips[7].z], [2632, -19832], [9064, -2456]])
+    for (let i = -3; i < 3; i++) for (let j = -3; j < 3; j++) {
+      const left = (Math.floor(a / 128) + i) * 128, top = (Math.floor(b / 128) + j) * 128
+      const pieces = new Map<string, [number, number]>()
+      let at = ''
+      const fall = talus(left, top, 128, { color: new T.Color(), indices: [],
+        vertex: (x, _y, z, _value, _u, v = 0) => {
+          if (!pieces.has(at + v)) pieces.set(at + v, [x, z])
+          return pieces.size
+        } })
+      if (!fall) continue
+      const rng = random(i * 71 + j)
+      for (let k = 0; k < 1000; k++) {
+        const x = left + rng() * 128, z = top + rng() * 128
+        at = `${k}:`
+        fall(x, altitude(x, z), z)
+      }
+      for (const [key, [x, z]] of pieces) {
+        const down = belowWall(x, z), span = Number(key.split(':')[1])
+        if (down === undefined) continue
+        if (down < 20) near.push(span)
+        if (down > 44) far.push(span)
+      }
+    }
+  const mean = (list: number[]) => list.reduce((sum, n) => sum + n, 0) / list.length
+  expect(Math.min(near.length, far.length)).toBeGreaterThan(15)
+  expect(mean(far)).toBeGreaterThan(1.2 * mean(near))
 })
 
 it('sheds rock above the brush line without brush, off the mountain strips', () => {

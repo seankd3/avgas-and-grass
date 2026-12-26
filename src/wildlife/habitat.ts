@@ -4,11 +4,15 @@ import type { Obstacles } from '../world'
 import { Behavior, bird, type Species } from './behavior'
 import type { Loose } from './impact'
 import type { Kill } from './kills'
+import type { Trails } from './trails'
+import { settle, type Travel } from './travel'
 
 export type Habitat = {
   altitude: (x: number, z: number) => number
   obstacles?: Obstacles
   surface?: (x: number, z: number) => number
+  /** Game trails, for those that walk. */
+  trails?: Trails
 }
 
 export function habitat(
@@ -50,6 +54,9 @@ export type Animal = {
   /** Where it last knew the pilot to be. */
   seen?: { x: number; z: number }
   loose?: Loose
+  /** Its walk along a game trail, while it is on one, and how long it stays off them, s. */
+  travel?: Travel
+  rest?: number
   kill?: Kill
 }
 export const cellSize = 124
@@ -118,5 +125,7 @@ export function populate(
       looked: -Infinity,
     })
   }
+  if (land.trails && animals.length && !bird(s) && settle(land.trails, animals, x, z, cellSize / 2, rng))
+    for (const { p } of animals) p.y = (land.surface ?? land.altitude)(p.x, p.z)
   return animals
 }

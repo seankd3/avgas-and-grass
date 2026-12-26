@@ -5,7 +5,7 @@ ridge ever meets a seam. Home was grown first and stays as it is: the land
 around settles against it. What is too big to hold is worked a band of rows
 at a time.
 """
-import argparse, gzip, json
+import argparse, json
 from types import SimpleNamespace
 from pathlib import Path
 import numpy as np
@@ -316,7 +316,12 @@ def live(world, crust, home, sheet, out, public, to):
     del low
     public.mkdir(parents=True, exist_ok=True)
     m = round(world.cell/20)
-    (public/'rock.bin').write_bytes(gzip.compress(kind[m//2::m, m//2::m].tobytes(), 9, mtime=0))
+    # The game's loose rock is broken from what lies below it. As bedrock.py writes it.
+    under_foot = kind[m//2::m, m//2::m]
+    starts = np.flatnonzero(np.diff(under_foot.ravel().astype(int), prepend=9))
+    lengths = np.diff(np.r_[starts, under_foot.size])
+    runs = np.stack([under_foot.ravel()[starts], lengths], 1).ravel().tolist()
+    (to.parent/'bedrock.json').write_text(json.dumps(dict(map=map_, col=0, row=0, cols=under_foot.shape[1], rows=under_foot.shape[0], runs=runs), separators=(',', ':'))+'\n')
     w = field.plants(world, crust, whole, s, kind, door=door, inflow=UPSTREAM)
     _, more, about_w = about(home, s, w, slow)
     part.update(more, ways=part['ways'], bridges=part['bridges'], way=part['way'], strips=part['strips'])

@@ -203,7 +203,7 @@ function plots(radius: number, fine: boolean) {
 const capacity = { near: 420, far: 2600, scree: 5200 }
 
 export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
-  const material = rockMaterial(pbr)
+  const material = rockMaterial(pbr), cast = seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz')
   // Every kind is cut once, before the first frame. A mesh takes up whichever
   // shape is in sight, so there are never more draws than shapes of one kind.
   const details = { near: 7, far: 2, scree: 1 }
@@ -216,6 +216,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
       mesh.receiveShadow = true
       mesh.castShadow = layer === 'near'
+      mesh.customDepthMaterial = cast
       mesh.frustumCulled = false
       mesh.matrixAutoUpdate = false
       mesh.count = 0
@@ -276,6 +277,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     }
   }
   material.addEventListener('dispose', () => {
+    cast.dispose()
     for (const { cuts } of layers) for (const cut of cuts) cut.dispose()
     for (const mesh of all) {
       mesh.dispose()

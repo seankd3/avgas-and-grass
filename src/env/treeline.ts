@@ -190,10 +190,14 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const west = i % 16 ? sites[i - 1] : site
     const east = i % 16 < 15 ? sites[i + 1] : site
     const north = sites[i - 16] ?? site, south = sites[i + 16] ?? site
-    const edge = site.cover - Math.min(west.cover, east.cover, north.cover, south.cover)
+    const barest = Math.min(west.cover, east.cover, north.cover, south.cover)
+    const edge = site.cover - barest
     const crest = site.y - Math.min(Math.max(west.y, east.y), Math.max(north.y, south.y))
     const priority = Math.max(smooth(.14, .55, edge), smooth(2, 10, crest), 1 - smooth(24, 65, site.shore))
-    site.score = site.cover * (.29 + .71 * priority) - rng()
+    // Groves mark edges, crests and scattered woods. Inside a closed forest the
+    // painted canopy says enough, and a lone grove would float on top of it.
+    const inside = smooth(.12, .3, barest)
+    site.score = site.cover * (.29 + .71 * priority) * (1 - .96 * inside) - rng()
   }
   const selected = sites.filter(s => s.score > 0).sort((a, b) => b.score - a.score)
   for (const { u, v, y, shore, cover } of selected.slice(0, groveLimit)) {

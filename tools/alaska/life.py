@@ -81,6 +81,17 @@ def _decade(cover, site, seeds, since, dry, fuel, ups, tall, pace, burns, step):
             fuel[r, c] = min(1., heat*1.15)*dry[r, c]*t*t*(3-2*t)
 
 
+def patchy(cell, seed, year):
+    """How readily fuel takes fire, one place against another. Dew, wind and
+    the last rain differ from valley to valley and from year to year, which
+    gives a burn its bays, fingers and islands instead of straight fronts."""
+    from bands import noise
+    turn = seed*100+year
+    wide = noise(cell, 7, 7000+turn, 3, .7)
+    fine = noise(cell, .9, 8000+turn, 3, .7)
+    return np.clip(.74+.26*wide+.30*fine, .05, 1.35).astype('f')
+
+
 def grow(world, years=1000, step=10, seed=3):
     m, cell = world.maps, world.cell
     mean, swing = m['mean'], m['swing']
@@ -123,7 +134,10 @@ def grow(world, years=1000, step=10, seed=3):
             for i, wide in enumerate(reach):
                 nd.uniform_filter(cover[i], wide, output=seeds[i])
         _decade(cover, site, seeds, since, dry, fuel, ups, tall, pace, burns, step)
+        fuel *= patchy(cell, world.seed, k)
         lit = _burn(fuel, world.h, int(area*.0011*step), int(rng.integers(1 << 30)), 900e6/cell**2)
+        # A lone tree seldom lives through it, or burns alone.
+        lit = nd.uniform_filter(lit.astype('f'), 3) > .5
         cover[:, lit] *= .06
         since[lit] = 0
     m['cover'] = cover

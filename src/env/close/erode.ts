@@ -155,7 +155,9 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
       }
       const frozen = w0 * (s0.wedges ?? 0) + w1 * (s1.wedges ?? 0) + w2 * (s2.wedges ?? 0) + w3 * (s3.wedges ?? 0)
       if (frozen > 0.02) {
-        block(x, z, plot, 57, split)
+        // Bent as wedges.ts bends them, so the troughs lie under their paint.
+        const q = plot * 0.55
+        block(x + q * Math.sin(z * 0.021 + 1.7 * Math.sin(x * 0.0083)), z + q * Math.sin(x * 0.019 + 1.3 * Math.sin(z * 0.0097 + 2)), plot, 57, split)
         // A trough over each wedge, and the turf it has pushed up on both sides.
         const e = split.edge
         start += frozen * (0.2 * smooth(0.06, 0.18, e) * (1 - smooth(0.2, 0.42, e)) - 0.55 * (1 - smooth(0.015, 0.12, e)))

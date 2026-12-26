@@ -430,6 +430,9 @@ export function terrain(
                 groundMod = mix(groundMod,groundMod*mix(vec3(1.),midRel*(.82+.36*midPhoto.a),.62),midVis);
                 mN += midN*(.58*midVis);
               }
+              // The photograph repeats every 165 m. Far off on open ground it
+              // would line up in rows, so leave the broad colours to themselves.
+              groundMod = mix(groundMod,vec3(1.),.88*smoothstep(1100.,3000.,dist));
               moss *= mix(vec3(1.),groundMod,.72*macroVis);
               groundPbrNorm = mN*macroVis;
             }

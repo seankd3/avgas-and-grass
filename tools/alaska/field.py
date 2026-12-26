@@ -589,7 +589,10 @@ def tile(near, s, w, j, k):
     r, c = np.arange(top-SPARE, top+SIDE+SPARE), np.arange(left-SPARE, left+SIDE+SPARE)
     if r[-1] < 0 or c[-1] < 0 or r[0] >= rows or c[0] >= cols:
         return None
-    at = np.ix_(np.clip(r, 0, rows-1), np.clip(c, 0, cols-1))
+    # Past the edge of the map the land is its own mirror image.
+    fold = lambda i, size: size-1-np.abs(size-1-np.abs(i))
+    r_, c_ = fold(r, rows), fold(c, cols)
+    at = np.ix_(r_, c_)
     code = s['code'][at]
     if (code == 255).all():
         return None
@@ -601,7 +604,7 @@ def tile(near, s, w, j, k):
     # 20 m nodes sit on every second 10 m node, between the cells of `w`.
     r20, c20 = (r[SPARE:-SPARE:2]-.5)/2, (c[SPARE:-SPARE:2]-.5)/2
     cut = [np.arange(int(np.floor(x[0]))-8, int(np.floor(x[-1]))+10) for x in (r20, c20)]
-    half = np.ix_(*(np.clip(x, 0, size-1) for x, size in zip(cut, m['ice'].shape)))
+    half = np.ix_(*(fold(x, size) for x, size in zip(cut, m['ice'].shape)))
     where = np.meshgrid(r20-cut[0][0], c20-cut[1][0], indexing='ij')
     pick = lambda a, order=1: nd.map_coordinates(np.asarray(a, 'f'), where, order=order, mode='nearest')
     lift = lambda name: m[name][half]
@@ -615,7 +618,7 @@ def tile(near, s, w, j, k):
     rr, cc = np.indices(area.shape)
     rr, cc = np.clip(rr+pits//3-1, 0, len(r)-1), np.clip(cc+pits % 3-1, 0, len(c)-1)
     to = s['receiver'][at][rr, cc]
-    dz, dx = to//cols-np.clip(r, 0, rows-1)[rr], to % cols-np.clip(c, 0, cols-1)[cc]
+    dz, dx = (to//cols-r_[rr])*np.where((r < 0) | (r >= rows), -1, 1)[rr], (to % cols-c_[cc])*np.where((c < 0) | (c >= cols), -1, 1)[cc]
     turn = np.rint(np.arctan2(dz, dx)/(np.pi/4)).astype(int) & 7
     flow = (np.minimum(31, np.floor(2*np.log2(np.maximum(1, area[rr, cc])))).astype('u1') << 3) | turn.astype('u1')
     glacier = np.rint(ramp(3, 22, pick(lift('ice')))*255).astype('u1')
@@ -628,6 +631,8 @@ def tile(near, s, w, j, k):
     total = np.clip(sum(cover.values()), 0, 1)*clean
     trees = [cover['black_spruce']*clean, (cover['white_spruce']+cover['rainforest'])*clean,
              birch*(1-near_river)*(1-.75*sunny), birch*(1-near_river)*.75*sunny, birch*near_river]
+    # A tree or two in a square kilometre is only a stray in the arithmetic.
+    trees = [t*ramp(.015, .06, sum(trees)) for t in trees]
     canopy = np.clip(sum(trees), 0, 1)
     bare = np.maximum(np.clip(1-total*1.25, 0, 1), gravel)*(glacier < 90)
     fields = [*trees, cover['willow']*clean, cover['alder']*clean, cover['heath']*.35*clean, np.clip(cover['tussock']+cover['sedge'], 0, 1)*clean,

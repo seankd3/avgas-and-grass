@@ -271,6 +271,13 @@ describe('changing wheels for floats', () => {
     expect(top - bed).toBeLessThan(1.2)
     expect(Math.hypot(h.x - strips[0].x, h.z - strips[0].z)).toBeLessThan(1000)
     expect(h.length).toBeGreaterThanOrEqual(600)
+    // Drifting a wingspan to either side on the way out still leaves water under the floats.
+    const sin = Math.sin(h.heading), cos = Math.cos(h.heading)
+    for (let far = 60; far <= 600; far += 20)
+      for (const side of [-11, 11]) {
+        const c = contact(h.x + far * sin + side * cos, h.z - far * cos + side * sin)
+        expect(c.top - c.bed, `${far} m out, ${side} m across`).toBeGreaterThan(1)
+      }
   })
   it('goes to the water on floats and back to the strip on wheels, at home only', () => {
     const p = new Plane()

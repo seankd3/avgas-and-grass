@@ -9,14 +9,17 @@ export const wadeable = 1.2 // m of water a pilot can stand in
 const run = 600 // m, twice what a loaded Cub needs
 const near = 150 // m off home ground that Hank's trailer reaches, from the strip or the harbor
 
+// How far there is water ahead, with room at both wingtips that widens for drift on the way out.
 function clear(x: number, z: number, heading: number) {
-  let far = 0
-  while (far < 1500) {
-    const c = contact(x + far * Math.sin(heading), z - far * Math.cos(heading))
-    if (c.top - c.bed < 0.7) break
-    far += 20
+  const sin = Math.sin(heading), cos = Math.cos(heading)
+  for (let far = 0; far < 1500; far += 20) {
+    const room = Math.min(40, far / 3)
+    for (const side of [0, -room, room]) {
+      const c = contact(x + far * sin + side * cos, z - far * cos + side * sin)
+      if (c.top - c.bed < 0.7) return far
+    }
   }
-  return far
+  return 1500
 }
 let found: { strip: (typeof strips)[number]; at: Harbor | undefined } | undefined
 export function harbor(): Harbor | undefined {
@@ -28,12 +31,12 @@ export function harbor(): Harbor | undefined {
       const x = home.x + r * Math.cos(a), z = home.z + r * Math.sin(a)
       const c = contact(x, z)
       if (!(c.top - c.bed > 0.75 && c.top - c.bed < wadeable) || freshwaterKind(x, z)) continue
-      let heading = 0, length = 0
-      for (let k = 0; k < 24; k++) {
-        const far = clear(x, z, (k * Math.PI) / 12)
-        if (far > length) (length = far), (heading = (k * Math.PI) / 12)
-      }
-      if (length >= run) return (found.at = { x, z, y: c.top, heading, length })
+      const far = Array.from({ length: 24 }, (_, k) => clear(x, z, (k * Math.PI) / 12))
+      if (Math.max(...far) < run) continue
+      // Straight out from the beach: the heading with the most water to both sides of it too.
+      const room = far.map((f, k) => (f < run ? 0 : 3 * f + 2 * (far.at(k - 1)! + far[(k + 1) % 24]) + far.at(k - 2)! + far[(k + 2) % 24]))
+      const k = room.indexOf(Math.max(...room))
+      return (found.at = { x, z, y: c.top, heading: (k * Math.PI) / 12, length: far[k] })
     }
   return undefined
 }

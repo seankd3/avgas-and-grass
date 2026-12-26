@@ -45,6 +45,8 @@ const source = { vertexShader: '', fragmentShader: '', uniforms: {} } as unknown
 fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
   ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
+  // Unmarked ground, until a test drives over it.
+  trackMask: 0, trackRing: [[-16, -16, 1 / 32, 0], [-64, -64, 1 / 128, 0]], textureLod: () => [.2, 0, 0, .26],
 }
 const grass = glsl(source.vertexShader, tuft)
 function load(g: T.BufferGeometry, i: number) {
@@ -126,6 +128,24 @@ it('bends grass over from a fixed root without stretching it', () => {
     // A breeze first stands up the blades that lean into it. A gale lays all of them down.
     expect(dip).toBeGreaterThan(0)
   }
+})
+
+it('lays grass that a wheel has passed over flat on the ground at its full length', () => {
+  const air = setup(breeze).run(2), up = shoots(fine.geometry, air)
+  const ring = (tuft.trackRing as V[])[0]
+  ring[3] = 1
+  // A track half a metre wide, running north and south.
+  tuft.textureLod = (_: unknown, [x]: V) => Math.abs(x * 32 - 16) < .8 ? [.2, 0, 0, .26] : [0, 0, 0, 0]
+  const down = shoots(fine.geometry, air)
+  const height = (lines: V[][]) => lines.reduce((s, line) => s + line.at(-1)![1], 0) / lines.length
+  expect(height(down)).toBeLessThan(.3 * height(up))
+  down.forEach((line, i) => {
+    expect(line.at(-1)![1]).toBeGreaterThan(-.02)
+    expect(reach(line) / reach(up[i])).toBeGreaterThan(.85)
+    expect(reach(line) / reach(up[i])).toBeLessThan(1.15)
+  })
+  ring[3] = 0
+  expect(shoots(fine.geometry, air)).toEqual(up)
 })
 
 it('lays tall grass flatter, shows its pale side and lets each blade answer in its own time', () => {

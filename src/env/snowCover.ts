@@ -81,13 +81,14 @@ export const trodUniforms = trackUniforms
 /** For the vertex shader of whatever grows. Wheels and boots lay it along the mark for as long as the mark lasts. */
 export const trodLib = trenchLib + /* glsl */ `
   // The fine square of marks, and the next one out beyond it.
+  bool trodHeld(vec4 ring, vec2 uv){ return ring.w>0. && min(uv.x,uv.y)>.01 && max(uv.x,uv.y)<.99; }
   vec4 trodAt(vec2 p){
-    for(int k=0;k<2;k++){
-      vec4 ring = trackRing[k];
-      vec2 uv = (p-ring.xy)*ring.z;
-      if(ring.w>0. && min(uv.x,uv.y)>.01 && max(uv.x,uv.y)<.99) return textureLod(trackMask,vec3(uv,float(k)),0.);
-    }
-    return vec4(0.);
+    vec4 ring = trackRing[0];
+    vec2 uv = (p-ring.xy)*ring.z;
+    if(trodHeld(ring,uv)) return textureLod(trackMask,vec3(uv,0.),0.);
+    ring = trackRing[1];
+    uv = (p-ring.xy)*ring.z;
+    return trodHeld(ring,uv) ? textureLod(trackMask,vec3(uv,1.),0.) : vec4(0.);
   }
   float trodFlat(vec4 m){ return smoothstep(.02,.2,m.a+.5*m.r); }
   // The most that any part of a plant is pressed.
@@ -99,14 +100,10 @@ export const trodLib = trenchLib + /* glsl */ `
   }
   // The mask holds no direction. Look a foot out each way: a track goes on along itself and
   // stops to either side. A lone print has no way of its own.
+  float trodAlong(vec2 p, vec2 d){ return trodFlat(trodAt(p+d))+trodFlat(trodAt(p-d)); }
   vec2 trodWay(vec2 p, vec2 own){
-    float e = 0., n = 0.;
-    for(int i=0;i<4;i++){
-      float a = .7853982*float(i), x = .3*cos(a), z = .3*sin(a);
-      float seen = trodFlat(trodAt(vec2(p.x+x,p.y+z)))+trodFlat(trodAt(vec2(p.x-x,p.y-z)));
-      e += cos(2.*a)*seen;
-      n += sin(2.*a)*seen;
-    }
+    float e = trodAlong(p,vec2(.3,0.))-trodAlong(p,vec2(0.,.3));
+    float n = trodAlong(p,vec2(.21,.21))-trodAlong(p,vec2(.21,-.21));
     if(e*e+n*n<.05) return own;
     float way = .5*atan(n,e), s = sin(way+.52)<0. ? -1. : 1.;
     return vec2(s*cos(way),s*sin(way));

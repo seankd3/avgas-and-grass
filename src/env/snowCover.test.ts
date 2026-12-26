@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { afterEach, expect, it } from 'vitest'
+import { glsl } from '../../tests/glsl'
 import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { trackUniforms } from '../fx/tracks/shader'
 import { laying, lieAt } from '../sim/lie'
@@ -26,9 +27,9 @@ it('keeps the same share of the snow round the eye as the wheels feel, and does 
   const { data, width } = map.image, seen = new Set<number>()
   for (const [x, z] of [[328, -408], [360, -440], [280, -352]]) {
     const u = (x - frame.x) * frame.z * width - 0.5, v = (z - frame.y) * frame.z * width - 0.5
-    expect(Number.isInteger(u) && Number.isInteger(v)).toBe(true)
+    expect(Math.abs(u - Math.round(u)) + Math.abs(v - Math.round(v))).toBeLessThan(1e-9)
     const { share } = laying(lieAt(x, z), 0.7, -0.3, ecology(x, z)?.canopy ?? 0, 0)
-    expect((data as Uint8Array)[v * width + u] / 255 * 2.4).toBeCloseTo(share, 1)
+    expect((data as Uint8Array)[Math.round(v) * width + Math.round(u)] / 255 * 2.4).toBeCloseTo(share, 1)
     seen.add(Math.round(share * 50))
   }
   expect(seen.size).toBeGreaterThan(1)
@@ -53,17 +54,18 @@ it('lays snow on what faces the sky, more as it deepens, and never on a wall', (
 it('lays plants along a track, whichever way it runs, and lets a lone print lie as it will', () => {
   const run = (heading: number, long: number) => {
     const s = Math.sin(heading), c = Math.cos(heading)
-    const way = shaderFunction(trodLib, 'trodWay', {
-      cos: Math.cos, atan: Math.atan2, float: Number,
-      trodFlat: (m: number) => m,
-      trodAt: ({ x, y }: { x: number; y: number }) => Number(Math.abs(x * s - y * c) < 0.1 && Math.abs(x * c + y * s) < long),
+    const { trodWay } = glsl(trodLib, {
+      trackMask: 0, trackRing: [[-16, -16, 1 / 32, 1], [-64, -64, 1 / 128, 1]],
+      textureLod: (_: unknown, [u, v]: number[]) => {
+        const x = u * 32 - 16, z = v * 32 - 16
+        return Math.abs(x * s - z * c) < 0.1 && Math.abs(x * c + z * s) < long ? [0.2, 0, 0, 0.26] : [0, 0, 0, 0]
+      },
     })
-    const own = { x: 0.6, y: 0.8 }, out = way({ x: 0, y: 0 }, own)
-    return { out, own, along: Math.abs(out.x * c + out.y * s) }
+    const out = trodWay([0, 0], [0.6, 0.8]) as number[]
+    return { out, along: Math.abs(out[0] * c + out[1] * s) }
   }
   for (let heading = 0; heading < Math.PI; heading += Math.PI / 12) expect(run(heading, 9).along).toBeGreaterThan(0.9)
-  const print = run(0.4, 0.15)
-  expect(print.out).toBe(print.own)
+  expect(run(0.4, 0.15).out).toEqual([0.6, 0.8])
 })
 
 it('compiles every plant, log and rock with the weather, and gives them the one depth of snow', () => {

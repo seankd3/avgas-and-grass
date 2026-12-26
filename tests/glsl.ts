@@ -60,6 +60,7 @@ export const builtins: Record<string, any> = {
   atan: each((y, x) => x === undefined ? Math.atan(y) : Math.atan2(y, x)), min: each(Math.min), max: each(Math.max), clamp: each(clamp),
   mix: each((a, b, t) => a + (b - a) * t), step: each((a, x) => Number(x >= a)),
   smoothstep: each((a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }),
+  lessThan: each((a, b) => Number(a < b)), greaterThan: each((a, b) => Number(a > b)), any: (a: number[]) => a.some(Boolean),
   dot, cross, transpose, length: (a: number[]) => Math.hypot(...a), distance: (a: number[], b: number[]) => Math.hypot(...a.map((x, i) => x - b[i])),
   normalize: (a: number[]) => { const l = Math.hypot(...a); return a.map(x => x / l) },
   inverse(m: M) {

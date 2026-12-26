@@ -11,6 +11,7 @@ import {
   stripDistance,
   strips,
 } from '../land'
+import { trailGap } from '../wildlife/trails'
 import { clearFootprint } from './alpine/footprint'
 import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
@@ -553,7 +554,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       if (fallen) fall(x, y, z)
       return
     }
-    if (barren(x, z)) return
+    if (barren(x, z) || trailGap(x, z) < 0.5) return
     // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
     const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)

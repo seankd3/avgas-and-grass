@@ -9,8 +9,14 @@ export const corner = (focus: number, texel: number, texels = size, step = strid
 /** Where a world position falls in a square that starts at `origin`. */
 export const maskUv = (at: number, origin: number, width: number) => (at - origin) / width
 
+/** One shape on the ground, starting at (x, z) and running along (sin, cos). Its last three are rim, snow and tone. */
+export type Stroke = (x: number, z: number, sin: number, cos: number, length: number, width: number, depth: number,
+  shape: number, rim: number, snow: number, tone: number) => void
+/** Ground worn for good: calls `stroke` for whatever lies in a square drawn at `texel` metres. */
+export type Worn = (x0: number, z0: number, x1: number, z1: number, texel: number, stroke: Stroke) => void
+
 /** Draws the marks near the eye into the texture that the terrain reads. */
-export function trackMask(renderer: T.WebGLRenderer, store: Store) {
+export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) {
   const target = new T.WebGLArrayRenderTarget(size, size, rings.length, {
     depthBuffer: false,
     minFilter: T.LinearMipmapLinearFilter,
@@ -45,36 +51,46 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store) {
   const mesh = new T.Mesh(geometry, material), camera = new T.Camera(), tint = new T.Color()
   mesh.frustumCulled = false
   const state = rings.map(({ texel, ceiling }, layer) => ({
-    layer, texel, ceiling, width: texel * size, i: NaN, j: NaN, drawn: false,
+    // Nothing but worn ground shows from so far away.
+    layer, texel, ceiling, marks: texel < 1, width: texel * size, i: NaN, j: NaN, drawn: false,
   }))
   type Ring = (typeof state)[number]
   let ax = 0, az = 0
   const at = { snow: 0, fill: 0, wear: 0, fresh: 0 }
 
+  let n = 0
+  const stroke: Stroke = (x, z, sin, cos, length, width, depth, shape, rim, snow, tone) => {
+    if (n === capacity) return
+    const out = data.array as Float32Array, o = n++ * floats
+    out[o] = x - ax
+    out[o + 1] = z - az
+    out[o + 2] = sin
+    out[o + 3] = cos
+    out[o + 4] = length
+    out[o + 5] = width
+    out[o + 6] = depth
+    out[o + 7] = shape
+    out[o + 8] = rim
+    out[o + 9] = snow
+    out[o + 10] = tone
+  }
   function load(marks: Iterable<Mark>) {
-    const out = data.array as Float32Array
-    let n = 0
     for (const m of marks) {
       const depth = store.remaining(m)
-      if (depth < faintest / 2 || n === capacity) continue
-      const { rim, tone } = looks[m.ground], o = n++ * floats
-      out[o] = m.x - ax
-      out[o + 1] = m.z - az
-      out[o + 2] = Math.sin(m.heading)
-      out[o + 3] = Math.cos(m.heading)
-      out[o + 4] = m.length
-      out[o + 5] = m.width
-      out[o + 6] = depth
-      out[o + 7] = shapes.indexOf(m.shape)
-      out[o + 8] = rim
-      out[o + 9] = m.ground === 'snow' ? 1 : 0
-      out[o + 10] = tone
+      if (depth < faintest / 2) continue
+      const { rim, tone } = looks[m.ground]
+      stroke(m.x, m.z, Math.sin(m.heading), Math.cos(m.heading), m.length, m.width, depth,
+        shapes.indexOf(m.shape), rim, m.ground === 'snow' ? 1 : 0, tone)
     }
+  }
+  function send() {
     data.clearUpdateRanges()
     data.addUpdateRange(0, n * floats)
     if (n) data.needsUpdate = true
     geometry.instanceCount = n
-    return n
+    const sent = n
+    n = 0
+    return sent
   }
   function draw(ring: Ring, wipe: boolean, last: boolean) {
     // All layers share one mip chain. Rebuild it once, after the last of them.
@@ -95,7 +111,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store) {
     const all = store.stale || changed()
     const redraw: Ring[] = [], extend: Ring[] = []
     for (const ring of state) {
-      const near = above < ring.ceiling
+      const near = above < ring.ceiling && (ring.marks || !!worn)
       const i = corner(eye.x, ring.texel), j = corner(eye.z, ring.texel)
       const uniform = trackUniforms.trackRing.value[ring.layer]
       if (!near) {
@@ -105,7 +121,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store) {
         ring.i = i
         ring.j = j
         redraw.push(ring)
-      } else if (store.fresh.size) extend.push(ring)
+      } else if (store.fresh.size && ring.marks) extend.push(ring)
     }
     if (all) {
       const { snow, fill, wear, fresh } = store.exposure
@@ -120,7 +136,8 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store) {
       renderer.autoClear = false
       renderer.setClearColor(0, 0)
       try {
-        if (extend.length && load(store.fresh)) extend.forEach((ring, k) => {
+        if (extend.length) load(store.fresh)
+        if (send()) extend.forEach((ring, k) => {
           draw(ring, false, !redraw.length && k === extend.length - 1)
           ring.drawn = true
         })
@@ -128,7 +145,9 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store) {
         let drew = extend.length > 0
         redraw.forEach((ring, k) => {
           const x = ring.i * ring.texel, z = ring.j * ring.texel
-          const n = load(store.within(x, z, x + ring.width, z + ring.width)), had = ring.drawn
+          if (ring.marks) load(store.within(x, z, x + ring.width, z + ring.width))
+          worn?.(x, z, x + ring.width, z + ring.width, ring.texel, stroke)
+          const n = send(), had = ring.drawn
           const last = k === redraw.length - 1
           ring.drawn = n > 0
           if (!n && !had && !(last && drew)) return

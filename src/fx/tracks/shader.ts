@@ -1,12 +1,13 @@
 import * as T from 'three'
 
-// Three squares around the eye, each a layer of one texture. Every texel is a
+// Four squares around the eye, each a layer of one texture. Every texel is a
 // power of two, so a corner anywhere in the world is exact in a float.
 export const size = 1024
 export const rings = [
   { texel: 1 / 32, ceiling: 30 },
   { texel: 1 / 8, ceiling: 100 },
   { texel: 1 / 2, ceiling: 350 },
+  { texel: 2, ceiling: 900 },
 ] as const
 /** Texels that a square moves at a time. */
 export const stride = 32
@@ -125,14 +126,16 @@ export const trackLib = /* glsl */ `
 /** For the terrain once its colour, normal axis and dusting are settled. */
 export const trackGround = /* glsl */ `
   if(!submerged){
-    vec3 trackPart = vec3(trackShare(trackRing[0],p),trackShare(trackRing[1],p),trackShare(trackRing[2],p));
+    vec4 trackPart = vec4(trackShare(trackRing[0],p),trackShare(trackRing[1],p),trackShare(trackRing[2],p),trackShare(trackRing[3],p));
     trackPart.y *= 1.-trackPart.x;
     trackPart.z *= 1.-trackPart.x-trackPart.y;
+    trackPart.w *= 1.-trackPart.x-trackPart.y-trackPart.z;
     vec4 track = vec4(0.);
     vec3 trackShape = vec3(0.); // slope along x and z, height
     trackRead(0.,trackRing[0],trackPart.x,p,pDx,pDy,track,trackShape);
     trackRead(1.,trackRing[1],trackPart.y,p,pDx,pDy,track,trackShape);
     trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);
+    trackRead(3.,trackRing[3],trackPart.w,p,pDx,pDy,track,trackShape);
     if(track!=vec4(0.)){
       float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z);
       axis = normalize(vec3(axis.x-bare*trackShape.x*axis.y,axis.y,axis.z-bare*trackShape.y*axis.y));

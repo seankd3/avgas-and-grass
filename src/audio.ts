@@ -59,6 +59,8 @@ const textures: Record<SurfaceKind, [number, number, number]> = {
   rock: [240, 2, 0.32],
   tundra: [115, 1, 0.4],
 }
+// A ski hisses over snow and ice, and its runners grind on anything bare.
+const hiss: [number, number, number] = [3400, 0.6, 0.13], scrape: [number, number, number] = [950, 1.6, 0.55]
 
 // Output levels for each synth bus into the mix, tuned so cruise sits near -17 dBFS RMS in the
 // cabin, idle about 13 dB lower, and only a hard landing reaches the limiter.
@@ -350,14 +352,15 @@ export class Sound {
       const surface = wheel?.surface
       // Snow under the tyre hisses like sand, whatever it covers.
       const kind = (wheel?.snow ?? 0) > 0.03 ? 'sand' : surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
-      const [hz, q, gain] = textures[kind]
+      const slides = (wheel?.snow ?? 0) > 0.01 || kind === 'ice'
+      const [hz, q, gain] = !wheel?.ski ? textures[kind] : slides ? hiss : scrape
       const speed = wheel?.speed ?? (ground && i < 2 ? Math.max(0, state.groundSpeed ?? air) : 0)
       const pressure = wheel ? Math.sqrt(clamp01(wheel.load / 3400)) : 1
       const chatter = i === 2 && wheel ? clamp01(Math.abs(wheel.compressionVel)) * 0.5 : 0
       this.setParam(`wheel${side}`, speed, t, 0.02, 0.05)
       this.setParam(`pressure${side}`, pressure * 0.68, t, 0.02, 0.005)
-      this.setParam(`gravel${side}`, kind === 'gravel' ? 1 : 0, t, 0.03, 0.002)
-      this.setParam(`bumpy${side}`, clamp01((surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
+      this.setParam(`gravel${side}`, kind === 'gravel' && !wheel?.ski ? 1 : 0, t, 0.03, 0.002)
+      this.setParam(`bumpy${side}`, clamp01((wheel?.ski && slides ? 0.06 : surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
       this.setParam(`moisture${side}`, surface?.moisture ?? 0, t, 0.03, 0.005)
       this.setParam(`scrub${side}`, clamp01((wheel?.slip ?? 0) / 3), t, 0.02, 0.005)
       this.setParam(`textureHz${side}`, hz, t, 0.025, 1)

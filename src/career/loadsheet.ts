@@ -2,6 +2,8 @@
 // Arms are metres aft of the wing leading edge datum, like the type certificate's inches.
 import type { Place, Surface } from './places'
 import { tires } from '../sim/gear'
+import { compile } from '../sim/parts/compile'
+import { glide } from '../sim/skis'
 import { wallow, type Going } from '../sim/soft'
 
 export type Station = 'rear' | 'baggage' | 'pod'
@@ -141,10 +143,14 @@ const surfaceDrag: Record<Surface, number> = {
 }
 // Snow and mud eat into what the propeller has left to accelerate with, about 0.4 of the weight at gross.
 const spare = 0.4
-function bog(grossKg: number, going?: Going) {
-  const load = (grossKg * 9.81) / 2
-  return going ? 1 / (1 - wallow(load, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / load / spare) : 1
+function bog(grossKg: number, { going, skis, temperatureC }: Pick<Conditions, 'going' | 'skis' | 'temperatureC'>) {
+  if (!going) return 1
+  const load = (grossKg * 9.81) / 2, on = { kind: 'gravel', compaction: 0.9, moisture: 0 } as const
+  const held = wallow(load, skis ? planks : tires.Tundra, on, going).drag / load
+  // Skis on bare gravel may never fly it off: ten times the run says so.
+  return 1 / Math.max(0.1, 1 - (held + (skis ? glide(on, going, temperatureC, 9).drag - tires.Tundra.roll : 0)) / spare)
 }
+const [planks] = compile('Skis').gear.contacts
 export interface Conditions {
   surface: Surface
   elevationM: number
@@ -152,6 +158,7 @@ export interface Conditions {
   headwindMs: number
   wetness?: number
   going?: Going // the snow and mud the wheels stand in
+  skis?: boolean // on skis, not wheels
   engine: number // 0..1 health
 }
 // Ground roll in metres, scaled from the Super Cub's ~61 m at gross on a calm sea-level day.
@@ -168,7 +175,7 @@ export function takeoffRoll(grossKg: number, c: Conditions, kit: Equipment) {
     (1 + 0.18 * Math.max(0, Math.min(1, c.wetness ?? 0))) *
     (1 + 0.12 * Math.max(0, densityAltFt) / 1000) *
     wind *
-    bog(grossKg, c.going) *
+    bog(grossKg, c) *
     (kit.vgs ? 0.88 : 1) /
     power
   )
@@ -182,7 +189,7 @@ export function maxTakeoffKg(stripM: number, c: Conditions, kit: Equipment) {
 
 // Use the runway end facing the nose. Weather vectors point downwind.
 export function departure(strip: Place, heading: number, grossKg: number, kit: Equipment,
-  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going }) {
+  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going; skis?: boolean }) {
   const direction = Math.cos(heading - strip.heading) >= 0 ? 1 : -1
   const headwindMs = direction * (air.wz * Math.cos(strip.heading) - air.wx * Math.sin(strip.heading))
   const roll = takeoffRoll(grossKg, { ...air, surface: strip.surface, elevationM: strip.y, headwindMs }, kit)

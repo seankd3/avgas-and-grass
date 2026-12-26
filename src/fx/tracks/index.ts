@@ -66,14 +66,13 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const y = altitude(x, z)
     // Lake ice belongs to the water, which has no ground to press.
     if (c.surface.kind === 'ice' && contact(x, z, p.season, y).ice) return
-    const { radius, width, tailwheelRadius } = p.craft.gear
-    const tyre = i === 2 ? { radius: tailwheelRadius, width: 0.05 } : { radius, width }
+    const patch = p.craft.gear.contacts[i]
     const slide = c.speed > 0.3 ? clamp(c.slip / c.speed) : 0
-    const mark = press(c.load, tyre, c.surface, snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
+    const mark = press(c.load, patch, c.surface, snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
     // Every pass through soft mud cuts the rut deeper.
     if (mark && mark.ground !== 'snow' && p.going[i].soak > 0.3) mark.depth += 0.6 * p.going[i].rut
-    // A tyre going sideways scrapes with the length of its footprint.
-    return mark && { ...mark, width: tyre.width * Math.sqrt(1 - slide * slide) + tyre.radius * 0.7 * slide }
+    // Going sideways it scrapes with the length of its footprint.
+    return mark && { ...mark, width: patch.width * Math.sqrt(1 - slide * slide) + ('length' in patch ? patch.length : patch.radius * 0.7) * slide }
   }
 
   /** One foot coming down at a point, facing (dx, dz). `load` is newtons, half the walker's weight unless given. */
@@ -104,7 +103,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         return
       }
       const { x: qx, y: qy, z: qz, w: qw } = at.quaternion
-      const struts = gear(p.wheels)
+      const struts = gear(p.fitted)
       for (let i = 0; i < 3; i++) {
         // Forward, up and right of the axle, turned into the world.
         const [f, vy, vx] = struts[i].at, vz = -f
@@ -124,9 +123,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         if (p.sunk[i] > 0.012 && p.groundSpeed < 0.05 && !(from < 0.3)) {
           stood[2 * i] = x
           stood[2 * i + 1] = z
-          const on = wheel(p, i, x, z), radius = i === 2 ? p.craft.gear.tailwheelRadius : p.craft.gear.radius
+          const on = wheel(p, i, x, z), patch = p.craft.gear.contacts[i]
           if (on) {
-            const long = 2 * Math.sqrt(2 * radius * p.sunk[i]), sin = Math.sin(p.heading), cos = -Math.cos(p.heading)
+            const long = 'length' in patch ? patch.length : 2 * Math.sqrt(2 * patch.radius * p.sunk[i]), sin = Math.sin(p.heading), cos = -Math.cos(p.heading)
             store.add(x - sin * long / 2, z - cos * long / 2, Math.atan2(sin, cos), long, { ...on, width: on.width + 0.04 }, 'strip')
           }
         }

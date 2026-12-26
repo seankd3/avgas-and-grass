@@ -444,8 +444,8 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       contact.position.set(0, -p.clearance + 0.026, 0).applyEuler(contact.rotation)
       shadow.opacity = clamp(1 - p.speed / 6)
     }
-    tundra.pair.visible = p.wheels === 'Tundra'
-    standard.pair.visible = !tundra.pair.visible
+    tundra.pair.visible = p.fitted === 'Tundra'
+    standard.pair.visible = p.fitted === 'Standard'
     const { hubs, patches } = tundra.pair.visible ? tundra : standard
     const rest = p.gearRest
     const travel = (i: number) =>

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { Exposure, type Air } from '../src/fx/tracks/exposure'
+import { patch } from '../src/env/patch'
 import { Store } from '../src/fx/tracks/store'
 import { laying, layingLib, lieAt, pitch, type Lie } from '../src/sim/lie'
 import { carried, firm, snowGrip, trudge, wallow, type Going } from '../src/sim/soft'
@@ -18,6 +19,26 @@ it('eases the lie of the land between its points and gives the points themselves
   for (let n = 0; n < 400; n++) { const h = lieAt(37 * n - 7000, 53 * n - 9000)[2]; least = Math.min(least, h); most = Math.max(most, h) }
   expect(least).toBeLessThan(-0.3)
   expect(most).toBeGreaterThan(0.3)
+})
+
+it('keeps every point straight when far places share its room', () => {
+  const spots = [96, 96 + 1024, 96 - 2048], first = spots.map(x => lieAt(x, -320).slice())
+  expect(first[0]).not.toEqual(first[1])
+  for (let n = 0; n < 3; n++) spots.forEach((x, k) => expect(lieAt(x, -320)).toEqual(first[k]))
+})
+
+it('gives tiles of every size the lie that the wheels feel', () => {
+  for (const size of [256, 128, 32]) {
+    const { position, lie } = patch(1024, -2048, size).attributes
+    let land = 0
+    for (let k = 0; k < 17 * 17; k += 7) {
+      if (position.getY(k) <= 0) continue
+      const want = lieAt(1024 + k % 17 * size / 16, -2048 + Math.floor(k / 17) * size / 16)
+      want.forEach((v, c) => expect(4 * lie.getComponent(k, c)).toBeCloseTo(v, 3))
+      land++
+    }
+    expect(land, String(size)).toBeGreaterThan(20)
+  }
 })
 
 it('drifts snow into hollows and lee slopes, strips crests, and leaves the woods alone', () => {

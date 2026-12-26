@@ -407,20 +407,28 @@ export function runoff(x: number, z: number, followStream = false) {
 
 // Bilinear lookup on the 20 m lattice. Two square-root densities
 // share a byte. Interpolate after decoding so cover is linear across seams.
+function density(data: Uint8Array, i: number, tx: number, tz: number, field: number) {
+  const k = i + (field >> 1) * covers
+  const shift = (field & 1) * 4
+  const nw = (data[k] >> shift) & 15, ne = (data[k + 1] >> shift) & 15
+  const sw = (data[k + wide] >> shift) & 15, se = (data[k + wide + 1] >> shift) & 15
+  return ((1 - tz) * ((1 - tx) * nw * nw + tx * ne * ne)
+    + tz * ((1 - tx) * sw * sw + tx * se * se)) / 225
+}
+/** How closed the trees stand, 0 to 1: the one part of the ecology that a wheel asks for at every step. */
+export function canopyAt(x: number, z: number) {
+  if (!region?.habitat.length || Math.abs(x) > limit || Math.abs(z) > limit) return 0
+  const u = (x + limit) / broad, v = (z + limit) / broad
+  const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
+  return density(region.habitat, b * wide + a, u - a, v - b, 11)
+}
 export function ecology(x: number, z: number) {
   if (!region?.habitat.length || Math.abs(x) > limit || Math.abs(z) > limit) return
   const u = (x + limit) / broad, v = (z + limit) / broad
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
   const i = b * wide + a, tx = u - a, tz = v - b
   const data = region.habitat
-  function sample(field: number) {
-    const k = i + (field >> 1) * covers
-    const shift = (field & 1) * 4
-    const nw = (data[k] >> shift) & 15, ne = (data[k + 1] >> shift) & 15
-    const sw = (data[k + wide] >> shift) & 15, se = (data[k + wide + 1] >> shift) & 15
-    return ((1 - tz) * ((1 - tx) * nw * nw + tx * ne * ne)
-      + tz * ((1 - tx) * sw * sw + tx * se * se)) / 225
-  }
+  const sample = (field: number) => density(data, i, tx, tz, field)
   return {
     blackSpruce: sample(0), whiteSpruce: sample(1), birch: sample(2), aspen: sample(3),
     balsamPoplar: sample(4), willow: sample(5), alder: sample(6), dwarfBirch: sample(7),

@@ -12,7 +12,7 @@ import { createTracks } from '.'
 import { Exposure, type Air } from './exposure'
 import { press } from '../../sim/soft'
 import { corner, maskUv, trackMask } from './mask'
-import { fragmentShader, full, rings, size, stamp, trackUniforms, vertexShader } from './shader'
+import { fragmentShader, full, rings, size, stamp, trackUniforms, trenches, vertexShader } from './shader'
 import { capacity, cellCapacity, moved, Store, type Press } from './store'
 import { wornTrails } from './worn'
 import { pack, Trails } from '../../wildlife/trails'
@@ -119,6 +119,30 @@ describe('the mask', () => {
     expect(shift).toBe(64)
     expect(gpu.layers[0].size).toBe(before.size)
     for (const [at, texel] of before) expect(gpu.layers[0].get(at - shift)).toEqual(texel)
+    mask.dispose()
+  })
+
+  it('cuts deep marks into the mesh at a walk and while taxiing, and not on a fast roll', () => {
+    const store = make(), mask = trackMask(screen().renderer, store), eye = { x: 0.5, z: 0.5 }
+    store.add(0, 0, 0, 3, rut, 'strip')
+    store.add(30, 0, 0, 3, rut, 'strip')
+    mask.update(eye, 2)
+    const cells = trenches.cells.map(String).sort()
+    expect(cells).toContain('0,1')
+    expect(trenches.cells.every(([x]) => x < 5)).toBe(true)
+    mask.update(eye, 2, 5)
+    expect(trackUniforms.trackCut.value).toBe(1)
+    const { version } = trenches
+    mask.update(eye, 2, 20)
+    expect([trackUniforms.trackCut.value, trenches.cells.length]).toEqual([0, 0])
+    // Rolling on over fresh marks leaves the land's mesh alone.
+    for (let k = 1; k < 20; k++) {
+      store.add(0, 3 * k, 0, 3, rut, 'strip')
+      mask.update({ x: 0.5, z: 3 * k }, 2, 20)
+    }
+    expect(trenches.version).toBe(version + 1)
+    mask.update(eye, 2, 0)
+    expect(trenches.cells.map(String).sort()).toEqual(expect.arrayContaining(cells))
     mask.dispose()
   })
 

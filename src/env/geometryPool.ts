@@ -2,16 +2,17 @@ import * as T from 'three'
 import { offsetAllocator } from './offsetAllocator'
 import { drawParts, emptyBox, fitBox, type Part, type Reach } from './parts'
 
-export type AttrSpec = readonly [name: string, itemSize: number]
+/** `short` keeps numbers from -1 to 1 in half the room. */
+export type AttrSpec = readonly [name: string, itemSize: number, short?: boolean]
 
 export type FixedTileHandle = Part & {
   slot: number
   localIndices: T.TypedArray
 }
 
-function attribute(itemSize: number, array: T.TypedArray, old?: T.BufferAttribute) {
+function attribute(itemSize: number, array: T.TypedArray, old?: T.BufferAttribute, short = false) {
   if (old) array.set(old.array)
-  const attr = new T.BufferAttribute(array, itemSize)
+  const attr = new T.BufferAttribute(array, itemSize, short)
   // The first upload sends everything, so ranges only matter after it.
   let uploaded = false
   attr.onUpload(() => { uploaded = true })
@@ -36,8 +37,8 @@ type Slab = { geometry: T.BufferGeometry; streams: Record<string, Stream>; index
 function slab(attrs: readonly AttrSpec[], vertices: number, indices: number, previous?: Slab) {
   const geometry = new T.BufferGeometry()
   const streams: Record<string, Stream> = {}
-  for (const [name, itemSize] of attrs) {
-    streams[name] = attribute(itemSize, new Float32Array(vertices * itemSize), previous?.streams[name].attr)
+  for (const [name, itemSize, short] of attrs) {
+    streams[name] = attribute(itemSize, new (short ? Int16Array : Float32Array)(vertices * itemSize), previous?.streams[name].attr, short)
     geometry.setAttribute(name, streams[name].attr)
   }
   const index = indices ? attribute(1, new Uint32Array(indices), previous?.index?.attr) : undefined

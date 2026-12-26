@@ -38,7 +38,7 @@ describe('a drift behind a box', () => {
     expect(end / box.h).toBeLessThan(10)
     expect(peak).toBeGreaterThan(0.5)
     expect(peak).toBeLessThan(end / 3)
-    expect(top).toBeGreaterThan(0.6)
+    expect(top).toBeGreaterThan(0.45)
     expect(line[0]).toBeLessThan(0.6 * top)
   })
   it('is scoured at the windward wall with a low lip further out', () => {

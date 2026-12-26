@@ -185,7 +185,7 @@ export function applyRaisedStitch(
 // split range, with a single extra level at the narrow meltwater forks.
 export const shoreRange = 1.7
 
-export function refineShore(size: number, distance: number, height: number, split: boolean, fork: boolean) {
-  const range = fork && size === 128 ? 1250 : size * shoreRange
+export function refineShore(size: number, distance: number, height: number, split: boolean) {
+  const range = size * shoreRange
   return size >= 128 && Math.max(distance, height * .5) < range * (split ? 1.14 : 1)
 }

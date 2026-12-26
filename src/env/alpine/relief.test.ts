@@ -15,8 +15,8 @@ it('stores shared root heights once across negative coordinates and ignores skir
   record(west)
   const data = map.image.data!
   expect(data[0]).toBe(100)
-  expect(data[255]).toBe(50)
-  expect(data[255 * 256]).toBe(30)
+  expect(data[511]).toBe(50)
+  expect(data[511 * 512]).toBe(30)
   const version = map.version
   record(west)
   expect(map.version).toBe(version)

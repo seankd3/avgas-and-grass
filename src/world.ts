@@ -1,7 +1,7 @@
 import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
-import { altitude, type Strip } from './land'
+import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
@@ -9,6 +9,9 @@ import { sward } from './env/flora/sward'
 import { forest } from './env/forest'
 import { glacialRiver } from './env/river'
 import { terrain } from './env/terrain'
+import { closeGround } from './env/close'
+import { bridges } from './places/bridges'
+import { towns } from './places/towns'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
 
@@ -21,12 +24,15 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, altitude, light.system.wind, highDetailCrowns, renderer)
+  const trees = forest(scene, obstacles, surveyAltitude, light.system.wind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns)
+  const close = closeGround(renderer)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
+  const crossings = bridges(scene, obstacles, places)
+  const settled = towns(scene, obstacles, places, light.system.wind)
   const submerged = wild.sites.find(s => s.kind === 'lake')!
   river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
@@ -39,7 +45,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
         rendered() {
           readiness.rendered(
             !!region?.surface,
-            ground.pendingTiles(),
+            ground.pendingTiles() + close.pending(),
             ground.pendingGroves() + trees.pendingGroves(),
             ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
           )
@@ -72,9 +78,12 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       const seconds = performance.now() * 0.001
       grass(camera.position)
       meadow(camera.position, current)
+      close.update(camera.position)
       ground(camera.position)
       places(camera.position)
       wild.update(camera.position)
+      crossings(camera.position)
+      settled(camera.position)
       light(focus)
       trees.update(seconds, camera.position)
       river(seconds, camera.position, light.system)

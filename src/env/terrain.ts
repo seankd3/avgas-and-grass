@@ -12,7 +12,8 @@ import { rockField } from './alpine/rocks'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
-import { barFrame, barShore } from './water/barSurface'
+import type { CloseGround } from './close'
+import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
@@ -20,7 +21,7 @@ export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.
-type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; dispose(): void }
+type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; ways: T.DataTexture; dispose(): void }
 const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
   eager: true,
 })
@@ -33,6 +34,7 @@ export function terrain(
   waterPool: WaterPool,
   season = () => baseline,
   fullDetail = true,
+  close?: CloseGround,
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
@@ -53,6 +55,7 @@ export function terrain(
     ridges.map.dispose()
     pbr.dispose()
     fields?.dispose()
+    close?.dispose()
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
@@ -63,6 +66,7 @@ export function terrain(
       shader.uniforms.hydro = { value: fields.hydro }
       shader.uniforms.surface = { value: fields.surface }
       shader.uniforms.worldRelief = { value: fields.relief }
+      shader.uniforms.ways = { value: fields.ways }
     }
     shader.uniforms.crowns = { value: crowns }
     shader.uniforms.field = { value: field }
@@ -73,12 +77,13 @@ export function terrain(
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.sunDir = { value: sunlight }
     if (devAov) shader.uniforms.uAov = devAov
+    Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip, braid;\n'
+      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
-      varyings +
-      canopyLift + barFrame +
+      varyings + closeLib + closeLift +
+      canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -96,23 +101,40 @@ export function terrain(
         #ifdef TERRAIN_FIELDS
           float outer = smoothstep(21480.,21870.,max(abs(position.x),abs(position.z)));
           species.w *= outer;
-          float openSky = textureLod(worldRelief,(position.xz+22010.)/44020.,0.).a;
+          float openSky = textureLod(worldRelief,(position.xz+22005.)/44010.,0.).a;
           lightResponse.x *= mix(mix(.36,1.,openSky),1.,outer);
         #endif
         transformed.y += canopyLift(range,biome.z,grove.x);
+        // The mesh follows the ground simulated nearby.
+        transformed.y += closeLift(position.xz,range);
         ground = position;
         up = normal;
         land = biome;
         strip = airfield;
-        braid = barFrame(position.xz);
       `,
       )
     shader.fragmentShader =
-      varyings +
+      varyings + closeLib +
       `
       uniform sampler2D field, shadows, crowns;
       #ifdef TERRAIN_FIELDS
         uniform sampler2D hydro, surface, worldRelief;
+        uniform sampler2D ways;
+        // Metres from the middle of the nearest road or trail, signed by side,
+        // and half the width of its bed. src/worldsim.ts reads it alike.
+        vec2 wayAt(vec2 p){
+          vec2 c = clamp((p+22000.)/20.,vec2(0.),vec2(2199.999));
+          ivec2 i = ivec2(c);
+          vec2 f = c-vec2(i);
+          vec2 a = texelFetch(ways,i,0).rg*255., b = texelFetch(ways,i+ivec2(1,0),0).rg*255.;
+          vec2 d = texelFetch(ways,i+ivec2(0,1),0).rg*255., e = texelFetch(ways,i+ivec2(1,1),0).rg*255.;
+          vec4 side = vec4(a.x,b.x,d.x,e.x);
+          float low = min(min(side.x,side.y),min(side.z,side.w)), high = max(max(side.x,side.y),max(side.z,side.w));
+          if(low>254.5) return vec2(999.,0.);
+          side = (side-128.)*.5;
+          if(high-low>60.) side = abs(side);
+          return vec2(mix(mix(side.x,side.y,f.x),mix(side.z,side.w,f.x),f.y),max(max(a.y,b.y),max(d.y,e.y))/50.);
+        }
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
@@ -120,7 +142,6 @@ export function terrain(
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
-      ${barShore}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -148,10 +169,10 @@ export function terrain(
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         #ifdef TERRAIN_FIELDS
-          vec2 reliefUV = (p+22010.)/44020.;
+          vec2 reliefUV = (p+22005.)/44010.;
           float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
           if(!submerged && reliefRegion>0. && dist>180.){
-            vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44020.,pDy/44020.);
+            vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44010.,pDy/44010.);
             vec2 wNxz = wRel.rg*2.-1.;
             float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
             vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
@@ -162,6 +183,10 @@ export function terrain(
           }
         #endif
         float slope = axis.y;
+        // Within reach the slope, hollows and rubble come from the simulation.
+        vec3 closeAt = vec3(0.);
+        float closeHollow = 0., closeSeen = 0.;
+        if(!submerged){${closeSample}}
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
@@ -232,7 +257,9 @@ export function terrain(
           grit.rg = (grit.rg-.5)*turn+.5;
           if(scree>.01){
             // Loose rock slides off a wall, where the granite scan takes over.
-            float holds = smoothstep(.45,.70,slope);
+            float holds = smoothstep(.66,.84,slope);
+            // On simulated ground it gathers on ledges and leaves faces bare.
+            holds *= mix(1.,smoothstep(.2,.7,closeAt.z),closeSeen);
             vec4 fall = vec4(.5);
             if(holds>.01){
               vec2 loose;
@@ -281,19 +308,21 @@ export function terrain(
           float strandWidth = mix(.38,.98,smoothstep(.86,1.,slope))*(.82+.36*rough.b);
           wet = 1.-smoothstep(-.5*heightPixel,strandWidth+.5*heightPixel,ground.y+.25*m);
           float toe = land.x+8.*(rough.b-.5)+3.*(grain.b-.38);
-          shore = barBand(1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe),braid,land,p,dist,rough)
+          shore = (1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad.b+.55*(rough.b-.5)),toe))
                 * (1.-smoothstep(3.,9.,ground.y)) * smoothstep(.76,.93,slope);
           float hollowGround = clamp(worldCurv*1.4,0.,1.);
           float south = clamp(.5+axis.z*1.9,0.,1.);
           float drainage = .54*rough.b+.46*broad.b+.26*hollowGround-.22*south+.22*shore;
           #ifdef TERRAIN_FIELDS
-            // 40 m texels, north at v=0. Preserve local relief between
+            // 20 m texels, north at v=0. Preserve local relief between
             // samples and fade to the procedural material at the map edge.
-            vec2 regionUV = (p+22020.)/44040.;
+            vec2 regionUV = (p+22010.)/44020.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
-            vec4 water = textureGrad(hydro,regionUV,pDx/44040.,pDy/44040.);
-            vec4 coverMap = textureGrad(surface,regionUV,pDx/44040.,pDy/44040.);
+            vec4 water = textureGrad(hydro,regionUV,pDx/44020.,pDy/44020.);
+            vec4 coverMap = textureGrad(surface,regionUV,pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
+            // Bars and outwash the rivers left lie as bare as a beach.
+            shore = max(shore,region*smoothstep(.34,.62,water.a+.34*(grain.b-.5)+.2*(rough.b-.5))*smoothstep(.76,.93,slope));
           #endif
           float glacier = land.w;
           // Soil holds on gentle benches well above the trees. Only the
@@ -578,13 +607,42 @@ export function terrain(
                 vec2 cNorm = vec2(cNormS.r-.5097,.4994-cNormS.g)*2.2;
                 groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75);
               }
-              float barMoss = 0.;
-              soil = mix(moss,barShore(braid,land,dist,strand,moss,stones,rough,ground.y,grain,grit,wet,barMoss),shore);
-              crownWeight *= mix(1.,barMoss,shore);
+              soil = mix(moss,strand,shore);
+              crownWeight *= 1.-shore;
             }
             ${muskegPool}
             crownWeight *= 1.-pool;
           }
+          #ifdef TERRAIN_FIELDS
+          if(dist<14000. && max(abs(p.x),abs(p.y))<21980.){
+            vec2 way = wayAt(p);
+            float off = abs(way.x)+.7*(grain.b-.5)+.5*(rough.b-.5);
+            float foot = max(length(pDx),length(pDy));
+            // Brush is cut back along both sides. Grass and fireweed take over.
+            float verge = (1.-smoothstep(way.y+1.5,way.y+6.,off))*step(off,900.)*min(1.,12./max(foot,.01));
+            crownWeight *= 1.-verge;
+            // Ditches drain the ground a road stands on.
+            pool *= 1.-verge;
+            bog *= 1.-verge;
+            soil = mix(soil,mix(vec3(.105,.098,.038),vec3(.185,.152,.066),rough.b+.5*(grain.b-.5)),.62*verge);
+            float bedCover = (1.-smoothstep(way.y-.3-.5*foot,way.y+.3+.5*foot,off))*min(1.,2.*way.y/max(foot,.01))*step(off,900.);
+            if(bedCover>0.){
+              float road = smoothstep(1.4,2.2,way.y);
+              // Two wheel tracks packed smooth, with a crown of weeds between.
+              // A trail is one trodden line of dark earth.
+              float rut = mix(abs(way.x),abs(abs(way.x)-.95),road);
+              float worn = 1.-smoothstep(.22+foot,.62+foot,rut+.25*(grain.b-.5));
+              vec3 grit = mix(vec3(.192,.158,.118),vec3(.352,.302,.238),.5*rough.b+.5*grain.b);
+              vec3 earth = mix(vec3(.082,.058,.038),vec3(.168,.124,.082),grain.b);
+              vec3 bedTone = mix(earth,grit,road)*mix(.86,1.13,worn);
+              float weeds = road*smoothstep(.38,.62,.55*grain.b+.45*grit.b)*(1.-smoothstep(.16,.48,abs(way.x+.5*(rough.b-.5))+.7*(grain.b-.5)))*(1.-smoothstep(.3,1.2,foot));
+              bedTone = mix(bedTone,vec3(.092,.096,.036),.7*weeds);
+              soil = mix(soil,bedTone,bedCover);
+              groundPbrNorm *= 1.-.7*bedCover*worn;
+              rock *= 1.-bedCover;
+            }
+          }
+          #endif
           float rockBase = rock;
           ${highCountry}
           iceCover = max(iceCover,extent);
@@ -660,6 +718,13 @@ export function terrain(
           pool *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
+        if(closeSeen>0.){
+          float held = (1.-gravel)*(1.-.8*max(snow,iceCover));
+          float rubble = held*smoothstep(.35,.95,closeAt.z)*(1.-.7*crownWeight);
+          soil = mix(soil,mix(vec3(.168,.146,.118),vec3(.33,.29,.235),rough.b)*(.8+.4*grain.a),.45*rubble);
+          // Rills and joints lie in their own shade and keep the damp.
+          detail *= 1.-held*(.62*smoothstep(.02,.34,closeHollow)-.16*smoothstep(.03,.3,-closeHollow));
+        }
         // Ground wetness and snow retention use the fraction of open
         // canopy. They must not follow the camera's live-shadow handoff.
         float exposure = 1.-.68*skyCover;
@@ -671,6 +736,7 @@ export function terrain(
         .replace(
           '#include <normal_fragment_maps>',
           `
+        axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT

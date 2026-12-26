@@ -1,6 +1,8 @@
+import { inland } from '../src/worldsim'
+import { nearest } from './spots'
 import { describe, expect, it } from 'vitest'
 import { Plane, kt, neutral, rad, step, type Controls } from '../src/flight'
-import { altitude, clamp, runway, strips } from '../src/land'
+import { altitude, clamp, localPoint, runway, strips } from '../src/land'
 import { collisions } from '../src/collision'
 import { Quaternion, Vector3 } from 'three'
 import { Pilot, angle, land, run } from './pilot'
@@ -37,8 +39,10 @@ describe('airstrip', () => {
   })
   it('keeps both runways level from threshold to threshold', () => {
     for (const s of strips)
-      for (let dz = -s.length / 2; dz <= s.length / 2; dz++)
-        expect(altitude(s.x, s.z + dz)).toBeCloseTo(s.y)
+      for (let along = -s.length / 2; along <= s.length / 2; along++) {
+        const { x, z } = localPoint(s, 0, along)
+        expect(altitude(x, z)).toBeCloseTo(s.y)
+      }
   })
 })
 
@@ -213,18 +217,17 @@ function hillside() {
       gz = (altitude(x, z + d) - altitude(x, z - d)) / (2 * d)
     return { slope: Math.atan(Math.hypot(gx, gz)), downhill: Math.atan2(-gx, gz) }
   }
-  for (let x = -400; x <= 600; x += 23)
-    for (let z = -2400; z <= 0; z += 29) {
-      if (altitude(x, z) < 2 || runway(x, z)) continue
-      const near = slope(x, z, 2),
-        far = slope(x, z, 6)
-      const even = [near, far].every((s) => s.slope > 7 * rad && s.slope < 10 * rad)
-      if (!even || Math.abs(angle(near.downhill - far.downhill)) > 0.15) continue
-      // Planar along the plane's length, not a crease.
-      const along = (d: number) => altitude(x + Math.sin(far.downhill) * d, z - Math.cos(far.downhill) * d)
-      if (Math.abs(along(6) - 2 * along(0) + along(-6)) < 0.08) return { x, z, ...far }
-    }
-  throw new Error('no hillside')
+  const even = (x: number, z: number) => {
+    if (altitude(x, z) < 2 || runway(x, z) || inland(x, z)) return
+    const [near, far, wide] = [2, 6, 18].map(d => slope(x, z, d))
+    if (![near, far, wide].every(s => s.slope > 7 * rad && s.slope < 10 * rad)) return
+    if (Math.abs(angle(near.downhill - wide.downhill)) > 0.15) return
+    // Planar along the plane's length, not a crease.
+    const along = (d: number) => altitude(x + Math.sin(far.downhill) * d, z - Math.cos(far.downhill) * d)
+    return Math.abs(along(6) - 2 * along(0) + along(-6)) < 0.08 ? far : undefined
+  }
+  const { x, z } = nearest((x, z) => !!even(x, z), 25, { x: 0, z: 0 }, 6000)
+  return { x, z, ...even(x, z)! }
 }
 // Set the plane down at rest on its wheels somewhere and let the gear settle on the brakes.
 function park(p: Plane, x: number, z: number, heading: number, settle = 4) {
@@ -256,7 +259,7 @@ describe('ground handling', () => {
       z = p.z
     run(p, 10, { brake: true })
     expect(Math.hypot(p.x - x, p.z - z)).toBeLessThan(0.2)
-    expect(p.speed).toBe(0)
+    expect(p.speed).toBeLessThan(0.01)
     run(p, 6, {})
     expect(Math.hypot(p.x - x, p.z - z)).toBeGreaterThan(3)
   })

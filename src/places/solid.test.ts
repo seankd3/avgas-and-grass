@@ -1,0 +1,66 @@
+import * as T from 'three'
+import { expect, it } from 'vitest'
+import { collisions, obstacleCollider } from '../collision'
+import { covers, overlap, solid, corners } from './solid'
+import { Yard } from './yard'
+
+const yard = (degrees: number) => {
+  const a = degrees * Math.PI / 180
+  return new Yard({ x: 300, y: 12, z: -80, cos: Math.cos(a), sin: Math.sin(a), type: 'village', width: 30, length: 400 }, [])
+}
+
+it('stands a school as one box at any angle, and exactly as before when square', () => {
+  for (const degrees of [0, 6, 15, 45, 60, 90, 132, 270]) {
+    const y = yard(degrees)
+    y.solid(0, 0, 10, 4, 23)
+    expect(y.obstacles, `${degrees} degrees`).toHaveLength(1)
+  }
+  const square = yard(0)
+  square.solid(4, 7, 10, 4, 23, 1)
+  expect(square.obstacles[0]).toEqual({ x: 304, y: 13, z: -73, w: 10, h: 4, d: 23 })
+})
+
+it('blocks a walker and a wing at the wall of a turned school, not at the corner of its bounds', async () => {
+  const y = yard(45)
+  y.solid(0, 0, 10, 4, 23)
+  const [school] = y.obstacles
+  const fixed = await collisions(y.obstacles), built = await collisions([])
+  built.setBuilt([school])
+  const cos = Math.SQRT1_2, at = (u: number, v: number) => new T.Vector3(300 + (u - v) * cos, 13.2, -80 + (u + v) * cos)
+  const level = new T.Quaternion()
+  try {
+    for (const world of [fixed, built]) {
+      expect(world.blocked(at(4.9, 0))).toBe(true)
+      expect(world.blocked(at(-4.9, 11.4))).toBe(true)
+      expect(world.blocked(at(5.4, 0))).toBe(false)
+      expect(world.blocked(at(0, 11.9))).toBe(false)
+      // Inside the upright bounds, 3 m clear of the wall.
+      const corner = at(8, 0)
+      expect(Math.abs(corner.x - school.x)).toBeLessThan(school.w / 2)
+      expect(Math.abs(corner.z - school.z)).toBeLessThan(school.d / 2)
+      expect(world.blocked(corner)).toBe(false)
+      expect(world.hits(at(9, 0), level)).toBe(true) // the wing reaches it
+      expect(world.hits(at(18, 0), level)).toBe(false)
+    }
+  } finally {
+    fixed.dispose()
+    built.dispose()
+  }
+})
+
+it('keeps a square turned building a box on foot, and a tree a trunk', () => {
+  expect(obstacleCollider(solid(0, 0, 0, 3, 6, 3, 0.7), true).shape.type)
+    .toBe(obstacleCollider(solid(0, 0, 0, 9, 6, 5), true).shape.type)
+  expect(obstacleCollider({ x: 0, y: 0, z: 0, w: 3, h: 6, d: 3 }, true).shape.type)
+    .not.toBe(obstacleCollider(solid(0, 0, 0, 3, 6, 3, 0.7), true).shape.type)
+})
+
+it('tells turned outlines apart where their bounds cross', () => {
+  const a = solid(0, 0, 0, 2, 1, 20, Math.PI / 4), b = solid(4, 0, 4, 2, 1, 20, Math.PI / 4)
+  expect(overlap(corners(a), corners(b))).toBe(false)
+  expect(overlap(corners(a, 2), corners(b, 2))).toBe(true)
+  expect(overlap(corners(a), corners(solid(0, 0, 0, 2, 1, 20, -Math.PI / 4)))).toBe(true)
+  expect(covers(a, -6, 6)).toBe(true)
+  expect(covers(a, 6, 6)).toBe(false)
+  expect(covers(a, 1.1, 1.1, 1)).toBe(true)
+})

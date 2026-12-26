@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { bank, river } from '../../land'
+import { bank } from '../../land'
+import { sea } from '../../../tests/spots'
 import { Atmosphere } from '../../weather/atmosphere'
 import { surfaceNoise } from '../weather'
 import { hydraulics } from './hydraulics'
@@ -78,14 +79,14 @@ it('keeps wind spray off the banks and culls it in light air or at altitude', ()
   const scene = new T.Scene()
   const update = crestSpray(scene, new T.ShaderMaterial())
   const spray = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
-  const eye = new T.Vector3(river(-800) + 50, 1.7, -800)
+  const eye = new T.Vector3(sea().x, 1.7, sea().z)
   update(eye, false)
   expect(spray.visible).toBe(false)
   update(eye, true)
   expect(spray.visible).toBe(true)
   const { instanceCount, attributes } = spray.geometry
   expect(instanceCount).toBeGreaterThan(0)
-  expect(instanceCount).toBeLessThan(attributes.source.count)
+  expect(instanceCount).toBeLessThanOrEqual(attributes.source.count)
   for (let i = 0; i < instanceCount; i++) {
     expect(bank(attributes.source.getX(i), attributes.source.getY(i))).toBeLessThan(0)
   }

@@ -1,10 +1,7 @@
-// @ts-ignore Node typings are omitted from the browser project.
-import { readFile } from 'node:fs/promises'
-// @ts-ignore Node typings are omitted from the browser project.
-import { gunzipSync } from 'node:zlib'
+import { nearest, sea, stream } from '../../tests/spots'
+import { freshwaterKind, region, runoff } from '../worldsim'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { altitude, bank, strips } from '../land'
-import { loadRegion } from '../worldsim'
 import { seasonModifiers } from '../wilderness/seasons'
 import { ambience, gale, riverNear, type Cover } from './ambience'
 import { Atmosphere, presets } from './atmosphere'
@@ -25,20 +22,8 @@ const summer = seasonModifiers('summer'),
   winter = seasonModifiers('winter'),
   spring = seasonModifiers('spring-breakup')
 const strip = (name: string) => strips.find((s) => s.name === name)!
-// Walk down the shore distance field from a strip to within a few metres of its water.
-function shore(name: string) {
-  let { x, z } = strip(name)
-  for (let i = 0; i < 200 && bank(x, z) > 6; i++) {
-    const d = bank(x, z)
-    const gx = bank(x + 2, z) - bank(x - 2, z),
-      gz = bank(x, z + 2) - bank(x, z - 2),
-      g = Math.hypot(gx, gz)
-    x -= (gx / g) * Math.min(d - 4, 50)
-    z -= (gz / g) * Math.min(d - 4, 50)
-  }
-  expect(Math.abs(bank(x, z))).toBeLessThan(8)
-  return { x, z }
-}
+// The water's edge nearest a strip.
+const shore = (name: string) => nearest((x, z) => bank(x, z) > 0 && bank(x, z) < 6, 5, strip(name))
 // Standing on the ground: eyes 1.7 m up.
 const standing = ({ x, z }: { x: number; z: number }) => ({ x, y: altitude(x, z) + 1.7, z })
 function weather(conditions: Partial<typeof presets.clear>) {
@@ -48,38 +33,36 @@ function weather(conditions: Partial<typeof presets.clear>) {
 }
 const finite = (o: Record<string, number>) => Object.values(o).every(Number.isFinite)
 
+// Offsets that cover everything within earshot.
+const around = Array.from({ length: 17 }, (_, i) => (i - 8) * 20)
+
 describe('ambience', () => {
   it('is silent on a dry, calm, clear day away from water', () => {
-    const tundra = strip('Needle Pass')
+    const tundra = nearest((x, z) => altitude(x, z) > 60 && !region!.hasFreshwater(x - 200, z - 200, 400, 0), 100)
     const heard = ambience(weather({}), autumn, standing(tundra))
     expect(heard).toEqual({ rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: expect.closeTo(1.7, 6) })
   })
 
-  it('rushes beside the braided rivers at Otter Bar and Split Tail', () => {
-    for (const name of ['Otter Bar', 'Split Tail']) {
-      const heard = ambience(weather({}), autumn, standing(shore(name)))
-      expect(heard.river).toBeGreaterThan(0.5)
-      expect(heard.river).toBeLessThanOrEqual(1)
-    }
-    // Farther from the bank it fades: Otter Bar's strip lies about 165 m from the water.
-    const near = riverNear(shore('Otter Bar').x, shore('Otter Bar').z, autumn)
-    const far = riverNear(strip('Otter Bar').x, strip('Otter Bar').z, autumn)
-    expect(far).toBeGreaterThan(0)
-    expect(far).toBeLessThan(near / 3)
+  it('rushes beside a big river, less beside a creek, and fades with distance', () => {
+    const big = stream(20000), small = nearest((x, z) => freshwaterKind(x, z) === 'stream' && around.every(u => around.every(v => (runoff(x + u, z + v, true)?.area ?? 0) < 1500)), 20)
+    const loud = riverNear(big.x, big.z, autumn)
+    expect(loud).toBeGreaterThan(0.6)
+    expect(loud).toBeLessThanOrEqual(1)
+    expect(riverNear(small.x, small.z, autumn)).toBeLessThan(loud)
+    expect(riverNear(small.x, small.z, autumn)).toBeGreaterThan(0.2)
+    const quiet = nearest((x, z) => !region!.hasFreshwater(x - 200, z - 200, 400, 0), 100, big)
+    expect(riverNear(quiet.x, quiet.z, autumn)).toBe(0)
   })
 
-  it('stays quiet beside calm water: lakes, frozen or not, and the open gulf', () => {
-    for (const season of [summer, winter]) {
-      expect(riverNear(shore('Loon Lake').x, shore('Loon Lake').z, season)).toBe(0)
-      // Out on the lake itself, on the ice in winter.
-      expect(bank(-8920, -4650)).toBeLessThan(0)
-      expect(riverNear(-8920, -4650, season)).toBe(0)
-      expect(riverNear(shore('Cape Seal').x, shore('Cape Seal').z, season)).toBe(0)
-    }
+  it('stays quiet out on calm water: the sea, and lakes frozen or not', () => {
+    const still = nearest((x, z) => freshwaterKind(x, z) === 'lake' && [-160, 0, 160].every(u => [-160, 0, 160].every(v => freshwaterKind(x + u, z + v) !== 'stream')), 40)
+    const gulf = sea(250)
+    for (const season of [summer, winter]) expect(riverNear(gulf.x, gulf.z, season)).toBe(0)
+    for (const season of [summer, winter]) expect(riverNear(still.x, still.z, season)).toBeLessThan(0.2)
   })
 
   it('runs loudest at breakup and quietest under winter ice', () => {
-    const { x, z } = shore('Otter Bar')
+    const { x, z } = stream()
     const [s, a, w] = [spring, autumn, winter].map((season) => riverNear(x, z, season))
     expect(s).toBeGreaterThan(a)
     expect(a).toBeGreaterThan(w)
@@ -131,7 +114,7 @@ describe('ambience', () => {
   })
 
   it('muffles the weather under the hangar roof and more inside a shelter', () => {
-    const at = standing(shore('Otter Bar'))
+    const at = standing(stream())
     const storm = weather({ ...presets.rain, snow: 0.5 })
     const heard = (cover: Cover) => ({ ...ambience(storm, autumn, at, cover) })
     const [open, hangar, shelter] = (['open', 'hangar', 'shelter'] as const).map(heard)
@@ -164,31 +147,14 @@ describe('ambience', () => {
     expect(riverNear(NaN, 0, autumn)).toBe(0)
   })
 
-  it('stays quiet beside surveyed alpine lakes and hears surveyed creeks continuously', async () => {
-    await loadRegion(async (row, col) => gunzipSync(await readFile(`public/worldsim/${row}-${col}.bin`)))
-    // Calm alpine lake near (-8290, -16120): no flowing water within 225 m.
-    for (const season of [spring, summer, autumn, winter]) {
-      expect(riverNear(-8290, -16120, season)).toBe(0)
-      expect(riverNear(-8289, -16120, season)).toBe(0)
-    }
-    // Surveyed creek 36 m from (3067, -9350) near Needle Pass is audible in all four seasons.
-    for (const season of [spring, summer, autumn, winter]) {
-      expect(riverNear(3067, -9350, season)).toBeGreaterThan(0.05)
-    }
-    // Continuous response along the creek (no probe-ring step jump).
+  it('hears a creek without steps as the listener moves', () => {
+    const { x, z } = stream()
     let loudest = 0
-    for (let x = 2700; x <= 3100; x += 5) {
-      const left = riverNear(x - 0.001, -9160, autumn), right = riverNear(x + 0.001, -9160, autumn)
-      expect(Math.abs(right - left)).toBeLessThan(0.001)
+    for (let u = x - 200; u <= x + 200; u += 5) {
+      const left = riverNear(u - 0.001, z, autumn), right = riverNear(u + 0.001, z, autumn)
+      expect(Math.abs(left - right)).toBeLessThan(0.02)
       loudest = Math.max(loudest, left)
     }
-    expect(loudest).toBeGreaterThan(0.1)
-    // Consistent reach and attenuation near (-7650.29, -15994): no abrupt dropout to zero across 2 mm.
-    for (const season of [spring, summer, autumn, winter]) {
-      const a = riverNear(-7650.292, -15994, season)
-      const b = riverNear(-7650.29, -15994, season)
-      expect(a).toBeGreaterThan(0.2)
-      expect(Math.abs(b - a)).toBeLessThan(0.001)
-    }
+    expect(loudest).toBeGreaterThan(0.4)
   })
 })

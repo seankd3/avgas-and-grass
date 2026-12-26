@@ -1,5 +1,6 @@
-import { altitude, approach, bank, stripDistance, strips } from '../land'
-import { inland, region } from '../worldsim'
+import survey from '../survey.json'
+import { altitude, approach, stripDistance, strips } from '../land'
+import { inland } from '../worldsim'
 import { contact } from './water'
 import { baseline, type Season } from './seasons'
 
@@ -38,10 +39,9 @@ function nearestDryShore(x: number, z: number): Point | undefined {
   return undefined
 }
 
-// Authored locations keep field notes stable across saves. The analytic
-// valley lacks the surveyed high lake, so use the northern tarn there.
-const clearing = { x: 213, z: 2000 }
-const bench = { x: -8730, z: 1800 }
+// The history is written. The land offers the clearing, the lake, the bench
+// and the river bank that fit it.
+const { woods: clearing, lake, bench, bank } = survey.sites
 
 // Exclude stems after sampling so the rest of each stand keeps its RNG sequence.
 export function siteClearing(x: number, z: number) {
@@ -65,7 +65,7 @@ export function generateSites(): SiteDiscovery[] {
       salvageParts: ['tundra wheel hub', 'lift strut', 'steel fuel can'],
     },
     {
-      ...(region ? { x: 12764, z: -6192 } : { x: 1540, z: -18078 }),
+      ...lake,
       id: 'tarn',
       kind: 'lake',
       name: 'Sunken Floatplane',
@@ -86,8 +86,7 @@ export function generateSites(): SiteDiscovery[] {
       salvageParts: ['DC generator', 'steel tubing bundle', 'cast-iron stove'],
     },
     {
-      x: -78.33,
-      z: 6160,
+      ...bank,
       id: 'cutbank',
       kind: 'bank',
       name: 'Cutbank Gear',
@@ -113,7 +112,6 @@ export function generateSites(): SiteDiscovery[] {
         if (!Number.isFinite(bed) || Math.abs(bed - y) > 2 || (wet ? depth <= 1.2 : kind !== 'bank' && depth > 0))
           throw Error('Invalid wilderness footprint: ' + site.id)
       }
-    if (kind === 'bank' && !(bank(x, z) > 0 && y > 0 && y < 0.35)) throw Error('Cutbank has moved')
     const vantage = kind === 'lake' ? nearestDryShore(x, z) : undefined
     if (kind === 'lake' && !vantage) throw Error('No reachable shore vantage for lake site: ' + site.id)
     return { ...site, y, ...(vantage ? { vantage } : {}) }

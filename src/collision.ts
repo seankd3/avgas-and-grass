@@ -1,30 +1,34 @@
 import R from '@dimforge/rapier3d-compat'
 import type { Obstacle, Obstacles } from './world'
+import type { Solid } from './places/solid'
 import * as T from 'three'
 import { chord, leadingZ, span } from './airframe/planform'
 
-// The rendered height is vertical. Rotate the solid about its midpoint and
-// use the full sloping length so both ends lie on the instance axis.
-function pose(o: Obstacle, center: T.Vector3, rotation: T.Quaternion) {
+// The rendered height is vertical. Rotate a leaning solid about its midpoint and
+// use the full sloping length so both ends lie on the instance axis. A turned
+// one stands upright on its true sides, not on its bounds.
+function pose(o: Solid, center: T.Vector3, rotation: T.Quaternion, half: { x: number; y: number; z: number }) {
   const dx = o.lean?.x ?? 0, dz = o.lean?.z ?? 0
   center.set(o.x + dx / 2, o.y + o.h / 2, o.z + dz / 2)
-  if (!dx && !dz) {
-    rotation.identity()
-    return o.h / 2
-  }
-  const length = Math.hypot(dx, o.h, dz)
-  rotation.set(dz, 0, -dx, length + o.h).normalize()
-  return length / 2
+  half.x = (o.turned ?? o).w / 2
+  half.y = o.h / 2
+  half.z = (o.turned ?? o).d / 2
+  if (dx || dz) {
+    const length = Math.hypot(dx, o.h, dz)
+    rotation.set(dz, 0, -dx, length + o.h).normalize()
+    half.y = length / 2
+  } else if (o.turned) rotation.set(0, -Math.sin(o.turned.heading / 2), 0, Math.cos(o.turned.heading / 2))
+  else rotation.identity()
 }
 
-export function obstacleCollider(o: Obstacle, narrow = false, originX = 0, originZ = 0) {
-  const center = new T.Vector3(), rotation = new T.Quaternion()
-  const half = pose(o, center, rotation)
+export function obstacleCollider(o: Solid, narrow = false, originX = 0, originZ = 0) {
+  const center = new T.Vector3(), rotation = new T.Quaternion(), half = new T.Vector3()
+  pose(o, center, rotation, half)
   // Walking and workshop physics use the trunk rather than the crown.
-  const tree = narrow && o.w === o.d && o.w < 4.5 && o.h > 4
+  const tree = narrow && !o.turned && o.w === o.d && o.w < 4.5 && o.h > 4
   const desc = tree
-    ? R.ColliderDesc.cylinder(half, Math.min(o.w / 2, 0.14 + o.h * 0.011))
-    : R.ColliderDesc.cuboid(o.w / 2, half, o.d / 2)
+    ? R.ColliderDesc.cylinder(half.y, Math.min(o.w / 2, 0.14 + o.h * 0.011))
+    : R.ColliderDesc.cuboid(half.x, half.y, half.z)
   return desc.setTranslation(center.x - originX, center.y, center.z - originZ).setRotation(rotation)
 }
 
@@ -50,15 +54,11 @@ export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[
       !!world.intersectionWithShape(pos, q, shape) ||
       built.some((o) => {
         if (Math.abs(o.x - pos.x) > o.w / 2 + 12 || Math.abs(o.z - pos.z) > o.d / 2 + 12) return false
-        obstacleBox.halfExtents.x = o.w / 2
-        obstacleBox.halfExtents.y = o.h / 2
-        obstacleBox.halfExtents.z = o.d / 2
-        return shape.intersectsShape(pos, q, obstacleBox, center.set(o.x, o.y + o.h / 2, o.z), identity)
+        pose(o, center, rotation, obstacleBox.halfExtents)
+        return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
       }) ||
       !!obstacles.nearby?.(pos, (o) => {
-        obstacleBox.halfExtents.x = o.w / 2
-        obstacleBox.halfExtents.y = pose(o, center, rotation)
-        obstacleBox.halfExtents.z = o.d / 2
+        pose(o, center, rotation, obstacleBox.halfExtents)
         return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
       }, true)
     )
@@ -67,7 +67,7 @@ export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[
     dispose() {
       world.free()
     },
-    /** Replace the field's builds as axis-aligned solids. */
+    /** Replace the field's builds, each a box at its own angle. */
     setBuilt(list: readonly Obstacle[]) {
       built = list
     },

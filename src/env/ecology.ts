@@ -1,5 +1,7 @@
 import * as land from '../land'
 import { altitude, approach, apron, bank, barren, clamp, noise, smooth } from '../land'
+import { townGap } from '../clearings'
+import { wayGap } from '../worldsim'
 
 // Cover and species weights in [0,1]. The terrain already has a height
 // lattice. Accept its samples so the worker never needs to resurvey a tile.
@@ -38,15 +40,18 @@ export function ecology(
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
     : smooth(5, 18, shore) * smooth(1.2, 4, y) * (1 - smooth(0.47, 0.76, slope))
-  const suitable = cleared ? 0 : habitat
+  // Trees and brush are cut back a little from a road or a yard.
+  const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
   const sim = simulated?.(x, z)
   if (sim) {
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar
     const weight = trees > 0 ? 1 / trees : 0
     const brush = suitable / Math.max(1, sim.willow + sim.alder)
+    // Wind and snow end the forest before the cold alone would.
+    const canopy = sim.canopy * (1 - smooth(440, 590, y + 90 * (noise(x / 205 + 3, z / 173) - 0.5)))
     return {
-      canopy: sim.canopy * suitable,
-      clearing: cleared ? sim.canopy * habitat : 0,
+      canopy: canopy * suitable,
+      clearing: cleared ? canopy * habitat : 0,
       high,
       burn: 1 - smooth(4, 40, sim.burnAge),
       blackSpruce: sim.blackSpruce * weight,

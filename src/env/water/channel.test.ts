@@ -1,14 +1,15 @@
 import * as T from 'three'
-import { expect, it, vi } from 'vitest'
-import * as land from '../../land'
-import { channelGeometry } from './channel'
-import { patch as terrainPatch } from '../patch'
+import { expect, it } from 'vitest'
+import { altitude } from '../../land'
+import { inland, runoff } from '../../worldsim'
+import { stream } from '../../../tests/spots'
+import { channelGeometry, surfaceCurrent } from './channel'
 import { fragmentShader, vertexShader } from './shader'
 import { glacialRiver } from '../river'
 
 function patch(heights: number[], surface = (_x: number, _z: number) => -4) {
   const positions = Float32Array.from(
-    heights.flatMap((y, i) => [land.river(0) + 7 * (i % 2), y, 7 * Math.floor(i / 2)]),
+    heights.flatMap((y, i) => [7 * (i % 2), y, 7 * Math.floor(i / 2)]),
   )
   const tile = new T.BufferGeometry()
   tile.setAttribute('position', new T.BufferAttribute(positions, 3))
@@ -32,53 +33,10 @@ it('draws all submerged gravel before water even on neighbouring triangles', () 
   expect(beach).toEqual([...Array(6).fill(true), ...Array(6).fill(false)])
 })
 
-it('keeps partial MSAA coverage in the falls pool on the water pass where the current reaches zero', () => {
-  const tile = terrainPatch(9152, -8704, 64)
-  const water = channelGeometry(tile, land.altitude)!
-  const { position, flow } = water.attributes
-  const camera = new T.PerspectiveCamera(56, 1920 / 1080, .045, 30000)
-  camera.position.set(9070, 95, -8510)
-  camera.rotation.x = T.MathUtils.degToRad(-6.7)
-  camera.updateMatrixWorld()
-  const ray = new T.Raycaster(), pool = new T.Plane(new T.Vector3(0, 1, 0))
-  function hit(x: number, y: number) {
-    ray.setFromCamera(new T.Vector2(x / 960 - 1, 1 - y / 540), camera)
-    return ray.ray.intersectPlane(pool, new T.Vector3())!
-  }
-  // Pixel (1545,929) from G-falls. The leftmost 4x sample is inside
-  // a water triangle, but the pixel centre is slightly beyond its edge.
-  const sample = hit(1545.125, 929.625), center = hit(1545.5, 929.5)
-  const face = new T.Triangle(), weights = new T.Vector3()
-  const index = water.index!.array
-  let found = false
-  for (let i = 0; i < index.length; i += 3) {
-    const a = index[i], b = index[i + 1], c = index[i + 2]
-    face.a.fromBufferAttribute(position, a)
-    face.b.fromBufferAttribute(position, b)
-    face.c.fromBufferAttribute(position, c)
-    if (!face.containsPoint(sample)) continue
-    const strength = new T.Vector3(flow.getW(a), flow.getW(b), flow.getW(c))
-    expect(Math.min(...strength.toArray())).toBe(0)
-    face.getBarycoord(center, weights)
-    expect(strength.dot(weights)).toBeLessThan(0)
-    found = true
-    break
-  }
-  expect(found).toBe(true)
+it('decides the gravel pass per triangle, so a partly covered pixel stays water', () => {
   for (const shader of [vertexShader, fragmentShader]) expect(shader).toContain('flat varying float gravelPass;')
   expect(vertexShader).toContain('gravelPass = flow.w < 0. ? 1. : 0.;')
   expect(fragmentShader).toContain('if(gravelPass>.5)')
-  water.dispose()
-  tile.dispose()
-})
-
-it('follows the bend, slows in shallows and reverses in the lee of a bar', () => {
-  const heights = [-4, -0.15, -4, -4]
-  const flow = patch(heights)!.getAttribute('flow')
-  expect(flow.getX(0) / flow.getY(0)).toBeCloseTo((land.river(10) - land.river(-10)) / 20)
-  expect(flow.getY(0)).toBeGreaterThan(flow.getY(3))
-  const lee = patch(heights, (_, z) => (z < -10 ? 0.7 : -4))!.getAttribute('flow')
-  expect(lee.getY(0)).toBeLessThan(0)
 })
 
 it('ignores vertical skirts dropped below sea level on a dry terrain tile', () => {
@@ -130,26 +88,6 @@ it('shares a mirror across existing and streamed tiles and releases unloaded geo
   expect(addTile().children).toHaveLength(0)
 })
 
-it('finds gravel between adjacent braids and leaves open lake water still', () => {
-  const tile = new T.BufferGeometry()
-  tile.setAttribute(
-    'position',
-    new T.Float32BufferAttribute([-9000, -3, 0, -9000, -3, 7, -8993, -3, 7], 3),
-  )
-  tile.setIndex([0, 1, 2])
-  const bank = vi.spyOn(land, 'bank')
-  try {
-    bank.mockImplementation((x) => Math.min(Math.abs(x + 9000) - 55, Math.abs(x + 8800) - 62))
-    const braid = channelGeometry(tile, () => -3)!
-    expect(braid.getAttribute('flow').getY(0)).toBeGreaterThan(1)
-    bank.mockImplementation((x) => Math.abs(x + 8150) - 870)
-    const lake = channelGeometry(tile, () => -3)!
-    expect(lake.getAttribute('flow').getY(0)).toBe(0)
-  } finally {
-    bank.mockRestore()
-  }
-})
-
 it('covers the wet bank through low autumn water and spring flood without raising the surface', () => {
   for (const height of [-.42, -.23, 1.02, 1.59]) {
     const tile = patch(Array(4).fill(height))!
@@ -171,18 +109,20 @@ it('covers the wet bank through low autumn water and spring flood without raisin
   deep.dispose()
 })
 
-it('shares the swash velocity even when the first triangle only carries wet gravel', () => {
-  const tile = patch([1.15, -2, 1, 1.2], (_x, z) => -4 - .12*z)!
-  const { position, flow } = tile.attributes
-  const indices = Array.from(tile.index!.array)
-  expect(indices).toHaveLength(9)
-  const bank = indices[0], water = indices[6]
-  expect(flow.getW(bank)).toBe(-1)
-  expect(flow.getW(water)).toBeGreaterThanOrEqual(0)
-  expect(position.getX(bank)).toBe(position.getX(water))
-  expect(position.getZ(bank)).toBe(position.getZ(water))
-  expect(flow.getY(bank)).not.toBe(0)
-  expect(flow.getY(bank)).toBe(flow.getY(water))
-  expect(flow.getX(bank)).toBe(flow.getX(water))
-  tile.dispose()
+
+it('leaves the sea still and runs every stream down its own valley', () => {
+  const still = patch([-4, -4, -4, -4])!.getAttribute('flow')
+  for (let i = 0; i < still.count; i++) expect(Math.hypot(still.getX(i), still.getY(i))).toBe(0)
+  const { x, z } = stream()
+  const [vx, vz] = surfaceCurrent(x, z, inland(x, z), altitude)
+  expect(Math.hypot(vx, vz)).toBeGreaterThan(0.2)
+  // A hundred metres on, the water stands no higher.
+  const level = (u: number, v: number) => altitude(u, v) + inland(u, v)
+  let u = x, v = z
+  for (let k = 0; k < 40; k++) {
+    const way = runoff(u, v, true)!
+    u += 5 * Math.cos(way.angle)
+    v += 5 * Math.sin(way.angle)
+  }
+  expect(level(u, v)).toBeLessThan(level(x, z) + 1.5)
 })

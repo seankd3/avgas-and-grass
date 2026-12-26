@@ -1,0 +1,387 @@
+{
+ "map": {
+  "cols": 1040,
+  "rows": 1520,
+  "cell": 200,
+  "west": -140300,
+  "north": -226790
+ },
+ "strips": [
+  {
+   "name": "Spruce Creek",
+   "type": "base",
+   "surface": "gravel",
+   "length": 500,
+   "width": 34,
+   "degrees": 0,
+   "oneWay": false,
+   "x": 0,
+   "z": -190,
+   "y": 8
+  },
+  {
+   "name": "Otter Bar",
+   "type": "outpost",
+   "surface": "gravel",
+   "length": 410,
+   "width": 36,
+   "degrees": 0,
+   "oneWay": false,
+   "x": 180,
+   "z": -2470,
+   "y": 2.6
+  },
+  {
+   "name": "Tamarack",
+   "type": "village",
+   "surface": "gravel",
+   "x": -15900,
+   "z": 830,
+   "length": 690,
+   "width": 36,
+   "y": 12.1,
+   "degrees": 48,
+   "oneWay": false
+  },
+  {
+   "name": "Copper Jack",
+   "type": "mine",
+   "surface": "rock",
+   "x": -6060,
+   "z": -1990,
+   "length": 430,
+   "width": 29,
+   "y": 512.2,
+   "degrees": 84,
+   "oneWay": false
+  },
+  {
+   "name": "Loon Lake",
+   "type": "lodge",
+   "surface": "grass",
+   "x": 11580,
+   "z": -12430,
+   "length": 465,
+   "width": 26,
+   "y": 12.8,
+   "degrees": 36,
+   "oneWay": false
+  },
+  {
+   "name": "Split Tail",
+   "type": "sandbar",
+   "surface": "sand",
+   "x": 5040,
+   "z": -70,
+   "length": 360,
+   "width": 30,
+   "y": 1.5,
+   "degrees": 156,
+   "oneWay": false
+  },
+  {
+   "name": "Blue Tongue",
+   "type": "glacier",
+   "surface": "ice",
+   "x": -15060,
+   "z": -7570,
+   "length": 540,
+   "width": 50,
+   "y": 851.4,
+   "degrees": 120,
+   "oneWay": false
+  },
+  {
+   "name": "Needle Pass",
+   "type": "mountain",
+   "surface": "rock",
+   "x": -10200,
+   "z": -8230,
+   "length": 285,
+   "width": 22,
+   "y": 1078.5,
+   "degrees": -48,
+   "oneWay": true
+  },
+  {
+   "name": "Cape Seal",
+   "type": "beach",
+   "surface": "sand",
+   "x": 13080,
+   "z": -730,
+   "length": 620,
+   "width": 35,
+   "y": 1.5,
+   "degrees": 0,
+   "oneWay": false
+  },
+  {
+   "name": "Last Light",
+   "type": "homestead",
+   "surface": "grass",
+   "x": -18720,
+   "z": 3770,
+   "length": 390,
+   "width": 24,
+   "y": 10,
+   "degrees": 24,
+   "oneWay": false
+  },
+  {
+   "name": "Grayling Harbor",
+   "type": "port",
+   "surface": "gravel",
+   "x": -20052,
+   "z": 8323,
+   "length": 600,
+   "width": 32,
+   "y": 2,
+   "degrees": 156,
+   "oneWay": false
+  }
+ ],
+ "falls": [
+  {
+   "x": 26.9,
+   "z": -4177.2,
+   "radius": 15.6,
+   "y": 96.9,
+   "rise": 68.7,
+   "reach": 17.2,
+   "width": 10.9,
+   "heading": -1.4056,
+   "rope": false,
+   "lip": {
+    "x": 10,
+    "z": -4180
+   }
+  },
+  {
+   "x": -8122.1,
+   "z": -18014.7,
+   "radius": 10.4,
+   "y": 2047.4,
+   "rise": 125.2,
+   "reach": 23.5,
+   "width": 3.5,
+   "heading": -0.8622,
+   "rope": true,
+   "lip": {
+    "x": -8140,
+    "z": -18030
+   }
+  },
+  {
+   "x": 2096.1,
+   "z": -6913.8,
+   "radius": 9.6,
+   "y": 911.6,
+   "rise": 115.7,
+   "reach": 21.3,
+   "width": 3.5,
+   "heading": 0.7086,
+   "rope": true,
+   "lip": {
+    "x": 2110,
+    "z": -6930
+   }
+  },
+  {
+   "x": 8327.9,
+   "z": -19960,
+   "radius": 10.2,
+   "y": 722.1,
+   "rise": 91,
+   "reach": 17.9,
+   "width": 3.5,
+   "heading": -1.5708,
+   "rope": true,
+   "lip": {
+    "x": 8310,
+    "z": -19960
+   }
+  },
+  {
+   "x": -973.1,
+   "z": -15923.1,
+   "radius": 9.1,
+   "y": 2277.5,
+   "rise": 134.2,
+   "reach": 23.8,
+   "width": 3.5,
+   "heading": -0.7854,
+   "rope": true,
+   "lip": {
+    "x": -990,
+    "z": -15940
+   }
+  },
+  {
+   "x": 4147.9,
+   "z": -18077.7,
+   "radius": 9.5,
+   "y": 1435.4,
+   "rise": 104.6,
+   "reach": 19.5,
+   "width": 3.5,
+   "heading": -1.9757,
+   "rope": true,
+   "lip": {
+    "x": 4130,
+    "z": -18070
+   }
+  },
+  {
+   "x": -3491.3,
+   "z": -1481.3,
+   "radius": 12.9,
+   "y": 81.6,
+   "rise": 45.6,
+   "reach": 12.2,
+   "width": 7,
+   "heading": -0.7854,
+   "rope": true,
+   "lip": {
+    "x": -3500,
+    "z": -1490
+   }
+  },
+  {
+   "x": -1014.2,
+   "z": -5929.9,
+   "radius": 14.3,
+   "y": 341.2,
+   "rise": 37.5,
+   "reach": 11.6,
+   "width": 9,
+   "heading": -0.5191,
+   "rope": false,
+   "lip": {
+    "x": -1020,
+    "z": -5940
+   }
+  },
+  {
+   "x": -1110,
+   "z": -21298.3,
+   "radius": 10.3,
+   "y": 3110.7,
+   "rise": 75.1,
+   "reach": 15.4,
+   "width": 3.5,
+   "heading": 0.7086,
+   "rope": true,
+   "lip": {
+    "x": -1100,
+    "z": -21310
+   }
+  }
+ ],
+ "sites": {
+  "woods": {
+   "x": 980,
+   "z": -2650
+  },
+  "lake": {
+   "x": 12090,
+   "z": -660
+  },
+  "bench": {
+   "x": -7710,
+   "z": -1830
+  },
+  "bank": {
+   "x": 190,
+   "z": -3862
+  }
+ },
+ "bridges": [
+  {
+   "x": -16881.5,
+   "z": 1875.6,
+   "y": 6.31,
+   "span": 15,
+   "half": 1.1,
+   "heading": -1.94
+  },
+  {
+   "x": 36.8,
+   "z": -1639.4,
+   "y": 2.3,
+   "span": 50,
+   "half": 2.6,
+   "heading": -1.77
+  },
+  {
+   "x": 4530.1,
+   "z": -1469.8,
+   "y": 2.2,
+   "span": 25,
+   "half": 1.1,
+   "heading": 2.41
+  },
+  {
+   "x": -14503.3,
+   "z": -387.6,
+   "y": 18.16,
+   "span": 19.97,
+   "half": 2.6,
+   "heading": -0.09
+  },
+  {
+   "x": -14397.8,
+   "z": -729.1,
+   "y": 23.95,
+   "span": 60,
+   "half": 2.6,
+   "heading": 0.83
+  },
+  {
+   "x": -14269.7,
+   "z": -840.4,
+   "y": 30.7,
+   "span": 69.87,
+   "half": 2.6,
+   "heading": 0.95
+  },
+  {
+   "x": -13525.5,
+   "z": -1458.2,
+   "y": 47.49,
+   "span": 29.95,
+   "half": 2.6,
+   "heading": 1.53
+  },
+  {
+   "x": -13360,
+   "z": -1599.5,
+   "y": 53.13,
+   "span": 20,
+   "half": 2.6,
+   "heading": 0.59
+  }
+ ],
+ "places": [
+  {
+   "name": "Grayling Harbor",
+   "kind": "port",
+   "people": 1245,
+   "x": -17800,
+   "z": 4510
+  },
+  {
+   "name": "Anchor Rock Landing",
+   "kind": "port",
+   "people": 574,
+   "x": 15000,
+   "z": -1890
+  },
+  {
+   "name": "Bedrock Gulch",
+   "kind": "gold camp",
+   "people": 15,
+   "x": 14200,
+   "z": -14690
+  }
+ ]
+}

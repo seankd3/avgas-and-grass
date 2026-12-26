@@ -1,55 +1,53 @@
 import * as T from 'three'
-import { altitude, feeder, headwaters, smooth, type Source } from '../../land'
+import { altitude, falls, smooth, type Fall } from '../../land'
 import { sunlight } from '../weather'
 
 const gravity = 9.8
-// The fall leaves the crest 48 m above the mapped lip and lands 77 m out,
-// in the plunge pool beyond the foot of the headwall.
-const crest = 48,
-  reach = 77,
-  columns = 18
+const columns = 18
 
-// Each lip shapes its own fall. A rock-fed hanging valley funnels into one
-// notch and leaves as a rope that frays into veils. Glacial meltwater spills
-// over a broad lip and breaks around rock ribs into separate streams.
-export function fallForm(source: Source) {
-  const rope = source.kind === 'falls'
-  const height = source.rise + 3
-  const seconds = Math.sqrt((2 * height) / gravity)
-  const seed = (Math.abs(source.x * 0.000731 + source.z * 0.000413) % 1) * 0.83
+// The survey gives the lip, the pool and the drop between them. Each fall is
+// built in its own frame: +z runs out from the foot of the cliff, and the
+// origin is the middle of the lip.
+export function fallForm(fall: Fall) {
+  const seconds = Math.sqrt((2 * fall.rise) / gravity)
+  const seed = (Math.abs(fall.x * 0.000731 + fall.z * 0.000413) % 1) * 0.83
   return {
-    rope,
+    rope: fall.rope,
     // Half width of the water at the crest, metres.
-    lip: rope ? 6 : source.radius * 0.17,
+    lip: fall.width / 2,
     // Horizontal speed over the crest, m/s.
-    speed: reach / seconds,
-    height,
+    speed: fall.reach / seconds,
+    height: fall.rise,
     seconds,
     seed,
     // Rock divides in mesh columns, shared by the sheet and its impacts.
-    divides: rope ? [] : [4 + seed, 11 - 2 * seed, 15],
+    divides: fall.rope ? [] : [4 + seed, 11 - 2 * seed, 15],
   }
+}
+
+/** From a fall's own frame to the world. */
+export function place(fall: Fall, x: number, z: number) {
+  const c = Math.cos(fall.heading), s = Math.sin(fall.heading)
+  return { x: fall.lip.x + x * c - z * s, z: fall.lip.z + x * s + z * c }
 }
 
 // Follow the landing row of each curtain, including the extra spread
 // of a broad sheet. The water shader uses these fixed ellipses in metres.
-export function impact(source: Source) {
-  const form = fallForm(source)
-  const z = source.z - source.radius - crest + reach
-  const width = form.rope ? 10 + .12 * form.height : 1.4 * form.lip
-  return { x: feeder(source, crest - reach), z, width, length: width * .64 }
+export function impact(fall: Fall) {
+  const form = fallForm(fall)
+  const width = form.rope ? 4 + .12 * form.height : 1.4 * form.lip
+  return { ...place(fall, 0, fall.reach), width, length: width * .64 }
 }
 
 // A quiet stream above the lip accelerates into free fall and lands in the
 // pool. The existing channel shader still owns the entire pool.
-export function cascadeGeometry(source: Source) {
+export function cascadeGeometry(source: Fall) {
   const form = fallForm(source)
   const positions: number[] = [],
     uv: number[] = [],
     span: number[] = [],
     curtain: number[] = [],
     indices: number[] = []
-  const lip = source.z - source.radius
   // Resolve the rock ribs on the existing columns. A mip-filtered noise
   // threshold alone collapses to one solid sheet from across the valley.
   const ribs = Array.from({ length: columns + 1 }, (_, j) => {
@@ -57,10 +55,11 @@ export function cascadeGeometry(source: Source) {
     const gap = Math.min(...form.divides.map(divide => Math.abs(j - divide)))
     return smooth(.35, 1.65, gap)
   })
+  // A short leap has less air to sway in, so no strand folds back on itself.
+  const sway = Math.min(1, source.reach / 30)
   const launch: number[] = []
   function row(z: number, half: number, distance: number, wave: number) {
     const start = positions.length / 3
-    const center = feeder(source, lip - z)
     const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))
     const free = 4 * wave * (1 - wave)
     // The shallow feeder hugs its bed. Water deepens over the last
@@ -72,14 +71,15 @@ export function cascadeGeometry(source: Source) {
       // Adjacent chutes project different distances from the wall. Fold
       // the curtain in depth without moving either the lip or the impacts.
       const fold = Math.sin(19 * u + 7 * form.seed + 2.2 * wave)
-      const x = center + half * (2 * u - 1 + .09 * wave * drift + .042 * free * fold)
-      const v = z + Math.sin(u * 17 + source.z) * 3.1 * wave + free * (4.1 * fold + 2.3 * drift)
+      const across = half * (2 * u - 1 + .09 * wave * drift + .042 * free * fold)
+      const out = z + sway * (Math.sin(u * 17 + source.z) * 3.1 * wave + free * (4.1 * fold + 2.3 * drift))
+      const { x, z: v } = place(source, across, out)
       const bed = altitude(x, v)
       // The surveyed lip can be tens of metres below the authored rise.
       // Launch each strand from the final feeder vertex on its own lane.
       if (!wave) launch[j] = bed + depth
       const drop = launch[j] * wave * wave
-      const y = wave ? Math.max(bed + 0.65, launch[j] - drop) : launch[j]
+      const y = wave ? Math.max(bed + 0.3, launch[j] - drop) : launch[j]
       positions.push(x, y, v)
       uv.push(u, wave ? drop : distance)
       span.push(half)
@@ -91,15 +91,15 @@ export function cascadeGeometry(source: Source) {
       }
     }
   }
-  for (let i = 0; i <= 64; i++) {
-    const t = i / 64
-    const above = crest + 342 * (1 - t)
-    // The rope's feeder gathers in a short run above the notch, then pinches
-    // into it. A cataract's feeder spreads out to meet its broad lip.
+  // The rope's feeder gathers in a short run above the notch, then pinches
+  // into it. A cataract's feeder spreads out to meet its broad lip.
+  const run = 40
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16
     const half = form.rope
-      ? 5.5 + 4.5 * smooth(0.55, 0.82, t) * smooth(0.99, 0.84, t) + 0.5 * smooth(0.86, 1, t)
-      : 3.45 + (form.lip - 3.45) * t ** 5
-    row(lip - above, half, -(above - crest), 0)
+      ? form.lip * (0.9 + 0.5 * smooth(0.3, 0.7, t) * smooth(0.99, 0.8, t) + 0.1 * smooth(0.86, 1, t))
+      : form.lip * (0.6 + 0.4 * t ** 5)
+    row(-run * (1 - t), half, -run * (1 - t), 0)
   }
   // Equal steps in time. The authored drop sets the spread so the
   // landing positions remain registered to the pool shader.
@@ -111,7 +111,7 @@ export function cascadeGeometry(source: Source) {
     const half = form.rope
       ? form.lip * (0.78 + 0.22 * Math.exp(-drop / 8)) + 0.12 * drop
       : form.lip * (1 + 0.1 * t + 0.3 * t ** 4)
-    row(lip - crest + t * reach, half, drop, t)
+    row(t * source.reach, half, drop, t)
   }
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
@@ -127,7 +127,7 @@ export function cascadeGeometry(source: Source) {
 
 // Take the spray origins from the actual landing row, including the lateral
 // drift and the stagger in depth. One batch per pool keeps the same draw count.
-function impactSpray(source: Source, sheet: T.BufferGeometry, mist: T.ShaderMaterial) {
+function impactSpray(source: Fall, sheet: T.BufferGeometry, mist: T.ShaderMaterial) {
   const { rope, divides } = fallForm(source)
   const edges = [0, ...divides.map(Math.round), columns]
   // A few rows let the foot curl outward over the water. The upper mist
@@ -137,17 +137,18 @@ function impactSpray(source: Source, sheet: T.BufferGeometry, mist: T.ShaderMate
   const last = position.count - columns - 1
   const matrix = new T.Matrix4()
   const pool = impact(source)
-  spray.position.set(pool.x, 0, pool.z)
+  spray.position.set(pool.x, source.y, pool.z)
   for (let i = 0; i < spray.count; i++) {
     const mid = last + Math.floor((edges[i] + edges[i + 1]) / 2)
-    const span = position.getX(last + edges[i + 1]) - position.getX(last + edges[i])
+    const a = last + edges[i], b = last + edges[i + 1]
+    const span = Math.hypot(position.getX(b) - position.getX(a), position.getZ(b) - position.getZ(a))
     const width = rope ? .84 * source.rise : 2 * span
     const height = rope ? .33 * width : .24 * source.rise + .4 * span
     matrix.makeScale(width, height, 1)
     matrix.setPosition(
       position.getX(mid) - spray.position.x,
       .5 * height - .5,
-      position.getZ(mid) - spray.position.z + 6,
+      position.getZ(mid) - spray.position.z,
     )
     spray.setMatrixAt(i, matrix)
   }
@@ -196,7 +197,10 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       varying vec2 along, veilProfile;
       varying float width;
       varying vec3 world, sheetNormal;
+      varying float above;
+      uniform float foot;
       void main(){
+        above=position.y-foot;
         sheetNormal=normal;
         along=uv;
         veilProfile=curtain;
@@ -223,6 +227,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       varying vec2 along, veilProfile;
       varying float width;
       varying vec3 world, sheetNormal;
+      varying float above;
       float veilEdge(float side,float streak,float grain,float fall){
         float fray=fall*(.11+.44*(streak-.5)+.27*(grain-.5));
         return 1.-smoothstep(.56,1.,side+max(0.,fray));
@@ -282,12 +287,12 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*(air+rapid));
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);
-        vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(world.y))+ambient(n.y,world.y))+.15*(1.-white)*skyLight;
+        vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(above))+ambient(n.y,above))+.15*(1.-white)*skyLight;
         // As the falling sheet accelerates its optical thickness drops.
         // The thinnest strands dissolve into spray above the impact.
         float thickness=mix(.86,(.47+.44*white)*(1.-.37*fall),air);
         thickness=mix(thickness,.68+.31*threads,bubbles);
-        float alpha=body*thickness*smoothstep(-342.,-305.,d)*(1.-smoothstep(.87+.08*sheet,1.,fall));
+        float alpha=body*thickness*smoothstep(-40.,-30.,d)*(1.-smoothstep(.87+.08*sheet,1.,fall));
         gl_FragColor=vec4(lit,alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -303,6 +308,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       #include <fog_pars_vertex>
       varying vec2 plume, offset;
       varying vec3 world;
+      varying float above;
       void main(){
         plume=uv;
         mat4 card=modelMatrix;
@@ -322,6 +328,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         vec2 spread=right*position.x*(.75+.25*foot)+vec2(-right.y,right.x)*curl;
         float lift=plume.y*(.19+.81*plume.y);
         world=centre+vec3(spread.x*size.x,(lift-.5)*size.y,spread.y*size.x);
+        above=world.y-modelMatrix[3].y;
         vec4 mvPosition=viewMatrix*vec4(world,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -333,6 +340,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
       ${lighting}
       varying vec2 plume, offset;
       varying vec3 world;
+      varying float above;
       // The water clips the foot of the plume. Fade from the current
       // waterline in metres so it never slices a straight line in plan view.
       float mistBase(float height, float foam, float eddy){
@@ -348,8 +356,8 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float foam=foamField.b;
         float cloud=1.-smoothstep(.06,.93,length(p-vec2(.1*(eddy-.5),.27))+1.25*(eddy-.5)+.68*(foam-.5));
         float splash=1.-smoothstep(.06,.84,length((p-vec2(0.,.31))*vec2(1.56,2.3))+.88*(foam-.5));
-        float rim=mistBase(world.y-stageM,foam,eddy)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
-        vec3 lit=vec3(.82,.87,.9)*(direct*(.3+.35*sun.y)*gorge(world.y)+ambient(.6,world.y));
+        float rim=mistBase(above-stageM,foam,eddy)*(1.-smoothstep(.58,.98,plume.y))*(1.-smoothstep(.7,.99,abs(p.x)));
+        vec3 lit=vec3(.82,.87,.9)*(direct*(.3+.35*sun.y)*gorge(above)+ambient(.6,above));
         lit*=.89+.22*foam+.27*(foamField.g-.5);
         gl_FragColor=vec4(lit,rim*mix(.59*cloud,.92,splash));
         #include <tonemapping_fragment>
@@ -359,13 +367,13 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
   })
   mist.userData.sceneLit = true
   mist.onBeforeRender = light
-  for (const source of headwaters) {
-    if (!source.rise) continue
+  for (const source of falls) {
     const form = fallForm(source)
     const material = new T.ShaderMaterial({
       uniforms: {
         ...shared,
         form: { value: new T.Vector4(+form.rope, form.lip, form.seed, form.speed) },
+        foot: { value: source.y },
       },
       transparent: true,
       depthWrite: false,

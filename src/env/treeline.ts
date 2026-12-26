@@ -179,7 +179,7 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const u = x + ((i % 16) + .1 + .8 * rng()) * 64
     const v = z + ((i >> 4) + .1 + .8 * rng()) * 64
     const y = altitude(u, v)
-    const shore = y > 2.4 && y < 425 ? bank(u, v) : 0
+    const shore = y > 2.4 && y < 600 ? bank(u, v) : 0
     const stand = shore > 5 ? ecology(u, v, y, shore) : undefined
     const cover = stand ? stand.canopy * (1 - stand.burn) : 0
     return { u, v, y, shore, cover, score: 0 }

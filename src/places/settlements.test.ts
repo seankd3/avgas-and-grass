@@ -10,14 +10,11 @@ import { hangarBay } from './hangar'
 import { camp, markers } from './destinations'
 import { finish } from './materials'
 import { supplies } from './settlements'
+import { corners, overlap } from './solid'
 import { Yard } from './yard'
 
 function overlaps(a: Obstacle, b: Obstacle) {
-  return Math.min(
-    (a.w + b.w) / 2 - Math.abs(a.x - b.x),
-    (a.d + b.d) / 2 - Math.abs(a.z - b.z),
-    a.y + a.h - b.y, b.y + b.h - a.y,
-  ) > 1e-7
+  return Math.min(a.y + a.h - b.y, b.y + b.h - a.y) > 1e-7 && overlap(corners(a), corners(b))
 }
 
 function batches(shell: Yard, near: Yard) {
@@ -136,9 +133,11 @@ it.each(strips)('$name keeps the runway, extended centreline and both thresholds
   const supplyCount = supplyProbe.obstacles.length
   camp(shell, near, smoke)
   for (const a of shell.obstacles) {
-    const dx = a.x - s.x, dz = a.z - s.z
-    const across = Math.abs(dx * s.cos + dz * s.sin) - (Math.abs(s.cos) * a.w + Math.abs(s.sin) * a.d) / 2
-    const along = Math.abs(dz * s.cos - dx * s.sin) - (Math.abs(s.cos) * a.d + Math.abs(s.sin) * a.w) / 2
+    const reach = (u: number, v: number) => {
+      const t = corners(a).map(p => (p.x - s.x) * u + (p.z - s.z) * v)
+      return Math.max(Math.min(...t), -Math.max(...t))
+    }
+    const across = reach(s.cos, s.sin), along = reach(-s.sin, s.cos)
     expect(across).toBeGreaterThan(s.width / 2)
     expect(along < s.length / 2 || across > 62).toBe(true)
   }
@@ -162,8 +161,9 @@ it.each(strips.slice(1))('$name keeps the entire new supply yard and jetty outsi
   expect(shell.obstacles.length).toBeGreaterThan(0)
   for (const o of shell.obstacles)
     expect(approach(o.x, o.z, Math.hypot(o.w, o.d) / 2)).toBe(false)
-  if (['outpost', 'sandbar', 'beach'].includes(s.type)) {
-    const piles = shell.obstacles.filter(o => o.y < 0 && o.h > 1)
+  const piles = shell.obstacles.filter(o => o.y < 0 && o.h > 1)
+  // Only a field within reach of the sea has a jetty.
+  if (['outpost', 'sandbar', 'beach'].includes(s.type) && piles.length) {
     expect(piles.length).toBeGreaterThanOrEqual(2)
     for (const o of piles) expect(o.y).toBeLessThan(altitude(o.x, o.z))
     const deck = shell.obstacles.filter(o => Math.abs(o.h - 0.37) < 0.01)

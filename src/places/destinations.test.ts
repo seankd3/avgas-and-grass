@@ -1,3 +1,4 @@
+import { inland } from '../worldsim'
 import { lighting } from './light'
 import * as T from 'three'
 import { expect, it } from 'vitest'
@@ -7,6 +8,7 @@ import { collisions } from '../collision'
 import { altitude, localPoint, strips } from '../land'
 import type { Obstacles } from '../world'
 import { camp, markers } from './destinations'
+import { corners, covers } from './solid'
 import { Yard } from './yard'
 
 function settlement(i: number) {
@@ -45,13 +47,9 @@ it('keeps every runway, career pad and fuel point clear after rotation', () => {
     for (const o of obstacles) {
       expect([o.x, o.y, o.z, o.w, o.d, o.h].every(Number.isFinite)).toBe(true)
       expect(Math.min(o.w, o.d, o.h)).toBeGreaterThan(0)
-      const across = (o.x - s.x) * s.cos + (o.z - s.z) * s.sin
-      const radius = (Math.abs(s.cos) * o.w + Math.abs(s.sin) * o.d) / 2
-      expect(Math.abs(across) - radius, s.name).toBeGreaterThan(s.width / 2)
-      for (const p of points) {
-        const gap = Math.max(Math.abs(o.x - p.x) - o.w / 2, Math.abs(o.z - p.z) - o.d / 2)
-        expect(gap, s.name).toBeGreaterThan(0.31)
-      }
+      const across = corners(o).map(p => (p.x - s.x) * s.cos + (p.z - s.z) * s.sin)
+      expect(Math.max(Math.min(...across), -Math.max(...across)), s.name).toBeGreaterThan(s.width / 2)
+      for (const p of points) expect(covers(o, p.x, p.z, 0.31), s.name).toBe(false)
     }
   }
 })
@@ -61,13 +59,13 @@ it('puts the moorings on the lake and the clinic on its actual angled footprint'
   const walls = settlement(village).obstacles
   const at = (x: number, z: number) => {
     const p = localPoint(strips[village], x, z)
-    return walls.some((o) => Math.abs(o.x - p.x) < o.w / 2 && Math.abs(o.z - p.z) < o.d / 2)
+    return walls.some((o) => covers(o, p.x, p.z))
   }
   expect(at(-27.55, -34.8)).toBe(true)
   expect(at(-26.8, -34.8)).toBe(false)
-  const dock = settlement(strips.findIndex((s) => s.type === 'lodge')).obstacles.filter((o) => o.y < 1)
+  const dock = settlement(strips.findIndex((s) => s.type === 'lodge')).obstacles.filter((o) => inland(o.x, o.z) > 0.3)
   expect(dock.length).toBeGreaterThan(4)
-  expect(dock.some((o) => altitude(o.x, o.z) < -2)).toBe(true)
+  expect(dock.some((o) => inland(o.x, o.z) > 0.8)).toBe(true)
 })
 
 it('batches each settlement into two draws per detail level before effects', () => {

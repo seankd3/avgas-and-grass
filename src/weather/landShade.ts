@@ -1,9 +1,9 @@
 import * as T from 'three'
 import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
-import { region, surveyWidth } from '../worldsim'
+import { coverWidth as size, region, surveyWidth } from '../worldsim'
 
-// The shadow of the land on itself, one texel per 20 m survey node.
+// The shadow of the land on itself, one texel per 20 m.
 //   R  height in metres below which the land blocks the sun or moon
 //   G  light reaching the ground itself, with a soft edge
 // Ground meshes drift from the survey with distance, so they read G. Trees,
@@ -16,7 +16,7 @@ const shadeFragment = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D land;
   uniform vec3 source;
-  const float span=${surveyWidth * 20}.;
+  const float span=${size * 20}.;
   void main(){
     float here=texture2D(land,vUv).r;
     vec2 flat2=normalize(source.xz+vec2(1e-5,0.));
@@ -39,7 +39,7 @@ const shadeFragment = /* glsl */ `
 export const landShadeLib = /* glsl */ `
   uniform sampler2D wxLandShade;
   float wxLand(vec3 world){
-    vec2 uv=(world.xz+${surveyWidth * 10}.)/${surveyWidth * 20}.;
+    vec2 uv=(world.xz+${size * 10}.)/${size * 20}.;
     vec2 edge=abs(uv-.5);
     float inside=1.-smoothstep(.488,.497,max(edge.x,edge.y));
     #ifdef WX_TERRAIN
@@ -62,15 +62,16 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   uniforms.wxLandShade.value = blank
   if (!region) return { render() {}, dispose: () => blank.dispose() }
   const { head } = region
-  const heights = new Uint16Array(head.length)
+  const heights = new Uint16Array(size * size)
   // Half floats keep half a metre up to 1,024 m and one metre above that.
-  for (let i = 0; i < head.length; i++) heights[i] = T.DataUtils.toHalfFloat(head[i] * 0.1)
-  const land = new T.DataTexture(heights, surveyWidth, surveyWidth, T.RedFormat, T.HalfFloatType)
+  for (let z = 0, i = 0; z < size; z++)
+    for (let x = 0; x < size; x++, i++) heights[i] = T.DataUtils.toHalfFloat(head[2 * (z * surveyWidth + x)] * 0.1)
+  const land = new T.DataTexture(heights, size, size, T.RedFormat, T.HalfFloatType)
   land.generateMipmaps = true
   land.minFilter = T.LinearMipmapLinearFilter
   land.magFilter = T.LinearFilter
   land.needsUpdate = true
-  const target = new T.WebGLRenderTarget(surveyWidth, surveyWidth, {
+  const target = new T.WebGLRenderTarget(size, size, {
     format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false, generateMipmaps: true,
     minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter,
   })
@@ -98,10 +99,10 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
     const previous = renderer.getRenderTarget(), clear = renderer.autoClear
     try {
       renderer.autoClear = false
-      const from = Math.floor((strip * surveyWidth) / strips)
+      const from = Math.floor((strip * size) / strips)
       strip += batch
-      const to = Math.floor((strip * surveyWidth) / strips)
-      target.scissor.set(0, from, surveyWidth, to - from)
+      const to = Math.floor((strip * size) / strips)
+      target.scissor.set(0, from, size, to - from)
       // One mip chain per finished map.
       target.texture.mipmapsAutoUpdate = strip === strips
       renderer.setRenderTarget(target)

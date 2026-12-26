@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, kt, neutral, rad, step, type Controls } from '../src/flight'
-import { altitude, river, strips } from '../src/land'
+import { altitude, strips } from '../src/land'
+import { sea } from './spots'
 import * as Damage from '../src/sim/damage'
 import * as Gear from '../src/sim/gear'
 import { Systems } from '../src/systems'
@@ -223,19 +224,15 @@ describe('flying with damage', () => {
   })
 })
 
-describe('the river', () => {
-  const z0 = 0
-  const deep = () => {
-    expect(altitude(river(z0), z0)).toBeLessThan(-5)
-  }
+describe('open water', () => {
+  const gulf = sea(200)
   it('skims on tundra tyres at 50 kt and flies off again', () => {
-    deep()
     const p = new Plane()
     p.reset(0, true)
     const t = p.trimFor(50 / kt, 0)
-    // Level at 50 kt along the river with the wheels a few inches over the water, settling onto it.
-    const heading = Math.atan(river(z0 - 1) - river(z0))
-    Object.assign(p, { x: river(z0), z: z0, heading, bank: 0, trim: t.trim, throttle: t.throttle })
+    // Level at 50 kt with the wheels a few inches over the water, settling onto it.
+    const heading = 0
+    Object.assign(p, { ...gulf, heading, bank: 0, trim: t.trim, throttle: t.throttle })
     Object.assign(p, { pitch: t.alpha, vx: (Math.sin(heading) * 50) / kt, vy: -0.6, vz: (-Math.cos(heading) * 50) / kt, y: 1.75 })
     p.gearCompression = [0, 0, 0]
     const a = new Pilot()
@@ -246,12 +243,12 @@ describe('the river', () => {
     for (let i = 0; i < 6 / step; i++) {
       // Ease it down onto the water, then power up and hold it level along the surface until it
       // lifts away on its own.
-      p.tick({ ...neutral, power: touched ? 1 : 0, pitch: a.climb(p, touched ? 0.3 : -0.6), roll: a.heading(p, Math.atan(river(p.z - 1) - river(p.z))) })
+      p.tick({ ...neutral, power: touched ? 1 : 0, pitch: a.climb(p, touched ? 0.3 : -0.6), roll: a.heading(p, heading) })
       if (p.ground) touched = true
       if (touched && !p.ground && p.y > 2) leftAgain = true
       lowest = Math.min(lowest, p.pitch)
       slowest = Math.min(slowest, p.speed * kt)
-      expect(altitude(p.x, p.z)).toBeLessThan(0) // still over the river
+      expect(altitude(p.x, p.z)).toBeLessThan(0) // still over the sea
     }
     expect(touched).toBe(true)
     expect(p.crash).toBe('')
@@ -262,11 +259,10 @@ describe('the river', () => {
     expect(total(p.damage)).toBeLessThan(0.05)
   })
   it('noses over at 15 kt: the wheels dig in, the airplane goes over, the pilot climbs out wet', () => {
-    deep()
     const p = new Plane()
     p.reset()
-    // Rolling into the river off the bank at 15 kt, three-point, engine at idle.
-    Object.assign(p, { x: river(z0), z: z0, heading: 0, vx: 0, vy: 0, vz: -15 / kt, rpm: 700 })
+    // Rolling into the sea off a beach at 15 kt, three-point, engine at idle.
+    Object.assign(p, { ...gulf, heading: 0, vx: 0, vy: 0, vz: -15 / kt, rpm: 700 })
     p.y = 1.5
     p.gearCompression = [0, 0, 0]
     let lowest = 0,
@@ -284,8 +280,8 @@ describe('the river', () => {
   })
   it('no longer ends the flight on touching water', () => {
     const p = new Plane()
-    p.x = river(-900)
-    p.z = -900
+    p.x = gulf.x
+    p.z = gulf.z
     p.y = p.clearance
     p.ground = false
     p.tick(neutral)

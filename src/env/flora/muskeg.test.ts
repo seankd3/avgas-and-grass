@@ -62,7 +62,7 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
   const keys = Object.keys(s)
   const fn = new Function(
     's', '_moss', 'smoothstep', 'mix', 'clamp', 'vec3',
-    `const { min, max, sin } = Math;
+    `const { min, max, sin, pow, abs } = Math;
      const { ${keys.join(', ')} } = s;
      ${body}`,
   )
@@ -86,8 +86,8 @@ it('keeps the weather pool-light hook intact in terrain.ts', () => {
 })
 
 it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {
-  const samples = Array.from({ length: 48 }, (_, i) =>
-    evalMuskeg(true, { p: [100 + i * 1.1, 6100], dist: 15 }),
+  const samples = Array.from({ length: 192 }, (_, i) =>
+    evalMuskeg(true, { p: [100 + i * 0.4, 6100], dist: 15 }),
   )
   const raised = samples.filter((s) => s.hummock > 0.85)
   const hollow = samples.filter((s) => s.hummock < 0.15)
@@ -95,13 +95,14 @@ it('separates rust sedge strings, green moss margins and dark peat hollows acros
   expect(raised.length).toBeGreaterThan(5)
   expect(hollow.length).toBeGreaterThan(5)
   expect(margin.length).toBeGreaterThan(2)
+  const mean = (list: typeof samples, k: number) => list.reduce((sum, s) => sum + s.soil[k], 0) / list.length
   // Raised mats read warmer/rustier than dark peat hollows; margins carry green moss.
-  expect(raised[0].soil[0]).toBeGreaterThan(2.5 * hollow[0].soil[0])
-  expect(raised[0].soil[0]).toBeGreaterThan(raised[0].soil[1])
-  expect(margin[0].soil[1]).toBeGreaterThan(margin[0].soil[0])
-  expect(margin[0].soil[1]).toBeGreaterThan(2 * hollow[0].soil[1])
+  expect(mean(raised, 0)).toBeGreaterThan(2.5 * mean(hollow, 0))
+  expect(mean(raised, 0)).toBeGreaterThan(mean(raised, 1))
+  expect(mean(margin, 1)).toBeGreaterThan(mean(margin, 0))
+  expect(mean(margin, 1)).toBeGreaterThan(2 * mean(hollow, 1))
   // Hummock phase persists from cruise (240 m) to walking (15 m) at the same world point.
-  const cruise = evalMuskeg(true, { p: [100 + samples.findIndex((s) => s.hummock > 0.85) * 1.1, 6100], dist: 240 })
+  const cruise = evalMuskeg(true, { p: [100 + samples.findIndex((s) => s.hummock > 0.85) * 0.4, 6100], dist: 240 })
   expect(cruise.hummock).toBeGreaterThan(0.8)
 })
 
@@ -112,7 +113,9 @@ it('confines pools to flat, saturated peat hollows and separates damp clearings 
   const raisedPt = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6100] as Vec2).find(
     (p) => evalMuskeg(true, { p }).hummock > 0.9,
   )!
-  const wetHollow = evalMuskeg(true, { p: hollowPt })
+  // Water stands only where the peat has sunk.
+  const wetHollow = evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.66, 0.5) })
+  expect(evalMuskeg(true, { p: hollowPt, broad: v4(0.5, 0.5, 0.4, 0.5) }).pool).toBeLessThan(0.1)
   const wetRaised = evalMuskeg(true, { p: raisedPt })
   expect(wetHollow.pool).toBeGreaterThan(0.5)
   expect(wetRaised.pool).toBe(0)

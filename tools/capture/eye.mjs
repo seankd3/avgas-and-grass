@@ -5,10 +5,10 @@
 //
 // Usage:
 //   node tools/capture/eye.mjs serve [--port 5199] [--vite-port 5189] [--url http://127.0.0.1:5189/]
-//   node tools/capture/eye.mjs snap --views B-exterior,L-lake --out /tmp/eye [--reload] [--aov off] [--world analytic|sim] [--warmup 24]
+//   node tools/capture/eye.mjs snap --views B-exterior,L-lake --out /tmp/eye [--reload] [--aov off] [--warmup 24]
 //   node tools/capture/eye.mjs snap --eye 101,-,-180,118,-8,14 --eye 12,450,-264,90,0,8.2 --out /tmp/eye
 //     (x, elevation or - for eye level, z, heading, pitch, hour and an optional weather preset)
-//   node tools/capture/eye.mjs inspect --view B-exterior --at 0.39,0.36 [--world analytic|sim]
+//   node tools/capture/eye.mjs inspect --view B-exterior --at 0.39,0.36
 //   node tools/capture/eye.mjs stop
 
 import { createServer } from 'node:http'
@@ -19,13 +19,6 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { captureTimeout, waitForScene } from './readiness.mjs'
 import { stageView, VIEWS } from './scorecard.mjs'
-
-export function buildWorldUrl(baseUrl, world) {
-  const url = new URL(baseUrl)
-  if (world === 'analytic') url.searchParams.set('world', 'analytic')
-  else url.searchParams.delete('world')
-  return url.toString()
-}
 
 const DEFAULT_PORT = 5199
 const DEFAULT_VITE_PORT = 5189
@@ -42,7 +35,6 @@ function parseCli(argv) {
     out: '/tmp/gg-eye',
     reload: false,
     aov: 'off',
-    world: 'sim',
     warmup: 28,
     at: [0.5, 0.5],
     chrome: process.env.CHROME ?? '/usr/bin/google-chrome-stable',
@@ -58,7 +50,6 @@ function parseCli(argv) {
     else if (a === '--out') opts.out = argv[++i]
     else if (a === '--reload') opts.reload = true
     else if (a === '--aov') opts.aov = argv[++i]
-    else if (a === '--world') opts.world = argv[++i]
     else if (a === '--warmup') opts.warmup = Number(argv[++i])
     else if (a === '--at') opts.at = argv[++i].split(',').map(Number)
     else if (a === '--chrome') opts.chrome = argv[++i]
@@ -109,7 +100,7 @@ async function runServe(opts) {
   const baseUrl = opts.url ?? `http://127.0.0.1:${opts.vitePort}/`
   const errors = []
   let page
-  let currentWorld = opts.world === 'analytic' ? 'analytic' : 'sim'
+  let ready = false
   try {
     if (!opts.url) {
       console.error(`[eye] starting vite on ${baseUrl}`)
@@ -135,9 +126,10 @@ async function runServe(opts) {
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(`console: ${m.text()}`)
     })
-    const startUrl = buildWorldUrl(baseUrl, currentWorld)
+    const startUrl = baseUrl
     console.error(`[eye] loading ${startUrl}`)
     await loadGame(page, startUrl)
+    ready = true
     console.error(`[eye] page ready (errors=${errors.length})`)
   } catch (err) {
     await browser?.close().catch(() => {})
@@ -145,15 +137,12 @@ async function runServe(opts) {
     throw err
   }
 
-  const ensureWorld = async (world, forceReload) => {
-    const normalized = world === 'analytic' ? 'analytic' : 'sim'
-    const wantUrl = buildWorldUrl(baseUrl, normalized)
-    if (normalized !== currentWorld || forceReload) {
-      currentWorld = null
-      errors.length = 0
-      await loadGame(page, wantUrl)
-      currentWorld = normalized
-    }
+  const ensurePage = async (forceReload) => {
+    if (ready && !forceReload) return
+    ready = false
+    errors.length = 0
+    await loadGame(page, baseUrl)
+    ready = true
   }
 
   let busy = Promise.resolve()
@@ -172,7 +161,7 @@ async function runServe(opts) {
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}
           if (req.url === '/health') {
             res.writeHead(200, { 'content-type': 'application/json' })
-            res.end(JSON.stringify({ ok: true, world: currentWorld, errors: [...errors] }))
+            res.end(JSON.stringify({ ok: true, errors: [...errors] }))
             return
           }
           if (req.url === '/stop') {
@@ -193,7 +182,7 @@ async function runServe(opts) {
             for (const name of names) {
               if (!named[name]) throw new Error(`Unknown view: ${name}`)
             }
-            await ensureWorld(body.world ?? 'sim', !!body.reload)
+            await ensurePage(!!body.reload)
             const outDir = resolve(body.out ?? '/tmp/gg-eye')
             await mkdir(outDir, { recursive: true })
             const shots = {}
@@ -239,7 +228,6 @@ async function runServe(opts) {
               JSON.stringify({
                 ok: true,
                 elapsedMs: Math.round(performance.now() - t0),
-                world: currentWorld,
                 errors: [...errors],
                 shots,
               }),
@@ -247,7 +235,7 @@ async function runServe(opts) {
             return
           }
           if (req.url === '/inspect') {
-            await ensureWorld(body.world ?? 'sim', !!body.reload)
+            await ensurePage(!!body.reload)
             const view = VIEWS[body.view ?? 'B-exterior']
             if (!view) throw new Error(`Unknown view: ${body.view}`)
             await stageView(page, view, body.warmup ?? 20, 'off')
@@ -296,9 +284,9 @@ async function runClient(cmd, opts) {
   const endpoint = `http://127.0.0.1:${opts.port}/${cmd}`
   const payload =
     cmd === 'snap'
-      ? { views: opts.views, eyes: opts.eyes, out: opts.out, reload: opts.reload, aov: opts.aov, world: opts.world, warmup: opts.warmup }
+      ? { views: opts.views, eyes: opts.eyes, out: opts.out, reload: opts.reload, aov: opts.aov, warmup: opts.warmup }
       : cmd === 'inspect'
-        ? { view: opts.view, at: opts.at, world: opts.world, reload: opts.reload, warmup: opts.warmup }
+        ? { view: opts.view, at: opts.at, reload: opts.reload, warmup: opts.warmup }
         : {}
   const r = await fetch(endpoint, {
     method: 'POST',

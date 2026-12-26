@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
-import { altitude, watersheds, worldReady } from '../land'
+import { altitude, worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
@@ -61,7 +61,6 @@ type Tile = {
   water?: WaterHandle | null
   points?: MergedChunk | null
   brush?: MergedChunk | null
-  headwater?: boolean
   shoreline?: boolean
   alpine?: boolean
   // Rock steep enough to be drawn standing out from the slope.
@@ -75,7 +74,11 @@ type Tile = {
   children?: Tile[]
   morph?: (amount: number) => void
 }
-const horizon = 24000
+// High ranges stand clear of the haze from much farther than the foothills.
+export const horizon = 60000
+const reachRoots = Math.ceil(horizon / root)
+/** One number per root tile, for storing and for finding it again. */
+const rootId = (i: number, j: number) => i * 1024 + j
 // Split a tile while its lost relief would still span a few pixels. Gentle
 // ground stays at the base density, and cost goes to ribs and gullies.
 const reliefAngle = 0.0031
@@ -87,6 +90,8 @@ function lostRelief(grove: Float32Array, step: number) {
   // A quarter of the four-neighbour rise is the sag at the middle node.
   return (2 * Math.sqrt(sum / (cells - 1) ** 2) * step) / 4
 }
+// The ground nearby is simulated at 25 cm, and the mesh follows it down.
+const closeUp = (d: number, height: number) => Math.max(d, height) < 48
 // A face past 45 degrees over a few samples earns another level up close.
 function steepRock(normal: Float32Array) {
   let steep = 0
@@ -354,25 +359,6 @@ export function stream(
       }
       t.alpine = maxY > 900 && maxY - minY > 500
     }
-    // A coarse tile can bridge both banks of a narrow creek. Keep at
-    // least two samples across the meltwater threads on approach.
-    if (
-      (t.size >= 256 || (t.size === 128 && t.shoreline)) &&
-      t.size <= 2048 &&
-      watersheds.some(
-        (w) =>
-          t.z < w.join &&
-          t.z + t.size > Math.min(w.main.z, w.fork.z) - 350 &&
-          Math.abs(t.x + t.size / 2 - w.center) < t.size / 2 + 1320,
-      )
-    ) {
-      const b = landArrays.biome
-      for (let k = 0; k < row * row; k++)
-        if (Math.abs(b[k * 4]) < t.size * 0.14) {
-          t.headwater = true
-          break
-        }
-    }
     if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
       const d = distance(t, last)
       if (result?.crowns) attachCrowns(t, result.crowns, d < groveVisibleRange)
@@ -464,7 +450,7 @@ export function stream(
     t.built = false
   }
   function visibleLeaf(px: number, pz: number): Tile | undefined {
-    let t = roots.get(Math.floor(px / root) * 128 + Math.floor(pz / root))
+    let t = roots.get(rootId(Math.floor(px / root), Math.floor(pz / root)))
     while (t && t.children && t.children.every((c) => c.built)) {
       const half = t.size / 2
       t = t.children[(px >= t.x + half ? 1 : 0) + (pz >= t.z + half ? 2 : 0)]
@@ -513,13 +499,15 @@ export function stream(
   // every frame when orbiting close to a boundary.
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
-  let pendingTiles = 0, pendingGroves = 0
+  let pendingTiles = 0, pendingGroves = 0, low = false
   function update(p: T.Vector3) {
-    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < 36) return
+    // The finest rings are only a few metres wide.
+    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36)) return
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
+    low = closeUp(0, height)
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
@@ -564,11 +552,10 @@ export function stream(
       // each level reaches at most 0.7 of the way out to the one above.
       const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
       t.above = parentRange
-      const refine = (t.headwater && t.size >= 256 && d < (t.children ? 2350 : 2100)) ||
-        (t.shoreline && refineShore(t.size, d, height, !!t.children, !!t.headwater)) ||
+      const refine = (t.shoreline && refineShore(t.size, d, height, !!t.children)) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= (t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        t.size <= (closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)
@@ -591,16 +578,15 @@ export function stream(
       }
       // Converge on the actual parent triangles before the handoff. The
       // inner threshold lies outside the next split, so transitions never
-      // nest. Leave the specially refined meltwater channels untouched.
+      // nest.
       const reach = Math.max(own, t.shoreline ? shoreRange * t.size : 0, t.alpine ? alpineRange * t.size : 0)
       const morphSize = reach / baseRange
-      const amount = !t.headwater && t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
+      const amount = t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
       for (const child of t.children) {
         if (
           amount > 0 &&
           t.land &&
           child.land &&
-          !child.headwater &&
           !child.land.pool.readAttr(child.land.handle, 'airfield')[2]
         ) {
           child.morph ??= createMorph(t.land, child.land)
@@ -619,9 +605,9 @@ export function stream(
       let rootsCommitted = 0
       const a = Math.floor(p.x / root),
         b = Math.floor(p.z / root)
-      for (let i = a - 6; i <= a + 6; i++)
-        for (let j = b - 6; j <= b + 6; j++) {
-          const id = i * 128 + j
+      for (let i = a - reachRoots; i <= a + reachRoots; i++)
+        for (let j = b - reachRoots; j <= b + reachRoots; j++) {
+          const id = rootId(i, j)
           const t: Tile = { x: i * root, z: j * root, size: root }
           if (roots.has(id) || distance(t, p) > horizon) continue
           if (!initial && rootsCommitted && performance.now() > budget) {

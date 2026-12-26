@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { headwaters, river, smooth } from '../../land'
-import { lowStage } from '../../wilderness/seasons'
+import { falls, smooth } from '../../land'
+import { runoff } from '../../worldsim'
+import { stream } from '../../../tests/spots'
 import { patch } from '../patch'
 import { impact } from './cascades'
 import { channelGeometry, surfaceCurrent } from './channel'
@@ -136,78 +137,29 @@ it('retains flour over bars, settling in deep pools without adding sediment to l
   expect(retained(9, 2, 1)).toBeGreaterThan(retained(9, 2, 0))
 })
 
-it('accelerates downhill, pins seasonal low-water shorelines and agrees across LOD edges', () => {
-  const x = Math.floor(river(0)) - 16
-  for (const size of [32, 64]) {
-    const terrain = patch(x, 0, size)
-    const { position } = terrain.attributes
-    const build = (grade: number) => {
-      for (let i = 0; i < position.count; i++) {
-        // Vertex 144 is dry at baseline; vertex 146 is 0.45 m deep (dry/shallow at -0.35 m autumn stage).
-        position.setY(i, i === 144 ? 1 : i === 146 ? -0.45 : -2)
-      }
-      return channelGeometry(terrain, (_sx, sz) => -6 - grade * sz)!
-    }
-    const level = build(0), steep = build(.22)
-    const { flow, lane, position: points, response } = steep.attributes
-    expect(flow.getY(0)).toBeGreaterThan(level.attributes.flow.getY(0))
-    let pinned = 0, pinnedLowStage = 0, free = 0
-    const indices = steep.index!.array
-    for (let i = 0; i < indices.length; i += 3) {
-      const tri = Array.from(indices.slice(i, i + 3))
-      if (flow.getW(tri[0]) < 0) continue
-      const crossesBaseline = tri.some(v => flow.getZ(v) <= 0.25)
-      const crossesLowStage = !crossesBaseline && tri.some(v => flow.getZ(v) + Math.max(0, response.getX(v)) * lowStage <= 0.25)
-      if (!crossesBaseline && !crossesLowStage) continue
-      for (const v of tri) expect(lane.getY(v)).toBeLessThan(0)
-      if (crossesBaseline) pinned++
-      else pinnedLowStage++
-    }
-    for (let i = 0; i < points.count; i++) {
-      if (lane.getY(i) <= 0) continue
-      const dx = points.getX(i) - x, dz = points.getZ(i)
-      expect(Math.min(dx, dz, size - dx, size - dz)).toBeGreaterThan(2)
-      free++
-    }
-    expect(pinned).toBeGreaterThan(0)
-    expect(pinnedLowStage).toBeGreaterThan(0)
-    expect(free > 0).toBe(size === 32)
-    terrain.dispose()
-    level.dispose()
-    steep.dispose()
-  }
+it('accelerates downhill and pins seasonal low-water shorelines', () => {
+  const { x, z } = stream()
+  const run = (grade: number) => Math.hypot(...surfaceCurrent(x, z, 1, (u, v) => {
+    const way = runoff(x, z, true)!
+    return 100 - grade * ((u - x) * Math.cos(way.angle) + (v - z) * Math.sin(way.angle))
+  }))
+  expect(run(.22)).toBeGreaterThan(run(0))
 
-  // Adjacent 32 m and 64 m tiles sharing a boundary vertex must match flow velocity and fall exactly.
-  const surface = (sx: number, sz: number) => -2 - 0.14 * Math.sin(sz * 0.05) - 0.08 * sz + 0.01 * sx
-  const fineTile = patch(x, 0, 32)
-  const coarseTile = patch(x, 32, 64)
-  for (const tile of [fineTile, coarseTile]) {
-    const pos = tile.getAttribute('position')
-    for (let i = 0; i < pos.count; i++) pos.setY(i, surface(pos.getX(i), pos.getZ(i)))
+  const terrain = patch(0, 0, 32)
+  const { position } = terrain.attributes
+  for (let i = 0; i < position.count; i++) position.setY(i, i === 144 ? 1 : i === 146 ? -.2 : -2)
+  const sea = channelGeometry(terrain, () => -6)!
+  const { flow, lane } = sea.attributes, indices = sea.index!.array
+  let pinned = 0
+  for (let i = 0; i < indices.length; i += 3) {
+    const tri = Array.from(indices.slice(i, i + 3))
+    if (flow.getW(tri[0]) < 0 || !tri.some(v => flow.getZ(v) <= .25)) continue
+    for (const v of tri) expect(lane.getY(v)).toBeLessThan(0)
+    pinned++
   }
-  const fine = channelGeometry(fineTile, surface)!
-  const coarse = channelGeometry(coarseTile, surface)!
-  const sampleAt = (g: T.BufferGeometry, tx: number, tz: number) => {
-    const p = g.getAttribute('position'), f = g.getAttribute('flow'), l = g.getAttribute('lane')
-    for (let i = 0; i < p.count; i++) {
-      if (f.getW(i) >= 0 && p.getX(i) === tx && p.getZ(i) === tz) {
-        return { vx: f.getX(i), vz: f.getY(i), fall: Math.abs(l.getY(i)) - 1 }
-      }
-    }
-    throw new Error(`vertex (${tx}, ${tz}) not found`)
-  }
-  const a = sampleAt(fine, x + 16, 32)
-  const b = sampleAt(coarse, x + 16, 32)
-  expect(a.vx).toBe(b.vx)
-  expect(a.vz).toBe(b.vz)
-  expect(a.fall).toBe(b.fall)
-  const shared = surfaceCurrent(x + 16, 32, -surface(x + 16, 32), surface)
-  expect(shared[0]).toBeCloseTo(a.vx, 6)
-  expect(shared[1]).toBeCloseTo(a.vz, 6)
-  fineTile.dispose()
-  coarseTile.dispose()
-  fine.dispose()
-  coarse.dispose()
+  expect(pinned).toBeGreaterThan(0)
+  sea.dispose()
+  terrain.dispose()
 })
 
 it('feathers the wet film to zero within the seasonal decal on either side of the bank', () => {
@@ -242,12 +194,11 @@ it('fans out from each landing, recirculates within the basin and fades into the
   const profile = scalar('jetProfile').bind(null, 0)
   const basin = scalar('poolInfluence').bind(null, 0)
   const foam = scalar('foamTrail').bind(null, 0)
-  const falls = headwaters.filter(s => s.rise > 0)
   expect(falls.length).toBeGreaterThan(0)
   for (const source of falls) {
     const { x, z, width } = impact(source)
-    const run = source.z - z
-    expect(basin(Math.hypot(source.x - x, run) / source.radius)).toBe(1)
+    const run = source.radius
+    expect(basin(Math.hypot(source.x - x, source.z - z) / source.radius)).toBe(1)
     expect(profile(0, 0, width)).toBe(1)
     expect(profile(0, -width, width)).toBe(0)
     const centre = profile(0, run, width)

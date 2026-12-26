@@ -1,0 +1,107 @@
+import * as T from 'three'
+import type { Street } from '../../clearings'
+import type { Flue } from '../buildings'
+import { Yard, type Pieces } from '../yard'
+import { buildLot, services } from './build'
+import { buildFence, buildPoles, buildWalk } from './ground'
+import { Path } from './path'
+import type { Land } from './site'
+import type { Village } from './plan'
+
+/** The ground under a street, sampled on a square lattice. */
+export type Patch = { x: number; z: number; cell: number; side: number; heights: Float32Array }
+export type Order = { id: number; street: Street; patch: Patch }
+type Bare = { attributes: Record<string, { array: T.TypedArray; size: number; normalized: boolean }>; index?: Uint16Array | Uint32Array }
+type Packed = { boxes?: Pieces['boxes']; merged?: Bare }
+/** Joinery of a few neighbouring lots, drawn only near them. */
+export type Cluster = { x: number; z: number; radius: number; pieces: Packed }
+export type Raised = { id: number; shell: Packed; marks?: Bare; clusters: Cluster[]; smoke: Flue[]; buffers: ArrayBuffer[] }
+
+export const patchCell = 2.5
+export function patchOf({ center, radius }: Street): Patch {
+  const side = Math.ceil(2 * (radius + 12) / patchCell) + 1
+  const reach = (side - 1) * patchCell / 2
+  return { x: center.x - reach, z: center.z - reach, cell: patchCell, side, heights: new Float32Array(side * side) }
+}
+export function landOn({ x, z, cell, side, heights }: Patch): Land {
+  return {
+    ground(px, pz) {
+      const u = Math.max(0, Math.min(side - 1.001, (px - x) / cell)), v = Math.max(0, Math.min(side - 1.001, (pz - z) / cell))
+      const a = Math.floor(u), b = Math.floor(v), s = u - a, t = v - b, i = b * side + a
+      return (heights[i] * (1 - s) + heights[i + 1] * s) * (1 - t) + (heights[i + side] * (1 - s) + heights[i + side + 1] * s) * t
+    },
+    // Only the planner asks, and the plan is made.
+    wet: () => false,
+  }
+}
+
+/** Build a street's meshes from its plan. Everything is authored about the street's centre. */
+export function raise({ id, street, patch }: Order): Raised {
+  const land = landOn(patch), { center } = street, buffers: ArrayBuffer[] = []
+  const village: Village = { ...street, road: new Path(street.road) }
+  const frame = { x: center.x, y: land.ground(center.x, center.z), z: center.z, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }
+  const shell = new Yard(frame, []), smoke: Flue[] = []
+  const groups = new Map<string, { yard: Yard; points: { x: number; z: number }[] }>()
+  const near = (points: readonly { x: number; z: number }[]) => {
+    const mid = points.reduce((m, p) => ({ x: m.x + p.x / points.length, z: m.z + p.z / points.length }), { x: 0, z: 0 })
+    const key = Math.floor((mid.x - center.x) / 90) + ',' + Math.floor((mid.z - center.z) / 90)
+    let g = groups.get(key)
+    if (!g) groups.set(key, g = { yard: new Yard(frame, []), points: [] })
+    g.points.push(...points)
+    return g.yard
+  }
+  for (const lot of village.lots) buildLot(shell, near(lot.outline), smoke, village, lot, land)
+  // Long walks are cut so that each length is drawn with the lots beside it.
+  for (const walk of village.walks) {
+    const n = walk.nodes.length, run = 24
+    for (let i = 0; i < n - 1; i += run)
+      buildWalk(near(walk.nodes.slice(i, i + run + 1)), { ...walk, nodes: walk.nodes.slice(i, i + run + 1), posts: walk.posts.slice(2 * i, 2 * (i + run) + (i + run >= n - 1 ? 2 : 0)) })
+  }
+  // From the air a street is its walks. Plain decks lie just under the planks.
+  for (const { nodes, width } of village.walks)
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i], run = Math.hypot(b.x - a.x, b.z - a.z), rise = b.top - a.top
+      const bay = shell.stand((a.x + b.x) / 2, (a.top + b.top) / 2, (a.z + b.z) / 2, Math.atan2(a.x - b.x, b.z - a.z))
+      bay.box(0x8a7965, 0, -0.1, 0, width - 0.06, 0.03, Math.hypot(run, rise)).rotation.x = Math.atan2(-rise, run)
+      shell.adopt(bay, land.ground)
+    }
+  for (const fence of village.fences) buildFence(near(fence.posts), fence, land)
+  if (village.poles.length) buildPoles(shell, near(village.poles), village.poles, services(village))
+
+  const pack = (geo: T.BufferGeometry): Bare => {
+    const out: Bare = { attributes: {} }
+    for (const [name, a] of Object.entries(geo.attributes) as [string, T.BufferAttribute][]) {
+      out.attributes[name] = { array: a.array as T.TypedArray, size: a.itemSize, normalized: a.normalized }
+      buffers.push(a.array.buffer as ArrayBuffer)
+    }
+    if (geo.index) {
+      out.index = geo.index.array as Uint16Array | Uint32Array
+      buffers.push(out.index.buffer as ArrayBuffer)
+    }
+    return out
+  }
+  const wrap = ({ boxes, merged }: Pieces): Packed => {
+    if (boxes) buffers.push(boxes.matrices.buffer as ArrayBuffer, boxes.colors.buffer as ArrayBuffer)
+    return { boxes, merged: merged && pack(merged) }
+  }
+  // All marks lie in one draw with the street.
+  const marks = [...groups.values()].reduce((all, g) => (all.takeMarks(g.yard), all), shell).marks()
+  return {
+    id, smoke, buffers,
+    marks: marks && pack(marks),
+    shell: wrap(shell.pieces()),
+    clusters: [...groups.values()].map(({ yard, points }) => {
+      const x = points.reduce((s, p) => s + p.x, 0) / points.length, z = points.reduce((s, p) => s + p.z, 0) / points.length
+      return { x, z, radius: Math.max(...points.map(p => Math.hypot(p.x - x, p.z - z))), pieces: wrap(yard.pieces()) }
+    }),
+  }
+}
+
+export function unpack(bare: Bare) {
+  const geo = new T.BufferGeometry()
+  for (const [name, { array, size, normalized }] of Object.entries(bare.attributes))
+    geo.setAttribute(name, new T.BufferAttribute(array, size, normalized))
+  if (bare.index) geo.setIndex(new T.BufferAttribute(bare.index, 1))
+  return geo
+}
+export const open = ({ boxes, merged }: Packed): Pieces => ({ boxes, merged: merged && unpack(merged) })

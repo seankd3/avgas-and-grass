@@ -2,7 +2,9 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { surfaceCurrent } from '../env/water/channel'
 import { Plane, neutral } from '../flight'
-import { altitude, river, strips } from '../land'
+import { altitude, bank, strips } from '../land'
+import { inland } from '../worldsim'
+import { lake as lakeSpot, nearest, sea, stream } from '../../tests/spots'
 import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
 import { sampleSurface } from '../surface'
@@ -14,8 +16,9 @@ import { probe, wakeAngle, waterProbe } from './stream'
 import { puddles, trails } from './trails'
 
 const winter = seasonModifiers('winter')
-// A tidal tarn below the datum: open water in autumn, ice in winter.
-const tarn = { x: 1540, z: -18350 }
+// Open salt water, a lake that freezes in winter and a running river.
+const gulf = sea(120), tarn = lakeSpot(), creek = stream()
+const level = (at: { x: number; z: number }) => altitude(at.x, at.z) + inland(at.x, at.z)
 
 function rig(season?: Season) {
   const scene = new T.Scene(),
@@ -109,10 +112,10 @@ it('leaves a print for the loaded wheel only, breaks it on liftoff and clears on
   effects.dispose()
 })
 
-it('leaves Kelvin arms and whitewater on the river that carry its current, and stops above it', () => {
+it('leaves Kelvin arms and whitewater on the water, and stops above it', () => {
   const { p, tick, effects, air, instances } = rig()
-  p.x = river(0)
-  p.z = 0
+  p.x = gulf.x
+  p.z = gulf.z
   expect(altitude(p.x, p.z)).toBeLessThan(0)
   p.y = p.clearance + 0.03
   p.ground = false
@@ -127,11 +130,6 @@ it('leaves Kelvin arms and whitewater on the river that carry its current, and s
   const arms = wakes.filter((w) => w.lateral !== 0)
   expect(arms.map((w) => Math.sign(w.lateral)).sort()).toEqual([-1, 1])
   expect(wakes.filter((w) => w.lateral === 0).every((w) => w.life > arms[0].life)).toBe(true)
-  // The trunk runs toward +z; every wake carries it.
-  for (const w of wakes) {
-    expect(w.rgb[1]).toBeGreaterThan(0.8)
-    expect(Math.abs(w.rgb[0])).toBeLessThan(w.rgb[1])
-  }
   effects.reset()
   p.y += 0.32
   tick()
@@ -174,8 +172,8 @@ it('widens and brightens the wake with speed and narrows it to a wedge over shal
 it('throws a rooster tail and sunlit mist that grow with speed and water depth', () => {
   function throw_(speed: number, depth: number) {
     const { p, tick, effects, spray, scene } = rig()
-    p.x = river(0)
-    p.z = 0
+    p.x = gulf.x
+    p.z = gulf.z
     p.ground = false
     p.gearCompression.fill(0)
     p.y = p.clearance + 0.03
@@ -227,7 +225,7 @@ it('skates, chips crystals and kicks powder on lake ice, never a liquid wake', (
   expect(chips.every((c) => c.rgb[2] > 0.8)).toBe(true)
   const powder = live(spray(), rollDust)
   expect(powder.length).toBeGreaterThan(0)
-  expect([...powder, ...live(spray(), washDust)].every(puff => puff.floor === 0)).toBe(true)
+  expect([...powder, ...live(spray(), washDust)].every(puff => Math.abs(puff.floor - level(tarn)) < 0.02)).toBe(true)
   expect(live(spray(), drop)).toHaveLength(0)
   expect(live(spray(), sprayMist)).toHaveLength(0)
   expect(live(air(), 1)).toHaveLength(0)
@@ -256,8 +254,8 @@ it('skims no liquid wake over ice before the first physics step, even straddling
 
 it('keeps banked propwash ripple rings flat on the water surface', () => {
   const { p, tick, effects, air, scene } = rig()
-  p.x = river(0)
-  p.z = 0
+  p.x = gulf.x
+  p.z = gulf.z
   p.ground = false
   p.gearCompression.fill(0)
   p.y = 3
@@ -283,8 +281,8 @@ it('keeps banked propwash ripple rings flat on the water surface', () => {
 })
 
 it('matches the shared channel current sampler and tracks snow-covered ice vs liquid-to-ground transitions', () => {
-  const water = probe(waterProbe(), river(0), 0, seasonModifiers())
-  const shared = surfaceCurrent(river(0), 0, water.depth, altitude)
+  const water = probe(waterProbe(), creek.x, creek.z, seasonModifiers())
+  const shared = surfaceCurrent(creek.x, creek.z, water.depth, altitude)
   expect(water.flowX).toBeCloseTo(shared[0], 6)
   expect(water.flowZ).toBeCloseTo(shared[1], 6)
 
@@ -303,14 +301,15 @@ it('matches the shared channel current sampler and tracks snow-covered ice vs li
   expect(snowTracks.every((t) => t.width > p.gear.radius * 0.3)).toBe(true)
   effects.dispose()
 
-  // Moving from liquid river water onto dry ground within 24 m breaks the wake trail cleanly without reset.
+  // Moving from liquid water onto dry ground within 24 m breaks the wake trail cleanly without reset.
   const run = rig()
-  let wetX = river(0)
-  while (altitude(wetX + 2, 0) < -0.15) wetX += 2
+  const shore = nearest((x, z) => bank(x, z) < -2 && bank(x + 20, z) > 4)
+  let wetX = shore.x
+  while (altitude(wetX + 2, shore.z) < -0.15) wetX += 2
   let dryX = wetX
-  while (altitude(dryX, 0) <= 0.3) dryX += 1
+  while (altitude(dryX, shore.z) <= 0.3) dryX += 1
   run.p.x = wetX - 2
-  run.p.z = 0
+  run.p.z = shore.z
   run.p.ground = false
   run.p.gearCompression.fill(0)
   run.p.y = run.p.clearance + 0.03
@@ -332,13 +331,14 @@ it('matches the shared channel current sampler and tracks snow-covered ice vs li
 })
 
 it('rings and blows mist off open water under a low running prop, and nowhere else', () => {
-  function blast(rpm: number, height: number, season?: Season, x = river(0), z = 0, throttle = 1) {
+  function blast(rpm: number, height: number, season?: Season, x = gulf.x, z = gulf.z, throttle = 1) {
     const { p, tick, effects, spray, air, scene } = rig(season)
     p.x = x
     p.z = z
     p.ground = false
     p.gearCompression.fill(0)
-    p.y = height
+    p.y = level({ x, z }) + height
+    if (bank(x, z) < 0) p.y = height
     p.speed = 3
     p.throttle = throttle
     for (let i = 0; i < 60; i++) {
@@ -354,13 +354,10 @@ it('rings and blows mist off open water under a low running prop, and nowhere el
   const low = blast(2450, 3)
   expect(low.rings.length).toBeGreaterThan(3)
   expect(low.mist).toBeGreaterThan(10)
-  // Rings expand and ride the current downstream.
-  for (const r of low.rings) {
-    expect(r.lateral).toBeGreaterThan(0)
-    expect(r.rgb[1]).toBeGreaterThan(0.8)
-  }
+  // Rings expand.
+  for (const r of low.rings) expect(r.lateral).toBeGreaterThan(0)
   const high = blast(2450, 10),
-    cruise = blast(1400, 3, undefined, river(0), 0, 0.2)
+    cruise = blast(1400, 3, undefined, gulf.x, gulf.z, 0.2)
   expect(high.mist).toBeLessThan(low.mist)
   expect(high.rings.length).toBeLessThan(low.rings.length)
   expect(cruise.mist).toBeLessThan(low.mist)
@@ -368,7 +365,7 @@ it('rings and blows mist off open water under a low running prop, and nowhere el
   const tarnRings = blast(2450, 3, undefined, tarn.x, tarn.z).rings
   expect(tarnRings.length).toBeGreaterThan(0)
   expect(tarnRings.every((r) => r.rgb[0] === 0 && r.rgb[1] === 0)).toBe(true)
-  for (const quiet of [blast(0, 3), blast(650, 3, undefined, river(0), 0, 0), blast(2450, 20), blast(2450, 3, winter, tarn.x, tarn.z)]) {
+  for (const quiet of [blast(0, 3), blast(650, 3, undefined, gulf.x, gulf.z, 0), blast(2450, 20), blast(2450, 3, winter, tarn.x, tarn.z)]) {
     expect(quiet.rings).toHaveLength(0)
     expect(quiet.mist).toBe(0)
   }
@@ -376,11 +373,14 @@ it('rings and blows mist off open water under a low running prop, and nowhere el
 
 it('samples liquid depth and current, and none on ice or dry land', () => {
   const water = waterProbe()
-  probe(water, river(0), 0, seasonModifiers())
+  probe(water, gulf.x, gulf.z, seasonModifiers())
   expect(water.depth).toBeGreaterThan(5)
-  expect(water.flowZ).toBeGreaterThan(1)
+  expect([water.flowX, water.flowZ]).toEqual([0, 0])
+  probe(water, creek.x, creek.z, seasonModifiers())
+  expect(water.depth).toBeGreaterThan(0.3)
+  expect(Math.hypot(water.flowX, water.flowZ)).toBeGreaterThan(0.5)
   const lake = probe(waterProbe(), tarn.x, tarn.z, seasonModifiers())
-  expect(lake.depth).toBeGreaterThan(5)
+  expect(lake.depth).toBeGreaterThan(1.2)
   expect([lake.flowX, lake.flowZ]).toEqual([0, 0])
   const ice = probe(waterProbe(), tarn.x, tarn.z, winter)
   expect([ice.ice, ice.depth, ice.flowZ]).toEqual([true, 0, 0])
@@ -404,8 +404,8 @@ it('clears wakes, ripples and spray on reset and stays finite and quiet through 
   takeoff.effects.dispose()
 
   const { p, tick, effects, instances, air, spray, scene } = rig()
-  p.x = river(0)
-  p.z = 0
+  p.x = gulf.x
+  p.z = gulf.z
   p.ground = false
   p.gearCompression.fill(0)
   p.y = p.clearance + 0.03
@@ -651,8 +651,8 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   expect(kinds()).toEqual(new Set([exhaust]))
   expect(geometry.getAttribute('birth').getX(0)).toBeCloseTo(0.343)
   effects.reset()
-  p.x = river(0)
-  p.z = 0
+  p.x = gulf.x
+  p.z = gulf.z
   p.ground = false
   p.y = p.clearance + 0.03
   p.gearCompression.fill(0)

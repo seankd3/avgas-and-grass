@@ -4,6 +4,7 @@ import { localPoint, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
 import { panelUV } from './materials'
+import { solid } from './solid'
 
 export const cream = 0xe6d9bb,
   iron = 0x41484a,
@@ -75,8 +76,38 @@ export class Yard {
     }
   }
 
-  // Rapier consumes world-axis boxes. Slice long rotated objects along
-  // their length so the collision envelope follows the wall on foot.
+  /** A yard for one building, at a height and heading of its own in the world. */
+  stand(x: number, y: number, z: number, heading: number) {
+    return new Yard({ ...this.s, x, y, z, cos: Math.cos(heading), sin: Math.sin(heading) }, this.obstacles)
+  }
+
+  /** Take in a yard that stands elsewhere, so both draw as one. Its shadows and mud are laid on `ground`. */
+  adopt(other: Yard, ground: (x: number, z: number) => number) {
+    const { s } = this, { s: o } = other
+    const dx = o.x - s.x, dz = o.z - s.z
+    const move = new T.Matrix4().compose(
+      new T.Vector3(dx * s.cos + dz * s.sin, o.y - s.y, dz * s.cos - dx * s.sin),
+      new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.atan2(s.sin, s.cos) - Math.atan2(o.sin, o.cos)),
+      new T.Vector3(1, 1, 1),
+    )
+    const turn = new T.Quaternion().setFromRotationMatrix(move)
+    for (const part of other.parts) {
+      part.pose.position.applyMatrix4(move)
+      part.pose.quaternion.premultiply(turn)
+      this.parts.push(part)
+    }
+    for (const patch of other.footprints) {
+      const p = patch.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const at = localPoint(o, p.getX(i), p.getZ(i))
+        p.setY(i, p.getY(i) + ground(at.x, at.z) - o.y)
+      }
+      this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
+    }
+    other.parts = []
+    other.footprints = []
+  }
+
   solid(x: number, z: number, w: number, h: number, d: number, y = 0, contact = y === 0 && w * d > 1) {
     // The sun shadow only covers 72 m. Keep a soft contact patch under
     // large objects beyond that radius, including in overcast weather.
@@ -93,22 +124,8 @@ export class Yard {
       footprint.setAttribute('color', shade)
       this.footprints.push(footprint)
     }
-    const s = this.s,
-      a = Math.abs(s.cos),
-      b = Math.abs(s.sin)
-    const nx = Math.max(1, Math.ceil((w * b) / 0.65)),
-      nz = Math.max(1, Math.ceil((d * b) / 0.65))
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < nz; j++) {
-        const pos = localPoint(s, x + w * ((i + 0.5) / nx - 0.5), z + d * ((j + 0.5) / nz - 0.5))
-        this.obstacles.push({
-          ...pos,
-          y: s.y + y,
-          w: (w / nx) * a + (d / nz) * b,
-          d: (d / nz) * a + (w / nx) * b,
-          h,
-        })
-      }
+    const s = this.s, at = localPoint(s, x, z)
+    this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
   }
 
   mud(x: number, z: number, w: number, d: number) {
@@ -166,84 +183,43 @@ export class Yard {
   }
 
   shade(parent: T.Group, field: T.Texture, near: Yard, afterDark: T.IUniform<number> = { value: 0 }) {
-    this.footprints.push(...near.footprints)
-    near.footprints = []
+    this.takeMarks(near)
+    const marks = this.marks()
+    if (marks) parent.add(new T.Mesh(marks, groundMarks(field, afterDark)))
+  }
+
+  /** Draw another yard's ground marks with this one's. */
+  takeMarks(other: Yard) {
+    this.footprints.push(...other.footprints)
+    other.footprints = []
+  }
+
+  /** Mud, tracks and contact shadows as one geometry. */
+  marks() {
     if (!this.footprints.length) return
-    const mat = new T.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    })
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.wear = { value: field }
-      shader.uniforms.afterDark = afterDark
-      shader.vertexShader =
-        'varying vec2 dirtUV, spillUV;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
-        )
-      shader.fragmentShader =
-        'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform float afterDark;\n' +
-        shader.fragmentShader.replace(
-          '#include <color_fragment>',
-          `
-      #include <color_fragment>
-      if(diffuseColor.r>.5){
-        float falloff=1.-smoothstep(.04,.5,length(spillUV));
-        diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
-        // The weather pass multiplies unlit vertex colours by ambient sky.
-        // Keep the artificial light independent of that daylight correction.
-        #ifdef WX_CLOUD_LIGHT
-          diffuseColor.rgb/=max(wxLight,vec3(.008));
-        #endif
-      }else if(spillUV.y < -1.){
-        // Broken, offset tread blocks fade to their mean under minification.
-        vec2 dirt=texture2D(wear,dirtUV*.38).rb;
-        float flank=abs(spillUV.x+.09*(dirt.y-.5));
-        float phase=spillUV.y*7.8+flank*1.3+.24*step(0.,spillUV.x);
-        float print=cos(phase*6.283185)*(1.-smoothstep(.1,.56,fwidth(phase)));
-        float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
-        diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
-      }else if(diffuseColor.r>0.){
-        vec4 dirt=texture2D(wear,dirtUV*.29);
-        vec4 fleck=texture2D(wear,dirtUV*1.42);
-        float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;
-        diffuseColor.a*=smoothstep(.33,.72,wet+diffuseColor.a*.16);
-        diffuseColor.rgb*=.29+.88*fleck.b+.42*dirt.g;
-        diffuseColor.rgb+=vec3(.053,.067,.076)*smoothstep(.62,.84,wet);
-      }
-      `,
-        )
-    }
-    parent.add(new T.Mesh(mergeGeometries(this.footprints), mat))
+    const merged = mergeGeometries(this.footprints)
     for (const footprint of this.footprints) footprint.dispose()
     this.footprints = []
+    return merged
   }
 
   bake(parent: T.Group, material: T.Material, trim: T.Material, cast: boolean) {
-    const boxes = this.parts.filter((p) => !p.geo)
+    dress(parent, this.pieces(), material, trim, cast)
+  }
+
+  /** Everything built here as bare numbers, which a worker can hand over. */
+  pieces(): Pieces {
+    const boxes = this.parts.filter((p) => !p.geo), out: Pieces = {}
     if (boxes.length) {
-      const instances = new T.InstancedMesh(new T.BoxGeometry(), trim, boxes.length)
-      const color = new T.Color()
+      const matrices = new Float32Array(16 * boxes.length), colors = new Float32Array(3 * boxes.length), color = new T.Color()
       boxes.forEach(({ pose, color: tint }, i) => {
         pose.updateMatrix()
-        instances.setMatrixAt(i, pose.matrix)
-        instances.setColorAt(i, color.setHex(tint))
+        pose.matrix.toArray(matrices, 16 * i)
+        color.setHex(tint).toArray(colors, 3 * i)
       })
-      instances.geometry.addEventListener('dispose', () => instances.dispose())
-      instances.receiveShadow = true
-      instances.castShadow = cast
-      if (cast) {
-        instances.customDepthMaterial = instancedDepthMaterial
-        instances.layers.enable(reflectLayer)
-      }
-      parent.add(instances)
+      out.boxes = { matrices, colors }
     }
-    const pieces: T.BufferGeometry[] = []
+    const parts: T.BufferGeometry[] = []
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
       pose.updateMatrix()
@@ -255,16 +231,89 @@ export class Yard {
       for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
       geo.setAttribute('color', colors)
       geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
-      pieces.push(geo)
+      parts.push(geo)
     }
-    if (pieces.length) {
-      const merged = new T.Mesh(mergeGeometries(pieces), material)
-      for (const piece of pieces) piece.dispose()
-      merged.receiveShadow = true
-      merged.castShadow = cast
-      if (cast) merged.layers.enable(reflectLayer)
-      parent.add(merged)
+    if (parts.length) {
+      out.merged = mergeGeometries(parts)
+      for (const part of parts) part.dispose()
     }
     this.parts = []
+    return out
   }
+}
+
+export type Pieces = { boxes?: { matrices: Float32Array; colors: Float32Array }; merged?: T.BufferGeometry }
+
+/** Draw what a yard holds, in one batch of boxes and one of everything else. */
+export function dress(parent: T.Group, { boxes, merged }: Pieces, material: T.Material, trim: T.Material, cast: boolean) {
+  const add = (mesh: T.Mesh) => {
+    mesh.receiveShadow = true
+    mesh.castShadow = cast
+    if (cast) mesh.layers.enable(reflectLayer)
+    parent.add(mesh)
+  }
+  if (boxes) {
+    const instances = new T.InstancedMesh(new T.BoxGeometry(), trim, boxes.matrices.length / 16)
+    instances.instanceMatrix = new T.InstancedBufferAttribute(boxes.matrices, 16)
+    instances.instanceColor = new T.InstancedBufferAttribute(boxes.colors, 3)
+    instances.geometry.addEventListener('dispose', () => instances.dispose())
+    if (cast) instances.customDepthMaterial = instancedDepthMaterial
+    add(instances)
+  }
+  if (merged) add(new T.Mesh(merged, material))
+}
+
+/** The one material of all marks on the ground. */
+export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
+  const mat = new T.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  })
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.wear = { value: field }
+    shader.uniforms.afterDark = afterDark
+    shader.vertexShader =
+      'varying vec2 dirtUV, spillUV;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
+      )
+    shader.fragmentShader =
+      'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform float afterDark;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+      #include <color_fragment>
+    if(diffuseColor.r>.5){
+      float falloff=1.-smoothstep(.04,.5,length(spillUV));
+      diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
+      // The weather pass multiplies unlit vertex colours by ambient sky.
+      // Keep the artificial light independent of that daylight correction.
+      #ifdef WX_CLOUD_LIGHT
+        diffuseColor.rgb/=max(wxLight,vec3(.008));
+      #endif
+    }else if(spillUV.y < -1.){
+      // Broken, offset tread blocks fade to their mean under minification.
+      vec2 dirt=texture2D(wear,dirtUV*.38).rb;
+      float flank=abs(spillUV.x+.09*(dirt.y-.5));
+      float phase=spillUV.y*7.8+flank*1.3+.24*step(0.,spillUV.x);
+      float print=cos(phase*6.283185)*(1.-smoothstep(.1,.56,fwidth(phase)));
+      float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
+      diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
+    }else if(diffuseColor.r>0.){
+      vec4 dirt=texture2D(wear,dirtUV*.29);
+      vec4 fleck=texture2D(wear,dirtUV*1.42);
+      float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;
+      diffuseColor.a*=smoothstep(.33,.72,wet+diffuseColor.a*.16);
+      diffuseColor.rgb*=.29+.88*fleck.b+.42*dirt.g;
+      diffuseColor.rgb+=vec3(.053,.067,.076)*smoothstep(.62,.84,wet);
+    }
+    `,
+      )
+  }
+  return mat
 }

@@ -20,7 +20,7 @@ export function sampleStem(
   rng: () => number,
 ): Stem | undefined {
   const y = surface(x, z)
-  if (y < 2.4 || y > 425) return
+  if (y < 2.4 || y > 600) return
   const shore = bank(x, z)
   if (shore < 15) return
   const dx = (y - surface(x + 6, z)) / 6

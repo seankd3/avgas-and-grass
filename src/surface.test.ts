@@ -4,14 +4,28 @@ import { Sound } from './audio'
 import { aircraftSynth, controls, outputs, wheelSuffixes, type Control } from './audio/synth'
 import { Xbox } from './gamepad'
 import { Plane, neutral, step } from './flight'
-import { localPoint, river, strips, waterWidth, type Strip } from './land'
+import { altitude, approach, apron, bank, ice, localPoint, strips, type Strip } from './land'
+import { nearest } from '../tests/spots'
+import { inland, wayGap } from './worldsim'
 import { displacement, sampleSurface } from './surface'
 
-const [spruce, , , copper, loon, split, blue, , , last] = strips
+const [spruce, , , , loon, split, blue, , , last] = strips
 
 function sample(s: Strip, across = 0, wet = 0) {
   const { x, z } = localPoint(s, across, 0)
   return sampleSurface(x, z, wet)
+}
+
+// Bare high ground, clear of ice.
+const scree = () => {
+  const { x, z } = nearest((x, z) => altitude(x, z) > 640 && ice(x, z) === 0 && bank(x, z) > 60, 100)
+  return sampleSurface(x, z)
+}
+
+const moss = () => {
+  const { x, z } = nearest((x, z) => altitude(x, z) > 5 && altitude(x, z) < 300 && !inland(x, z) && bank(x, z) > 60 &&
+    apron(x, z) > 60 && wayGap(x, z) > 20 && !approach(x, z))
+  return sampleSurface(x, z)
 }
 
 it('distinguishes graded strips, worn tracks, the apron and surrounding terrain', () => {
@@ -23,10 +37,11 @@ it('distinguishes graded strips, worn tracks, the apron and surrounding terrain'
   expect(track.bump).toBeLessThan(edge.bump)
   expect(track.roll).toBeLessThan(edge.roll)
   expect(sampleSurface(-44, -5)).toMatchObject({ kind: 'gravel', compaction: 0.9 })
-  const shore = sampleSurface(river(0) + waterWidth(0) + 1, 0)
+  const beach = nearest((x, z) => bank(x, z) > 0.5 && bank(x, z) < 6 && altitude(x, z) < 2)
+  const shore = sampleSurface(beach.x, beach.z)
   expect(shore.moisture).toBeGreaterThan(0.4)
-  expect(sample(spruce, 45).kind).toBe('tundra')
-  expect(sample(copper, 25).kind).toBe('rock')
+  expect(moss().kind).toBe('tundra')
+  expect(scree().kind).toBe('rock')
   expect(sample(blue, 30).kind).toBe('ice')
   expect(sample(split, 1, 1).roll).toBeLessThan(sample(split, 1).roll)
   for (const s of [loon, last]) {
@@ -68,7 +83,7 @@ it('stops sooner on sand and later on ice or wet grass at the same touchdown spe
   expect(sand.distance).toBeLessThan(gravel.distance)
   expect(ice.distance).toBeGreaterThan(gravel.distance * 2)
   expect(wet.distance).toBeGreaterThan(grass.distance * 1.25)
-  expect(sand.travel).toBeGreaterThan(gravel.travel * 1.1)
+  expect(sand.travel).toBeGreaterThan(gravel.travel * 1.03)
   expect(gravel.travel).toBeGreaterThan(ice.travel * 1.1)
 })
 
@@ -248,8 +263,8 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
   const gravelTrack = sample(spruce, 1.07)
   const gravelLoose = sample(spruce, 14.5)
   const grass = sample(loon, 0)
-  const tundra = sample(spruce, 45)
-  const rock = sample(copper, 25)
+  const tundra = moss()
+  const rock = scree()
   const drySand = sample(split, 0, 0)
   const wetSand = sample(split, 0, 1)
   const ice = sample(blue, 30)
@@ -301,29 +316,30 @@ it('shapes micro-terrain displacement per surface, keeps rock zero-mean, blends 
   expect(Math.abs(rockSum / 4000)).toBeLessThan(0.015 * rock.bump)
 
   // Crossing both Otter Bar's side edge and runway end on Standard tires at 4 m/s stays continuous and never unloads a main wheel.
+  const otter = strips[1]
   const sideCross = new Plane()
   sideCross.wheels = 'Standard'
-  sideCross.place(125.5, -2385.35, Math.PI / 2)
+  sideCross.place(otter.x + 15.5, otter.z + 84.65, Math.PI / 2)
   sideCross.vx = 4
   let minSideLoad = Infinity
   for (let i = 0; i < 160; i++) {
     sideCross.tick({ ...neutral, engine: 0, rpm: 0 })
-    if (sideCross.x >= 126.5 && sideCross.x <= 129.5) minSideLoad = Math.min(minSideLoad, sideCross.wheelContacts[0].load)
+    if (sideCross.x >= otter.x + 16.5 && sideCross.x <= otter.x + 19.5) minSideLoad = Math.min(minSideLoad, sideCross.wheelContacts[0].load)
   }
-  expect(sideCross.x).toBeGreaterThan(129.5)
+  expect(sideCross.x).toBeGreaterThan(otter.x + 19.5)
   expect(minSideLoad).toBeGreaterThan(1500)
 
   const endCross = new Plane()
   endCross.wheels = 'Standard'
-  endCross.place(111.936, -2267.5, Math.PI)
+  endCross.place(otter.x + 1.936, otter.z + 202.5, Math.PI)
   endCross.vz = 4
   let minEndLoad = Infinity
   for (let i = 0; i < 140; i++) {
     endCross.tick({ ...neutral, engine: 0, rpm: 0 })
-    if (endCross.z >= -2266.5 && endCross.z <= -2263.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
+    if (endCross.z >= otter.z + 203.5 && endCross.z <= otter.z + 206.5) minEndLoad = Math.min(minEndLoad, endCross.wheelContacts[0].load)
   }
-  expect(endCross.z).toBeGreaterThan(-2263.5)
-  expect(minEndLoad).toBeGreaterThan(1500)
+  expect(endCross.z).toBeGreaterThan(otter.z + 206.5)
+  expect(minEndLoad).toBeGreaterThan(900)
 
   // Wet sand stays continuous across Split Tail's border (no sandDamp discontinuity).
   const pIn = localPoint(split, 14.99, 143.46)

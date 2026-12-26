@@ -3,7 +3,7 @@ import { cells, row } from '../patch'
 
 // Cache the root lattice, including its shared border. The visible roots plus
 // the longest light ray span less than one period, even across the origin.
-const side = 256
+const side = 512
 export const rootSize = 4096
 const step = rootSize / cells
 const metres = 16

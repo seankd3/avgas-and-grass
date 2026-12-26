@@ -14,8 +14,14 @@ import { ecology, wayGap } from '../worldsim'
 const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'])
 /** What the plough leaves behind it, m. */
 export const graded = 0.05
+/** The way into the yard, at the middle of every strip's left side: half its width and how far in it is cleared, m. */
+const yard = { half: 14, deep: 10 }
 /** Whether the plough comes here. */
-export const ploughed = (x: number, z: number) => apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '')
+export const ploughed = (x: number, z: number) => apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '') || strips.some(s => {
+  if (s.staked || !kept.has(s.type)) return false
+  const dx = x - s.x, dz = z - s.z, out = -(dx * s.cos + dz * s.sin) - s.width / 2
+  return out >= 0 && out < yard.deep && Math.abs(dz * s.cos - dx * s.sin) < yard.half
+})
 
 /** The weather that shapes the drifts (src/fx/tracks/exposure.ts). */
 export type Blown = { fresh: number; blowX: number; blowZ: number; fill: number }
@@ -237,8 +243,8 @@ export class Drifts {
     return bank
   }
   private clearHere(s: Strip, side: number, along: number) {
-    // The runway's ends stay clear, and so does the way into the yard, which lies at the middle of every strip's left side.
-    if (Math.abs(along) > s.length / 2 - 15 || (side < 0 && Math.abs(along) < 14)) return true
+    // The runway's ends stay clear, and so does the way into the yard.
+    if (Math.abs(along) > s.length / 2 - 15 || (side < 0 && Math.abs(along) < yard.half)) return true
     const { x, z } = localPoint(s, side * (s.width / 2 + bankWide / 2), along)
     if (apron(x, z) < 10 || wayGap(x, z) < 5 || townGap(x, z) < 3 || Math.abs(altitude(x, z) - s.y) > 0.6) return true
     return (this.grid.get(Math.floor(x / cell) * 65536 + Math.floor(z / cell)) ?? []).some(o =>

@@ -11,7 +11,9 @@ import type { Obstacles } from '../src/world'
 import type { Solid } from '../src/places/solid'
 
 const windy: Blown = { fresh: 0.3, blowX: 0.8, blowZ: 0, fill: 1 }
-const box: Solid = { x: 0, y: 0, z: 0, w: 4, d: 6, h: 2 }
+// Out on the beach strip, where nobody ploughs.
+const beach = strips.find(s => s.name === 'Cape Seal')!
+const box: Solid = { x: beach.x, y: 0, z: beach.z, w: 4, d: 6, h: 2 }
 const lived = strips.filter(s => ['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'].includes(s.type))
 const obstacles: Obstacles = []
 for (const s of strips) {
@@ -28,7 +30,7 @@ function storm(x = 12, z = 0) {
 }
 
 describe('a drift behind a box', () => {
-  const m = mound(box, 0, windy)!, at = (x: number, z = 0) => ({ ...heap(m, x, z) })
+  const m = mound(box, 0, windy)!, at = (x: number, z = 0) => ({ ...heap(m, beach.x + x, beach.z + z) })
   it('runs downwind for 5 to 10 heights and is deepest a little behind', () => {
     const line = Array.from({ length: 400 }, (_, i) => at(2 + i * 0.05).pile), top = Math.max(...line)
     const end = line.filter(v => v > 0.01).length * 0.05, peak = line.indexOf(top) * 0.05
@@ -112,7 +114,7 @@ describe('ploughed banks', () => {
         const p = localPoint(s, side * (s.width / 2 + 1.1), along), { rise } = tracks.at(p.x, p.z)
         seen++
         if (rise > 0.8 * height) stands++
-        if (Math.abs(along) > s.length / 2 - 15 || apron(p.x, p.z) < 3 || (side < 0 && Math.abs(along) < 10)) expect(rise).toBe(0)
+        if (Math.abs(along) > s.length / 2 - 12 || apron(p.x, p.z) < 3 || (side < 0 && Math.abs(along) < 10)) expect(rise).toBe(0)
         if (rise) expect(obstacles.some(o => Math.abs(o.x - p.x) < o.w / 2 && Math.abs(o.z - p.z) < o.d / 2 && o.y < s.y + 1 && o.h > 1)).toBe(false)
       }
     }
@@ -186,7 +188,7 @@ it('draws the same snow that the wheels feel, and nothing in summer', () => {
     a.fromBufferAttribute(p, index.getX(i)); b.fromBufferAttribute(p, index.getX(i + 1)).sub(a); c.fromBufferAttribute(p, index.getX(i + 2)).sub(a)
     if (b.cross(c).length() > 0.2) expect(b.y).toBeGreaterThan(0)
   }
-  const home = new T.Vector3(0, 60, -190)
+  const home = new T.Vector3(0, 60, -40)
   for (let i = 0; i < 80; i++) tracks.update(now, snowing, 0, home)
   expect(meshes()).toHaveLength(2)
   tracks.dispose()

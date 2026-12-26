@@ -43,7 +43,7 @@ it('draws planks that lie on the ground the flight model stands on, and hang toe
     expect(at.y, `${x} ${dy}`).toBeCloseTo(y, 3)
     expect(paint).toBe(seen)
   }
-  expect(sees([0.15 * w, -h + 0.008, 2], [0, 0, -1]).at.z).toBeCloseTo((66 - 36) * 0.0254, 2)
+  expect(sees([0.15 * w, -h + 0.02, 2], [0, 0, -1]).at.z).toBeCloseTo((66 - 36) * 0.0254, 2)
   p.ground = false
   pose(p)
   expect(left.rotation.x).toBeGreaterThan(0.05)

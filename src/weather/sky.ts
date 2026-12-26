@@ -10,6 +10,7 @@ import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
 import { groundDusting, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
+import { scattering } from '../sky/dome'
 import { lightningSky, skyFlash } from './lightning'
 import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
@@ -190,7 +191,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + (solid ? capLib : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air + (ground ? scattering : '') : airSurface) + shadowSampling + (wets ? wetFilm : '') + (solid ? capLib : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `

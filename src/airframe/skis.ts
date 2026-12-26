@@ -47,10 +47,10 @@ function plank(parent: T.Group, m: Finishes, { length, flat, width, ahead, heigh
       const s = from + ((to - from) * i) / 14, y = bottom(s) + up
       return [[x - w, y, -s], [x + w, y, -s], [x + w, y + tall, -s], [x - w, y + tall, -s], [x - w, y, -s]]
     }
-    for (let side = 0; side < 4; side++) loft(parent, paint, 15, 2, (i, j) => [...ring(i)[side + j], i / 14, j], from < to)
+    for (let side = 0; side < 4; side++) loft(parent, paint, 15, 2, (i, j) => [...ring(i)[side + j], i / 14, j], from > to)
     for (const i of [0, 14]) {
       const [p, q, r, s] = ring(i)
-      if (i ? from > to : from < to) sheet(parent, paint, p, s, r, q)
+      if (i ? from < to : from > to) sheet(parent, paint, p, s, r, q)
       else sheet(parent, paint, p, q, r, s)
     }
   }

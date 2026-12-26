@@ -13,6 +13,7 @@ export const looks: Record<Ground, { rim: number; tone: number; wear: number }> 
   sand: { rim: 0.34, tone: 0.2, wear: 2 },
   grass: { rim: 0.05, tone: 0.26, wear: 0.6 },
   soil: { rim: 0.3, tone: 0.38, wear: 0.8 },
+  slush: { rim: 0.1, tone: 0.7, wear: 0 },
 }
 
 // Print length and width, m, and the whole animal's weight, kg. Two feet share it.

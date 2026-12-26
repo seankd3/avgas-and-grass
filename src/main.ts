@@ -193,6 +193,8 @@ if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast 
 // What people on foot walk on and around, once there is a world to collide with.
 let footing: Footing | undefined
 const wayOn = { x: 0, z: 0 }
+/** Standing on the land or on lake ice. */
+const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -424,10 +426,10 @@ const onFoot = await walkAround({
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
   moved: () => aircraftModel.place(p),
-  tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
+  tread: (feet, kg) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg) : undefined,
   footfall: (feet, facing, kg, speed) => {
     // Not on a floor, a porch or a wing.
-    if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+    if (onGround(feet)) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
   },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),

@@ -740,7 +740,7 @@ export class Plane {
         const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth, ice)
         wheel.surface = surface
         wheel.water = waterDepth
-        wheel.snow = waterDepth > 0 || ice ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
+        wheel.snow = waterDepth > 0 ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
         wheel.waterLevel = top
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
@@ -786,7 +786,7 @@ export class Plane {
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         wheel.load = load
         const tyre = i === 2 ? { radius: craft.gear.tailwheelRadius, width: 0.05 } : craft.gear
-        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i])
+        const mire = waterDepth > 0 ? { depth: 0, drag: 0 } : Soft.wallow(load, tyre, surface, this.going[i])
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle
         wheel.compressionVel = rate
         if (!was && rate > 0) {
@@ -796,7 +796,7 @@ export class Plane {
         const force = scale(n, load)
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
-        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i], surface.compaction) })
+        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 ? 1 : Soft.snowGrip(this.going[i], surface.compaction, ice) })
       }
     } else {
       this.gearCompression.fill(0)

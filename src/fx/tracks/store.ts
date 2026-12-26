@@ -1,6 +1,6 @@
 import { clamp } from '../../land'
 import { kinds, type Exposure } from './exposure'
-import { deepest, faintest, surfaces, type Ground } from '../../sim/soft'
+import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../../sim/soft'
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
@@ -57,7 +57,7 @@ export class Store {
   /** What the weather has left of a mark, m. */
   remaining(m: Mark) {
     const e = this.exposure
-    if (m.ground === 'snow' || m.ground === 'dusting') return Math.max(0, m.depth - (e.fill - m.fill))
+    if (inSnow(m.ground)) return Math.max(0, m.depth - (e.fill - m.fill))
     return Math.max(0, this.worn(m) - this.covered(m))
   }
   private worn(m: Mark) {
@@ -170,7 +170,7 @@ export class Store {
   private under(x: number, z: number, snowy: boolean) {
     let depth = 0
     for (const m of this.within(x, z, x, z)) {
-      if ((m.ground === 'snow' || m.ground === 'dusting') !== snowy) continue
+      if (inSnow(m.ground) !== snowy) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
       const u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
@@ -193,7 +193,7 @@ export class Store {
     const groups: [number, number, Mark[]][] = []
     let size = 0
     for (const list of this.cells.values()) {
-      const kept = list.filter(m => (m.ground === 'snow' || m.ground === 'dusting' ? this.remaining(m) : this.worn(m)) >= faintest)
+      const kept = list.filter(m => (inSnow(m.ground) ? this.remaining(m) : this.worn(m)) >= faintest)
       if (!kept.length) continue
       groups.push([Math.floor(list[0].x / cell), Math.floor(list[0].z / cell), kept])
       size += 6 + bytes * kept.length
@@ -206,7 +206,7 @@ export class Store {
       data.setUint16(o + 4, list.length)
       o += 6
       for (const m of list) {
-        const snowy = m.ground === 'snow' || m.ground === 'dusting'
+        const snowy = inSnow(m.ground)
         const turn = m.heading / (2 * Math.PI)
         data.setUint16(o, Math.round(clamp(m.x / cell - i) * 65535))
         data.setUint16(o + 2, Math.round(clamp(m.z / cell - j) * 65535))

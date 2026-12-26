@@ -375,8 +375,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const loose = powder || surface === 'sand' || surface === 'gravel'
       const brake = wheel.brake
       const skid = clamp(brake * speed * 1.5 + wheel.slip * 0.34)
-      // Snow lying on a glacier takes a real rut. Bare ice and frozen lakes only scratch.
-      if (contact && surface === 'ice' && velocity > 0.15 && (wheelWater!.ice || !snow))
+      // Snow lying on a glacier or a lake takes a real rut (./tracks). Bare ice only scratches.
+      if (contact && surface === 'ice' && velocity > 0.15 && wheel.snow <= 0.004 && (wheelWater!.ice || !snow))
         lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, snow ? 'snow' : 'ice')
       else lines.breakTrail(i)
       // Mud leaves the tread in clods, more of it the deeper the tyre is in.

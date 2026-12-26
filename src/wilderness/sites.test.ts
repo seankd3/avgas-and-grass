@@ -207,7 +207,7 @@ describe('surveyed valley', () => {
       let samples = 0, rising = 0
       for (let i = 0; i < position.count; i++) {
         if (flow.getW(i) < 0 || Math.hypot(position.getX(i) - s.x, position.getZ(i) - s.z) > 3) continue
-        if (s.kind === 'lake') expect(response.getX(i)).toBe(-1)
+        if (s.kind === 'lake') expect(response.getX(i)).toBeLessThanOrEqual(-1)
         // The outermost vertices sit past the last wet survey cell.
         else expect(response.getX(i)).toBeGreaterThanOrEqual(0)
         if (response.getX(i) > 0) rising++

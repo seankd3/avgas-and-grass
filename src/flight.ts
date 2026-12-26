@@ -802,7 +802,7 @@ export class Plane {
         } else track.touching.delete('wheel' + i)
         // Snow fills the hollows between the bumps.
         const ground = top > bed ? bed
-          : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) - this.sunk[i]
+          : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) + this.going[i].rise - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)

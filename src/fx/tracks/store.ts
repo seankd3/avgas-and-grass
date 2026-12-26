@@ -166,15 +166,15 @@ export class Store {
   /** How deep the snow is already packed at a point, m. */
   packed = (x: number, z: number) => this.under(x, z, true)
   /** How deep an old rut in the soil is at a point, m. */
-  rut = (x: number, z: number) => this.under(x, z, false)
-  private under(x: number, z: number, snowy: boolean) {
+  rut = (x: number, z: number, reach?: number) => this.under(x, z, false, reach)
+  private under(x: number, z: number, snowy: boolean, reach = 0.05) {
     let depth = 0
     for (const m of this.within(x, z, x, z)) {
       if ((m.ground === 'snow' || m.ground === 'dusting') !== snowy) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
       const u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
-      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
+      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + reach) continue
       depth = Math.max(depth, this.remaining(m))
     }
     return depth

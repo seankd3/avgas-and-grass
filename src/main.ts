@@ -210,6 +210,7 @@ const career = createCareer(scene, {
   },
   strips,
   altitude,
+  going: tracks.at,
   obstacles: world.obstacles,
   storage: localStorage,
   // A wreck or a mauling is not somewhere to come back to.

@@ -7,6 +7,7 @@ import { minimumCeilingFt, isService, service, squawks, forSale, upgrades, workO
 import { estimate, names } from '../sim/damage'
 import { diagnoseSystems, type ServiceJob, type SystemsWear } from '../systems/maintenance'
 import { TRAP } from '../systems/fuel'
+import { advice, phrase, stuck } from './ground'
 import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
@@ -208,12 +209,11 @@ export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: nu
     }
   }
   // Load sheet in a box at the bottom.
-  const sheet = career.sheet(fuelL)
-  const top = 556
+  const rows = loadRows(career.sheet(fuelL), fuelL, live)
+  const tall = 15 + rows.length * 31, top = 726 - tall
   c.strokeStyle = pencil
   c.lineWidth = 2
-  c.strokeRect(62, top, 430, 170)
-  const rows = loadRows(sheet, fuelL, live)
+  c.strokeRect(62, top, 430, tall)
   rows.forEach(([line, warn], i) => text(c, line, 74, top + 28 + i * 31, `bold 20px ${type}`, warn ? red : pencil, 405))
 }
 
@@ -226,13 +226,14 @@ export function loadRows(sheet: Sheet, fuelL: number, live?: LiveLoad): [string,
   const rear = sheet.stationKg.rear + (live?.companionKg ?? 0)
   const bags = baggage + (live?.baggageKg ?? 0)
   const overload = rear > cub.stations.rear.maxKg || bags > cub.stations.baggage.maxKg || pod > cub.stations.pod.maxKg
-  const roll = live?.roll
+  const { roll, ground } = live ?? {}
   return [
     [`N72AK   Fuel ${Math.round(fuelL)} L   ${loose ? 'LOOSE' : 'SECURED'}`, loose],
     [`Gross ${Math.round(gross)} / ${sheet.maxGrossKg} kg   CG ${arm.toFixed(1)}" ${cg}`, gross > sheet.maxGrossKg || cg !== 'OK'],
     [`Rear ${Math.round(rear)}   Bags ${Math.round(bags)}   Pod ${Math.round(pod)} kg`, overload],
     [roll ? `Strip   ${roll.snowy ? 'snowy ' : roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
     [live?.grounded ? 'Engine out' : roll ? `Est. roll ${roll.roll} / ${roll.length} m` : 'Est. roll unavailable', live?.grounded || !!roll && roll.roll * 1.5 > roll.length],
+    ...(ground && advice(ground) ? [[`Ground  ${phrase(ground).toLowerCase()}`, ground.held >= stuck] as [string, boolean]] : []),
   ]
 }
 

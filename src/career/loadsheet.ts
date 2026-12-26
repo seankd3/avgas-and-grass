@@ -1,5 +1,6 @@
 // Weight and balance for N72AK, a PA-18-150 Super Cub on 29" tundra tires.
 // Arms are metres aft of the wing leading edge datum, like the type certificate's inches.
+import type { Ground } from './ground'
 import type { Place, Surface } from './places'
 import { tires } from '../sim/gear'
 import { wallow, type Going } from '../sim/soft'
@@ -197,5 +198,6 @@ export interface LiveLoad {
   baggageKg: number
   companionKg?: number
   roll?: ReturnType<typeof departure>
+  ground?: Ground // the state of the strip under this load
   grounded?: boolean
 }

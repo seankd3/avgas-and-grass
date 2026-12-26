@@ -44,7 +44,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   /** How soaked the soil is. Break-up leaves it half full of meltwater, and hard frost sets it. */
   const soak = () => exposure.frozen ? 0 : Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
   /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
-  function going(x: number, z: number, out: Going) {
+  function going(x: number, z: number, out: Going, reach?: number) {
     const y = altitude(x, z), water = contact(x, z, season(), y)
     Object.assign(out, bare)
     if (water.ice || water.top > water.bed || y <= 0) return out
@@ -52,7 +52,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const wet = lies(x, z)
     out.soak = wet.soak
     out.low = wet.low
-    out.rut = store.rut(x, z)
+    out.rut = store.rut(x, z, reach)
     if (out.fresh > 0 || out.old > 0) out.packed = store.packed(x, z)
     return out
   }
@@ -89,8 +89,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
 
   return {
     exposure, store, mask, soak,
-    /** The going at a point. */
-    at: (x: number, z: number) => ({ ...going(x, z, under) }),
+    /** The going at a point, and the deepest rut within `reach` metres of it. */
+    at: (x: number, z: number, reach?: number) => ({ ...going(x, z, under, reach) }),
     /** How far a boot goes in at a point with `kg` more than the walker in the arms, and the share of the pace left. */
     walk(x: number, z: number, carried: number) {
       const { length, width, kg } = foot('pilot')

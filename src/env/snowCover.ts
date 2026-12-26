@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { trackUniforms, trenchLib } from '../fx/tracks/shader'
+import { size, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { laying, lieAt, pitch, type Lie } from '../sim/lie'
 import { canopyAt } from '../worldsim'
 
@@ -94,6 +94,11 @@ export const trodLib = trenchLib + /* glsl */ `
   // The most that any part of a plant is pressed.
   float trodNear(vec2 p, float reach){
     if(trackRing[0].w+trackRing[1].w==0.) return 0.;
+    // One blurred look at all of the ground within reach. Mostly there is nothing, and that is the end of it.
+    bool fine = trodHeld(trackRing[0],(p-trackRing[0].xy)*trackRing[0].z);
+    vec4 ring = fine ? trackRing[0] : trackRing[1];
+    vec2 uv = (p-ring.xy)*ring.z;
+    if(!trodHeld(ring,uv) || textureLod(trackMask,vec3(uv,fine ? 0. : 1.),log2(2.*reach*ring.z*${size}.))==vec4(0.)) return 0.;
     return max(trodFlat(trodAt(p)),max(
       max(trodFlat(trodAt(p+vec2(reach,0.))),trodFlat(trodAt(p-vec2(reach,0.)))),
       max(trodFlat(trodAt(p+vec2(0.,reach))),trodFlat(trodAt(p-vec2(0.,reach))))));

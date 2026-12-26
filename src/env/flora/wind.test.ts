@@ -65,7 +65,7 @@ function shoots(g: T.BufferGeometry, air: unknown) {
     if (t === 0) out.push([])
     last = t
     load(g, i)
-    out.at(-1)!.push(grass.shoot(air).c[0].slice(0, 3))
+    out.at(-1)!.push(grass.shoot(air, grass.shootLaid()).c[0].slice(0, 3))
   }
   return out
 }
@@ -154,7 +154,7 @@ it('lays tall grass flatter, shows its pale side and lets each blade answer in i
   load(fine.geometry, tip)
   const pale = (height: number, at = air) => {
     tuft.root = [0, 0, 0, height]
-    return grass.shoot(at).c[0][3]
+    return grass.shoot(at, grass.shootLaid()).c[0][3]
   }
   expect(pale(.45)).toBeGreaterThan(pale(.2))
   expect(pale(.34)).toBeGreaterThan(3 * pale(.34, setup({ ...breeze, wx: 2, gust: .3 }).run(2)))
@@ -186,7 +186,7 @@ it('never jumps as the wind veers, or as its clock starts again', () => {
     air.conditions.wx = 15 * Math.cos(a)
     air.conditions.wz = 15 * Math.sin(a)
     const now = run(1 / 60)
-    const blade = grass.shoot(now).c[0].slice(0, 3) as V, tree = top(now, 8, 14)
+    const blade = grass.shoot(now, grass.shootLaid()).c[0].slice(0, 3) as V, tree = top(now, 8, 14)
     if (last) {
       expect(away(blade, last[0])).toBeLessThan(.05)
       expect(away(tree, last[1])).toBeLessThan(.12)
@@ -331,7 +331,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const body = expand(shader.vertexShader).replace(/\bNUM_\w+\b/g, '0')
     // Motion vectors ask for last frame's place at the end of main.
     const main = kind === 'grass'
-      ? body.replace(/}\s*$/, 'vec4 old=vec4(transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz,1.); gl_Position+=old*1e-9; }') : body
+      ? body.replace(/}\s*$/, 'vec4 old=vec4(transformed+shoot(plantAirBefore,laid)[0].xyz-pose[0].xyz,1.); gl_Position+=old*1e-9; }') : body
     const input = `#version 300 es
       precision highp float; precision highp int;
       #define varying out

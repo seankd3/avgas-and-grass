@@ -154,6 +154,12 @@ export function createMounds(scene: T.Scene, drifts: Drifts) {
 
   /** The banks of the nearest lived-in strip, from end to end, so they show from the air. */
   function heap(eye: T.Vector3) {
+    // Nothing is heaped until snow is cleared, and nothing is looked up for it.
+    if (!bankHeight(drifts.snow.fresh)) {
+      if (banks) banks.mesh.visible = false
+      bankVersion = -1
+      return
+    }
     const s = strips.find(s => (s.x - eye.x) ** 2 + (s.z - eye.z) ** 2 < 2500 ** 2 && drifts.bank(s, 1))
     if (s === strip && bankVersion === drifts.version) return
     bankVersion = drifts.version

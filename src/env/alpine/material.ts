@@ -66,22 +66,74 @@ export const highCountry = /* glsl */ `
       macroPbr = mix(macroPbr,face,sheer.x);
     }
 
+    // The rock itself, cut by its own beds and joints (strata.ts). Each cut is
+    // a quarter of the last and goes once its blocks are too small to see.
+    int country = rockAt(ground.xz);
+    mat3 grid;
+    vec3 block, habit;
+    rockFrame(country,grid,block,habit);
+    vec3 inRock = ground*grid, faceInRock = axis*grid;
+    inRock.z += 34.*landNoise(ground.xz/vec2(430.,390.))+7.*landNoise(ground.xz/vec2(137.,121.));
+    float foot = .5*(length(gDx)+length(gDy));
+    // No joint runs dead straight. Chips have come off along every edge.
+    float chipped = 1.-smoothstep(.08,.26,foot);
+    if(chipped>0.){
+      vec2 chip = vec2(landNoise(inRock.xy*1.1+inRock.z*.6),landNoise(inRock.yx*1.3-inRock.z*.8))-.5
+        +.35*(landNoise(inRock.xy*4.9+inRock.z*3.7)-.5);
+      // The same few centimetres along the face, however it meets the joint.
+      inRock += .17*chipped*vec3(chip,chip.x+chip.y)*sqrt(max(vec3(.02),1.-faceInRock*faceInRock));
+    }
+    vec3 lean = vec3(0.), great = vec3(0.), piece = vec3(0.);
+    float cleft = 0., ledgeShelf = 0., bedSeam = 0., blockTone = 0., bedTone = 0., vein = 0., garden = 0.;
+    vec3 blockSize = block*54.8;
+    float broken = 1.;
+    for(int k=0;k<4;k++){
+      float seen = 1.-smoothstep(.09,.3,foot/min(blockSize.x,min(blockSize.y,blockSize.z)));
+      if(seen<=0.) break;
+      Cut cut = cutRock(inRock,faceInRock,blockSize,habit.x,habit.y,40*k,foot);
+      // Some blocks stand whole and others are shattered through.
+      seen *= broken;
+      broken *= mix(.3,1.,smoothstep(.3,.62,cut.dice.z));
+      float share = k==0 ? .55 : k==3 ? .6 : .9;
+      lean += seen*share*cut.tilt;
+      cleft = max(cleft,seen*cut.cleft*(k==3 ? .6 : 1.));
+      ledgeShelf = max(ledgeShelf,seen*cut.shelf);
+      bedSeam = max(bedSeam,seen*cut.shade);
+      blockTone += seen*share*(cut.dice.x-.5);
+      bedTone += seen*share*(cut.hard-.5);
+      vein = max(vein,seen*smoothstep(.93,.95,cut.hard)*step(1.5,float(k)));
+      if(k==0) great = cut.dice;
+      if(k<2){ piece = cut.dice; garden = max(garden,seen*cut.shelf); }
+      blockSize *= .25;
+    }
+
+    // A photograph of a cliff gives the grain. Each block shows another part of
+    // it. Before its repeat could show, a larger print takes over, shifted
+    // from one great block to the next, and that one runs out in its turn.
     vec3 rockPlanes = trimWeights(planes,.05);
-    vec3 midScale = vec3(93.,70.,93.);
+    vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);
-    vec4 midPbr = triHexPbr(q/midScale,qDx/midScale,qDy/midScale,rockPlanes,0.,midGrad);
+    float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(.45,1.5,foot);
+    if(larger<1.){
+      vec3 print;
+      midPbr = mix(midPbr,cliffPhoto(ground/9.3+7.*piece,gDx/9.3,gDy/9.3,rockPlanes,print),1.-larger);
+      midGrad += .55*(1.-larger)*print;
+    }
+    if(larger*grained>0.){
+      vec3 print;
+      midPbr += larger*(mix(vec4(.233,.145,.084,.669),cliffPhoto(ground.yzx/61.+5.*great,gDx.yzx/61.,gDy.yzx/61.,rockPlanes.yzx,print),grained)-vec4(.233,.145,.084,.669));
+      midGrad += .55*larger*grained*print.zxy;
+    }
 
     vec3 fineGrad = vec3(0.);
     vec2 finePbr = vec2(.67,.159);
-    float nearRock = 1.-smoothstep(650.,1500.,dist);
+    float nearRock = 1.-smoothstep(.018,.06,foot);
     if(nearRock>0.){
-      // Keep this cavity projection fixed. It drives fault, bedding
-      // and the post-attenuation snow fetch threshold below.
-      vec3 fineScale = vec3(19.,14.,19.);
-      vec3 fineQ = ground/fineScale+.03*(rough.b-.5);
+      vec3 fineScale = vec3(2.9);
+      vec3 fineQ = ground/fineScale+3.*piece.yzx;
       vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,rockPlanes,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
-      fineGrad *= nearRock;
+      fineGrad *= .5*nearRock;
     }
 
     float rockCav = clamp(.46*midPbr.a + .36*macroPbr.a + .18*finePbr.x,0.,1.);
@@ -105,40 +157,36 @@ export const highCountry = /* glsl */ `
     float bench = smoothstep(.82,.96,apronSlope)*(1.-dampSlope)*(1.-cutbank);
     float oxide = clamp(.14+.44*south+.58*(broad.b-.5)+.62*(midPbr.a-.55)+.36*blocks-.26*dampSlope,0.,1.);
 
-    // Spend the former 640 m normal tap on the dipping bedding plane.
-    // The macro albedo still supplies the original snow placement cavity.
-    // Use the same strike and dip to reconstruct its gradient in world space.
-    // Broad drainage bends the beds, while smaller fractures stay welded to
-    // the rock at every LOD. RG are signed gradients, BA are cavity and mineral.
-    vec3 strike = vec3(.81,.09,-.586)/487.;
-    vec3 dip = vec3(.21,1.,.13)/184.;
-    vec2 beds = vec2(dot(strike,ground),dot(dip,ground))
-              + vec2(.41,-.31)*(broad.b-.5)+vec2(.023,.042)*(rough.b-.5);
     float wallRock = smoothstep(.08,.78,cliff+.35*cutbank+.35*(1.-slope));
-    // The broad fold stays continuous across the range. Within it, cleave
-    // the wall into roughly 14 x 6 m blocks (12 cells per repeat). Scale
-    // the footprint with the cells so distant joints filter away.
-    vec2 jointsPerBed = vec2(2.9,2.55);
-    vec4 joint = textureGrad(patterns,vec3(beds*jointsPerBed,1.),
-                             vec2(dot(strike,gDx),dot(dip,gDx))*jointsPerBed,
-                             vec2(dot(strike,gDy),dot(dip,gDy))*jointsPerBed);
-    vec3 macroGrad = strike*(487.*(joint.r-.5))+dip*(184.*(joint.g-.5));
-    float cleft = (1.-smoothstep(.43,.85,joint.b+.19*(midPbr.a-.66)))*wallRock;
-    float quartz = smoothstep(.47,.84,joint.a+.32*blocks)*wallRock;
-    fan = smoothstep(.09,.81,fan+.12*(finePbr.x-.66)+.11*(joint.a-.5));
+    // Cracks weather out on bare walls. Gentler ground hides them in soil.
+    float bare = .08+.92*wallRock;
+    cleft *= bare*(1.-.6*cutbank);
+    vec4 joint = vec4(0.,0.,1.-.45*cleft,clamp(.5+.8*blockTone+.35*bedTone,0.,1.));
+    vec3 macroGrad = grid*lean;
+    float quartz = vein*wallRock*(country==2 ? 1. : country==1 ? .5 : 0.);
+    // Stones end where the rock starts, not in a blur.
+    fan = smoothstep(.27,.60,fan+.12*(finePbr.x-.66)+.45*(midPbr.a-.669)+.18*(joint.a-.5));
 
-    // Normalize photogrammetry rock layers relative to their linear means so
-    // real rock fractures, mineral veins, and crevices modulate the Alaskan palette.
-    vec3 midRel = clamp(midPbr.rgb/vec3(.232,.145,.083),vec3(.32),vec3(2.1));
-    float fineRel = clamp(finePbr.y/.159,.38,1.9);
+    // The photographs give light and dark. The kind of rock gives the colour,
+    // the same one its fallen pieces wear.
+    float midRel = clamp(dot(midPbr.rgb,vec3(.3,.58,.12))/.164,.45,1.8);
+    float fineRel = clamp(finePbr.y/.154,.38,1.9);
     float macroLum = clamp(dot(macroPbr.rgb,vec3(.3,.58,.12))/.096,.36,2.0);
-    vec3 photoRock = mix(midRel,midRel*fineRel,.52*nearRock) * mix(.82,macroLum,.42);
+    float photoRock = mix(midRel,midRel*fineRel,.52*nearRock)*mix(mix(.82,macroLum,.42),1.,.75*cliff);
 
-    vec3 darkSlate = vec3(.083,.089,.098);
-    vec3 warmRock = vec3(.262,.216,.166);
-    vec3 granite = mix(darkSlate,warmRock,oxide);
-    granite = mix(granite,vec3(.372,.354,.320),.73*quartz);
-    vec3 stone = granite * photoRock;
+    vec3 colour = vec3(.256,.236,.212)*rockTone(country)*mix(vec3(.93,.98,1.05),vec3(1.09,1.,.89),oxide);
+    if(country==0) colour *= mix(vec3(.50,.54,.60),vec3(1.24,1.15,1.02),smoothstep(-.42,.42,bedTone));
+    else if(country==2) colour *= mix(vec3(.66,.74,.78),vec3(1.26,1.22,1.12),smoothstep(-.4,.4,bedTone));
+    else if(country==3) colour *= mix(vec3(1.),vec3(1.35,1.02,.9),smoothstep(.25,.6,bedTone));
+    colour *= 1.+.5*blockTone;
+    colour = mix(colour,vec3(.40,.385,.355),.75*quartz);
+    // Water off each ledge leaves dark streaks down the face.
+    float washed = cliff*(1.-smoothstep(.3,1.2,foot));
+    if(washed>0.){
+      float runs = landNoise(vec2(.83*(inRock.x+inRock.y),.055*inRock.z))+.5*landNoise(vec2(2.9*(inRock.x-inRock.y),.13*inRock.z));
+      colour *= 1.-.42*washed*smoothstep(.78,1.12,runs);
+    }
+    vec3 stone = colour*photoRock;
 
     // Subalpine slopes and talus shoulders blend in the real aerial mossy-rock photo.
     // Keep planar macroPbr off steep rock faces so triplanar midPbr and joints stay crisp.
@@ -153,7 +201,7 @@ export const highCountry = /* glsl */ `
     float scarp = (1.-smoothstep(.37,.73,slope+.10*blocks))*(1.-.62*cleft);
     vec3 bluffSoil = mix(vec3(.098,.078,.056),vec3(.225,.180,.126),clamp(.45+.75*(midPbr.a-.5)+.5*(finePbr.x-.5),0.,1.)) * fineRel;
     stone = mix(stone,bluffSoil*(.76+.42*finePbr.x),cutbank*(.84-.70*scarp));
-    vec3 scree = vec3(.278,.251,.211)*(.74+.46*rough.b)*mix(vec3(1.),photoRock,.54);
+    vec3 scree = vec3(.236,.213,.182)*(.74+.46*rough.b)*mix(1.,photoRock,.54)*mix(vec3(1.),rockTone(country),.8);
     stone = mix(stone,scree,fan);
     stone = mix(stone,vec3(.194,.207,.152)*macroLum,bench*ledge*.82);
 
@@ -166,7 +214,7 @@ export const highCountry = /* glsl */ `
     float bedding = smoothstep(.43,.78,rockCav+.24*(midPbr.a-.66));
     float reliefGain = mix(1.,.68+.52*bedding,facets);
     stone *= creviceAO*reliefGain*(1.-.14*dampSlope+.22*crest);
-    stone *= 1.+wallRock*(.44*(joint.a-.5)-.42*cleft);
+    stone *= 1.-.62*cleft*(1.-fan);
     float pocketAO = clamp(.64*cleft+.42*fault+.56*(.68-rockCav),0.,1.);
 
     // Dark undercut turf lip where forest floor meets a steep river cutbank.
@@ -174,34 +222,21 @@ export const highCountry = /* glsl */ `
     stone *= 1.-.38*turfLip;
 
     fracture = midGrad*(.96+1.08*facets)
-             + macroGrad*(.14+wallRock*(.46+.56*cleft))*(1.-fan)
+             + macroGrad*(.16+.84*wallRock)*(1.-fan)
              + fineGrad*(.66+.74*facets+.48*fan+.44*cutbank)
              + vec3(rough.r-.5,0.,rough.g-.5)*.32;
 
-    // A hard bed stands proud above softer slate. Follow the dipping joint
-    // field across faces, breaking the lip where the rock has already split.
-    // Lower ledges catch pale weathering, with a recessed seam just above.
     float outcropFace = max(upland,scarp)*facets*(1.-fan);
-    float ledgeShelf = 0., bedSeam = 0.;
-    if(outcropFace>0.){
-      float fold = .16*sin(6.2832*(1.37*beds.y+.48*beds.x));
-      // Slip along the fractures offsets neighbouring shelves. The packed
-      // mineral channel is constant on each slab beneath the broader folds.
-      float phase = 11.3*beds.y+fold+.33*(joint.a-.5)+.13*(midPbr.a-.66);
-      float footprint = 11.3*(abs(dot(dip,gDx))+abs(dot(dip,gDy)));
-      float soften = .014+.6*footprint;
-      float intact = smoothstep(.22,.71,joint.a+.34*blocks)*(1.-.76*cleft);
-      float width = .031+.046*intact;
-      float reveal = outcropFace*(1.-smoothstep(.09,.36,footprint));
-      float seam = strand(abs(fract(phase)-.5),width,soften)*reveal;
-      float shelf = strand(abs(fract(phase+.13)-.5),.071,soften)*reveal*intact;
-      stone *= 1.-.30*seam;
-      stone += vec3(.062,.056,.046)*shelf*creviceAO;
-      fracture += (dip*184.)*(.44*shelf-.26*seam);
-      pocketAO += (1.-pocketAO)*.56*seam;
-      ledgeShelf = shelf;
-      bedSeam = seam;
-    }
+    ledgeShelf *= outcropFace;
+    bedSeam *= outcropFace;
+    // Shade lies under each overhang. Rubble and, lower down, plants hold on
+    // the ledges.
+    stone *= 1.-.68*bedSeam;
+    float growth = (1.-smoothstep(500.,1050.,h))*smoothstep(.45,.75,garden*outcropFace+.5*(rough.b-.5)+.3*(midPbr.a-.6));
+    vec3 lodged = mix(scree*1.12,mix(vec3(.052,.066,.026),vec3(.128,.112,.042),rough.b),growth);
+    stone = mix(stone,lodged,.9*smoothstep(.3,.55,ledgeShelf+.8*(midPbr.a-.669)));
+    fracture += grid[2]*(.62*ledgeShelf-.3*bedSeam);
+    pocketAO += (1.-pocketAO)*.7*bedSeam;
 
     // Prevailing westerlies scour exposed crests and load the lee lip.
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
@@ -209,7 +244,7 @@ export const highCountry = /* glsl */ `
     // Collect snow consistently in rock crevices, joints, bedding seams and
     // horizontal ledges instead of pushing it onto raised stone crowns.
     float rockHollow = .62 - rockCav;
-    float crevice = .42*cleft + .24*(.55 - joint.b) + .35*ledgeShelf + .22*bedSeam + .26*(.66 - finePbr.x);
+    float crevice = .2*cleft + .24*(.55 - joint.b) + .35*ledgeShelf + .22*bedSeam + .26*(.66 - finePbr.x);
     // The 2 m grain fades out with distance (233 * .52 = 121.16 in terrain.ts).
     // Remove its exact contribution from the snow line so snowfields stay fixed on approach.
     float line = ground.y+233.*m-121.16*(grain.b-.5)-181.*axis.z+205.*hollow+135.*chute
@@ -237,22 +272,22 @@ export const highCountry = /* glsl */ `
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
     float stoneRoughness = .94-.52*wetRock*(1.-fan);
-    // On exposed faces the 38 m projection loses individual chips at
-    // walking distance. Follow dipping beds at a second scale, with a
-    // slight slip at the joints. Leave the snow and talus masks alone.
+    // At walking distance a second, closer scale shows individual chips.
+    // Leave the snow and talus masks alone.
     float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
+    closeWall *= 1.-smoothstep(.006,.02,foot);
     if(closeWall>0.){
-      vec3 scale = vec3(5.3,4.1,5.3);
-      vec3 chips = ground/scale+.19*(joint.a-.5);
+      vec3 scale = vec3(.93);
+      vec3 chips = ground/scale+5.*piece;
       chips.y += .21*chips.x+.13*chips.z;
       vec3 dx = gDx/scale, dy = gDy/scale;
       dx.y += .21*dx.x+.13*dx.z;
       dy.y += .21*dy.x+.13*dy.z;
       vec3 chipGrad;
       vec2 detail = triDetailPbr(chips,dx,dy,rockPlanes,chipGrad);
-      float fresh = smoothstep(.50,.83,detail.x+.48*(detail.y-.159));
+      float fresh = smoothstep(.50,.83,detail.x+.48*(detail.y-.154));
       float split = 1.-smoothstep(.26,.63,detail.x);
-      stone *= 1.+closeWall*clamp(.44*(detail.y/.159-1.)+.28*(fresh-.5)-.22*split,-.51,.73);
+      stone *= 1.+closeWall*clamp(.44*(detail.y/.154-1.)+.28*(fresh-.5)-.22*split,-.51,.73);
       stone += vec3(.024,.023,.020)*closeWall*fresh*(.28+.72*quartz);
       fracture += chipGrad*closeWall*(.87+.58*split);
       pocketAO += (1.-pocketAO)*closeWall*.48*split;

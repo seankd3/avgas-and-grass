@@ -199,6 +199,9 @@ export function contactHeight(x: number, z: number) {
   return y > 0 ? y + inland(x, z) : y
 }
 
+/** Beds of rock lie in broad folds. How far one is lifted here, in metres. */
+export const fold = (x: number, z: number) => 34 * noise(x / 430, z / 390) + 7 * noise(x / 137, z / 121)
+
 // Buttresses, broken ribs and cliff bands on steep rock, below what the 10 m
 // survey can hold. `crag` runs from 0 on easy ground to 1 on a face. Turn each
 // octave off the last so the lattice of the noise never lines up.
@@ -213,18 +216,19 @@ function crags(x: number, z: number, y: number, crag: number) {
   const broken = 0.45 + 1.1 * buttress
   let out = 34 * face * (buttress - 0.55) + crag * broken * (
     12 * (rib((x + bend) / 39, (z - bend) / 43) - 0.55) +
-    5 * (rib((u - bend) / 15, (v + bend) / 17) - 0.55) +
-    1.8 * (rib((0.28 * x - 0.96 * z) / 6.1, (0.96 * x + 0.28 * z) / 5.7) - 0.55))
+    // Anything finer comes out of the mesh as spikes. The drawn face breaks
+    // into its blocks instead (src/env/alpine/cliff.ts).
+    2.6 * (rib((u - bend) / 19, (v + bend) / 21) - 0.55))
   if (face > 0.02) {
     // Hard beds stand as bands of cliff with a ledge of rubble above each.
     // They pinch out sideways and wander, so no contour runs far.
     const thick = 39
-    const level = (y + out + 90 * noise(x / 330, z / 290) + 0.21 * x - 0.13 * z) / thick
+    const level = (y + out + fold(x, z) + 0.12 * x - 0.08 * z) / thick
     // Thick and thin beds alternate unevenly.
     const h = level + 0.34 * Math.sin(2.3 * level) + 0.2 * Math.sin(5.1 * level + 1.3)
     const f = h - Math.floor(h)
     const strong = face * smooth(0.38, 0.72, noise(x / 97 + 3.7 * Math.floor(h), z / 89))
-    out += 0.6 * thick * strong * (smooth(0.42, 0.86, f) - f)
+    out += 0.6 * thick * strong * (smooth(0.46, 0.8, f) - f)
   }
   return out
 }

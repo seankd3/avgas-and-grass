@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { blend, clamp, smooth } from '../land'
 import { slabs } from './alpine/material'
+import { strata } from './alpine/strata'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './relief'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
@@ -192,7 +193,7 @@ it('conserves height and albedo when weak hex and projection taps drop out', () 
 
 it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
-  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
+  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + strata + pbrTerrainLib + terrainLighting
   expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
   const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
   expect(ray).toContain('max(abs(viewDir.y),.25)')
@@ -217,9 +218,9 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
   // The meadow and the scree underfoot each take one stochastic sample.
   expect((fragment + highCountry).split('hexPbr(')).toHaveLength(3)
-  for (const sample of ['triHexPbr', 'slabField']) {
-    expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
-  }
+  expect((fragment + highCountry).split('slabField(')).toHaveLength(2)
+  // One print of the cliff photograph near by, one far off, both only where they hand over.
+  expect(highCountry.split('cliffPhoto(')).toHaveLength(3)
 })
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
@@ -463,26 +464,6 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
     expect(high.fracture).toBeGreaterThan(1.1)
   }
   expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
-})
-
-it('distinguishes a mineral shelf from its recessed seam and fades both when unresolved', () => {
-  const band = slabs.match(/float strand\([^{]+\)\{([^}]+)\}/)![1]
-  const relief = highCountry.match(/float soften = [^]*?pocketAO \+= [^;]+;/)![0]
-  const site = new Function('phase', 'footprint', 'cleft', 'smoothstep', 'vec3', `
-    const { min, abs, floor } = Math, fract = x => x-floor(x)
-    function strand(d,w,f){${band}}
-    const joint = { a: .8 }, blocks = 0, outcropFace = 1, creviceAO = 1, dip = 1/184
-    let stone = .15, pocketAO = 0, fracture = 0
-    ${relief.replaceAll('float ', 'const ')}
-    return [stone, pocketAO, fracture]
-  `)
-  const sample = (phase: number, pixel = .01, cleft = 0) => site(phase, pixel, cleft, smooth, (r: number) => r)
-  const shelf = sample(.37), seam = sample(.5)
-  expect(shelf[0]).toBeGreaterThan(sample(.37, .01, 1)[0])
-  expect(seam[0]).toBeLessThan(.15)
-  expect(seam[1]).toBeGreaterThan(.5)
-  expect(shelf[2] * seam[2]).toBeLessThan(0)
-  for (const phase of [.37, .5, -1.5]) expect(sample(phase, .4)).toEqual([.15, 0, 0])
 })
 
 it('exposes rock on steep lowland scarps and keeps thin glacier ice in their joints', () => {

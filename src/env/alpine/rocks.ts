@@ -52,8 +52,17 @@ function sizeOf(kind: Kind, pick: number, fall: number, hollow: number, lean: nu
   return 0.16 + 0.5 * p ** 2 + (p > 0.86 ? 1.5 * ((p - 0.86) / 0.14) ** 2 * (0.5 + hollow) : 0) + huge
 }
 
-// The rocks of one 16 m plot. The same plot always returns the same rocks.
-export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
+/** Boulders from this size up are drawn beyond the plots around the eye. */
+const boulder = 0.9
+/** Scree underfoot is smaller than this, everything else larger. */
+const litterSize = 0.158
+const nearPlots = 11, farPlots = 30
+/** How far off a rock is drawn, in metres. It sinks into the ground over the last fifth. */
+export const seenTo = (size: number) => size < litterSize ? 9 + size * 75 : Math.min(24 + size * 230, (size < boulder ? nearPlots : farPlots) * cell - 8)
+
+// The rocks of one 16 m plot. The same plot always returns the same rocks, and
+// asked for its boulders alone, the same boulders.
+export function rockPlot(i: number, j: number, fine: boolean, boulders = false): Rock[] {
   const span = fine ? 8 : cell
   const left = i * span, top = j * span
   const mid = altitude(left + span / 2, top + span / 2)
@@ -70,6 +79,7 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
   for (let k = 0; k < count; k++) {
     const x = left + rng() * span, z = top + rng() * span
     const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
+    if (boulders && pick < 0.7) continue
     const y = altitude(x, z)
     if (y < from) continue
     const scree = ecology(x, z)?.scree ?? smooth(420, 700, y)
@@ -88,9 +98,9 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
     const cover = clamp((0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
     if (roll > cover) continue
     const kind = rockKind(x, z)
-    const size = fine ? 0.05 + 0.15 * pick * pick
+    const size = fine ? 0.05 + 0.105 * pick * pick
       : sizeOf(kind, pick, fallAt((x - left) / span, (z - top) / span), hollow, lean)
-    if (!clearFootprint(x, z, size)) continue
+    if ((boulders && size < boulder) || !clearFootprint(x, z, size)) continue
     const shape = Math.floor(cut * shapesHere(x, z))
     const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, lean - 0.5, tint - 0.5)
     if (!lie) continue
@@ -112,6 +122,10 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       mat3 turn = mat3(instanceMatrix);
       // Texture follows the rock, so each piece shows a different part.
       float span = length(turn[0]);
+      // Far off it sinks out of sight a little at a time, never all at once.
+      float seenTo = span<${litterSize} ? 9.+span*75. : min(24.+span*230.,span<${boulder} ? ${nearPlots * cell - 8}. : ${farPlots * cell - 8}.);
+      float sunk = smoothstep(.8,.98,distance(cameraPosition,instanceMatrix[3].xyz)/seenTo);
+      if(sunk>0.) transformed = transformed*(1.-sunk)-sunk*inverse(turn)*vec3(0.,span*fract(instanceColor.z)+.02,0.);
       rockAt = position*span + fract(instanceMatrix[3].xyz*vec3(.137,.211,.173))*3.;
       rockNormal = normal;
       rockLook = rockLooks[int(instanceColor.z)];
@@ -172,11 +186,14 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
 
 // Plots around the eye, nearest first. Building stops at the deadline, so a
 // fast pass over a ridge fills in over a few frames instead of stalling one.
-function plots(radius: number, fine: boolean) {
-  const size = fine ? 8 : cell
+function plots(radius: number, fine: boolean, inside = -1) {
+  const size = fine ? 8 : cell, boulders = inside >= 0
   const offsets: [number, number][] = []
   for (let i = -radius; i <= radius; i++)
-    for (let j = -radius; j <= radius; j++) if (i * i + j * j <= (radius + 0.5) ** 2) offsets.push([i, j])
+    for (let j = -radius; j <= radius; j++) {
+      const far2 = i * i + j * j
+      if (far2 <= (radius + 0.5) ** 2 && (!boulders || far2 > (inside + 0.5) ** 2)) offsets.push([i, j])
+    }
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
   const built = new Map<number, Rock[]>()
   return (eye: T.Vector3, deadline: number, visit: (plot: Rock[]) => void) => {
@@ -191,7 +208,7 @@ function plots(radius: number, fine: boolean) {
           full = false
           continue
         }
-        built.set(key, (plot = rockPlot(a + i, b + j, fine)))
+        built.set(key, (plot = rockPlot(a + i, b + j, fine, boulders)))
         fresh++
       }
       visit(plot)
@@ -228,7 +245,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
   })
   const [near, far, scree] = layers
   const all = layers.flatMap(layer => layer.meshes)
-  const coarse = plots(11, false), litter = plots(3, true)
+  const coarse = plots(nearPlots, false), beyond = plots(farPlots, false, nearPlots), litter = plots(3, true)
   const last = new T.Vector3(Infinity, 0, 0)
   let complete = false
   function put({ cuts, meshes }: (typeof layers)[number], rock: Rock) {
@@ -253,19 +270,21 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     for (const mesh of all) mesh.count = 0
     const height = eye.y - altitude(eye.x, eye.z)
     const deadline = performance.now() + 1.6
-    if (height < 190) {
-      complete = coarse(eye, deadline, (plot) => {
+    complete = true
+    if (height < farPlots * cell) {
+      const show = (plot: Rock[]) => {
         for (const rock of plot) {
           const d = Math.hypot(rock.x - eye.x, rock.y - eye.y, rock.z - eye.z)
-          // Retire each rock once it covers only a couple of pixels.
-          if (d > 24 + rock.size * 230) continue
-          put(d < 5 + rock.size * 13 ? near : far, rock)
+          if (d < seenTo(rock.size)) put(d < 5 + rock.size * 13 ? near : d < 130 ? far : scree, rock)
         }
-      })
+      }
+      complete = coarse(eye, deadline, show)
+      // Farther boulders are worked out once everything around the eye lies.
+      complete = beyond(eye, complete ? deadline : 0, show) && complete
       if (height < 14) complete = litter(eye, deadline, (plot) => {
-        for (const rock of plot) if (Math.hypot(rock.x - eye.x, rock.z - eye.z) < 9 + rock.size * 75) put(scree, rock)
+        for (const rock of plot) if (Math.hypot(rock.x - eye.x, rock.y - eye.y, rock.z - eye.z) < seenTo(rock.size)) put(scree, rock)
       }) && complete
-    } else complete = true
+    }
     for (const mesh of all) {
       mesh.visible = mesh.count > 0
       if (!mesh.count) continue

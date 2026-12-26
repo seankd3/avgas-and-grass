@@ -294,30 +294,6 @@ export const pbrTerrainLib = /* glsl */ `
     hexTap(uv, dx, dy, v3, layer, bw.z, alb, normXY);
     return alb;
   }
-
-  // Triplanar stochastic hex-tiling with world-space normal gradient output.
-  // Drops negligible axes via sharpened weights w so flat/cardinal slopes only
-  // evaluate 1-2 planes.
-  vec4 triHexPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, out vec3 grad){
-    vec4 alb = vec4(0.);
-    grad = vec3(0.);
-    if(w.x > 0.){
-      vec2 n;
-      alb += w.x * hexPbr(q.zy, dqx.zy, dqy.zy, layer, n);
-      grad += w.x * vec3(0., n.y, n.x);
-    }
-    if(w.y > 0.){
-      vec2 n;
-      alb += w.y * hexPbr(q.xz, dqx.xz, dqy.xz, layer, n);
-      grad += w.y * vec3(n.x, 0., n.y);
-    }
-    if(w.z > 0.){
-      vec2 n;
-      alb += w.z * hexPbr(q.xy, dqx.xy, dqy.xy, layer, n);
-      grad += w.z * vec3(n.x, n.y, 0.);
-    }
-    return alb;
-  }
 `
 
 // The alpine chunk owns the triplanar samples. Resolve both masks there,

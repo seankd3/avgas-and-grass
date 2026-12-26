@@ -7,6 +7,7 @@ import { understory } from './understory'
 import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
+import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
 import { rockField } from './alpine/rocks'
 import { stack } from '../render/stack'
@@ -47,8 +48,8 @@ export function terrain(
   // shadow plumbing. Both render equations are replaced with terrainLighting.
   const material = new T.MeshLambertMaterial()
   const bed = groundRelief()
-  // The crowns of the canopy, then the joints of the rock.
-  const patterns = stack([crownAtlas(), jointMap()])
+  // The crowns of the canopy, the cracks of the ice, then which rock lies where.
+  const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
   const ridges = ridgeMap()
   const pbr = createPbrTerrain(fullDetail)
   const fields = providers['./fields.ts']?.createTerrainFields(pour)
@@ -151,6 +152,7 @@ export function terrain(
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
+      ${strata}
       ${trackLib}
       ${wedgeLib}
     ` +

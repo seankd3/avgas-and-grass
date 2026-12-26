@@ -240,10 +240,10 @@ it.each(['bear', 'moose'])('picks up a real %s behind the camera before it enter
     .find(plot => plot[0]?.brain.species === species)![0]
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   camera.position.copy(animal.p)
-  camera.position.z -= 15
+  camera.position.z -= 20
   const wildlife = createWildlife(scene, land)
   wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
-  expect(wildlife.nearestDanger(camera.position, 14)).toBeUndefined()
+  expect(wildlife.nearestDanger(camera.position, 19)).toBeUndefined()
   expect(wildlife.nearestDanger(camera.position, 55)).toEqual(animal.p)
   wildlife.dispose()
 })

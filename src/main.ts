@@ -196,6 +196,8 @@ if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast 
 // What people on foot walk on and around, once there is a world to collide with.
 let footing: Footing | undefined
 const wayOn = { x: 0, z: 0 }
+/** Standing on the land or on lake ice. */
+const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -431,12 +433,12 @@ const onFoot = await walkAround({
   moved: () => aircraftModel.place(p),
   snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
   ground: tracks,
-  tread: (feet, kg, shod) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
+  tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
   footfall: (feet, facing, kg, speed, shod) => {
     // Not on a floor, a porch or a wing.
-    const ground = altitude(feet.x, feet.z), water = contact(feet.x, feet.z, world.season(), ground)
+    const water = contact(feet.x, feet.z, world.season())
     const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
-    if (Math.abs(feet.y - ground) < 0.15) {
+    if (onGround(feet)) {
       if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
       else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
       muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg, shod).depth, wading)

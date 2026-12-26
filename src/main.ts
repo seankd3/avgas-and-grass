@@ -27,7 +27,7 @@ import { sides } from './places/solid'
 import { fires } from './fx/flame'
 import { blaze } from './player/blaze'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
-import { collisions, standing } from './collision'
+import { Against, collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
 import { trails, trailsReady } from './wildlife/trails'
 import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
@@ -1420,13 +1420,14 @@ function fly(input: Controls) {
   // round the wing that caught; while it stays pressed against it, it stays where it was.
   // (A world carried over a live code swap may have been built before `struck` existed.)
   const root = aircraftModel.root
-  const struck =
+  const strike = () =>
     typeof collision.struck === 'function'
       ? collision.struck(root.position, root.quaternion)
       : collision.hits(root.position, root.quaternion)
         ? 'cabin'
         : undefined
-  if (struck) {
+  const struck = strike(), pressing = against.pressing
+  if (against.stops(!!struck) && struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
     const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
@@ -1439,8 +1440,8 @@ function fly(input: Controls) {
     p.rollRate *= 1 - lost
     p.pitchRate *= 1 - lost
     aircraftModel.place(p)
-    pressing = kept === undefined
-  } else pressing = false
+    against.settle(kept === undefined, () => !!strike())
+  }
   // Into a moose or a caribou: it is thrown, and the airplane pays for it.
   const met = wildlife.ram(root, p, p.mass)
   if (met) {
@@ -1455,7 +1456,7 @@ function fly(input: Controls) {
 // goes dark and the game returns to the menu. The career has already logged the accident.
 const edgeOfMap = 'Beyond the map'
 let parkedInside = false // out of the wind, on foot, with the airplane in the hangar or a shelter
-let pressing = false // against a tree or building since the last step
+const against = new Against() // a tree or building it touches
 const blackout =
   document.getElementById('blackout') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'blackout' })

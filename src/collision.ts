@@ -163,6 +163,26 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
   }
 }
 
+/**
+ * The airplane against something solid. It is put back where it was and held there, unless it was
+ * inside already, set down there or built around: then putting it back would hold it for good, and
+ * it is left to drive out.
+ */
+export class Against {
+  pressing = false
+  private inside = false
+  /** Whether what it touches this step may stop it. */
+  stops(touching: boolean) {
+    if (!touching) this.pressing = this.inside = false
+    return touching && !this.inside
+  }
+  /** Once it has been put back, or has broken through. `still` says whether it touches even there. */
+  settle(held: boolean, still: () => boolean) {
+    if (held && !this.pressing) this.inside = still()
+    this.pressing = held
+  }
+}
+
 export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[] = [], broken?: { has(x: number, z: number): boolean }) {
   await R.init()
   const world = new R.World({ x: 0, y: 0, z: 0 })

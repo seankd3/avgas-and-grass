@@ -72,8 +72,13 @@ it('draws the snow on the ice by the same sums that the wheels feel', () => {
   }
 })
 
-const trap = points.find(p => iceSnow(p.x, p.z, p.depth, p.inlet, 0.3, 0, 0, 0).flood > 0.95)!
-const sound = points.find(p => p.depth > 0.5 && iceSnow(p.x, p.z, p.depth, p.inlet, 0.3, 0, 0, 0).flood === 0)!
+/** A few lakes run downhill at a creek mouth in the survey. An airplane slides there, so stand on level ice. */
+const level = (p: (typeof points)[number]) => [-6, 0, 6].every(a => [-6, 0, 6].every(b => {
+  const c = contact(p.x + a, p.z + b, winter)
+  return c.ice && Math.abs(c.top - contact(p.x, p.z, winter).top) < 0.03
+}))
+const trap = points.find(p => level(p) && iceSnow(p.x, p.z, p.depth, p.inlet, 0.3, 0, 0, 0).flood > 0.95)!
+const sound = points.find(p => level(p) && p.depth > 0.5 && iceSnow(p.x, p.z, p.depth, p.inlet, 0.3, 0, 0, 0).flood === 0)!
 
 it('finds snow, bare ice and slush under the wheels on a frozen lake, and nothing new in other seasons', () => {
   const tracks = after(), at = tracks.at(trap.x, trap.z), dry = tracks.at(sound.x, sound.z)

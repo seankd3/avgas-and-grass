@@ -11,6 +11,7 @@
 // light soft-body behaviour: a crumpled wingtip is shorter afterwards, a crushed nose sits lower.
 // Forces and positions use the flight model's body axes: forward, up, right (m, N).
 import { clamp, smooth } from '../land'
+import { overload } from './floats'
 import { propeller as disc, wingtips, type Strut, type Wheels } from './gear'
 
 type V3 = [number, number, number]
@@ -29,6 +30,7 @@ export const parts = [
   'aileronLeft', 'aileronRight', 'elevator', 'rudder', // surfaces, hinges and cables
   'windshield', 'doors',
   'tankLeft', 'tankRight', // wing tanks: a split seam leaks
+  'floatLeft', 'floatRight', // bottoms stove in, compartments flooding
 ] as const
 export type Part = (typeof parts)[number]
 
@@ -163,10 +165,11 @@ export type Effects = {
   leak: [number, number] // fuel leaking from each wing tank, L/s
   roll: number // a bent frame's built-in roll, N m per unit dynamic pressure
   strut: number // the lowest load factor a damaged lift strut carries before the wing folds
+  flooded: [number, number] // share of each float's buoyancy lost to water inside
 }
 const none: Effects = {
   drag: 0, dragLeft: 0, dragRight: 0, liftLeft: 0, liftRight: 0, aileron: 1, elevator: 1, rudder: 1, thrust: 1, load: 1,
-  engine: 1, power: 1, seized: false, drowned: 0, vibration: 0, leak: [0, 0], roll: 0, strut: Infinity,
+  engine: 1, power: 1, seized: false, drowned: 0, vibration: 0, leak: [0, 0], roll: 0, strut: Infinity, flooded: [0, 0],
 }
 // Taped fabric still costs a quarter of a torn panel's drag; the tears list says which are taped.
 function fabric(s: State, side: 'Left' | 'Right' | 'Body') {
@@ -217,6 +220,8 @@ export function effects(s: State): Effects {
     roll: 0.9 * p.frame,
     // The PA-18's limit load is 3.8 g; a strut bent by half carries about half of it.
     strut: strut > 0.2 ? 3.8 * (1 - 0.8 * strut) : Infinity,
+    // Popped seams weep and are pumped out; a torn bottom floods most of its compartments.
+    flooded: [0.75 * smooth(0.25, 1, p.floatLeft), 0.75 * smooth(0.25, 1, p.floatRight)],
   }
 }
 
@@ -586,6 +591,18 @@ export function waterLoad(s: State, wheel: number, drag: number, dt: number) {
   else hurt(s, wheel ? 'legRight' : 'legLeft', (Math.max(0, drag - 9000) / 9000) * dt * 4)
 }
 
+// A float's bottom under a load (N) of water or ground, and the kJ it has just slid over gravel.
+// What it cannot carry goes up its struts into the fuselage.
+export function floatLoad(s: State, t: Tracker, side: number, load: number, slid: number, dt: number) {
+  const broken = overload(load, dt)
+  if (!broken && !slid) return
+  const part = side ? 'floatRight' : 'floatLeft', at: V3 = [0, -1.6, side ? 1 : -1]
+  hurt(s, part, broken + (slid / 1000) * 0.004)
+  hurt(s, 'frame', broken * 0.25)
+  if (broken) t.owe(part, 'crunch', at, broken, 0.05)
+  if (slid) t.owe(part + 'scrape', 'scrape', at, slid, 400)
+}
+
 // Into a tree or a building at `speed` (m/s): the part that hit takes the energy that went into
 // it. `what` is the cabin or a wing. Returns how much of the airplane's motion it stopped (0..1).
 export function obstacle(s: State, t: Tracker, what: 'cabin' | 'left' | 'right', speed: number, mass: number) {
@@ -628,6 +645,7 @@ const shop: Record<Part, [number, number]> = {
   tipLeft: [1100, 16], tipRight: [1100, 16], fabricLeft: [1400, 30], fabricRight: [1400, 30], fabricBody: [1600, 36],
   frame: [5200, 80], aileronLeft: [640, 8], aileronRight: [640, 8], elevator: [700, 9], rudder: [520, 7],
   windshield: [380, 4], doors: [300, 4], tankLeft: [600, 6], tankRight: [600, 6],
+  floatLeft: [2200, 30], floatRight: [2200, 30],
 }
 export const shopRate = 48 // $/h, as src/career/economy
 export function estimate(s: State) {
@@ -659,6 +677,7 @@ export const names: Record<Part, string> = {
   fabricLeft: 'Left wing fabric', fabricRight: 'Right wing fabric', fabricBody: 'Fuselage fabric', frame: 'Fuselage frame',
   aileronLeft: 'Left aileron', aileronRight: 'Right aileron', elevator: 'Elevator', rudder: 'Rudder',
   windshield: 'Windshield', doors: 'Doors', tankLeft: 'Left tank', tankRight: 'Right tank',
+  floatLeft: 'Left float bottom', floatRight: 'Right float bottom',
 }
 
 // What a pilot can do in the field with the toolbox, and how long it takes (minutes): duct tape

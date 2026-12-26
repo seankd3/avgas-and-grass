@@ -11,7 +11,7 @@ import { lieAt, laying, type Lie } from '../../sim/lie'
 import { ecology } from '../../worldsim'
 import { foot, type Walker } from './ground'
 import { trackMask } from './mask'
-import { trackUniforms } from './shader'
+import { laySnow } from '../../env/snowCover'
 import { Store, type Press } from './store'
 import { wornTrails } from './worn'
 import type { Trails } from '../../wildlife/trails'
@@ -147,7 +147,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
       const now = [exposure.fresh, soak(), season().snowlineShiftM, exposure.blowX, exposure.blowZ, exposure.crust, exposure.damp]
       if (now.some((v, i) => v !== seen[i])) felt.fill(NaN)
       seen = now
-      trackUniforms.trackSnow.value = exposure.fresh
+      laySnow(eye, exposure)
       mask?.update(eye, eye.y - altitude(eye.x, eye.z))
     },
     /** For the save. Restoring anything else leaves clean ground. */

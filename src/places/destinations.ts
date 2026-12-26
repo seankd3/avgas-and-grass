@@ -251,7 +251,7 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
 
 export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (strip: Strip) => { x: number; z: number }) {
   const material = siding(),
-    trim = new T.MeshStandardMaterial({ roughness: 0.74 })
+    trim = new T.MeshStandardMaterial({ roughness: 0.74, userData: { snowCap: 'true' } })
   const field = patina(),
     updateLights = lighting(scene, material, trim, field)
   function site(s: Strip) {

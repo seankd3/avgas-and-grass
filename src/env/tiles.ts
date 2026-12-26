@@ -9,6 +9,8 @@ import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChu
 import { ridgesOf } from './ridges'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
+import { bury } from './snowCover'
+import { brushDrop } from './understory'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
 import {
   applyRaisedStitch,
@@ -155,8 +157,10 @@ export function stream(
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
   // Solids share the brush draw. Clip the foliage planes together in
   // light space and never alpha-test a log against the leaf atlas.
-  const solids = new T.MeshDepthMaterial()
-  solids.onBeforeCompile = shader => {
+  const solids = bury(new T.MeshDepthMaterial(), 'transformed', brushDrop)
+  const sink = solids.onBeforeCompile
+  solids.onBeforeCompile = (shader, renderer) => {
+    sink.call(solids, shader, renderer)
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       if(uv.x>0.) gl_Position = vec4(2.,2.,2.,1.);

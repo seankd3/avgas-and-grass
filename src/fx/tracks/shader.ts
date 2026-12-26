@@ -21,12 +21,9 @@ export const trackUniforms = {
   trackMask: { value: blank as T.Texture },
   /** Corner x and z, one over the width, and 1 when it holds any marks. */
   trackRing: { value: rings.map(() => new T.Vector4(0, 0, 1, 0)) },
-  /** New snow lying, m, which buries short plants. */
-  trackSnow: { value: 0 },
 }
 export const release = () => {
   trackUniforms.trackMask.value = blank
-  trackUniforms.trackSnow.value = 0
   for (const ring of trackUniforms.trackRing.value) ring.w = 0
   trenches.cells = []
   trenches.version++

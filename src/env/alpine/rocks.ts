@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { seat } from '../close/seat'
+import { bury, sunkStone } from '../snowCover'
 import { surveyAltitude as altitude, barren, clamp, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
@@ -100,6 +101,8 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
   return rocks
 }
 
+const stoneDrop = sunkStone('length(instanceMatrix[0].xyz)')
+
 export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = new T.MeshLambertMaterial()
   material.onBeforeCompile = (shader) => {
@@ -167,7 +170,8 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           normal = normalize(normal+1.15*lift/max(1e-9,abs(area)));
         `)
   }
-  return seat(material, 'instanceMatrix[3].xyz')
+  material.userData.snowCap = 'true'
+  return bury(seat(material, 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
 }
 
 // Plots around the eye, nearest first. Building stops at the deadline, so a
@@ -203,7 +207,7 @@ function plots(radius: number, fine: boolean) {
 const capacity = { near: 420, far: 2600, scree: 5200 }
 
 export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
-  const material = rockMaterial(pbr), cast = seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz')
+  const material = rockMaterial(pbr), cast = bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
   // Every kind is cut once, before the first frame. A mesh takes up whichever
   // shape is in sight, so there are never more draws than shapes of one kind.
   const details = { near: 7, far: 2, scree: 1 }

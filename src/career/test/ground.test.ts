@@ -75,8 +75,11 @@ it('reads the real strips after a storm, a thaw and a freeze, and rain', () => {
   expect(after([8, { snow: 1 }], [24, { wx: 14 }])('Split Tail').state).toBe('drifted')
   expect(after([8, { snow: 1 }], [6, { temp: 3 }])('Split Tail').state).toBe('wet')
   expect(after([8, { snow: 1 }], [6, { temp: 3 }], [12, {}])('Split Tail').state).toBe('crust')
-  const rain = after([6, { rain: 1, temp: 8 }])
-  expect(['soaked', 'sticky']).toContain(rain('Loon Lake').state)
+  expect(after([6, { rain: 1, temp: 8 }])('Loon Lake').state).toBe('soaked')
+  // The high ground dries first, so it ends up firm but for the low spots.
+  const drying = [6, 12, 18, 24, 48, 72].map((hours) => after([6, { rain: 1, temp: 8 }], [hours, { temp: 8 }])('Loon Lake').state)
+  expect(drying.some((s) => s === 'sticky' || s === 'boggy'), drying.join()).toBe(true)
+  expect(drying.at(-1)).toBe('firm')
   for (const p of places) expect(Number.isFinite(describe(p, survey(p, () => ({ ...firm(), soak: 1, low: 1 }))).held), p.name).toBe(true)
 })
 
@@ -92,7 +95,7 @@ it('finds ruts beside the middle of the strip once they have frozen', () => {
 
 const fair = { ...sampleFront(1997, at(3, 13), 0, 0, 0), windX: 0, windZ: 0, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8, rain: 0, snow: 0, cover: 0.2, icingRisk: 0, trend: 'steady' as const }
 it('puts the truth about the strip ahead on the radio, first of all the one the work goes to', () => {
-  const crust = told((a) => ({ fresh: a < 0 ? 0.15 : 0.12, crust: 0.9 })), bar = named('Otter Bar')
+  const crust = told(() => ({ fresh: 0.15, crust: 0.9 })), bar = named('Otter Bar')
   const calls = Array.from({ length: 600 }, (_, i) =>
     chatter(rng(i * 7919 + 11), places, at(3, 13), () => fair, [], false, undefined, undefined, (p) => (p === bar ? crust : told(() => ({}))), bar))
   const ground = calls.filter((c) => c.key.startsWith('ground:'))

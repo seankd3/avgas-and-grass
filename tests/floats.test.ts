@@ -1,8 +1,10 @@
-import { Scene, Vector3, Mesh } from 'three'
+import { Group, Mesh, Scene, Vector2, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { floats as drawFloats } from '../src/airframe/floats'
 import { Plane, kt, neutral, step, type Controls } from '../src/flight'
 import { altitude, clamp, runway, strips } from '../src/land'
+import { seaWaves, waveAt } from '../src/env/water/seaWaves'
+import { physics } from '../src/player/body'
 import * as Float from '../src/sim/floats'
 import { atHome, harbor } from '../src/sim/harbor'
 import { floats as lines } from '../src/sim/parts/n72ak'
@@ -156,7 +158,7 @@ describe('waves', () => {
     // 1 / (1 + (k r)²) with r about a metre.
     for (const length of [3.3, 5, 8, 12, 20, 40]) {
       const k = (2 * Math.PI) / length
-      expect(Math.abs(Float.filter(k) - 1 / (1 + (k * 1.03) ** 2)), length + ' m').toBeLessThan(0.2)
+      expect(Math.abs(Float.filter(k) - 1 / (1 + (k * 1.03) ** 2)), length + ' m').toBeLessThan(0.12)
     }
     const ride = (length: number) => {
       const p = afloat()
@@ -178,6 +180,53 @@ describe('waves', () => {
     expect(most / deg).toBeLessThan(18)
     expect(p.damage.parts.floatLeft + p.damage.parts.prop).toBe(0)
   })
+})
+
+it('rides the very waves the game draws, and takes off through them', () => {
+  const waves = seaWaves()
+  waves.update(0, new Vector3(open.x, 0, open.z), new Vector2(-6, 0)) // off the open sea
+  let time = 0
+  const p = afloat()
+  p.weather.waves = (x, z, out) => void waveAt(x, z, time, out)
+  let low = 0, high = 0, chop = 0
+  run(p, 15, stopped, () => {
+    time += step
+    chop = Math.max(chop, Math.abs(waveAt(p.x, p.z, time).height))
+    low = Math.min(low, p.agl)
+    high = Math.max(high, p.agl)
+  })
+  expect(chop).toBeGreaterThan(0.01)
+  expect(high - low).toBeGreaterThan(0.005)
+  expect(high - low).toBeLessThan(4 * chop)
+  expect(p.damage.parts.floatLeft).toBe(0)
+  p.heading = 0
+  expect(takeOff(p).metres).toBeLessThan(400)
+  waves.dispose()
+})
+
+it('lets the pilot wade out to a floatplane, and to nothing else', async () => {
+  const h = harbor()!, hull = new Group()
+  hull.position.set(h.x, h.y + 1.4, h.z)
+  const reach = async (floating: boolean) => {
+    const phys = await physics([], hull, undefined, () => floating)
+    // The nearest dry ground, walking straight at the airplane.
+    const from = new Vector3(h.x, 0, h.z)
+    const back = new Vector3(strips[0].x - h.x, 0, strips[0].z - h.z).normalize()
+    while (contact(from.x, from.z).bed < 0.15) from.add(back)
+    expect(Math.hypot(from.x - h.x, from.z - h.z)).toBeLessThan(55)
+    phys.place(from.setY(altitude(from.x, from.z)))
+    phys.syncPlane(true)
+    phys.step()
+    let nearest = Infinity
+    for (let i = 0; i < 300; i++) {
+      phys.move(new Vector3(-back.x * 0.05, -0.02, -back.z * 0.05))
+      phys.step()
+      nearest = Math.min(nearest, Math.hypot(phys.feet.x - h.x, phys.feet.z - h.z))
+    }
+    return nearest
+  }
+  expect(await reach(true)).toBeLessThan(4)
+  expect(await reach(false)).toBeGreaterThan(5)
 })
 
 describe('landing on the water', () => {
@@ -298,24 +347,28 @@ it('draws each hull outside in, on the lines the water meets', () => {
   // The keels point down a little ahead of the step.
   expect(lowest).toBeLessThan(lines.step[1])
   expect(lowest).toBeGreaterThan(lines.step[1] - 0.1)
-  // The bottom faces down and the deck up.
+  // One forebody's six panels face away from its middle, and the step behind them faces aft.
   const skin = root.children[0].children[0].children[0] as Mesh, at = skin.geometry.attributes.position
   const a = new Vector3(), b = new Vector3(), c = new Vector3(), n = new Vector3()
-  let wrong = 0, faces = 0
-  for (let i = 0; i < 2 * 2 * 2 * 3 * 14 * 6; i += 3) {
+  const panels = 6 * 14 * 2 * 3, step = 6 * 2 * 3
+  let faces = 0
+  for (let i = 0; i < panels + step; i += 3) {
     a.fromBufferAttribute(at, i)
     b.fromBufferAttribute(at, i + 1)
     c.fromBufferAttribute(at, i + 2)
     n.crossVectors(b.clone().sub(a), c.clone().sub(a))
     if (n.length() < 1e-6) continue
-    const middle = a.add(b).add(c).divideScalar(3)
-    const [, axis] = Float.place(-middle.z, 0.2)
-    const out = new Vector3(middle.x - Math.sign(middle.x) * lines.track, middle.y - axis - 0.05, 0)
     faces++
-    if (n.dot(out) < 0) wrong++
+    if (i >= panels) {
+      expect(n.z).toBeGreaterThan(0)
+      continue
+    }
+    const middle = a.add(b).add(c).divideScalar(3)
+    const s = -middle.z - lines.step[0], h = Float.hull(s)
+    const [, axis] = Float.place(s, (h.keel + h.deck) / 2)
+    expect(n.x * (middle.x + lines.track) + n.y * (middle.y - axis)).toBeGreaterThan(0)
   }
-  expect(faces).toBeGreaterThan(300)
-  expect(wrong / faces).toBeLessThan(0.05)
+  expect(faces).toBeGreaterThan(160)
   p.floats = false
   pose(p)
   expect(root.children[0].visible).toBe(false)

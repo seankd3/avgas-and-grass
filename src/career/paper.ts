@@ -446,7 +446,8 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   wrap(c, u.note, 440).forEach((l, i) => text(c, l, 30, 190 + i * 30, `22px ${type}`, '#444'))
   text(c, '$' + u.price.toLocaleString(), 30, 320, `bold 44px ${type}`, '#8c1d18')
   text(c, 'Installed by Hank, 4 hrs', 30, 360, `18px ${type}`, '#555')
-  text(c, `Owned: ${owned.map((k) => upgrades[k].name).join(', ') || 'stock PA-18'}`, 30, 420, `16px ${type}`, '#555', 450)
+  c.font = `16px ${type}`
+  wrap(c, 'Owned: ' + (owned.map((k) => upgrades[k].name).join(', ') || 'stock PA-18'), 450).forEach((l, i) => text(c, l, 30, 410 + i * 20, `16px ${type}`, '#555'))
   c.strokeStyle = ink
   c.strokeRect(30, 470, 452, 120)
   text(c, 'ORDER FORM', 44, 500, `bold 18px ${type}`)

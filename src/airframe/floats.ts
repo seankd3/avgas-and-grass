@@ -41,8 +41,8 @@ export function floats(root: T.Group, m: Finishes) {
       const end = (i: number) => {
         const [keel, a, b] = section(i, side), [, c, d, top] = section(i, -side)
         const middle: Point = [(a[0] + c[0]) / 2, a[1], a[2]]
-        for (const [p, q] of [[keel, a], [a, b], [b, top]] as const) sheet(rigging, m.metal, middle, q, p, middle)
-        for (const [p, q] of [[keel, c], [c, d], [d, top]] as const) sheet(rigging, m.metal, middle, p, q, middle)
+        for (const [p, q] of [[keel, a], [a, b], [b, top]] as const) sheet(rigging, m.metal, middle, p, q, middle)
+        for (const [p, q] of [[keel, c], [c, d], [d, top]] as const) sheet(rigging, m.metal, middle, q, p, middle)
       }
       end(rows - 1) // the step's face, or the stern
     }

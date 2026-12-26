@@ -98,12 +98,13 @@ export function floating(mass: number, cg: V3) {
 // A float averages the water along it, so a wave of wavenumber k lifts it by about 1/(1 + (k r)²)
 // of its height, r about a fifth of the float's length. The sea gives heights, not its separate
 // waves, so the same is had by sampling it on a grid as wide as the floats stand apart and
-// blending each point with its neighbours ¼ ½ ¼ both ways: (1 + cos ks)/2 for a wave along either
-// axis, within 0.2 of that filter for every wave the game draws (3.3 m and longer).
+// blending a fifth of each neighbour into every point, both ways: 1 − 0.4 (1 − cos ks) for a wave
+// along either axis, within 0.12 of that filter for every wave the game draws (3.3 m and longer).
 export type Swell = { height: number; slopeX: number; slopeZ: number }
 export type Waves = (x: number, z: number, out: Swell) => void
 const gap = 2 * lines.track
-export const filter = (k: number) => 0.5 + 0.5 * Math.cos(k * gap)
+const beside = 0.2
+export const filter = (k: number) => 1 - 2 * beside * (1 - Math.cos(k * gap))
 const rows = 5, // along the keels, bow first, the middle one at the step
   columns = 4
 const inner = rows - 2
@@ -168,7 +169,7 @@ export class Floats {
     let sum = 0
     for (let a = 0; a < 3; a++) {
       const n = (i + a) * columns + j
-      sum += (a === 1 ? 0.5 : 0.25) * (0.25 * f[n] + 0.5 * f[n + 1] + 0.25 * f[n + 2])
+      sum += (a === 1 ? 1 - 2 * beside : beside) * (beside * (f[n] + f[n + 2]) + (1 - 2 * beside) * f[n + 1])
     }
     return sum
   }

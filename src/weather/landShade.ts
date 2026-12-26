@@ -2,6 +2,7 @@ import * as T from 'three'
 import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
 import type { Painted } from '../env/fields.worker'
+import { pourer } from '../render/pour'
 import { landPainted } from '../roam'
 import { coverWidth as size, heldSize, region } from '../worldsim'
 import { landShadeHeights } from './landHeights'
@@ -66,7 +67,7 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   uniforms.wxLandShade.value = blank
   if (!region) return { render() {}, dispose: () => blank.dispose() }
   const { left, top } = region
-  const landMap = (heights: Uint16Array) => {
+  const landMap = (heights: Uint16Array | null) => {
     const land = new T.DataTexture(heights as Uint16Array<ArrayBuffer>, size, size, T.RedFormat, T.HalfFloatType)
     land.generateMipmaps = true
     land.minFilter = T.LinearMipmapLinearFilter
@@ -87,9 +88,11 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   uniforms.wxLandMiddle.value.copy(middle)
   // Other land gets a map of its own. The old one serves until it is drawn.
   let old: T.WebGLRenderTarget | undefined
-  function repaint({ x, z, heights }: Painted) {
+  let sent: ReturnType<typeof pourer> | undefined, coming: Painted | undefined
+  function repaint(maps: Painted) { coming = maps }
+  function begin(next: T.DataTexture, { x, z }: Painted) {
     land.dispose()
-    land = material.uniforms.land.value = landMap(heights)
+    land = material.uniforms.land.value = next
     old?.dispose()
     old = target
     target = shadeMap()
@@ -106,6 +109,13 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   })
   let strip = strips
   function render(renderer: T.WebGLRenderer) {
+    if (coming) {
+      const maps = coming, next = landMap(null)
+      coming = undefined
+      sent ??= pourer(renderer, 8)
+      sent.pour({ maps: [{ texture: next, data: maps.heights }], done: () => begin(next, maps) })
+    }
+    sent?.update()
     const light = direction()
     if (strip === strips) {
       if (drawn.dot(light) > settled) return

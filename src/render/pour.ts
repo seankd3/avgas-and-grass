@@ -5,7 +5,7 @@ import * as T from 'three'
  * that none of them holds up a frame. `done` gets the finished textures.
  */
 export function pourer(renderer: T.WebGLRenderer, strips = 24) {
-  type Job = { maps: { texture: T.DataTexture | T.DataArrayTexture; data: Uint8Array }[]; done: () => void }
+  type Job = { maps: { texture: T.DataTexture | T.DataArrayTexture; data: Uint8Array | Uint16Array }[]; done: () => void }
   const jobs: Job[] = []
   let map = 0, layer = 0, strip = 0
   const at = new T.Vector3()
@@ -26,7 +26,7 @@ export function pourer(renderer: T.WebGLRenderer, strips = 24) {
       }
       const from = Math.floor(strip * height / strips), to = Math.floor((strip + 1) * height / strips)
       const texel = data.length / (width * height * layers), start = (layer * height + from) * width * texel
-      const part = new T.DataTexture(data.subarray(start, start + (to - from) * width * texel) as Uint8Array<ArrayBuffer>, width, to - from, texture.format as T.PixelFormat, texture.type)
+      const part = new T.DataTexture(data.subarray(start, start + (to - from) * width * texel) as T.TypedArray & ArrayBufferView<ArrayBuffer>, width, to - from, texture.format as T.PixelFormat, texture.type)
       part.needsUpdate = true
       const last = strip === strips - 1 && layer === layers - 1
       if (last) texture.generateMipmaps = true

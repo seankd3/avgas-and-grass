@@ -43,28 +43,66 @@ function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z:
     }
 }
 
+// Where the browser allows it the page and its workers read one copy of the
+// land. Elsewhere each keeps its own, some 130 MB apiece. Sharing needs the two
+// headers set in vite.config.ts.
+export const sharing = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'
+const room = (bytes: number) => (sharing ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes)) as ArrayBuffer
+const bytesFor = (n: number) => new Uint8Array(room(n))
+
+/** The arrays of one piece of land. Shared ones can be handed to a worker as they are. */
+export type Planes = ReturnType<typeof planesFor>
+function planesFor(need: Need) {
+  return {
+    /** Height of the ground, or of the water over it, in decimetres. */
+    head: new Uint16Array(room(2 * cells)),
+    water: bytesFor(cells),
+    /** Every second node: runoff, plants, glaciers and distance to the sea. */
+    flow: bytesFor(covers),
+    shore: new Int16Array(room(2 * covers)),
+    glacier: bytesFor(covers),
+    habitat: bytesFor(need === 'chart' ? 0 : 9 * covers),
+    /** Side and distance of the nearest road or trail, then the width of its bed. */
+    ways: need === 'chart' ? undefined : bytesFor(2 * covers),
+    /** River gravel, then snow. Only the ground's colour needs them. */
+    surface: need === 'surface' ? bytesFor(2 * covers) : undefined,
+    /** Peak freshwater depth in each block, whether it is wet, and whether it or a neighbour is. */
+    freshwater: bytesFor(blocks * blocks),
+    wet: bytesFor(blocks * blocks),
+    nearWater: bytesFor(blocks * blocks),
+  }
+}
+
 /** 44 km of land at 10 m. `row` and `col` are its north-west square, counted from home's. */
 export class Region {
   /** Metres from home to the first node. */
   readonly left: number
   readonly top: number
-  /** Height of the ground, or of the water over it, in decimetres. */
-  head = new Uint16Array(cells)
-  water = new Uint8Array(cells)
-  /** Every second node: runoff, plants, glaciers and distance to the sea. */
-  flow = new Uint8Array(covers)
-  shore = new Int16Array(covers)
-  glacier = new Uint8Array(covers)
-  habitat: Uint8Array
-  /** Side and distance of the nearest road or trail, then the width of its bed. */
-  ways?: Uint8Array
-  /** River gravel, then snow. Only the ground's colour needs them. */
-  surface?: Uint8Array
-  constructor(readonly row = 0, readonly col = 0, need: Need = 'all') {
+  readonly head: Uint16Array
+  readonly water: Uint8Array
+  readonly flow: Uint8Array
+  readonly shore: Int16Array
+  readonly glacier: Uint8Array
+  readonly habitat: Uint8Array
+  readonly ways?: Uint8Array
+  readonly surface?: Uint8Array
+  readonly freshwater: Uint8Array
+  readonly nearWater: Uint8Array
+  private readonly wet: Uint8Array
+  constructor(readonly row = 0, readonly col = 0, need: Need = 'all', readonly planes: Planes = planesFor(need)) {
     this.left = col * squareSize - limit
     this.top = row * squareSize - limit
-    this.habitat = new Uint8Array(need === 'chart' ? 0 : 9 * covers)
-    if (need === 'surface') this.surface = new Uint8Array(2 * covers)
+    this.head = planes.head
+    this.water = planes.water
+    this.flow = planes.flow
+    this.shore = planes.shore
+    this.glacier = planes.glacier
+    this.habitat = planes.habitat
+    this.ways = planes.ways
+    this.surface = planes.surface
+    this.freshwater = planes.freshwater
+    this.nearWater = planes.nearWater
+    this.wet = planes.wet
   }
   /** How far inside the edge a place lies, in metres. */
   within(x: number, z: number) {
@@ -72,9 +110,6 @@ export class Region {
     return Math.min(u, v, heldSize - u, heldSize - v)
   }
 
-  // Peak freshwater depth in each block, and whether it or a neighbour is wet.
-  freshwater = new Uint8Array(blocks * blocks)
-  nearWater = new Uint8Array(blocks * blocks)
   private indexWater() {
     this.nearWater.fill(0)
     for (let row = 0; row < blocks; row++)
@@ -84,7 +119,6 @@ export class Region {
           for (let c = Math.max(0, col - 1); c <= Math.min(blocks - 1, col + 1); c++) this.nearWater[r * blocks + c] = 1
       }
   }
-  private wet = new Uint8Array(blocks * blocks)
 
   // Include both sides of the reconstruction kernel, also across tile seams.
   hasFreshwater(x: number, z: number, size: number, minDm: number) {
@@ -162,6 +196,8 @@ export class Region {
 
   /** Fill every square, from `old` where it already has one. Rests between squares when asked. */
   async fill(read: Read, old?: Region, rest = false) {
+    // The arrays may have held other land.
+    for (const plane of Object.values(this.planes)) plane?.fill(0)
     const shared: [number, number][] = [], fresh: Promise<[number, number, Uint8Array?]>[] = []
     for (let row = 0; row < across; row++) for (let col = 0; col < across; col++) {
       const r = row + this.row - (old?.row ?? 0), c = col + this.col - (old?.col ?? 0)
@@ -188,7 +224,7 @@ export class Region {
 
   /** Lay the roads: those about home, and those that settlements further out have made. */
   lay(home: Uint8Array) {
-    const ways = this.ways = new Uint8Array(2 * covers).fill(255, 0, covers)
+    const ways = this.ways!.fill(255, 0, covers).fill(0, covers)
     const right = (this.left + limit) / broad, down = (this.top + limit) / broad
     const from = Math.max(0, -right), to = Math.min(wide, wide - right)
     for (let z = Math.max(0, -down); from < to && z < Math.min(wide, wide - down); z++)
@@ -202,28 +238,25 @@ export class Region {
 }
 
 /** The whole map at 200 m: ground, lakes, forest and ice. */
-export class Chart {
-  readonly cols = survey.map.cols
-  readonly rows = survey.map.rows
-  readonly height = new Float32Array(this.cols * this.rows)
-  readonly lake: Uint8Array
-  readonly canopy: Uint8Array
-  readonly ice: Uint8Array
+export type Chart = ReturnType<typeof readChart>
+function readChart(bytes: Uint8Array, distant: Uint8Array) {
+  const { cols, rows } = survey.map, n = cols * rows
+  if (bytes.length !== 5 * n || distant.length !== 8 * n) throw Error('Invalid world chart')
+  const height = new Float32Array(room(4 * n))
+  for (let z = 0, i = 0; z < rows; z++)
+    for (let x = 0, h = 0; x < cols; x++, i++) {
+      h = (h + bytes[i] + (bytes[i + n] << 8)) & 65535
+      height[i] = h * 0.1 - 1000
+    }
   /** The ground again at twice the detail, in decimetres from 1000 m below the sea. Ranges on the horizon are drawn from it. */
-  readonly far = new Uint16Array(4 * this.cols * this.rows)
-  constructor(bytes: Uint8Array, far: Uint8Array) {
-    const n = this.cols * this.rows
-    if (bytes.length !== 5 * n || far.length !== 8 * n) throw Error('Invalid world chart')
-    unwring(far, 0, 2 * this.cols, (x, z, h) => { this.far[2 * z * this.cols + x] = h }, 2 * this.rows)
-    for (let z = 0, i = 0; z < this.rows; z++)
-      for (let x = 0, h = 0; x < this.cols; x++, i++) {
-        h = (h + bytes[i] + (bytes[i + n] << 8)) & 65535
-        this.height[i] = h * 0.1 - 1000
-      }
-    this.lake = bytes.subarray(2 * n, 3 * n)
-    this.canopy = bytes.subarray(3 * n, 4 * n)
-    this.ice = bytes.subarray(4 * n, 5 * n)
+  const far = new Uint16Array(room(8 * n))
+  unwring(distant, 0, 2 * cols, (x, z, h) => { far[2 * z * cols + x] = h }, 2 * rows)
+  const plane = (k: number) => {
+    const out = bytesFor(n)
+    out.set(bytes.subarray(k * n, (k + 1) * n))
+    return out
   }
+  return { cols, rows, height, far, lake: plane(2), canopy: plane(3), ice: plane(4) }
 }
 
 /** The land about the player, and the land about home, which is often the same. */
@@ -250,14 +283,16 @@ export function hasFreshwater(x: number, z: number, size: number, minDm = 0) {
   return !!landAt(x + size / 2, z + size / 2)?.hasFreshwater(x, z, size, minDm)
 }
 
+const readTowns = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as Town[]
+
 export async function loadRegion(read: Read, surface = false, chartOnly = false, row = 0, col = 0) {
   const need = chartOnly ? 'chart' : surface ? 'surface' : 'all'
   const [map, far, roads, places, data] = await Promise.all([
     read('chart'), read('far'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
     new Region(row, col, need).fill(read)])
   if (roads) data.lay(homeWays = roads)
-  if (places) towns = JSON.parse(new TextDecoder().decode(places))
-  chart = new Chart(map, far)
+  if (places) towns = readTowns(places)
+  chart = readChart(map, far)
   region = data
   // Only the page has places to look after. Workers build near the player.
   if (surface) homeRegion = data
@@ -295,6 +330,7 @@ export function wayGap(x: number, z: number) {
 const onPage = typeof document !== 'undefined'
 const [title, row, col] = !onPage && typeof self !== 'undefined' ? (self.name ?? '').split(' ') : []
 const chartWorker = title === 'world-sim-chart'
+const shared = title === 'world-sim-shared'
 const requested = typeof location !== 'undefined' && (onPage || chartWorker || title?.startsWith('world-sim'))
 
 export async function readPlane(name: string) {
@@ -305,17 +341,56 @@ export async function readPlane(name: string) {
 }
 
 /** Settles when the land asked for last is here. In a worker, await it before every job. */
-export let worldReady = requested ? loadRegion(readPlane, onPage || title === 'world-sim-colour', chartWorker, +(row ?? 0), +(col ?? 0)) : undefined
+export let worldReady = shared ? receiveLand() : requested ? loadRegion(readPlane, onPage || title === 'world-sim-colour', chartWorker, +(row ?? 0), +(col ?? 0)) : undefined
 /** Name for a worker that starts out with the same land as this page. */
-export const workerName = (title = 'world-sim') => worldReady ? `${title} ${region?.row ?? 0} ${region?.col ?? 0}` : ''
+export const workerName = (title = sharing ? 'world-sim-shared' : 'world-sim') => worldReady ? `${title} ${region?.row ?? 0} ${region?.col ?? 0}` : ''
 
-export type LandMove = { land: [row: number, col: number] }
+/** Land as one thread hands it to another without copying it. */
+export type Held = { row: number; col: number; planes: Planes; chart: Chart }
+export const held = (land = region!): Held => ({ row: land.row, col: land.col, planes: land.planes, chart: chart! })
+/** Look at land that another thread has laid out. */
+export function hold({ row, col, planes, chart: map }: Held) {
+  region = new Region(row, col, 'all', planes)
+  chart = map
+}
+
+/** Orders to hold other land: the land itself where it is shared, else where to find it. */
+export type LandMove = { land: Held | [row: number, col: number] }
 if (requested && !onPage) self.addEventListener('message', ({ data }: MessageEvent<LandMove | undefined>) => {
-  if (!data?.land) return
-  const [row, col] = data.land
+  const land = data?.land
+  if (!land) return
+  if (!Array.isArray(land)) return hold(land)
   // A square that will not load leaves the worker on the land it has.
-  worldReady = worldReady!.then(() => moveRegion(readPlane, row, col)).catch(console.error)
+  worldReady = worldReady!.then(() => moveRegion(readPlane, ...land)).catch(console.error)
 })
+
+/** A worker that shares the page's land only has the towns to read. Orders arrive in turn, so its first is for land. */
+async function receiveLand() {
+  towns = readTowns(await readPlane('towns'))
+}
+
+let spare: Planes | undefined
+/** Arrays for land that is still to come, taken from land nobody looks at any more. */
+export function spareLand() {
+  const planes = spare ?? planesFor('surface')
+  spare = undefined
+  return planes
+}
+/** Go over to land that a worker has laid out in arrays of this page. */
+export function takeLand(row: number, col: number, planes: Planes) {
+  if (region !== homeRegion) spare = region!.planes
+  region = new Region(row, col, 'surface', planes)
+}
+/** Lay out other land in the arrays given, starting from land that is shared. For a worker. */
+export async function layLand(from: Held, home: Uint8Array, row: number, col: number, planes: Planes) {
+  hold(from)
+  region = (await new Region(row, col, 'surface', planes).fill(readPlane, region)).lay(home)
+}
+/** Go back to the land about home, which never leaves. */
+export function returnHome() {
+  if (region !== homeRegion) spare = region!.planes
+  region = homeRegion
+}
 
 /** Cubic through the nodes of the whole map, metres above the sea. */
 export function farHeight(x: number, z: number) {

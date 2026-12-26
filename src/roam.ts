@@ -1,9 +1,12 @@
 import type * as T from 'three'
-import { moveRegion, readPlane, region, squareSize, worldReady, type LandMove } from './worldsim'
-import type { Painted } from './env/fields.worker'
+import {
+  held, homeRegion, moveRegion, readPlane, region, returnHome, sharing, spareLand, squareSize, takeLand, worldReady, type LandMove,
+} from './worldsim'
+import type { Order, Painted } from './env/fields.worker'
 
-// Keeps the detailed land about the player. Once they are well off its middle,
-// the page and every worker fetch the squares ahead, and all go over to them.
+// Keeps the detailed land about the player. Once they are well off its middle, a
+// worker lays out the squares ahead, and the page and all its workers go over to
+// them. Where memory cannot be shared, each of them fetches its own.
 // The edge is never closer than 15 km.
 const drift = 0.8 * squareSize
 
@@ -11,6 +14,7 @@ const workers = new Set<Worker>()
 /** Keep a worker on the same land as the page. Returns it. */
 export function enlist(worker: Worker) {
   workers.add(worker)
+  if (sharing && region) worker.postMessage({ land: held() } satisfies LandMove)
   return worker
 }
 /** Forget a worker that is about to stop. Returns it. */
@@ -36,10 +40,15 @@ export function strayed(x: number, z: number, row = region?.row ?? 0, col = regi
   return Math.max(Math.abs(x - middle(col)), Math.abs(z - middle(row))) > drift
 }
 
-function paint(row: number, col: number) {
+const tellAll = (move: LandMove) => { for (const worker of workers) worker.postMessage(move) }
+
+/** One worker lays out the land, if it can be shared, and paints its maps. */
+function prepare(order: Order, ready: () => void) {
   return new Promise<Painted>((done, fail) => {
-    const worker = new Worker(new URL('./env/fields.worker.ts', import.meta.url), { type: 'module', name: `world-sim-colour ${row} ${col}` })
-    worker.onmessage = ({ data }: MessageEvent<Painted>) => {
+    const [row, col] = order.goal
+    const worker = new Worker(new URL('./env/fields.worker.ts', import.meta.url), { type: 'module', name: sharing ? 'world-sim-shared' : `world-sim-colour ${row} ${col}` })
+    worker.onmessage = ({ data }: MessageEvent<Painted | 'laid'>) => {
+      if (data === 'laid') return ready()
       worker.terminate()
       done(data)
     }
@@ -47,20 +56,31 @@ function paint(row: number, col: number) {
       worker.terminate()
       fail(event)
     }
+    worker.postMessage(order)
   })
 }
 
 let moving: Promise<void> | undefined, retry = 0
 async function move(row: number, col: number, rest: boolean) {
-  for (const worker of workers) worker.postMessage({ land: [row, col] } satisfies LandMove)
-  const maps = landPainted.size ? paint(row, col) : undefined
-  maps?.catch(() => {})
-  await moveRegion(readPlane, row, col, rest)
-  for (const tell of landMoved) tell()
-  if (maps) {
-    const painted = await maps
-    for (const show of landPainted) show(painted)
+  let painting: Promise<Painted>
+  if (sharing) {
+    const atHome = homeRegion!.row === row && homeRegion!.col === col, planes = atHome ? undefined : spareLand()
+    await new Promise<void>((ready, fail) => {
+      painting = prepare({ goal: [row, col], from: held(atHome ? homeRegion : region), home: homeRegion!.ways!, planes }, ready)
+      painting.catch(fail)
+    })
+    if (planes) takeLand(row, col, planes)
+    else returnHome()
+    tellAll({ land: held() })
+  } else {
+    tellAll({ land: [row, col] })
+    painting = prepare({ goal: [row, col] }, () => {})
+    painting.catch(() => {})
+    await moveRegion(readPlane, row, col, rest)
   }
+  for (const tell of landMoved) tell()
+  const painted = await painting!
+  for (const show of landPainted) show(painted)
 }
 
 /** Whether other land is on its way. */

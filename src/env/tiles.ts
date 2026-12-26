@@ -217,20 +217,22 @@ export function stream(
   const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
   // Far land is drawn from the chart. Where detailed land has since come in, a
   // new tile is worked out beside the old one, and takes its place when done.
-  const sketched = new Set<Tile>(), renewed = new Map<Tile, Tile>()
-  const surveyedRoot = (t: Tile) => {
+  const sketched = new Map<Tile, number>(), renewed = new Map<Tile, Tile>()
+  /** How many of 25 points of a root lie on detailed land. */
+  const surveyed = (t: Tile) => {
+    let n = 0
     for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++)
-      if (detail(t.x + (i * root) / 4, t.z + (j * root) / 4) < 300) return false
-    return true
+      if (detail(t.x + (i * root) / 4, t.z + (j * root) / 4) >= 300) n++
+    return n
   }
-  const touched = (t: Tile) => detail(t.x + root / 2, t.z + root / 2) > -root / 2
   let moved = false
   const recheck = () => { moved = true }
   landMoved.add(recheck)
   function renew() {
     if (moved) {
       moved = false
-      for (const t of sketched) if (touched(t)) {
+      // A tile keeps what it has when its land goes. Only more is worth the work.
+      for (const [t, before] of sketched) if (surveyed(t) > before) {
         const old = renewed.get(t)
         if (old) {
           jobs?.drop(old)
@@ -259,10 +261,11 @@ export function stream(
     }
   }
   function plantRoot(id: number, t: Tile, result?: FinishedTile) {
-    for (const old of sketched) if (old.x === t.x && old.z === t.z) sketched.delete(old)
+    for (const old of sketched.keys()) if (old.x === t.x && old.z === t.z) sketched.delete(old)
     roots.set(id, t)
     build(t, result, true)
-    if (!surveyedRoot(t)) sketched.add(t)
+    const n = surveyed(t)
+    if (n < 25) sketched.set(t, n)
   }
   function stop() {
     landMoved.delete(recheck)

@@ -21,14 +21,11 @@ export const trackUniforms = {
   trackMask: { value: blank as T.Texture },
   /** Corner x and z, one over the width, and 1 when it holds any marks. */
   trackRing: { value: rings.map(() => new T.Vector4(0, 0, 1, 0)) },
-  /** New snow lying, m, which buries short plants. */
-  trackSnow: { value: 0 },
   /** How far deep marks are cut into the mesh: 1 walking or taxiing, and 0 on a fast roll. */
   trackCut: { value: 1 },
 }
 export const release = () => {
   trackUniforms.trackMask.value = blank
-  trackUniforms.trackSnow.value = 0
   trackUniforms.trackCut.value = 1
   for (const ring of trackUniforms.trackRing.value) ring.w = 0
   trenches.cells = []

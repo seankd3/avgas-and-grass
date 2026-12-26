@@ -17,6 +17,7 @@ import { wetFilm, wetSurface } from './wetSurface'
 import { curtain, lowHaze, WeatherMap } from './weatherMap'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
+import { capLib, capSurface } from '../env/snowCover'
 
 // Replacing a material on a retained mesh does not fire childadded. The
 // first weather update handles initial construction, swaps bind immediately.
@@ -84,7 +85,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     // Rain wets everything solid. Ground, leaves and water have their own response.
     const wets = !ground && !water && !noFog && !m.alphaToCoverage &&
       (m instanceof T.MeshStandardMaterial || m instanceof T.MeshLambertMaterial)
-    const key = (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
+    // Roofs, timber and stone catch the snow on top (src/env/snowCover.ts).
+    const solid: string | undefined = aircraft || noFog ? undefined : m.userData?.snowCap
+    const key = (solid ? 'cap-' + solid + '-' : '') + (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
@@ -92,6 +95,8 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       Object.assign(shader.uniforms, uniforms)
       if (wets) shader.fragmentShader = wetSurface(shader.fragmentShader, aircraft ? 'wxAircraft' : 'cameraPosition+wxRay',
         m instanceof T.MeshStandardMaterial)
+      if (solid && !(m instanceof T.MeshBasicMaterial)) shader.fragmentShader = capSurface(shader.fragmentShader, solid,
+        'cameraPosition+wxRay', wets, m instanceof T.MeshStandardMaterial)
       // Attenuate only the solar directional light before accumulation so
       // artificial spotlights keep full intensity and clearcoat follows suit.
       const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
@@ -140,6 +145,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
           float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+          ${solid ? `if(${solid}) wxLoad=0.;` : ''}
           if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }
       // Puddles and river sediment use a fixed daylight palette.
@@ -160,7 +166,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + (solid ? capLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `

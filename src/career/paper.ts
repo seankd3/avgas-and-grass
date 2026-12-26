@@ -231,7 +231,7 @@ export function loadRows(sheet: Sheet, fuelL: number, live?: LiveLoad): [string,
     [`N72AK   Fuel ${Math.round(fuelL)} L   ${loose ? 'LOOSE' : 'SECURED'}`, loose],
     [`Gross ${Math.round(gross)} / ${sheet.maxGrossKg} kg   CG ${arm.toFixed(1)}" ${cg}`, gross > sheet.maxGrossKg || cg !== 'OK'],
     [`Rear ${Math.round(rear)}   Bags ${Math.round(bags)}   Pod ${Math.round(pod)} kg`, overload],
-    [roll ? `Strip   ${roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
+    [roll ? `Strip   ${roll.snowy ? 'snowy ' : roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
     [live?.grounded ? 'Engine out' : roll ? `Est. roll ${roll.roll} / ${roll.length} m` : 'Est. roll unavailable', live?.grounded || !!roll && roll.roll * 1.5 > roll.length],
   ]
 }

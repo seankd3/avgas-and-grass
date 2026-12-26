@@ -1,6 +1,7 @@
 import { clamp } from '../../land'
 import type { Exposure } from './exposure'
-import { deepest, faintest, looks, surfaces, type Ground } from './ground'
+import { deepest, faintest, surfaces, type Ground } from '../../sim/soft'
+import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
 export const shapes = ['strip', 'boot', 'pad'] as const
@@ -23,7 +24,7 @@ export type Mark = {
   wear: number
 }
 export type Press = { width: number; depth: number; ground: Ground }
-export type Saved = { v: 1; minutes: number; fresh: number; marks: string }
+export type Saved = { v: 1; minutes: number; fresh: number; soak?: number; marks: string }
 
 export const cell = 64
 export const capacity = 16384, cellCapacity = 768
@@ -160,6 +161,20 @@ export class Store {
       }
   }
 
+  /** How deep the snow is already packed at a point, m. */
+  packed(x: number, z: number) {
+    let depth = 0
+    for (const m of this.within(x, z, x, z)) {
+      if (m.ground !== 'snow' && m.ground !== 'dusting') continue
+      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
+      const u = dx * sin + dz * cos
+      // A wheel a little off its old track still finds most of it.
+      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
+      depth = Math.max(depth, this.remaining(m))
+    }
+    return depth
+  }
+
   clear() {
     this.cells.clear()
     this.fresh.clear()
@@ -201,7 +216,7 @@ export class Store {
     }
     let text = ''
     for (let k = 0; k < size; k += 8192) text += String.fromCharCode(...new Uint8Array(data.buffer, k, Math.min(8192, size - k)))
-    return { v: 1, minutes: this.exposure.minutes, fresh: this.exposure.fresh, marks: btoa(text) }
+    return { v: 1, minutes: this.exposure.minutes, fresh: this.exposure.fresh, soak: this.exposure.soak, marks: btoa(text) }
   }
 
   /** Put saved marks back. Anything unreadable leaves clean ground. */
@@ -209,7 +224,7 @@ export class Store {
     this.clear()
     const e = this.exposure
     e.minutes = NaN
-    e.fresh = 0
+    e.fresh = e.soak = 0
     const s = saved as Partial<Saved> | null | undefined
     if (s?.v !== 1 || typeof s.marks !== 'string' || !Number.isFinite(s.minutes)) return false
     let text: string
@@ -220,6 +235,7 @@ export class Store {
     }
     e.minutes = s.minutes!
     e.fresh = Number.isFinite(s.fresh) ? Math.min(buried, Math.max(0, s.fresh!)) : 0
+    e.soak = Number.isFinite(s.soak) ? clamp(s.soak!) : 0
     const data = new DataView(Uint8Array.from(text, c => c.charCodeAt(0)).buffer)
     for (let o = 0; o + 6 <= data.byteLength;) {
       const i = data.getInt16(o), j = data.getInt16(o + 2), n = data.getUint16(o + 4)

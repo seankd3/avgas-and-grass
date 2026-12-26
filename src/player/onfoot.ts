@@ -5,6 +5,7 @@ import { prompt } from '../ui/bindings'
 import { altitude, apron, runway, strips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
+import type { Tread } from '../sim/soft'
 import { anchors, drums } from './anchors'
 import { climbTime, cues, inKeys, outKeys, sample, type Key, type Pose } from './climb'
 import { body, physics, type Surface } from './body'
@@ -57,6 +58,8 @@ export type Deps = {
   pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { id: string; name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
+  /** How far a boot goes into snow or mud here, and the share of the pace left. */
+  tread?: (feet: T.Vector3, carriedKg: number) => Tread | undefined
   footfall?: (feet: T.Vector3, facing: T.Vector3, carriedKg: number, speed: number) => void // each step on the ground
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   sump?: () => string // drains the gascolator and the wing sumps; says what ran out (./sump)
@@ -196,6 +199,7 @@ export async function onFoot(d: Deps) {
     sprinting = false,
     aim = 0,
     sprintBlend = 0,
+    tread: Tread | undefined,
     reach = 0,
     pourBlend = 0,
     stride = 0,
@@ -213,6 +217,7 @@ export async function onFoot(d: Deps) {
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
   let inv = I.empty()
+  const trod = new T.Vector3(NaN, 0, 0) // where the ground was last felt
   let health = H.fresh()
   // The body against the cold and the work (src/player/survival.ts), and what it shows.
   let survival = S.fresh()
@@ -1001,7 +1006,7 @@ export async function onFoot(d: Deps) {
     const exposed = d.exposure?.(phys.feet, !walking)
     // The work of getting about: the pace, what is in the arms, the climb and the water.
     const afoot = walking && !transition
-    const activity = afoot ? S.effort(horizontal.length() / move.walk, handLoad(), grounded ? grade : 0, exposed?.immersion ?? 0) : 0
+    const activity = afoot ? S.effort(horizontal.length() / move.walk / (tread?.pace ?? 1), handLoad(), grounded ? grade : 0, exposed?.immersion ?? 0) : 0
     if (exposed) {
       const e = { ...exposed, activity }
       survival = S.stepSurvival(survival, e, dt)
@@ -1362,11 +1367,15 @@ export async function onFoot(d: Deps) {
     const stepDt = walkStep
     physLag -= walkStep
     const b = burden()
+    if (d.tread && !(phys.feet.distanceToSquared(trod) < 0.01)) {
+      trod.copy(phys.feet)
+      tread = d.tread(phys.feet, handLoad())
+    }
     // Standing up fails under a wing or the tail; stay crouched until there is room.
     if (!phys.resize(crouched ? body.crouching : body.standing)) crouched = true
     // Winded or deeply cold, the legs are heavy: the run shortens toward a walk and the walk slows.
     const run = move.walk + (move.sprint - move.walk) * cue.sprint
-    const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (1 - 0.45 * aim)
+    const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (grounded ? tread?.pace ?? 1 : 1) * (1 - 0.45 * aim)
     const f = forward(tmp)
     const r = tmp2.set(Math.cos(yaw), 0, Math.sin(yaw))
     const wish = wishScratch.set(0, 0, 0).addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
@@ -1426,14 +1435,14 @@ export async function onFoot(d: Deps) {
       }
     }
     // Eye height and the landing dip.
-    const target = phys.height - body.eye
+    const target = phys.height - body.eye - (grounded ? tread?.depth ?? 0 : 0)
     eye += (target - eye) * Math.min(1, stepDt * 11)
     dipV += (-dip * 160 - dipV * 16) * stepDt
     dip += dipV * stepDt
     const planted = grounded && wasGrounded
     walked.step(phys.feet, eye, dip, bob, planted ? result.moved.y : 0, planted ? slope : 0, stepDt)
   }
-  const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
+  const surface = () => tread?.on ?? (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
   // The camera on foot.
   // `felt`: knocks arriving from round about (src/sim/jolt.ts), held off a sighted aim.

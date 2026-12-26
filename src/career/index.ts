@@ -35,6 +35,7 @@ import { resurvey } from './resurvey'
 import * as saves from './save'
 import type { Wind } from './smoke'
 import type { Strike } from '../voice/fx'
+import type { Going } from '../sim/soft'
 
 export type { CargoPort, Target } from './props'
 export type { CareerEvent } from './model'
@@ -52,7 +53,7 @@ export interface CareerDeps {
   seed?: number
   timeScale?: number // game minutes per real minute; 6 by default
   cargo?: CargoPort // the passengers on the pad and their walk; built-in props otherwise
-  aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; power: number }
+  aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; going?: Going; power: number }
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   machine?: machine.Machine // the live systems, whose wear the career saves (./machine)
   quiet?: () => boolean // false while the crew radio or the player is speaking

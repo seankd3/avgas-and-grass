@@ -1,12 +1,13 @@
 import type { Vector3, Quaternion, WebGLRenderer } from 'three'
-import { altitude, clamp } from '../../land'
+import { altitude, apron, clamp, runway } from '../../land'
 import type { Plane } from '../../flight'
 import { gear } from '../../sim/gear'
 import { sampleSurface } from '../../surface'
 import { contact } from '../../wilderness/water'
 import type { Season } from '../../wilderness/seasons'
 import { Exposure, type Air } from './exposure'
-import { foot, press, snowfield, type Walker } from './ground'
+import { press, snowfield, trudge, type Going } from '../../sim/soft'
+import { foot, type Walker } from './ground'
 import { trackMask } from './mask'
 import { Store, type Press } from './store'
 import { wornTrails } from './worn'
@@ -14,18 +15,39 @@ import type { Trails } from '../../wildlife/trails'
 
 const wheels = ['left', 'right', 'tail'] as const
 const g = 9.81
+/** People live by these strips and keep the snow graded down. Out on the bars, passes and glaciers it lies as it fell. */
+const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'])
+const graded = 0.05
 
 /**
  * Marks that wheels, boots, paws and hooves press into the ground. They stay
  * where they were made until weather takes them (exposure.ts), and the terrain
  * draws them from a small texture that follows the eye (mask.ts, shader.ts).
- * The ground underfoot never moves: this is only what it looks like.
+ * The same snow and mud hold back the wheels and the walk (src/sim/soft.ts).
  */
 export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Trails) {
   const exposure = new Exposure(), store = new Store(exposure)
 
-  /** Snow lying at a height, m: what has just fallen, or the old snow of the high country. */
+  /** Snow lying at a height: what has just fallen, and the old snow of the high country. */
+  function snow(x: number, z: number, height: number) {
+    const most = apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '') ? graded : Infinity
+    return { fresh: Math.min(most, exposure.fresh), old: Math.min(most, snowfield(height, season().snowlineShiftM)) }
+  }
   const lying = (height: number) => Math.max(exposure.fresh, snowfield(height, season().snowlineShiftM))
+  /** How soaked the soil is. Break-up leaves it half full of meltwater, and hard frost sets it. */
+  const soak = () => exposure.frozen ? 0 : Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
+  /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
+  function going(x: number, z: number, out: Going) {
+    const y = altitude(x, z), water = contact(x, z, season(), y)
+    out.fresh = out.old = out.soak = out.packed = 0
+    if (water.ice || water.top > water.bed || y <= 0) return out
+    Object.assign(out, snow(x, z, y))
+    out.soak = soak()
+    if (out.fresh > 0 || out.old > 0) out.packed = store.packed(x, z)
+    return out
+  }
+  let seen = [0, 0, 0]
+  const under: Going = { fresh: 0, old: 0, soak: 0, packed: 0 }, felt = [NaN, NaN, NaN, NaN, NaN, NaN]
   const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
   let left = false, wet = 0
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
@@ -37,7 +59,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const { radius, width, tailwheelRadius } = p.craft.gear
     const tyre = i === 2 ? { radius: tailwheelRadius, width: 0.05 } : { radius, width }
     const slide = c.speed > 0.3 ? clamp(c.slip / c.speed) : 0
-    const mark = press(c.load, tyre, c.surface, lying(y), c.brake * clamp(c.speed / 8) + slide)
+    const mark = press(c.load, tyre, c.surface, snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
     // A tyre going sideways scrapes with the length of its footprint.
     return mark && { ...mark, width: tyre.width * Math.sqrt(1 - slide * slide) + tyre.radius * 0.7 * slide }
   }
@@ -47,17 +69,25 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const { length, width, boot } = foot(who), y = altitude(x, z)
     const water = contact(x, z, season(), y)
     if (water.ice || water.top > water.bed || y <= 0) return
-    const mark = press(load, { length, width }, sampleSurface(x, z, wet, y), lying(y))
+    const mark = press(load, { length, width }, sampleSurface(x, z, wet, y), snow(x, z, y))
     if (!mark) return
     const heading = Math.atan2(dx, dz), sin = Math.sin(heading), cos = Math.cos(heading)
     store.add(x - sin * length / 2, z - cos * length / 2, heading, length, { ...mark, width }, boot ? 'boot' : 'pad')
   }
 
   return {
-    exposure, store, mask,
+    exposure, store, mask, soak,
+    /** The going at a point. */
+    at: (x: number, z: number) => ({ ...going(x, z, under) }),
+    /** How far a boot goes in at a point with `kg` more than the walker in the arms, and the share of the pace left. */
+    walk(x: number, z: number, carried: number) {
+      const { length, width, kg } = foot('pilot')
+      return trudge(kg + carried, { length, width }, sampleSurface(x, z, wet), going(x, z, under))
+    },
     /** Once each physics step, after the airplane has been placed. */
     wheels(p: Plane, at: { position: Vector3; quaternion: Quaternion }) {
       if (!p.ground) {
+        felt.fill(NaN)
         for (const id of wheels) store.roll(id, p.time, 0, 0, 0)
         return
       }
@@ -71,6 +101,11 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         const y = at.position.y + vy + qw * ty + qz * tx - qx * tz
         const z = at.position.z + vz + qw * tz + qx * ty - qy * tx
         store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z))
+        // Look again every hand's breadth. Parked, only new weather changes what is underneath.
+        if (Math.hypot(x - felt[2 * i], z - felt[2 * i + 1]) < 0.08) continue
+        felt[2 * i] = x
+        felt[2 * i + 1] = z
+        going(x, z, p.going[i])
       }
     },
     print,
@@ -85,6 +120,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     update(minutes: number, air: (minutes: number) => Air, wetness: number, eye: Vector3) {
       wet = wetness
       exposure.advance(minutes, air)
+      const now = [exposure.fresh, soak(), season().snowlineShiftM]
+      if (now.some((v, i) => v !== seen[i])) felt.fill(NaN)
+      seen = now
       mask?.update(eye, eye.y - altitude(eye.x, eye.z))
     },
     /** For the save. Restoring anything else leaves clean ground. */

@@ -107,7 +107,7 @@ it('writes the live aircraft figures and strip margin on the paper sheet', () =>
   port.load(job.cargo[1].id, 'baggage')
   const live = {
     grossKg: 750, arm: 21, forward: 13, aft: 20, baggageKg: 6,
-    roll: { roll: 112, length: 140, surface: 'tundra' as const, wet: true },
+    roll: { roll: 112, length: 140, surface: 'tundra' as const, wet: true, snowy: false },
   }
   const rows = loadRows(c.sheet(), 70, live)
   expect(rows[0]).toEqual([expect.stringContaining('LOOSE'), true])

@@ -5,7 +5,6 @@ import type { Place, Surface } from './places'
 import { tires } from '../sim/gear'
 import { compile } from '../sim/parts/compile'
 import { glide } from '../sim/skis'
-import { clamp } from '../land'
 import { wallow, type Going } from '../sim/soft'
 
 export type Station = 'rear' | 'baggage' | 'pod'
@@ -150,10 +149,10 @@ const pull = 3250
 function bog(grossKg: number, { going, skis, temperatureC }: Pick<Conditions, 'going' | 'skis' | 'temperatureC'>) {
   if (!going) return 1
   const weight = grossKg * 9.81, load = weight / 2, on = { kind: 'gravel', compaction: 0.9, moisture: 0 } as const, spare = pull / weight - tires.Tundra.roll
-  const drag = wallow(load, skis ? planks : tires.Tundra, on, going).drag / load + (skis ? glide(on, going, temperatureC, 9).drag - tires.Tundra.roll : 0)
-  const held = clamp(drag / spare, -0.2, 1)
-  // Skis on bare gravel may never fly it off: eight times the run says so.
-  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * Math.max(0, held) ** 10))
+  // A ski is held back by what it slides on, all the way until it lifts. On bare gravel that may be never: ten times the run says so.
+  if (skis) return 1 / Math.max(0.1, 1 - (wallow(load, planks, on, going).drag / load + glide(on, going, temperatureC, 9).drag - tires.Tundra.roll) / 0.4)
+  const held = Math.min(1, wallow(load, tires.Tundra, on, going).drag / load / spare)
+  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * held ** 10))
 }
 const [planks] = compile('Skis').gear.contacts
 export interface Conditions {

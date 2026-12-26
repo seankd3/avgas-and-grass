@@ -324,7 +324,8 @@ it('couples controls to local wind and optics while preserving frozen state', ()
     T.ShaderMaterial
   >
   expect(mesh.renderOrder).toBe(3)
-  expect(scene.children.filter(o => o instanceof T.Mesh && o.geometry.hasAttribute('flow'))).toEqual([mesh])
+  // The other one is the snow on the ice.
+  expect(scene.children.filter(o => o instanceof T.Mesh && o.geometry.hasAttribute('flow') && !o.material.transparent)).toContain(mesh)
   const u = mesh.material.uniforms
   const wx = new Atmosphere(),
     eye = new T.Vector3()

@@ -94,7 +94,7 @@ it('grabs a wheel in overflow far harder than the snow beside it, and holds it w
   expect(wallow(3500, tyre, frozen, firm())).toEqual({ depth: 0, drag: 0 })
   expect(drag(slush)).toBeGreaterThan(1.4 * drag(snow))
   expect(drag({ ...slush, packed: 0.2 })).toBeGreaterThan(0.15)
-  expect(drag({ ...slush, held: 1 })).toBe(bogged)
+  expect(drag({ ...slush, held: 1 })).toBe(bogged(tyre))
   expect(wallow(3500, tyre, frozen, slush).depth).toBeCloseTo(0.13, 6)
   // However deep the snow, the propeller stays off the ice.
   expect(wallow(3500, tyre, frozen, { ...slush, fresh: 0.6 }).depth).toBe(0.25)

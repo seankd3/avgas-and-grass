@@ -135,13 +135,14 @@ it('keeps swaps, binoculars and the pickup continuous, including a half-open han
 
 it('keeps the eye clear at full aim, with a close wall, and through the lowering arc', () => {
   const p = new T.Vector3()
-  for (const kind of ['shotgun', 'revolver', 'jerrycan', 'crate', 'toolbox'] as const) {
+  for (const kind of ['shotgun', 'revolver', 'jerrycan', 'crate', 'toolbox', 'shovel'] as const) {
     const { vm, input, step } = fixture(kind)
     let clearance = Infinity
     for (let frame = 0; frame < 45; frame++) {
       input.aim = input.gun ? Math.min(frame / 10, 1) : 0
       if (frame === 15 && input.gun) vm.fire(input.gun.kind)
       if (frame === 20) input.wall = 0.08
+      if (kind === 'shovel') input.stroke = frame < 34 ? frame / 34 : 0
       if (frame === 35) input.hidden = true
       step()
       vm.rig.updateMatrixWorld()
@@ -260,5 +261,32 @@ it('hands smoke and ejected cases to the world camera at the same screen point',
     expect(effect.x).toBeCloseTo(point.x, 8)
     expect(effect.y).toBeCloseTo(point.y, 8)
   }
+  vm.dispose()
+})
+
+it('keeps both hands on the shovel through a stroke, and lays both palms on the airplane to push', () => {
+  const { vm, input, step, left, right } = fixture('shovel')
+  const at = (o: T.Object3D) => o.getWorldPosition(new T.Vector3())
+  const apart = () => at(left).distanceTo(at(right))
+  const held = apart(), low = [] as number[]
+  for (const t of [0.1, 0.3, 0.42, 0.6, 0.8, 0.95, 0]) {
+    input.stroke = t
+    step(1e-4)
+    expect(left.visible && right.visible).toBe(true)
+    expect(apart()).toBeCloseTo(held, 5)
+    low.push(at(left).y)
+  }
+  expect(Math.max(...low) - Math.min(...low)).toBeGreaterThan(0.1)
+  const push = fixture(null)
+  expect(push.vm.rig.visible).toBe(false)
+  push.input.push = 1
+  push.step()
+  expect(push.left.visible && push.right.visible).toBe(true)
+  expect(at(push.left).x).toBeCloseTo(-at(push.right).x, 1)
+  // Backs of the hands to the eye, fingers up.
+  for (const hand of [push.left, push.right]) expect(new T.Vector3(0, 0, -1).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion())).y).toBeGreaterThan(0.9)
+  push.input.push = 0
+  push.step()
+  expect(push.vm.rig.visible).toBe(false)
   vm.dispose()
 })

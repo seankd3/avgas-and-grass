@@ -1,7 +1,7 @@
 // What the player carries. A long gun on the sling, a revolver in the holster, and at most one
 // bulky thing in both hands: some of the pilot's kit, or a job's freight. Bulky things are never
 // put away: to draw a gun you set them down.
-export type Kit = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate' | 'firewood'
+export type Kit = 'shotgun' | 'revolver' | 'jerrycan' | 'toolbox' | 'crate' | 'firewood' | 'shovel' | 'snowshoes' | 'planks'
 export type Kind = Kit | 'freight'
 export type Slot = 'long' | 'side' | 'hands'
 export const slotOf: Record<Kind, Slot> = {
@@ -11,6 +11,9 @@ export const slotOf: Record<Kind, Slot> = {
   toolbox: 'hands',
   crate: 'hands',
   firewood: 'hands',
+  shovel: 'hands',
+  snowshoes: 'hands',
+  planks: 'hands',
   freight: 'hands',
 }
 export const isGun = (k: Kind) => slotOf[k] !== 'hands'
@@ -20,6 +23,7 @@ export type Inventory = {
   long: Carried | null
   side: Carried | null
   hands: Carried | null
+  feet?: Carried | null // snowshoes, strapped on
   held: Slot | null // never points at an empty slot; always 'hands' while hands is full
 }
 export const empty = (): Inventory => ({ long: null, side: null, hands: null, held: null })
@@ -84,10 +88,17 @@ export function remove(inv: Inventory, id: string): Inventory {
       next[slot] = null
       if (next.held === slot) next.held = null
     }
+  if (next.feet?.id === id) next.feet = null
   return next
 }
 
-export const carried = (inv: Inventory) => [inv.long, inv.side, inv.hands].filter((c): c is Carried => !!c)
+export const carried = (inv: Inventory) => [inv.long, inv.side, inv.hands, inv.feet].filter((c): c is Carried => !!c)
+
+// Snowshoes go from the hands to the feet, and back into empty hands.
+export const strapOn = (inv: Inventory): Inventory =>
+  inv.hands?.kind === 'snowshoes' && !inv.feet ? { ...inv, feet: inv.hands, hands: null, held: null } : inv
+export const strapOff = (inv: Inventory): Inventory =>
+  inv.feet && !inv.hands ? { ...inv, hands: inv.feet, feet: null, held: 'hands' } : inv
 
 // Bulky things slow the walk, and the crate keeps you from sprinting. Freight slows it by its
 // weight (`kg`): light loads still allow a jog; past 30 kg (a crate of parts, a barrel stove, a

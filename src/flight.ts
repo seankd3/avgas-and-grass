@@ -42,7 +42,10 @@ export type Controls = {
   mixture?: number
   carbHeat?: boolean
   empty?: boolean // nobody aboard: the airplane can be hurt, its pilot cannot
+  shove?: Shove // someone on the ground leaning on it (src/player/push.ts)
 }
+/** A push from outside: where, in body axes (forward, up, right of the reference point), and the force in the world, N. */
+export type Shove = { at: [number, number, number]; force: [number, number, number] }
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
 type Vec = { x: number; y: number; z: number }
@@ -171,6 +174,8 @@ export class Plane {
   /** The snow and mud each wheel is about to roll through, and how far it has sunk in, m. */
   going = [Soft.firm(), Soft.firm(), Soft.firm()]
   sunk = [0, 0, 0]
+  /** Which wheels stand on a board laid on the ground (src/player/rescue.ts). */
+  boarded = [false, false, false]
   wheelContacts = [wheelContact(), wheelContact(), wheelContact()]
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
@@ -699,6 +704,10 @@ export class Plane {
       M[2] -= dot(t, u)
     }
     const world = (b: V3) => toWorld([f, u, r], b)
+    if (c.shove) {
+      for (let k = 0; k < 3; k++) F[k] += c.shove.force[k]
+      torque(sub(world(c.shove.at), world(ms.cg)), c.shove.force)
+    }
     // The airframe's mass as felt at a point `at` from the centre of gravity along `dir` (world).
     const effective = (at: V3, dir: V3) => {
       const a = cross(at, dir)
@@ -922,8 +931,8 @@ export class Plane {
       // A wheel sunk in has a wall beside it to push over as well.
       const side = (ski ? ski.edge * load : surface.grip * hold * s.grip * load + mire) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor)
       // On muskeg, preserve the difference in flotation between tyre sizes.
-      // Snow carries the tyre clear of what it covers.
-      const covered = smooth(0.02, 0.12, contact.snow)
+      // Snow, or a board, carries the tyre clear of what it covers.
+      const covered = this.boarded[wheel] ? 1 : smooth(0.02, 0.12, contact.snow)
       const sinking = ski ? 0 : this.gear.sinkDrag * surface.softness * (1 - covered)
       const resistance = ski ? ski.drag : this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + sinking
       // What the turf already takes from a narrow tyre counts towards the most a bog can hold.

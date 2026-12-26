@@ -1,8 +1,8 @@
 import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { workerName } from '../worldsim'
-import { discharge, enlist } from '../roam'
+import { landAt, region, workerName } from '../worldsim'
+import { discharge, enlist, landMoved } from '../roam'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
@@ -320,7 +320,12 @@ export function streamStands(
     dirtyCells.add(cell)
     visDirty = true
   }
+  // Off the detailed land no tree has a place to stand. Such plots wait for it to come.
+  const surveyed = (i: number, j: number) => !region || !!landAt((i + 0.5) * size, (j + 0.5) * size)
+  const again = () => { next = 0 }
+  landMoved.add(again)
   cards.addEventListener('dispose', () => {
+    landMoved.delete(again)
     plain.dispose()
     discharge(worker)?.terminate()
     for (const cell of cells.values()) {
@@ -427,7 +432,7 @@ export function streamStands(
       while (next < offsets.length && (next < 9 || performance.now() < end)) {
         const { a, b } = offsets[next]
         const id = key(i + a, j + b)
-        if (!plots.has(id) && !ready.has(id)) {
+        if (!plots.has(id) && !ready.has(id) && surveyed(i + a, j + b)) {
           if (next < 9 || !worker) load(i + a, j + b, plantPacked(i + a, j + b))
           else if (!waiting.has(id)) {
             if (waiting.size + ready.size >= 8) break

@@ -189,6 +189,9 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
   return new Float32Array(data)
 }
 
+/** New snow this deep, m, stands over the last of the short shoots. */
+const buried = .24
+
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
   temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz' })
@@ -202,6 +205,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       attribute vec2 turnTint, grade, lean, habit;
       attribute vec3 blade;
       uniform float trackSnow;
+      float stands; // how much wheels, boots and snow have left standing, read once for the vertex
       uniform sampler2D treeShade;
       mat2 shootTurn() {
         float a=turnTint.x;
@@ -225,9 +229,6 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         float pixel=2.*range/(projectionMatrix[1][1]*plantLines);
         float keep=min(1.,width/(.75*pixel));
         float rank=fract(habit.x+turnTint.x*43.758);
-        // Wheels and boots press it flat, and snow buries it.
-        vec4 mark=trackAt(root.xz);
-        float stands=(1.-.9*smoothstep(.02,.2,mark.a+.5*mark.r))*(1.-smoothstep(.04,.24,trackSnow));
         return vec2(cover/keep,stands*clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
       }
       // Where the centre line of a shoot is, and how pale it shows; its face;
@@ -271,6 +272,9 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         return mat4(vec4(at,load*section.w),vec4(plane,0.),vec4(tangent,0.),vec4(0.));
       }
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
+      // Wheels and boots press it flat, and snow buries it.
+      vec4 mark=trackAt(root.xz);
+      stands=(1.-.9*smoothstep(.02,.2,mark.a+.5*mark.r))*(1.-smoothstep(.04,${buried},trackSnow));
       vec2 lateral=shootTurn()*section.xy;
       mat4 pose=shoot(plantAir);
       vec3 across=vec3(lateral.x,0.,lateral.y);
@@ -358,7 +362,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   let lastX = NaN, lastZ = NaN, settled = true
   return (eye: T.Vector3, season: Season) => {
     fine.mesh.visible = false
-    if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
+    if (season.frozenLakes || trackUniforms.trackSnow.value >= buried || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
     material.color.setHex(season.foliageTint)
     // A pilot can stake or move a grass strip without leaving this plot.
     const reset = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])

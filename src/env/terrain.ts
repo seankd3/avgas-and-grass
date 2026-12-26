@@ -108,7 +108,7 @@ export function terrain(
         // The mesh follows the ground simulated nearby.
         transformed.y += closeLift(position.xz,range);
         if(lie.w>.5) transformed.y += trenchLift(position.xz,range);
-        lying = lie.xyz;
+        lying = 4.*lie.xyz;
         ground = position;
         up = normal;
         land = biome;

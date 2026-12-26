@@ -2,7 +2,7 @@ import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
 import { cliffFace, cliffTile } from './alpine/cliff'
 import { altitude, apron, bank, ice, strips } from '../land'
-import { lieAt, lieOf, type Lie } from '../sim/lie'
+import { height, lieAt, lieOf, pitch, type Lie } from '../sim/lie'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
@@ -37,13 +37,15 @@ export function patch(x: number, z: number, size: number) {
   const biome = new Float32Array(4 * count),
     field = new Float32Array(4 * count)
   const trees = new Float32Array(4 * count)
-  // How the land here sorts snow and water, and whether the mesh is fine enough to follow a rut.
-  const lies = new Float32Array(4 * count), lie: Lie = [0, 0, 0]
+  // How the land here sorts snow and water, a quarter of it in a short, and whether the mesh is fine enough to follow a rut.
+  const lies = new Int16Array(4 * count), lie: Lie = [0, 0, 0]
   const pad = row + 2,
     heights = new Float32Array(pad * pad)
   for (let j = 0; j < pad; j++)
     for (let i = 0; i < pad; i++)
-      heights[j * pad + i] = altitude(x + (i - 1) * spacing, z + (j - 1) * spacing)
+      // At the pitch of the lie the two want the same points, so they are worked out once.
+      heights[j * pad + i] = spacing === pitch ? height(x / pitch + i - 1, z / pitch + j - 1)
+        : altitude(x + (i - 1) * spacing, z + (j - 1) * spacing)
 
   // Steep rock stands out from the height field. Keep the halo, so shared
   // edges get the same normal from both sides.
@@ -130,8 +132,12 @@ export function patch(x: number, z: number, size: number) {
       trees[index * 4 + 2] =
         (heights[k - 1] + heights[k + 1] + heights[k - pad] + heights[k + pad] - 4 * y) / spacing
       biome[4 * index + 3] = ice(u, v)
-      if (y > 0) lies.set(spacing > 16 ? lieOf(u, v, -nx / ny, -nz / ny, trees[index * 4 + 2]) : lieAt(u, v, lie), 4 * index)
-      lies[4 * index + 3] = spacing < 0.13 ? 1 : 0
+      // From 16 m up, the tile's own slopes are the very ones that lieAt would look for.
+      if (y > 0) {
+        const here = spacing >= 16 ? lieOf(u, v, -nx / ny, -nz / ny, trees[index * 4 + 2]) : lieAt(u, v, lie)
+        for (let c = 0; c < 3; c++) lies[4 * index + c] = Math.round(32767 * Math.max(-1, Math.min(1, here[c] / 4)))
+      }
+      lies[4 * index + 3] = spacing < 0.13 ? 32767 : 0
       if (s && surface) {
         field[4 * index] = (u - s.x) * s.cos + (v - s.z) * s.sin
         field[4 * index + 1] = (v - s.z) * s.cos - (u - s.x) * s.sin
@@ -157,7 +163,7 @@ export function patch(x: number, z: number, size: number) {
   g.setAttribute('normal', new T.BufferAttribute(normal, 3))
   g.setAttribute('biome', new T.BufferAttribute(biome, 4))
   g.setAttribute('grove', new T.BufferAttribute(trees, 4))
-  g.setAttribute('lie', new T.BufferAttribute(lies, 4))
+  g.setAttribute('lie', new T.BufferAttribute(lies, 4, true))
   g.setAttribute('airfield', new T.BufferAttribute(field, 4))
   g.setIndex(new T.BufferAttribute(indices, 1))
   return g

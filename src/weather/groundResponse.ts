@@ -3,7 +3,8 @@
 export const groundDusting = /* glsl */ `
   float wxDust = 0.;
   // The wind has sorted the snow, and the water has found the low ground.
-  vec3 wxHere = laying(lying,wxLying.zw,land.z,wxLying.y);
+  // On dry bare ground there is nothing to sort, and none of it is worked out.
+  vec3 wxHere = wxLying.x>0. || wxLying.y>0. ? laying(lying,wxLying.zw,land.z,wxLying.y) : vec3(1.,0.,0.);
   float wxDeep = wxLying.x*wxHere.x;
   if((wxSnow>0. || wxDeep>0.) && wet==0. && pool==0. && ground.y>.1){
     float pocket = smoothstep(.025,.72,species.z);

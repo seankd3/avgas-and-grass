@@ -163,22 +163,28 @@ export class Store {
       }
   }
 
-  /** How deep the snow is already packed at a point, m. */
-  packed = (x: number, z: number) => this.under(x, z, true)
-  /** How deep an old rut in the soil is at a point, m. */
-  rut = (x: number, z: number) => this.under(x, z, false)
-  private under(x: number, z: number, snowy: boolean) {
-    let depth = 0
-    for (const m of this.within(x, z, x, z)) {
-      if ((m.ground === 'snow' || m.ground === 'dusting') !== snowy) continue
-      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
-      const u = dx * sin + dz * cos
-      // A wheel a little off its old track still finds most of it.
-      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
-      depth = Math.max(depth, this.remaining(m))
-    }
-    return depth
+  /** How deep the snow is already packed at a point, and how deep an old rut in the soil is, m. */
+  under(x: number, z: number, out = { packed: 0, rut: 0 }) {
+    out.packed = out.rut = 0
+    // Asked for three wheels at every step, so a plain walk through the cells and not `within`.
+    const reach = longest + 1
+    for (let i = Math.floor((x - reach) / cell); i <= Math.floor((x + reach) / cell); i++)
+      for (let j = Math.floor((z - reach) / cell); j <= Math.floor((z + reach) / cell); j++) {
+        const list = this.cells.get(i * 65536 + j)
+        if (list) for (let k = 0; k < list.length; k++) {
+          // Most of the marks in a cell are nowhere near.
+          const m = list[k], dx = x - m.x, dz = z - m.z
+          if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
+          const sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
+          // A wheel a little off its old track still finds most of it.
+          if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
+          const kind = m.ground === 'snow' || m.ground === 'dusting' ? 'packed' : 'rut'
+          out[kind] = Math.max(out[kind], this.remaining(m))
+        }
+      }
+    return out
   }
+  packed = (x: number, z: number) => this.under(x, z).packed
 
   clear() {
     this.cells.clear()

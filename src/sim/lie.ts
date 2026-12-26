@@ -9,32 +9,45 @@ import { townGap } from '../clearings'
 export const pitch = 8
 /** The climb along x and along z, rise over run, and how far the ground is a hollow, about -1 to 1. */
 export type Lie = [climbX: number, climbZ: number, hollow: number]
-const kept = new Map<number, Lie>()
 
 /** The slopes and the curve of the ground, made into a lie. Patches of a stone's throw vary on their own. */
 export const lieOf = (x: number, z: number, climbX: number, climbZ: number, curve: number): Lie => [climbX, climbZ,
   clamp(3 * curve, -0.8, 0.8) + 0.9 * (noise(x / 27, z / 27) - 0.5) + 0.5 * (1 - smooth(0, 12, townGap(x, z)))]
 
-function node(i: number, j: number) {
-  const key = (i + 0x200000) * 0x400000 + j + 0x200000
-  let lie = kept.get(key)
-  if (!lie) {
-    const x = i * pitch, z = j * pitch, reach = 2 * pitch
-    const e = altitude(x + reach, z), w = altitude(x - reach, z), s = altitude(x, z + reach), n = altitude(x, z - reach)
-    lie = lieOf(x, z, (e - w) / (2 * reach), (s - n) / (2 * reach), (e + w + s + n - 4 * altitude(x, z)) / reach)
-    if (kept.size > 20000) kept.clear()
-    kept.set(key, lie)
+// What was last worked out for each point, in squares of a fixed size that wrap around, a kilometre
+// across. A tile and its neighbours share most of their points, and a wheel stays among four.
+const side = 128, spot = (i: number, j: number) => (i & side - 1) * side + (j & side - 1)
+const named = (i: number, j: number) => (i + 0x200000) * 0x400000 + j + 0x200000
+const heightFor = new Float64Array(side * side).fill(NaN), heights = new Float64Array(side * side)
+const lieFor = new Float64Array(side * side).fill(NaN), kept = new Float64Array(3 * side * side)
+
+/** The ground at one of the points. */
+export function height(i: number, j: number) {
+  const k = spot(i, j), name = named(i, j)
+  if (heightFor[k] !== name) {
+    heights[k] = altitude(i * pitch, j * pitch)
+    heightFor[k] = name
   }
-  return lie
+  return heights[k]
+}
+/** Where the lie of a point is kept, worked out if it has to be. */
+function node(i: number, j: number) {
+  const k = spot(i, j), name = named(i, j)
+  if (lieFor[k] !== name) {
+    const reach = 2 * pitch
+    const e = height(i + 2, j), w = height(i - 2, j), s = height(i, j + 2), n = height(i, j - 2)
+    kept.set(lieOf(i * pitch, j * pitch, (e - w) / (2 * reach), (s - n) / (2 * reach), (e + w + s + n - 4 * height(i, j)) / reach), 3 * k)
+    lieFor[k] = name
+  }
+  return 3 * k
 }
 
 /** The lie of the land at a point, eased between the four worked-out points around it. */
 export function lieAt(x: number, z: number, out: Lie = [0, 0, 0]) {
   const i = Math.floor(x / pitch), j = Math.floor(z / pitch), u = x / pitch - i, v = z / pitch - j
   const a = node(i, j)
-  if (!u && !v) return Object.assign(out, a)
-  const b = node(i + 1, j), c = node(i, j + 1), d = node(i + 1, j + 1)
-  for (let k = 0; k < 3; k++) out[k] = (1 - v) * ((1 - u) * a[k] + u * b[k]) + v * ((1 - u) * c[k] + u * d[k])
+  const b = u ? node(i + 1, j) : a, c = v ? node(i, j + 1) : a, d = u && v ? node(i + 1, j + 1) : u ? b : c
+  for (let k = 0; k < 3; k++) out[k] = (1 - v) * ((1 - u) * kept[a + k] + u * kept[b + k]) + v * ((1 - u) * kept[c + k] + u * kept[d + k])
   return out
 }
 

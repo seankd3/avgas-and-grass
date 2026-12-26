@@ -58,6 +58,8 @@ describe('snow and mud under a wheel', () => {
     expect(store.packed(0.1, 2)).toBeCloseTo(mark.depth, 6)
     expect(store.packed(0.6, 2)).toBe(0)
     expect(store.packed(0, 5)).toBe(0)
+    // Snow marks are not ruts.
+    expect(store.under(0.1, 2)).toEqual({ packed: store.packed(0.1, 2), rut: 0 })
     expect(wallow(3500, main, packed, { ...g, packed: store.packed(0, 2) }).drag).toBeLessThan(0.2 * wallow(3500, main, packed, g).drag)
   })
 })

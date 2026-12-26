@@ -5,6 +5,8 @@
 import { cap, chord, leadingZ, liftStruts, sightZ, span } from '../airframe/planform'
 import { jamb } from '../airframe/door'
 import { compile, toBody } from '../sim/parts/compile'
+import { floats } from '../sim/parts/n72ak'
+import { place } from '../sim/floats'
 
 export type Point = readonly [number, number, number]
 export type Box = { at: Point; half: Point }
@@ -17,6 +19,8 @@ const at = (station: [number, number, number]): Point => {
   const [forward, up, right] = toBody(station)
   return [right, up, -forward]
 }
+// A float as a walker meets it: from a hand's breadth inside each end, keel to deck.
+const [ahead, up] = place((floats.fore - floats.aft) / 2, 0.27)
 export const anchors = {
   // The right clamshell door's opening (the airplane's hinged panels are in src/airframe/door.ts),
   // and the handle on its lower half, closed.
@@ -34,6 +38,7 @@ export const anchors = {
   // Where the player stands after climbing out (y is ignored: the feet go to the ground), and the
   // path the head takes through the door, from outside in.
   outside: [1.2, 0, 0.55] as Point, // behind the rear lift strut
+  offFloat: [1.75, 0, 0.55] as Point, // the same, clear of the float
   doorway: [
     [0.92, 0.36, 0.09],
     [0.36, 0.58, 0.02],
@@ -73,6 +78,7 @@ export const anchors = {
     ...wheels.map((at): Box => ({ at, half: [width / 2, radius, radius] })),
     { at: [0, tail[1], -tail[0]], half: [0.065, tailwheelRadius, tailwheelRadius] },
   ] as Box[],
+  floats: [-1, 1].map((s): Box => ({ at: [s * floats.track, up, -ahead], half: [0.3, 0.2, (floats.fore + floats.aft) / 2 - 0.3] })),
   rods: [-1, 1].flatMap((s): Rod[] => [
     // Lift struts, front and rear on each side, and the main gear legs.
     ...liftStruts(s).map(({ anchor, end }) => ({ a: anchor, b: end, r: 0.045 })),

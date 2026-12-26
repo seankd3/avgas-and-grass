@@ -103,7 +103,7 @@ export function floating(mass: number, cg: V3) {
 export type Swell = { height: number; slopeX: number; slopeZ: number }
 export type Waves = (x: number, z: number, out: Swell) => void
 const gap = 2 * lines.track
-export const filter = (k: number) => 0.5 + 0.5 * Math.cos(Math.min(Math.PI, k * gap))
+export const filter = (k: number) => 0.5 + 0.5 * Math.cos(k * gap)
 const rows = 5, // along the keels, bow first, the middle one at the step
   columns = 4
 const inner = rows - 2
@@ -269,10 +269,13 @@ export class Floats {
           if (sinking > 0 && into > 0 && d < st.chine) normal += ((rho * Math.PI * beam) / 4) * (2 / tanV) * st.l * sinking * into
           const wetted = st.l * (beam / cosV + 2 * Math.max(0, Math.min(d, st.height) - st.chine))
           // A bow driven under shoves its deck through the water.
-          const buried = d > st.height ? 0.5 * rho * 0.35 * st.beam * st.l * run * Math.abs(run) : 0
+          const buried = i < half && d > st.height ? 0.5 * rho * 0.35 * st.beam * st.l * run * Math.abs(run) : 0
           const drag = 0.5 * rho * 0.0035 * wetted * run * Math.abs(run) + making * buoy * Math.sign(run) + buried
           const sheer = st.l * Math.min(d, st.height)
-          const across = 0.5 * rho * sheer * (1.1 * Math.abs(slide) + 1.3 * Math.abs(run)) * slide
+          // The V of the forebody lets the water by under it; the keel at the step and the skegged
+          // afterbody hold (judgement), so a float tracks straight with its weight ahead of them.
+          const hold = i < half - 1 ? 0.4 : 1.6
+          const across = 0.5 * rho * sheer * (1.1 * Math.abs(slide) + hold * Math.abs(run)) * slide
           f0 = normal * n0 - drag * t0 - across * r[0]
           f1 = normal * n1 - drag * t1 - across * r[1] + buoy
           f2 = normal * n2 - drag * t2 - across * r[2]

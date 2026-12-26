@@ -41,6 +41,8 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { waveAt } from './env/water/seaWaves'
+import type { Swell } from './sim/floats'
 import { chaseView } from './player/chase'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
@@ -419,6 +421,8 @@ const onFoot = await walkAround({
   usable: () => tapePlayers.usable() || field.usable() || canFieldRepair() || !!career.hovered(),
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
+  floats: () => career.model().state.upgrades.includes('floats'),
+  moved: () => aircraftModel.place(p),
   footfall: (feet, facing, kg, speed) => {
     // Not on a floor, a porch or a wing.
     if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
@@ -646,7 +650,7 @@ if (live)
     pitchDeg: Math.round(p.pitch / rad),
     bankDeg: Math.round(p.bank / rad),
     ground: p.ground,
-    wheels: p.wheels,
+    wheels: p.footing,
     crash: p.crash,
     damage: Object.fromEntries(Object.entries(p.damage.parts).filter(([, v]) => v > 0.01).map(([k, v]) => [k, Math.round(v * 100) / 100])),
     distanceM: Math.round(p.distance),
@@ -753,7 +757,7 @@ function setMode(next: Mode) {
   visible('crosshair', mode === 'walk')
   visible('instruments', mode === 'flight')
   visible('bearing', mode === 'flight')
-  $('tire').textContent = p.wheels + ' tires'
+  $('tire').textContent = p.footing
   selectButton()
   if (next !== 'home') sound.start()
 }
@@ -775,6 +779,7 @@ function home() {
   effects.reset()
   world.weather.resetAircraft()
   career.resetFlight()
+  p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
   p.reset()
   aircraftModel.place(p)
   dog.reset()
@@ -846,7 +851,7 @@ function launch(origin = 0, approach = false, how = start) {
 }
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
-  if (!p.ground || p.groundSpeed > 0.1) return
+  if (!p.parked) return
   const seated = mode === 'flight' && cockpit
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
@@ -1001,7 +1006,7 @@ function pause() {
   if (modal || mode === 'home') return
   dialog(
     'pause',
-    'N72AK  /  ' + p.wheels + ' tires',
+    'N72AK  /  ' + p.footing,
     'Paused',
     'Land on the gravel and brake to a full stop. Walk up to the main gear to try a different set of tires.',
     [
@@ -1299,6 +1304,9 @@ function syncLoad() {
   p.vgs = career.model().kit.vgs
   if (changed(loaded, load)) p.setLoad((loaded = load))
 }
+// The waves the water is drawn with, at the moment each physics step stands for.
+let seaTime = 0
+const swell = (x: number, z: number, out: Swell) => void waveAt(x, z, seaTime, out)
 let tape: import('./record/tape').TapeRecorder | undefined // an exact replay being taped (__gg.tape)
 function tick() {
   // The airplane flies with the career's record of its damage; the engine and tanks feel it, and
@@ -1324,6 +1332,7 @@ function tick() {
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
   p.surfaceWetness = world.weather.wetness
+  p.weather.waves = swell
   const afoot = mode === 'walk'
   if (afoot) {
     onFoot.step(step)
@@ -1897,7 +1906,7 @@ function hud() {
           ? 'Landing practice'
           : strips[from].name + ' → ' + p.target.name) +
       '</small>N72AK &nbsp; / &nbsp; ' +
-      p.wheels,
+      p.footing,
   )
   const label = (key: string, xbox: string) => '<b>' + (usingPad ? xbox : key) + '</b>'
   const own = (key: string, xbox: keyof typeof button) => '<b>' + prompt('flight', usingPad, xbox, key) + '</b>'
@@ -1934,7 +1943,7 @@ function hud() {
   if (p.ground) {
     if (runway(p.x, p.z) === p.target) tip = own('Space', 'a') + ' Hold brakes to stop on the strip'
     else if (p.distance < 320) tip = power + ' Taxi onto the gravel · ' + steer + ' Steer'
-    else if (p.groundSpeed < 0.1) tip = power + ' Hold to throttle up · ' + own('KeyF', 'x') + ' Exit plane'
+    else if (p.parked) tip = power + ' Hold to throttle up · ' + own('KeyF', 'x') + ' Exit plane'
     else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)
@@ -2046,7 +2055,9 @@ function frame(now: number) {
       rest()
       parkedInside = mode === 'walk' && !!cover(aircraftModel.root.position)
       lag += dt
+      const drawn = simStart / 1000
       while (lag >= step && !modal) {
+        seaTime = drawn - (lag - step)
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
         const before: Mode = mode
         prevRoot.position.copy(physRoot.position)

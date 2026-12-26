@@ -295,6 +295,9 @@ export class Plane {
     return { ...this, air: this.sim.aero.snapshot() }
   }
   restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
+    this.floats = false // saves from before floats do not say
+    this.anchor = null
+    this.sim.hulls.forget()
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)

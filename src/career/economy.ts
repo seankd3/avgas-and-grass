@@ -310,7 +310,10 @@ export const upgrades = {
   pod: { name: 'Belly cargo pod', price: 2350, note: '70 kg more freight, out of the cabin' },
   gross: { name: 'Gross weight increase kit', price: 2900, note: '2000 lb gross: 113 kg more useful load' },
   longRange: { name: '25 gal tip tanks', price: 3100, note: `${cub.longRangeFuelL} L of fuel` },
-} as const satisfies Record<keyof Equipment, { name: string; price: number; note: string }>
+  // A used, resealed pair with the Super Cub rigging: judgement for 1997, from about $15,000 asked for
+  // such a set today (barnstormers.com). Bare hulls go for far less, new ones for more.
+  floats: { name: 'EDO 2000 straight floats', price: 9800, note: 'Rebuilt pair, 263 lb. Hank swaps wheels and floats at Spruce Creek, no charge' },
+} as const satisfies Record<keyof Equipment | 'floats', { name: string; price: number; note: string }>
 export type Upgrade = keyof typeof upgrades
 export const equipment = (owned: readonly Upgrade[]): Equipment => ({
   pod: owned.includes('pod'),

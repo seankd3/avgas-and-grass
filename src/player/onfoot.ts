@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Plane } from '../flight'
 import type { Xbox } from '../gamepad'
 import { prompt } from '../ui/bindings'
-import { altitude, apron, runway } from '../land'
+import { altitude, apron, runway, strips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { anchors, drums } from './anchors'
@@ -72,6 +72,8 @@ export type Deps = {
   // The hands are on the field-build tool (src/build): Q, E, the fire and use buttons, and the
   // controller's bumpers, B and Y are its. True too on the frame a controller press put the tool away.
   busy?: () => boolean
+  floats?: () => boolean // whether the career owns a set of floats
+  moved?: () => void // the airplane was towed somewhere else: put its model there
 }
 
 export type Hit = {
@@ -153,7 +155,7 @@ const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity
 
 export async function onFoot(d: Deps) {
   const mats = materials()
-  const phys = await physics(d.obstacles, d.root, () => d.plane.season)
+  const phys = await physics(d.obstacles, d.root, () => d.plane.season, () => d.plane.floats)
   const fit = fittings(d.root, mats, d.doors)
   // Opening the door works the cockpit latch too: unlatched while open, latched once shut.
   const setDoor = (open: boolean) => {
@@ -718,9 +720,16 @@ export async function onFoot(d: Deps) {
       else say(r)
     } else if (f.kind === 'wheel') {
       if (ties.any()) return say('Untie it and pull the chocks first')
-      const before = d.plane.wheels
-      d.plane.swap()
-      if (d.plane.wheels !== before) sfx.thud(1)
+      const next = d.plane.next(d.floats?.()), afloat = d.plane.floats
+      if (!next) return say(afloat ? 'The floats come off at ' + strips[0].name : 'Bring the airplane to a stop first')
+      d.plane.swap(d.floats?.())
+      sfx.thud(1)
+      if (d.plane.floats === afloat) return
+      // Hank tows it to the water or back to the strip, and the pilot rides along.
+      d.moved?.()
+      phys.syncPlane(true)
+      stand(outsidePose(new T.Vector3()))
+      say(d.plane.floats ? 'On floats, afloat off the beach' : 'Back on wheels, on the strip')
     } else if (f.kind === 'lay' || f.kind === 'fire') {
       const h = held()
       if (h?.kind === 'firewood') {
@@ -787,7 +796,8 @@ export async function onFoot(d: Deps) {
       case 'drum':
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
-        return (ties.any() ? '' : x + ' Swap tires · ') + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
+        if (d.plane.floats) return ties.any() ? '' : d.plane.next() ? x + ' Put the wheels back on' : ''
+        return (ties.any() ? '' : x + (d.plane.next(d.floats?.()) === 'Floats' ? ' Fit the floats · ' : ' Swap tires · ')) + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
       case 'ring':
         return x + (ties.rope(f.ring) ? ' Untie the ' : ' Tie down the ') + ties.names[f.ring]
       case 'gather':
@@ -824,7 +834,7 @@ export async function onFoot(d: Deps) {
   // The ground (or frozen lake ice) below the door, in the aircraft's frame.
   function groundBelowDoor() {
     d.root.updateWorldMatrix(true, false)
-    const at = d.root.localToWorld(new T.Vector3(...anchors.outside))
+    const at = d.root.localToWorld(new T.Vector3(...(d.plane.floats ? anchors.offFloat : anchors.outside)))
     const surface = contact(at.x, at.z, d.plane.season)
     at.y = surface.ice ? surface.bed : altitude(at.x, at.z)
     return d.root.worldToLocal(at).y
@@ -843,7 +853,7 @@ export async function onFoot(d: Deps) {
     const hit = new T.Ray(o, dir).intersectBox(doorBox, new T.Vector3())
     return !!hit && hit.distanceTo(o) < 1.2
   }
-  const stopped = () => d.plane.ground && d.plane.groundSpeed < 0.1
+  const stopped = () => d.plane.parked
   function climbIn() {
     // Whatever is in both hands goes in first, or is set down by the door if there is no room.
     const h = held()
@@ -860,7 +870,7 @@ export async function onFoot(d: Deps) {
   }
   function outsidePose(pos: T.Vector3) {
     d.root.updateWorldMatrix(true, false)
-    d.root.localToWorld(pos.set(...anchors.outside))
+    d.root.localToWorld(pos.set(...(d.plane.floats ? anchors.offFloat : anchors.outside)))
     pos.y = altitude(pos.x, pos.z)
     return pos
   }
@@ -1118,7 +1128,7 @@ export async function onFoot(d: Deps) {
     }
     // Interaction.
     focus = pick()
-    if (i.reload && focus?.kind === 'wheel' && !held()?.gun) {
+    if (i.reload && focus?.kind === 'wheel' && !d.plane.floats && !held()?.gun) {
       ties.block(focus.wheel)
       sfx.thud(0.4)
     }
@@ -1528,6 +1538,12 @@ export async function onFoot(d: Deps) {
       survival = S.fresh()
       d.root.updateWorldMatrix(true, false)
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
+      // Off a floatplane the walk begins on the beach, on the way home from it.
+      if (d.plane.floats) {
+        const home = strips[0], far = Math.hypot(home.x - at.x, home.z - at.z)
+        const wet = () => { const w = contact(at.x, at.z, d.plane.season); return w.top - w.bed > 0.05 || w.bed < 0.1 }
+        for (let gone = 0; gone < far && wet(); gone++) (at.x += (home.x - at.x) / (far - gone)), (at.z += (home.z - at.z) / (far - gone))
+      }
       stand(at.setY(altitude(at.x, at.z)))
       const kit = d.root.localToWorld(new T.Vector3(3.0, 0, 2.2))
       yaw = Math.atan2(kit.x - at.x, -(kit.z - at.z))

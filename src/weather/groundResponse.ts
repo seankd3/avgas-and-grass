@@ -117,7 +117,7 @@ export const groundMud = /* glsl */ `
     if(halo>.004){
       lump = mudLump(p);
       if(dist<25.) clods = (vec2(mudLump(p+vec2(.02,0.)),mudLump(p+vec2(0.,.02)))-lump)*(1.-smoothstep(12.,25.,dist));
-      spatter = open*smoothstep(.25,.5,soaked)*smoothstep(.045,.085,halo+.15*(lump-.5)+.07*(grain.a-.5));
+      spatter = open*smoothstep(.25,.5,soaked)*smoothstep(.034,.074,halo+.17*(lump-.5)+.09*(grain.a-.5));
     }
     // The floor is dark, and the sides are squeezed up smooth.
     float sunk = max(0.,-trackShape.z);
@@ -125,10 +125,10 @@ export const groundMud = /* glsl */ `
     churned = max(churned,spatter);
     float side = smoothstep(.12,.6,length(trackShape.xy))+smoothstep(.001,.008,trackShape.z);
     float mud = churned*smoothstep(.12,.4,soaked);
-    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(.75+1.3*lump)*(1.+.35*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
-    slick = thawed*max(max(mud*(.45+.55*min(1.,side)),.55*margin),.7*mire);
+    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(.85+1.5*lump)*(1.+.2*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
+    slick = thawed*max(max(mud*(.35+.65*min(1.,side))*smoothstep(.75,.35,lump),.55*margin),.7*mire);
     grit.rg = mix(grit.rg,vec2(.5),.55*slick);
-    axis = normalize(axis-vec3(clods.x,0.,clods.y)*2.2*churned);
+    axis = normalize(axis-vec3(clods.x,0.,clods.y)*3.*churned);
 
     // Water stands level in a rut once it is deeper than the water lies below the ground.
     // Clods stand out of it, so it lies in broken pools.
@@ -145,7 +145,7 @@ export const groundMud = /* glsl */ `
       float hard = max(mud,max(.7*margin,.6*mire));
       diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.105,.092,.080),vec3(.36,.38,.40),.55*rime),.75*hard);
       float cloudy = clamp(.45+2.4*(grain.b-.5)+1.6*(grit.a-.5)+.9*smoothstep(.16,.0,dip-line),0.,1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.052,.064,.070),vec3(.34,.40,.44),cloudy),.9*standing);
+      diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.052,.064,.070),vec3(.26,.31,.34),cloudy),.9*standing);
     }else{
       // Silt dries pale and matt where the water stood, and splits into plates.
       float drying = smoothstep(.03,.1,soaked)*(1.-smoothstep(.22,.4,soaked))*(1.-smoothstep(0.,.25,wxHaze.z));

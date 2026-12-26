@@ -31,7 +31,7 @@ function free(x: number, z: number, grow: number) {
   return f
 }
 
-function site(x: number, z: number, grow: number): Site {
+function site(x: number, z: number, grow: number, scale: number): Site {
   const slope = Math.hypot(altitude(x + 6, z) - altitude(x - 6, z), altitude(x, z + 6) - altitude(x, z - 6)) / 12
   const e = ecology(x, z), glacier = ice(x, z)
   const bare = e?.scree ?? smooth(300, 700, altitude(x, z))
@@ -43,6 +43,8 @@ function site(x: number, z: number, grow: number): Site {
     plants: clamp(grown * 1.2) * (1 - rock) * (1 - glacier),
     gravel: smooth(0.3, 0.8, bare) * smooth(0.3, 0.08, slope) * (1 - glacier),
     ice: glacier,
+    // Wider rings would draw the plots over again, too large.
+    wedges: scale === 1 && e ? smooth(0.45, 0.8, e.permafrost) * smooth(0.12, 0.05, slope) * smooth(0.4, 0.12, e.canopy) * smooth(260, 120, altitude(x, z)) : 0,
     runoff: clamp(Math.log2(1 + (runoff(x, z)?.area ?? 0)) / 12),
   }
 }
@@ -50,5 +52,5 @@ function site(x: number, z: number, grow: number): Site {
 /** The land as one ring sees it: shrunk, so that its rocks grow with the ring. */
 export const ground = (scale = 1): Ground => ({
   height: (x, z) => altitude(x * scale, z * scale) / scale,
-  site: (x, z) => site(x * scale, z * scale, 4 * scale),
+  site: (x, z) => site(x * scale, z * scale, 4 * scale, scale),
 })

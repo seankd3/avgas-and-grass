@@ -19,6 +19,7 @@ import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import type { pourer } from '../render/pour'
 import { trackGround, trackLib, trackUniforms } from '../fx/tracks/shader'
+import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -150,6 +151,7 @@ export function terrain(
       ${pbrTerrainLib}
       ${slabs}
       ${trackLib}
+      ${wedgeLib}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -456,6 +458,7 @@ export function terrain(
             if(dist<28.) peat = heightSplat(peat,.5-grit.b+.5*(.5-groundHeight),nearGround);
             moss *= mix(vec3(1.09,1.06,1.),vec3(.73,.80,.87),peat);
             ${muskegFloor}
+            ${wedgeFloor}
             // The cleared approaches still support low heath. Recover the
             // site's ground colour without adding trees, shadows or height.
             // Keep the graded shoulder pale and let it fray into the scrub.
@@ -620,10 +623,11 @@ export function terrain(
               crownWeight *= 1.-shore;
             }
             ${muskegPool}
+            ${wedgePool}
             crownWeight *= 1.-pool;
           }
           #ifdef TERRAIN_FIELDS
-          if(dist<14000. && max(abs(p.x),abs(p.y))<21980.){
+          if(dist<14000. && max(abs(off.x),abs(off.y))<21980.){
             vec2 way = wayAt(p);
             float off = abs(way.x)+.7*(grain.b-.5)+.5*(rough.b-.5);
             float foot = max(length(pDx),length(pDy));

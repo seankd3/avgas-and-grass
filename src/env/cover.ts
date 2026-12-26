@@ -4,13 +4,15 @@ import { coverWidth as side, towns, type Region } from '../worldsim'
 // 20 m texels centred on nodes. Three layers of four bytes: water, ground
 // cover, and roads.
 const count = side * side, broad = 20
+const linear = Uint8Array.from({ length: 16 }, (_, k) => Math.round(k * k * 255 / 225))
 
-/** Side of the nearest road, then half its width. */
-function wayBytes(ways: Uint8Array) {
+/** Side of the nearest road, half its width, then how much of the ground is frozen for good. */
+function wayBytes(ways: Uint8Array, habitat: Uint8Array) {
   const bytes = new Uint8Array(4 * count).fill(255)
   for (let i = 0; i < count; i++) {
     bytes[4 * i] = ways[i]
     bytes[4 * i + 1] = ways[count + i]
+    bytes[4 * i + 2] = linear[habitat[7 * count + i] >> 4]
   }
   return bytes
 }
@@ -19,7 +21,6 @@ export function coverBytes(land: Region) {
   const { habitat, flow, glacier, left, top } = land, extra = land.surface!
   const hydroBytes = new Uint8Array(4 * count)
   const surfaceBytes = new Uint8Array(4 * count)
-  const linear = Uint8Array.from({ length: 16 }, (_, k) => Math.round(k * k * 255 / 225))
   // The three low bits of flow hold direction and must never influence
   // interpolated discharge.
   for (let i = 0, o = 0; i < count; i++, o += 4) {
@@ -46,6 +47,6 @@ export function coverBytes(land: Region) {
   const all = new Uint8Array(12 * count)
   all.set(hydroBytes)
   all.set(surfaceBytes, 4 * count)
-  all.set(wayBytes(land.ways!), 8 * count)
+  all.set(wayBytes(land.ways!, habitat), 8 * count)
   return all
 }

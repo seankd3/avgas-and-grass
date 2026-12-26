@@ -5,6 +5,8 @@
 // rubble slides to rest, and rain cuts rills and drops what it carries. Every
 // random choice is tied to a place in the world, so squares that overlap do the
 // same work twice and agree, and a place looks the same whenever it is visited.
+import { plot } from './wedges'
+
 export const fine = 0.25
 /** Metres of ground each square answers for, and the margin it shares. */
 export const core = 96, margin = 12
@@ -21,6 +23,8 @@ export type Site = {
   /** Loose gravel left by rivers and ice. */
   gravel: number
   ice: number
+  /** Flat ground split by ice wedges. */
+  wedges?: number
   /** Water arriving from uphill, 1 for a strong brook. */
   runoff: number
 }
@@ -101,7 +105,7 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
   for (let j = 0; j < wide; j++)
     for (let i = 0; i < wide; i++) coarse[j * wide + i] = ground.height(x0 + i - 2, z0 + j - 2)
 
-  const cut = { lift: 0, edge: 0, far: 0 }, small = { ...cut }, great = { ...cut }
+  const cut = { lift: 0, edge: 0, far: 0 }, small = { ...cut }, great = { ...cut }, split = { ...cut }
   const row = new Float32Array(4)
   for (let j = 0, c = 0; j < side; j++) {
     const v = j * fine, b = Math.floor(v), tz = v - b
@@ -148,6 +152,13 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
         block(x + bend * 0.5, z - bend * 0.5, 0.92, 51, small)
         const crowd = 0.35 + 0.65 * smooth(-0.2, 0.25, noise(x / 8, z / 7, 53))
         start += turf * (crowd * (0.06 + 0.13 * (small.lift + 0.5)) * (1 - smooth(0.12, 0.62, small.far)) + 0.34 * noise(x / 3.7, z / 3.1, 52))
+      }
+      const frozen = w0 * (s0.wedges ?? 0) + w1 * (s1.wedges ?? 0) + w2 * (s2.wedges ?? 0) + w3 * (s3.wedges ?? 0)
+      if (frozen > 0.02) {
+        block(x, z, plot, 57, split)
+        // A trough over each wedge, and the turf it has pushed up on both sides.
+        const e = split.edge
+        start += frozen * (0.2 * smooth(0.06, 0.18, e) * (1 - smooth(0.2, 0.42, e)) - 0.55 * (1 - smooth(0.015, 0.12, e)))
       }
       // Bare soil lies unevenly, so runoff gathers instead of sheeting.
       const earth = (1 - stone) * (1 - turf)

@@ -46,7 +46,7 @@ fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
   ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
   // Unmarked ground, until a test drives over it.
-  trackMask: 0, trackRing: [[-16, -16, 1 / 32, 0], [-64, -64, 1 / 128, 0]], textureLod: () => [.2, 0, 0, .26],
+  trackMask: 0, trackCut: 1, trackRing: [[-16, -16, 1 / 32, 0], [-64, -64, 1 / 128, 0]], textureLod: () => [.2, 0, 0, .26],
 }
 const grass = glsl(source.vertexShader, tuft)
 function load(g: T.BufferGeometry, i: number) {

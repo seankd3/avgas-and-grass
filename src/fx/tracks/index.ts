@@ -7,7 +7,7 @@ import { contact } from '../../wilderness/water'
 import type { Season } from '../../wilderness/seasons'
 import { Exposure, type Air } from './exposure'
 import { iceSnow, inletAt } from '../../sim/ice'
-import { deepest, firm, press, snowfield, trudge, type Going } from '../../sim/soft'
+import { deepest, firm, press, snowfield, snowy as inSnow, trudge, type Going } from '../../sim/soft'
 import { lieAt, laying, type Lie } from '../../sim/lie'
 import { Drifts, graded, ploughed } from '../../sim/drifts'
 import { canopyAt } from '../../worldsim'
@@ -77,7 +77,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   function dug(x: number, z: number, snowy: boolean) {
     let depth = 0
     for (const m of store.within(x, z, x, z)) {
-      if (m.shape !== 'strip' || m.width < 0.9 * spade || snowy !== (m.ground === 'snow' || m.ground === 'dusting')) continue
+      if (m.shape !== 'strip' || m.width < 0.9 * spade || snowy !== inSnow(m.ground)) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       if (u >= 0 && u <= m.length && Math.abs(dx * cos - dz * sin) <= m.width / 2) depth = Math.max(depth, store.remaining(m))
     }

@@ -10,6 +10,9 @@ import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
 import * as Damage from './sim/damage'
 import * as Mooring from './sim/mooring'
+import * as Float from './sim/floats'
+import { atHome, harbor, offing, wadeable } from './sim/harbor'
+import { current } from './player/afloat'
 
 export const step = 1 / 120
 export const rad = Math.PI / 180
@@ -48,6 +51,7 @@ export type Weather = {
   temperature?: number
   pressure?: number
   ice?: number
+  waves?: Float.Waves // the drawn swell over still water, on the step's own clock
 }
 
 type V3 = [number, number, number]
@@ -171,7 +175,9 @@ export class Plane {
   airborne = 0
   time = 0
   destination = 1
-  wheels: Wheels = 'Tundra'
+  wheels: Wheels = 'Tundra' // the tyres it has, on the airplane or waiting in the shop
+  floats = false // on floats, the wheels off
+  anchor: Float.Anchor | null = null // down while it floats with nobody aboard
   vgs = false // leading-edge vortex generators fitted
   trim = 0 // pitch trim, -1 nose down to 1 nose up
   input: Controls = { ...neutral } // the latest controls, for the cockpit to animate
@@ -189,7 +195,7 @@ export class Plane {
   moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
   // The air model's working state, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; stepped?: { load: Load; damage: Damage.State } }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -201,9 +207,19 @@ export class Plane {
   get gear() {
     return tires[this.wheels]
   }
-  // The compiled parts the airplane flies by: N72AK with the tyres it has on.
+  // The compiled parts the airplane flies by: N72AK with the tyres or the floats it has on.
   get craft(): Craft {
-    return compile(this.wheels)
+    return compile(this.floats ? 'Floats' : this.wheels)
+  }
+  get footing() {
+    return this.floats ? 'Straight floats' : this.wheels + ' tires'
+  }
+  /** Stopped where the pilot can step out: afloat it always bobs a little, and must be close in. */
+  get parked() {
+    if (!this.ground || this.groundSpeed > (this.floats ? 1 : 0.1)) return false
+    if (!this.floats) return true
+    const { top, bed } = contact(this.x, this.z, this.season)
+    return top - bed < wadeable
   }
   get mass() {
     return this.refit().mass
@@ -218,7 +234,7 @@ export class Plane {
     return { weight: m.weight, arm: m.arm, forward, aft, within: m.arm >= forward && m.arm <= aft && m.weight <= 1750.5 }
   }
   get clearance() {
-    return this.gear.clearance
+    return this.craft.gear.clearance
   }
   get agl() {
     return this.y - this.clearance - contact(this.x, this.z, this.season).top
@@ -261,6 +277,15 @@ export class Plane {
         mass: massProperties(compile('Tundra'), this.load),
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
         track: new Damage.Tracker(),
+        hulls: new Float.Floats(),
+        stream: { x: 0, z: 0 },
+        met: { wading: false, impact: 0 },
+        // The water and the bed under a keel.
+        under: (x: number, z: number, out: { bed: number; top: number }) => {
+          const c = contact(x, z, this.season)
+          out.bed = c.bed
+          out.top = c.top
+        },
       },
     })
     this.reset()
@@ -270,6 +295,9 @@ export class Plane {
     return { ...this, air: this.sim.aero.snapshot() }
   }
   restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
+    this.floats = false // saves from before floats do not say
+    this.anchor = null
+    this.sim.hulls.forget()
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)
@@ -311,10 +339,11 @@ export class Plane {
     this.destination = origin === 0 ? 1 : 0
     const sign = origin === 0 ? 1 : -1
     const start = localPoint(s, 0, sign * (s.length / 2 - 46))
+    const port = this.floats ? harbor() : undefined
     this.x = start.x
     this.z = start.z
     this.y = s.y + this.clearance
-    this.pitch = this.gear.threePoint
+    this.pitch = this.craft.gear.threePoint
     this.bank = 0
     this.heading = sign > 0 ? s.heading : s.heading + Math.PI
     this.vx = this.vy = this.vz = this.speed = 0
@@ -329,6 +358,7 @@ export class Plane {
     this.gearCompression = approach ? [0, 0, 0] : this.gearRest
     this.crash = ''
     this.moorings = Mooring.loose()
+    this.anchor = null
     this.ground = true
     this.resetContacts()
     this.refit()
@@ -336,15 +366,16 @@ export class Plane {
     this.omega = this.craft.engine.idleSpeed
     this.sim.last = undefined
     if (approach) {
-      // A stabilised approach: 55 kt on a 4° path toward the threshold, trimmed hands off.
-      const dest = this.target
+      // A stabilised approach: 55 kt on a 4° path toward the threshold, trimmed hands off. On
+      // floats it is to the home water, out along its clear run and back in over it.
+      const dest = port ? { ...port, length: 0 } : this.target
       const out = 900
       const path = -4 * rad
-      const ap = localPoint(dest, 0, sign * out)
+      const ap = port ? offing(port, -out - port.length) : localPoint(this.target, 0, sign * out)
       this.x = ap.x
       this.z = ap.z
       this.y = dest.y + this.clearance + (out - dest.length / 2) * Math.tan(-path)
-      this.heading = sign > 0 ? dest.heading : dest.heading + Math.PI
+      this.heading = port ? port.heading + Math.PI : sign > 0 ? dest.heading : dest.heading + Math.PI
       this.ground = false
       const t = this.trimFor(55 / kt, path)
       this.trim = t.trim
@@ -356,7 +387,8 @@ export class Plane {
       this.vz = -horiz * Math.cos(this.heading)
       this.vy = this.speed * Math.sin(path)
       this.pitch = path + t.alpha
-    } else if (s.staked) {
+    } else if (port) this.place(port.x, port.z, port.heading)
+    else if (s.staked || this.floats) {
       this.place(start.x, start.z, this.heading)
     }
   }
@@ -414,9 +446,10 @@ export class Plane {
     this.sim.last = o
     return { alpha: x[0], trim: x[1], throttle: (lo + hi) / 2, rpm: this.rpm, thrust: o.propeller.thrust }
   }
-  // Set the plane down at rest on its wheels at a spot, pitched and banked with the ground, each
-  // strut compressed by its share of the weight.
+  // Set the plane down at rest at a spot: on its wheels, pitched and banked with the ground, each
+  // strut compressed by its share of the weight, or lying on its floats.
   place(x: number, z: number, heading: number) {
+    if (this.floats) return this.settle(x, z, heading)
     Object.assign(this, { x, z, heading, pitch: this.gear.threePoint, bank: 0, vx: 0, vy: 0, vz: 0 })
     this.rollRate = this.pitchRate = this.yawRate = 0
     this.y = contact(x, z, this.season).top + this.clearance
@@ -446,10 +479,38 @@ export class Plane {
     this.ground = true
     this.resetContacts()
   }
-  swap() {
-    if (!this.ground || this.groundSpeed > 0.1 || Mooring.moored(this.moorings)) return
-    this.wheels = this.wheels === 'Tundra' ? 'Standard' : 'Tundra'
-    this.place(this.x, this.z, this.heading)
+  private settle(x: number, z: number, heading: number) {
+    const pitch = this.craft.gear.threePoint
+    Object.assign(this, { x, z, heading, pitch, bank: 0, vx: 0, vy: 0, vz: 0, rollRate: 0, pitchRate: 0, yawRate: 0 })
+    const bed = (x: number, z: number) => contact(x, z, this.season).bed
+    this.y = Math.max(contact(x, z, this.season).top + this.clearance, Float.standing(x, z, heading, pitch, bed))
+    this.gearCompression = [0, 0, 0]
+    this.ground = true
+    this.anchor = null
+    this.sim.hulls.forget()
+    this.resetContacts()
+  }
+  // What a change of gear would fit next, if one can be made here. Tyres are a jack and two nuts
+  // anywhere. Floats go on and come off only at home, and Hank tows the airplane between the strip
+  // and the water, so it always stands where it can be used.
+  next(floats = false): 'Tundra' | 'Standard' | 'Floats' | undefined {
+    if (Mooring.moored(this.moorings) || !this.ground || this.groundSpeed > (this.floats ? 1 : 0.1)) return
+    if (this.floats) return atHome(this.x, this.z) ? 'Tundra' : undefined
+    if (this.wheels === 'Tundra') return 'Standard'
+    return floats && atHome(this.x, this.z) && harbor() ? 'Floats' : 'Tundra'
+  }
+  swap(floats = false) {
+    const next = this.next(floats)
+    if (!next) return
+    const towed = this.floats || next === 'Floats'
+    this.floats = next === 'Floats'
+    if (next !== 'Floats') this.wheels = next
+    if (!towed) return this.place(this.x, this.z, this.heading)
+    this.anchor = null
+    const h = harbor()!, s = strips[0]
+    const start = localPoint(s, 0, s.length / 2 - 46)
+    if (this.floats) this.place(h.x, h.z, h.heading)
+    else this.place(start.x, start.z, s.heading)
   }
   // The yaw rate of a coordinated turn at this bank and airspeed, rad/s.
   private turnRate() {
@@ -610,7 +671,8 @@ export class Plane {
     // under submerged wheels settles the aircraft onto the ice instead of launching it.
     if (this.sim.lastSeason !== this.season) {
       track.invalidateHeights()
-      if (this.season.frozenLakes) {
+      if (this.floats && this.season.frozenLakes && contact(this.x, this.z, this.season).ice) this.place(this.x, this.z, this.heading)
+      else if (this.season.frozenLakes && !this.floats) {
         const settleStruts = Gear.gear(this.wheels).map((s, i) => Damage.strut(s, i, this.damage))
         let lift = 0
         for (const s of settleStruts) {
@@ -644,7 +706,11 @@ export class Plane {
       impact = 0, // how fast the wheels meet the ground
       wading = false,
       floor = this.y - this.clearance - reach // the ground or water under the airplane, highest guess
-    if (reach < 4) {
+    if (this.floats) {
+      const met = this.afloat(c, f, u, r, ms.cg, [p * f[0] + pq * r[0] - yr * u[0], p * f[1] + pq * r[1] - yr * u[1], p * f[2] + pq * r[2] - yr * u[2]], F, M, broken.flooded, reach)
+      wading = met.wading
+      impact = met.impact
+    } else if (reach < 4) {
       const points = struts.map((s) => world(s.at))
       const centre = world(ms.cg)
       const samples = points.map((at) => contact(this.x + at[0], this.z + at[2], this.season))
@@ -860,7 +926,7 @@ export class Plane {
     yr -= clamp(yr, -twist, twist)
     // A plane resting on its wheels comes to rest exactly instead of creeping.
     const still =
-      contacts.length === 3 &&
+      (contacts.length === 3 || (this.sim.hulls.aground && !this.sim.hulls.wet)) &&
       tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
     if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
       this.vx = this.vy = this.vz = 0
@@ -916,6 +982,54 @@ export class Plane {
     const edge = worldBounds
     if (this.x < edge.minX || this.x > edge.maxX || this.z < edge.minZ || this.z > edge.maxZ)
       this.crash = 'Beyond the map'
+  }
+  // The floats on the water or the ground: adds their push to `F` and `M`, bends what is loaded too
+  // hard, and tells the sounds, the spray and the rest of the game what the water is doing.
+  private afloat(c: Controls, f: V3, u: V3, r: V3, cg: V3, w: V3, F: V3, M: V3, flooded: readonly number[], reach: number) {
+    const { hulls, track, stream, met, under } = this.sim
+    met.wading = false
+    met.impact = 0
+    this.gearCompression.fill(0)
+    if (reach > 4) {
+      hulls.wet = hulls.aground = false
+      hulls.forget()
+      this.anchor = null
+      for (let i = 0; i < 2; i++) track.touching.delete('wheel' + i)
+      return met
+    }
+    current(this.x, this.z, this.season, stream)
+    hulls.step(this, f, u, r, cg, this.vx, this.vy, this.vz, w, this.pedal, flooded, stream, under, this.weather.waves, step)
+    const speed = Math.hypot(this.vx, this.vz)
+    if (c.empty && hulls.wet) {
+      const [ahead, up] = Float.cleat
+      const x = this.x + f[0] * ahead + u[0] * up, z = this.z + f[2] * ahead + u[2] * up
+      this.anchor ??= { x, z }
+      Float.ride(this.anchor, x, z, this.vx, this.vz, stream)
+      F[0] += stream.x
+      F[2] += stream.z
+      // The line leads from the bows, so it swings the nose to the pull.
+      M[2] += (ahead - cg[0]) * (stream.x * r[0] + stream.z * r[2])
+    } else if (!c.empty) this.anchor = null
+    for (let k = 0; k < 3; k++) F[k] += hulls.force[k]
+    M[0] += dot(hulls.moment, f)
+    M[1] += dot(hulls.moment, r)
+    M[2] -= dot(hulls.moment, u)
+    for (let i = 0; i < 2; i++) {
+      const wheel = this.wheelContacts[i]
+      wheel.water = Math.max(0, hulls.depth[i])
+      wheel.waterLevel = hulls.level[i]
+      wheel.speed = wheel.water ? 0 : speed
+      const id = 'wheel' + i, touched = wheel.water > 0 || hulls.ground[i] > 0
+      if (touched && !track.touching.has(id)) {
+        track.touching.add(id)
+        met.impact = Math.max(met.impact, hulls.closing, hulls.ground[i] > 0 ? -this.vy : 0)
+        track.emit(wheel.water ? 'splash' : 'crunch', [0, Float.cleat[1], i ? 1 : -1], met.impact / 4 + speed / 40)
+      } else if (!touched) track.touching.delete(id)
+      Damage.floatLoad(this.damage, track, i, hulls.load[i], (hulls.scrape * step) / 2, step)
+    }
+    met.wading = hulls.wet || hulls.aground
+    if (hulls.wet) track.wet = Math.min(1, speed / 15)
+    return met
   }
   get completed() {
     return (

@@ -321,7 +321,7 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
   // Clods break the water in a rut, and the turf beside it is torn to wet mud, but not on firm ground.
   expect(wetRut.standing).toBeGreaterThan(400)
   expect(torn.light).toBeLessThan(.7 * turf.light)
-  expect(torn.slick).toBeGreaterThan(turf.slick + 200)
+  expect(torn.slick).toBeGreaterThan(5 * turf.slick)
   expect(firmBeside).toEqual(firm)
   expect(faint.standing).toBeLessThan(200)
   // Frost keeps the water where it was, as ice, and there is no wet mud left to shine.

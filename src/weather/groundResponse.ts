@@ -95,17 +95,17 @@ export const groundMud = /* glsl */ `
     float clear = open*(1.-wxDust), level = smoothstep(.985,.998,slope);
     // Water finds the dips of the same relief that is already drawn. As the soil
     // dries the line it stands at falls, so puddles shrink and part.
-    float dip = 1.6*(.5-grain.b)+1.4*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
+    float dip = 1.*(.5-grain.b)+2.*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
     float line = mix(.62,.2,soaked), blur = .012+.1*max(length(pDx),length(pDy));
     float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip);
     float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked);
 
     // Low ground that is soaked through is a bog: black peat with water between
     // the tussocks. This is what a pilot looks for from the air.
-    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*gravel)*smoothstep(.28,.6,soaked*soaked*wxHere.y);
+    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*gravel)*smoothstep(.36,.68,soaked*soaked*wxHere.y);
     float tussock = smoothstep(line+.02,line-.34,dip+.16*(.5-grit.a));
     vec3 peat = mix(vec3(.021,.017,.012),vec3(.050,.037,.020),clamp(grit.b+.6*(grain.a-.5),0.,1.));
-    diffuseColor.rgb = mix(diffuseColor.rgb,mix(peat,diffuseColor.rgb*vec3(.62,.60,.50),.7*tussock),.92*mire);
+    diffuseColor.rgb = mix(diffuseColor.rgb,mix(peat,diffuseColor.rgb*vec3(.80,.74,.58),.85*tussock),.9*mire);
 
     // Bare wet earth round the puddles, and what grows there goes dark.
     vec3 earth = mix(vec3(.040,.027,.016),vec3(.088,.060,.036),clamp(grit.b+.5*(grain.a-.5),0.,1.));

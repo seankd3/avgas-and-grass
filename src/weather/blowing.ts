@@ -31,21 +31,22 @@ const side = 64
 // for the rest of the strip. Texels stay with their patch of ground and are read again only when
 // the square moves off it.
 const squares = [{ cell: 2, ceiling: 40 }, { cell: 28, ceiling: Infinity }] as const
-const perFrame = 72
+const perFrame = 160
 
 /** Snow lies on the ground and on ice, not on open water. */
 export type Bare = (x: number, z: number, ground: number) => boolean
 
 function heights() {
   const data = new Float32Array(side * side * squares.length * 2)
-  const held = new Int32Array(side * side * squares.length * 2).fill(0x7fffffff)
+  const nowhere = 0x7fffffff, held = new Int32Array(side * side * squares.length * 2).fill(nowhere)
   const map = new T.DataTexture(data, side, side * squares.length, T.RGFormat, T.FloatType)
   map.needsUpdate = true
-  let cursor = 0
   const total = side * side * squares.length
+  // The coarse square first, so there is ground to blow over at once. Fine texels never read yet are counted.
+  let cursor = total / 2, blank = total / 2
   function update({ x, z }: T.Vector3, above: number, bare: Bare) {
     let left = perFrame
-    for (let n = 0; n < 1536 && left; n++) {
+    for (let n = 0; n < 2048 && left; n++) {
       const i = cursor
       cursor = (cursor + 1) % total
       const s = Math.floor(i / (side * side)), { cell, ceiling } = squares[s]
@@ -54,6 +55,7 @@ function heights() {
       const ox = Math.round(x / cell) - side / 2, oz = Math.round(z / cell) - side / 2
       const cx = ox + ((((u - ox) % side) + side) % side), cz = oz + ((((v - oz) % side) + side) % side)
       if (held[2 * i] === cx && held[2 * i + 1] === cz) continue
+      if (!s && held[2 * i] === nowhere) blank--
       held[2 * i] = cx
       held[2 * i + 1] = cz
       const ground = altitude(cx * cell, cz * cell)
@@ -63,7 +65,7 @@ function heights() {
     }
     if (left < perFrame) map.needsUpdate = true
   }
-  return { map, update, forget: () => void held.fill(0x7fffffff) }
+  return { map, update, /** Whether the fine square can be used yet. */ fine: () => !blank }
 }
 
 const glslHeights = /* glsl */ `
@@ -250,12 +252,12 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
       clamp((2 * c.gust) / Math.max(1, Math.hypot(c.wx, c.wz))))
     // Seen from a low eye the layer stays under it, so the view never sinks into a flat sheet.
     uniforms.drift.value.set(amount, Math.min(depth, Math.max(0.12, 0.75 * above)), weather.sample(eye, air).visibility, 2 / camera.projectionMatrix.elements[5])
-    uniforms.close.value = 1 - smooth(25, 38, above)
+    uniforms.close.value = floor.fine() ? 1 - smooth(25, 38, above) : 0
   }
   function dispose() {
     geometry.dispose()
     material.dispose()
     floor.map.dispose()
   }
-  return Object.assign(update, { mesh, forget: floor.forget, dispose })
+  return Object.assign(update, { mesh, dispose })
 }

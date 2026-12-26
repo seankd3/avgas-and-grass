@@ -64,8 +64,12 @@ describe('blowing snow', () => {
     let asked = 0
     const bare = (u: number) => (asked++, u < x)
     update(camera, bare)
-    expect(asked).toBeLessThanOrEqual(72)
-    for (let i = 0; i < 130; i++) update(camera, bare)
+    expect(asked).toBeLessThanOrEqual(160)
+    // The fine heights are left out until every one of them has been read.
+    const close = update.mesh.material.uniforms.close
+    expect(close.value).toBe(0)
+    for (let i = 0; i < 60; i++) update(camera, bare)
+    expect(close.value).toBe(1)
     const data = update.mesh.material.uniforms.ground.value.image.data as Float32Array
     const texel = (cell: number, square: number, u: number, v: number) => {
       const cx = Math.round(u / cell), cz = Math.round(v / cell), m = (n: number) => ((n % 64) + 64) % 64

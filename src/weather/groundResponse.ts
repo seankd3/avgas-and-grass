@@ -97,17 +97,17 @@ export const groundMud = /* glsl */ `
     float clear = open*(1.-wxDust), level = smoothstep(.985,.998,slope);
     // Water finds the dips of the same relief that is already drawn. As the soil
     // dries the line it stands at falls, so puddles shrink and part.
-    float dip = 1.6*(.5-grain.b)+1.4*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
+    float dip = 1.*(.5-grain.b)+2.*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
     float line = mix(.62,.2,soaked), blur = .012+.1*max(length(pDx),length(pDy));
     float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip);
     float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked);
 
     // Low ground that is soaked through is a bog: black peat with water between
     // the tussocks. This is what a pilot looks for from the air.
-    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*gravel)*smoothstep(.28,.6,soaked*soaked*wxHere.y);
+    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*gravel)*smoothstep(.36,.68,soaked*soaked*wxHere.y);
     float tussock = smoothstep(line+.02,line-.34,dip+.16*(.5-grit.a));
     vec3 peat = mix(vec3(.021,.017,.012),vec3(.050,.037,.020),clamp(grit.b+.6*(grain.a-.5),0.,1.));
-    diffuseColor.rgb = mix(diffuseColor.rgb,mix(peat,diffuseColor.rgb*vec3(.62,.60,.50),.7*tussock),.92*mire);
+    diffuseColor.rgb = mix(diffuseColor.rgb,mix(peat,diffuseColor.rgb*vec3(.80,.74,.58),.85*tussock),.9*mire);
 
     // Bare wet earth round the puddles, and what grows there goes dark.
     vec3 earth = mix(vec3(.040,.027,.016),vec3(.088,.060,.036),clamp(grit.b+.5*(grain.a-.5),0.,1.));
@@ -119,7 +119,7 @@ export const groundMud = /* glsl */ `
     if(halo>.004){
       lump = mudLump(p);
       if(dist<25.) clods = (vec2(mudLump(p+vec2(.02,0.)),mudLump(p+vec2(0.,.02)))-lump)*(1.-smoothstep(12.,25.,dist));
-      spatter = open*smoothstep(.25,.5,soaked)*smoothstep(.045,.085,halo+.15*(lump-.5)+.07*(grain.a-.5));
+      spatter = open*smoothstep(.25,.5,soaked)*smoothstep(.034,.074,halo+.17*(lump-.5)+.09*(grain.a-.5));
     }
     // The floor is dark, and the sides are squeezed up smooth.
     float sunk = max(0.,-trackShape.z);
@@ -127,10 +127,10 @@ export const groundMud = /* glsl */ `
     churned = max(churned,spatter);
     float side = smoothstep(.12,.6,length(trackShape.xy))+smoothstep(.001,.008,trackShape.z);
     float mud = churned*smoothstep(.12,.4,soaked);
-    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(.75+1.3*lump)*(1.+.35*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
-    slick = thawed*max(max(mud*(.45+.55*min(1.,side)),.55*margin),.7*mire);
+    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(.85+1.5*lump)*(1.+.2*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
+    slick = thawed*max(max(mud*(.35+.65*min(1.,side))*smoothstep(.75,.35,lump),.55*margin),.7*mire);
     grit.rg = mix(grit.rg,vec2(.5),.55*slick);
-    axis = normalize(axis-vec3(clods.x,0.,clods.y)*2.2*churned);
+    axis = normalize(axis-vec3(clods.x,0.,clods.y)*3.*churned);
 
     // Water stands level in a rut once it is deeper than the water lies below the ground.
     // Clods stand out of it, so it lies in broken pools.
@@ -147,7 +147,7 @@ export const groundMud = /* glsl */ `
       float hard = max(mud,max(.7*margin,.6*mire));
       diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.105,.092,.080),vec3(.36,.38,.40),.55*rime),.75*hard);
       float cloudy = clamp(.45+2.4*(grain.b-.5)+1.6*(grit.a-.5)+.9*smoothstep(.16,.0,dip-line),0.,1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.052,.064,.070),vec3(.34,.40,.44),cloudy),.9*standing);
+      diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.052,.064,.070),vec3(.26,.31,.34),cloudy),.9*standing);
     }else{
       // Silt dries pale and matt where the water stood, and splits into plates.
       float drying = smoothstep(.03,.1,soaked)*(1.-smoothstep(.22,.4,soaked))*(1.-smoothstep(0.,.25,wxHaze.z));

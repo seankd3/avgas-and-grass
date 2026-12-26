@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 import { rockField } from './alpine/rocks'
+import { calving } from './alpine/calving'
 import { stack } from '../render/stack'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
@@ -366,7 +367,7 @@ export function terrain(
             seams = textureGrad(field, p/vec2(155.,490.) + broad.rg*.22, pDx/vec2(155.,490.), pDy/vec2(155.,490.)).b;
           vec3 stones = mix(vec3(.165,.142,.115),vec3(.415,.352,.272),rough.b+.52*(seams-.5));
           float dampSlope = clamp(1.9*drainage-.28,0.,1.);
-          float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5))*smoothstep(14.,52.,ground.y);
+          float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5))*smoothstep(14.,52.,ground.y+60.*smoothstep(.72,.98,glacier));
           // Fully exposed stone or solid glacier ice replaces the entire organic layer.
           if(rock<1. && extent<1.){
             ${muskegBog}
@@ -895,11 +896,14 @@ export function terrain(
   }
   const tiles = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record)
   const rocks = rockField(scene, pbr)
+  const fronts = calving(scene, pbr)
+  material.addEventListener('dispose', fronts.dispose)
   const update = Object.assign((eye: T.Vector3) => {
     tiles(eye)
     rocks(eye)
+    fronts(eye)
   }, {
-    pendingTiles: () => tiles.pendingTiles() + (rocks.pending() ? 1 : 0),
+    pendingTiles: () => tiles.pendingTiles() + (rocks.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),
   })
   const setAov = devAov

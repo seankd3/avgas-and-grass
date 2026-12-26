@@ -17,8 +17,8 @@ function dress(map: T.DataTexture | T.DataArrayTexture) {
   return map
 }
 const reliefMap = (bytes: Uint8Array | null, size = surveyWidth) => dress(new T.DataTexture(bytes as Uint8Array<ArrayBuffer>, size, size)) as T.DataTexture
-/** Water, ground cover and roads, in that order. */
-const coverMap = (bytes: Uint8Array | null) => dress(new T.DataArrayTexture(bytes as Uint8Array<ArrayBuffer>, coverWidth, coverWidth, 3)) as T.DataArrayTexture
+/** Water, ground cover, roads and glacier flow, in that order. */
+const coverMap = (bytes: Uint8Array | null) => dress(new T.DataArrayTexture(bytes as Uint8Array<ArrayBuffer>, coverWidth, coverWidth, 4)) as T.DataArrayTexture
 
 // Twenty million normals take a good part of a second, so the page works them out
 // beside the rest of the loading. Until then the ground reads as level.

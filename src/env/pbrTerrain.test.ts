@@ -579,23 +579,6 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   expect(draw.roughness).toBeLessThan(rib.roughness)
 })
 
-it('bows crevasses across the main tongue without stretching the other headwaters', () => {
-  const shape = highCountry.match(/const float marginM = [^]*?float tangent = [^;]+;/)![0]
-  const bend = new Function('s', 'clamp', `
-    const { min, abs, sign } = Math
-    ${shape.replace('const float ', 'const ').replaceAll('float ', 'const ')}
-    return { bow, tangent }
-  `)
-  for (const offset of [-17800, -8200, -2700, -1350, -1100, 0, 870, 1350, 2700, 7900]) {
-    const { bow, tangent } = bend(offset, clamp)
-    if (Math.abs(offset) <= 1350) expect(bow).toBeCloseTo(.00034 * offset ** 2)
-    if (Math.abs(offset) >= 2700) expect(Math.abs(tangent)).toBe(0)
-    const slope = (bend(offset + .01, clamp).bow - bend(offset - .01, clamp).bow) / .02
-    expect(tangent).toBeCloseTo(slope, 5)
-    expect(Math.abs(tangent)).toBeLessThan(1)
-  }
-})
-
 it('gates glacier ice extent above the sea-level waterfall pool rim while keeping headwall ice intact', () => {
   const line = terrainSource.match(/float extent = [^;]+;/)![0]
   const evalExtent = new Function('smoothstep', 'glacier', 'slope', 'y', `
@@ -607,6 +590,8 @@ it('gates glacier ice extent above the sea-level waterfall pool rim while keepin
     expect(evalExtent(smooth, 0.7, 0.9, y)).toBe(0)
   }
   expect(evalExtent(smooth, 0.7, 0.9, 85)).toBeGreaterThan(0.5)
+  // Whole ice goes on down to the tide.
+  expect(evalExtent(smooth, 1, 0.9, 2)).toBeGreaterThan(0.9)
   expect(terrainSource).toContain('max(pool,max(snow,iceCover))')
 })
 

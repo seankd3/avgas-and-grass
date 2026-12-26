@@ -47,7 +47,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     return out
   }
   let seen = [0, 0, 0]
-  const under: Going = { fresh: 0, old: 0, soak: 0, packed: 0 }, felt = [NaN, NaN, NaN, NaN, NaN, NaN]
+  const under: Going = { fresh: 0, old: 0, soak: 0, packed: 0 }, felt = [NaN, NaN, NaN, NaN, NaN, NaN], stood = [...felt]
   const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
   let left = false, wet = 0
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
@@ -101,6 +101,17 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         const y = at.position.y + vy + qw * ty + qz * tx - qx * tz
         const z = at.position.z + vz + qw * tz + qx * ty - qy * tx
         store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z))
+        // Standing, it settles into a hole of its own.
+        const from = Math.hypot(x - stood[2 * i], z - stood[2 * i + 1])
+        if (p.sunk[i] > 0.012 && p.groundSpeed < 0.05 && !(from < 0.3)) {
+          stood[2 * i] = x
+          stood[2 * i + 1] = z
+          const on = wheel(p, i, x, z), radius = i === 2 ? p.craft.gear.tailwheelRadius : p.craft.gear.radius
+          if (on) {
+            const long = 2 * Math.sqrt(2 * radius * p.sunk[i]), sin = Math.sin(p.heading), cos = -Math.cos(p.heading)
+            store.add(x - sin * long / 2, z - cos * long / 2, Math.atan2(sin, cos), long, { ...on, width: on.width + 0.04 }, 'strip')
+          }
+        }
         // Look again every hand's breadth. Parked, only new weather changes what is underneath.
         if (Math.hypot(x - felt[2 * i], z - felt[2 * i + 1]) < 0.08) continue
         felt[2 * i] = x

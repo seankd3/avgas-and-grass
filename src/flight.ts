@@ -875,7 +875,9 @@ export class Plane {
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
       const side = surface.grip * hold * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
       // On muskeg, preserve the difference in flotation between tyre sizes.
-      const resistance = this.gear.roll * surface.roll + this.gear.sinkDrag * surface.softness
+      // Snow carries the tyre clear of what it covers.
+      const covered = smooth(0.02, 0.12, contact.snow)
+      const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + this.gear.sinkDrag * surface.softness * (1 - covered)
       const drag = resistance * load * Damage.rolling(this.damage, wheel) + mire
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.

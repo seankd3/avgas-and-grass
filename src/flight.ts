@@ -62,6 +62,7 @@ const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
 const unit = (a: V3) => scale(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1))
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 // Body axes in world space, forward, up and right, from heading, pitch and bank.
 export function axes(heading: number, pitch: number, bank: number): [V3, V3, V3] {
@@ -805,7 +806,8 @@ export class Plane {
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
-        const settle = Math.min(1, dt * 6)
+        // Standing it works its way in. Rolling, it meets new ground every hand's breadth.
+        const settle = Math.min(0.3, dt * (6 + this.groundSpeed / 0.15))
         if (x <= 0) {
           this.sunk[i] -= this.sunk[i] * settle
           continue
@@ -823,7 +825,7 @@ export class Plane {
         if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at, !this.skis)
         const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
         wheel.load = load
-        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, craft.gear.contacts[i], surface, this.going[i])
+        const mire = waterDepth > 0 || ice ? { depth: 0, drag: 0 } : Soft.wallow(load, craft.gear.contacts[i], surface, this.going[i], this.groundSpeed)
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle
         wheel.compressionVel = rate
         if (!was && rate > 0) {
@@ -831,6 +833,11 @@ export class Plane {
           wheel.touchdown = rate
         }
         const force = scale(n, load)
+        if (!waterDepth && !this.skis) {
+          // The wall of a rut leans on the tyre.
+          force[0] += load * this.going[i].wallX
+          force[2] += load * this.going[i].wallZ
+        }
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
         contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i], surface.compaction),
@@ -912,17 +919,23 @@ export class Plane {
       const braking = chocked ? adhesion : contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
       const frozen = ski ? ski.hold * load : 0
-      const side = (ski ? ski.edge : surface.grip * hold * s.grip) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
+      // A wheel sunk in has a wall beside it to push over as well.
+      const side = (ski ? ski.edge * load : surface.grip * hold * s.grip * load + mire) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor)
       // On muskeg, preserve the difference in flotation between tyre sizes.
       // Snow carries the tyre clear of what it covers.
       const covered = smooth(0.02, 0.12, contact.snow)
-      const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + this.gear.sinkDrag * surface.softness * (1 - covered)
-      const drag = (ski ? ski.drag : resistance) * load * Damage.rolling(this.damage, wheel, !ski) + mire + frozen
+      const sinking = ski ? 0 : this.gear.sinkDrag * surface.softness * (1 - covered)
+      const resistance = ski ? ski.drag : this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + sinking
+      // What the turf already takes from a narrow tyre counts towards the most a bog can hold.
+      const plough = ski ? mire : clamp(mire, 0, Math.max(0, Soft.bogged(this.gear) - sinking) * load)
+      const drag = resistance * load * Damage.rolling(this.damage, wheel, !ski) + plough + frozen
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
-      const row = (dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
+      // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.
+      const met = plough ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
+      const row = (at: V3, dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
       const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
-      tyres.push([row(along, drag + braking, drag + adhesion), row(across, side + frozen, side / building + frozen)])
+      tyres.push([row(met, along, drag + braking, drag + adhesion), row(at, across, side + frozen, side / building + frozen)])
     }
     const push = (row: Row, next: number) => {
       const j = next - row.sum
@@ -981,11 +994,17 @@ export class Plane {
       bore += ((ski ? ski.edge + ski.hold : surface.grip * s.grip) * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
     const twist = (bore * dt) / Izz
     yr -= clamp(yr, -twist, twist)
-    // A plane resting on its wheels comes to rest exactly instead of creeping.
+    // A plane resting on its wheels comes to rest exactly instead of creeping, but only where the
+    // tyres can hold all that pulls on it: just past that it must be free to creep out of a bog.
+    const pull: V3 = [F[0], 0, F[2]]
+    for (const { row } of ropes) for (let k = 0; k < 3; k++) pull[k] += (row.dir[k] * row.sum) / dt
+    const holds = (k: 0 | 1) => !tyres.length ||
+      Math.abs(dot(pull, tyres[0][k].dir)) * dt <= tyres.reduce((sum, rows) => sum + rows[k].cap, 0)
     const still =
+      holds(0) && holds(1) &&
       (contacts.length === 3 || (this.sim.hulls.aground && !this.sim.hulls.wet)) &&
       tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
-    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.02) {
+    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.003) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0
     }

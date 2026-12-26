@@ -54,6 +54,10 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     out.soak = here.soak
     out.low = here.low
     store.under(x, z, out)
+    // Wet mud gives way. Hard ground leans back, until the tyre climbs out over the edge.
+    const firmness = out.rut > 0.015 ? 1 - out.soak : 0, lean = firmness * Math.min(1, 0.5 / (Math.hypot(out.wallX, out.wallZ) || 1))
+    out.wallX *= lean
+    out.wallZ *= lean
     if (!(out.fresh > 0 || out.old > 0)) out.packed = 0
     return out
   }
@@ -61,6 +65,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   const bare = firm(), under = firm(), felt = [NaN, NaN, NaN, NaN, NaN, NaN], stood = [...felt]
   const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
   let left = false, wet = 0, pace = 0
+  const soil: Parameters<typeof press>[2] = { kind: 'gravel', compaction: 0, moisture: 0, low: 0 }
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
     const c = p.wheelContacts[i]
     if (!c.surface || !(c.load > 0) || c.water > 0) return
@@ -68,8 +73,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     if (c.surface.kind === 'ice' && contact(x, z, p.season, altitude(x, z)).ice) return
     const patch = p.craft.gear.contacts[i]
     const slide = c.speed > 0.3 ? clamp(c.slip / c.speed) : 0
+    const { kind, compaction, moisture } = c.surface
     // The snow is what the wheel last felt, a hand's breadth away at most.
-    const mark = press(c.load, patch, c.surface, p.going[i], c.brake * clamp(c.speed / 8) + slide)
+    const mark = press(c.load, patch, Object.assign(soil, { kind, compaction, moisture, low: p.going[i].low }), p.going[i], c.brake * clamp(c.speed / 8) + slide)
     // Every pass through soft mud cuts the rut deeper.
     if (mark && mark.ground !== 'snow' && p.going[i].soak > 0.3) mark.depth += 0.6 * p.going[i].rut
     // Going sideways it scrapes with the length of its footprint.

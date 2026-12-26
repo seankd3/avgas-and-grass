@@ -163,9 +163,12 @@ export class Store {
       }
   }
 
-  /** How deep the snow is already packed at a point, and how deep an old rut in the soil is, m. */
-  under(x: number, z: number, out = { packed: 0, rut: 0 }) {
-    out.packed = out.rut = 0
+  /**
+   * How deep the snow is already packed at a point, and how deep an old rut in the soil is, m. Also the
+   * way the sides of that rut slope down there.
+   */
+  under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }) {
+    out.packed = out.rut = out.wallX = out.wallZ = 0
     // Asked for three wheels at every step, so a plain walk through the cells and not `within`.
     const reach = longest + 1
     for (let i = Math.floor((x - reach) / cell); i <= Math.floor((x + reach) / cell); i++)
@@ -177,14 +180,26 @@ export class Store {
           if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
           const sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
           // A wheel a little off its old track still finds most of it.
-          if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
-          const kind = m.ground === 'snow' || m.ground === 'dusting' ? 'packed' : 'rut'
-          out[kind] = Math.max(out[kind], this.remaining(m))
+          const v = dx * cos - dz * sin, half = m.width / 2 + 0.05
+          if (u < 0 || u > m.length || Math.abs(v) > half) continue
+          const deep = this.remaining(m)
+          if (m.ground === 'snow' || m.ground === 'dusting') {
+            out.packed = Math.max(out.packed, deep)
+            continue
+          }
+          // Soil keeps the round shape of the tyre, so a wheel beside the middle stands part way up the side.
+          const here = deep * (1 - (v / half) ** 2)
+          if (here <= out.rut) continue
+          out.rut = here
+          const slope = -2 * deep * v / half ** 2
+          out.wallX = slope * cos
+          out.wallZ = -slope * sin
         }
       }
     return out
   }
   packed = (x: number, z: number) => this.under(x, z).packed
+  rut = (x: number, z: number, out?: { packed: number; rut: number; wallX: number; wallZ: number }) => this.under(x, z, out).rut
 
   clear() {
     this.cells.clear()

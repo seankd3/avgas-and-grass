@@ -141,14 +141,17 @@ export const usefulPayload = (fuelL: number, kit: Equipment) =>
 const surfaceDrag: Record<Surface, number> = {
   paved: 1, gravel: 1.1, dirt: 1.12, grass: 1.18, tundra: 1.35, sand: 1.55, rock: 1.25, ice: 1.08, snow: 1.3, water: 9,
 }
-// Snow and mud eat into what the propeller has left to accelerate with, about 0.4 of the weight at gross.
-const spare = 0.4
+// Snow and mud eat into what the propeller has left to accelerate with: its pull standing still, N, less
+// the rolling. The wings soon lift the wheels out of a little, but what takes nearly all of the pull never
+// lets go. Fitted to the airplane itself (tools/going.mjs).
+const pull = 3250
 function bog(grossKg: number, { going, skis, temperatureC }: Pick<Conditions, 'going' | 'skis' | 'temperatureC'>) {
   if (!going) return 1
-  const load = (grossKg * 9.81) / 2, on = { kind: 'gravel', compaction: 0.9, moisture: 0 } as const
-  const held = wallow(load, skis ? planks : tires.Tundra, on, going).drag / load
-  // Skis on bare gravel may never fly it off: ten times the run says so.
-  return 1 / Math.max(0.1, 1 - (held + (skis ? glide(on, going, temperatureC, 9).drag - tires.Tundra.roll : 0)) / spare)
+  const weight = grossKg * 9.81, load = weight / 2, on = { kind: 'gravel', compaction: 0.9, moisture: 0 } as const, spare = pull / weight - tires.Tundra.roll
+  const drag = wallow(load, skis ? planks : tires.Tundra, on, going).drag / load + (skis ? glide(on, going, temperatureC, 9).drag - tires.Tundra.roll : 0)
+  const held = clamp(drag / spare, -0.2, 1)
+  // Skis on bare gravel may never fly it off: eight times the run says so.
+  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * Math.max(0, held) ** 10))
 }
 const [planks] = compile('Skis').gear.contacts
 export interface Conditions {

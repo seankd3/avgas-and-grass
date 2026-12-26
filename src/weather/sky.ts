@@ -17,6 +17,19 @@ import { wetFilm, wetSurface } from './wetSurface'
 import { curtain, lowHaze, WeatherMap } from './weatherMap'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
+import { mudLib, mudOnto } from '../fx/mud'
+
+// Under a solid deck snow throws the light back at the cloud and the cloud throws it down again, from
+// everywhere at once. Slopes and shadows go, and the ground takes the colour of the air in front of it.
+// Bare ground, trees, rock and markers keep their own dark.
+const flatLight = /* glsl */ `
+  if(wxFlat.x>0.){
+    float even=max(max(snow,land.w),wxDust)*(1.-crownWeight)*(1.-pool);
+    // What is at your feet keeps some of its grain.
+    even*=wxFlat.x*mix(.5,1.,smoothstep(5.,60.,length(wxRay)));
+    gl_FragColor.rgb=mix(gl_FragColor.rgb,wxLight*wxAirColor(0.),even);
+  }
+`
 
 // Replacing a material on a retained mesh does not fire childadded. The
 // first weather update handles initial construction, swaps bind immediately.
@@ -34,7 +47,7 @@ export function setSurfaceMaterial(mesh: T.Mesh, material: T.Material | T.Materi
 function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: boolean) {
   const bindings = new Map<T.Material, () => void>()
   const baked = new Map<T.MeshStandardMaterial, number>()
-  function patch(m: T.Material, ground: boolean, water: boolean, skipFog: boolean, aircraft?: T.Vector3) {
+  function patch(m: T.Material, ground: boolean, water: boolean, skipFog: boolean, aircraft?: T.Object3D) {
     if (bindings.has(m)) return
     // World ShaderMaterials opt in with fog, the final mvPosition and
     // the tone mapping chunk. Screen copies and cockpit overlays stay local.
@@ -94,12 +107,23 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         m instanceof T.MeshStandardMaterial)
       // Attenuate only the solar directional light before accumulation so
       // artificial spotlights keep full intensity and clearcoat follows suit.
+      // Mud goes on under the rain's film, over the paint and its clear coat.
+      const muddy = wets && aircraft && m instanceof T.MeshStandardMaterial && !m.transparent
+      if (muddy) {
+        shader.uniforms.wxMudFrame = { value: aircraft.matrixWorld }
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${mudOnto}`)
+          .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+            #ifdef USE_CLEARCOAT
+              material.clearcoat*=1.-wxCaked;
+            #endif`)
+      }
       const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
       if (shader.fragmentShader.includes('#include <lights_fragment_begin>')) {
         // The near draw rebases matrixWorld but leaves the aircraft's
         // simulation position intact. Use it for the entire airframe.
         if (aircraft) {
-          shader.uniforms.wxAircraft = { value: aircraft }
+          shader.uniforms.wxAircraft = { value: aircraft.position }
           shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
         }
         const dirHook = 'getDirectionalLightInfo( directionalLight, directLight );'
@@ -110,7 +134,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lightsBegin)
       } else if (aircraft && shader.fragmentShader.includes('directionalLights[0].color.g')) {
         // Cabin acrylic replaces the standard light loop with direct sun-haze scattering.
-        shader.uniforms.wxAircraft = { value: aircraft }
+        shader.uniforms.wxAircraft = { value: aircraft.position }
         shader.fragmentShader =
           'uniform vec3 wxAircraft;\n' +
           shader.fragmentShader.replaceAll('directionalLights[0].color.g', '(directionalLights[0].color.g*wxDirect(wxAircraft))')
@@ -154,13 +178,13 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         shader.fragmentShader = shader.fragmentShader.replace(
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
       }
-      const wet = ground ? groundRain : ''
+      const wet = ground ? groundRain + flatLight : ''
       // The ground's noise is the weather's own. Reading it once leaves room for the other maps.
       const shared = ground && shader.uniforms.field?.value === uniforms.wxField.value
       if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -199,10 +223,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     if (o instanceof T.Group || o instanceof T.Mesh) o.addEventListener('childadded', added)
     if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line || o instanceof T.Sprite)) return
     const ground = !!o.geometry.getAttribute('biome')
-    let aircraft: T.Vector3 | undefined, pilotOnly = false
+    let aircraft: T.Object3D | undefined, pilotOnly = false
     for (let p: T.Object3D | null = o; p; p = p.parent) {
       if (p.userData.pilot) pilotOnly = true
-      if (p.userData.aircraft) aircraft = p.position
+      if (p.userData.aircraft) aircraft = p
     }
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       const water = !m.userData?.sceneLit && m instanceof T.ShaderMaterial && (
@@ -259,6 +283,8 @@ export function skyDome(
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
     wxLying: { value: atmosphere.lying },
+    wxFlat: { value: new T.Vector2() },
+    wxMud: { value: new T.Vector2() },
     wxFall: { value: new T.Vector4() },
     wxCloudShadow: { value: null as T.Texture | null },
     wxLandShade: { value: null as T.Texture | null },
@@ -287,6 +313,8 @@ export function skyDome(
     wxLight: uniforms.wxLight,
     wxSnow: uniforms.wxSnow,
     wxLying: uniforms.wxLying,
+    wxFlat: uniforms.wxFlat,
+    wxMud: uniforms.wxMud,
     wxPostCloud: uniforms.wxPostCloud,
     wxMap: uniforms.wxMap,
     wxMapFrame: uniforms.wxMapFrame,
@@ -348,6 +376,8 @@ export function skyDome(
           outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
           cloudy=1.-fogged.a;
         }
+        // Over snow the foot of the sky and the ground take one light, and the line between them goes.
+        if(wxFlat.y>0.) outCol=mix(outCol,wxLight*wxAirColor(pow(max(0.,dot(d,wxSun)),5.)),.9*wxFlat.y*(1.-smoothstep(0.,.2,abs(d.y))));
         outCol+=wxFlashOn(d,cloudy);
         gl_FragColor=vec4(outCol,1.);
         #include <tonemapping_fragment>
@@ -390,6 +420,12 @@ export function skyDome(
       .lerp(grey, overcast)
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
+    // How far shape and shadow are lost on snow: a little under a solid deck, most of it in a snowstorm.
+    const deck = smooth(0.8, 0.99, c.cover) * (1 - above), thick = Math.max(snow, smooth(3000, 400, visibility))
+    const flat = uniforms.wxFlat.value.set(deck * (0.26 + 0.66 * thick), 0)
+    flat.y = flat.x * smooth(0.008, 0.04, atmosphere.lying.x)
+    if (flat.y > 0) tint.lerp(white, 0.5 * flat.y)
+    uniforms.wxMud.value.set(atmosphere.mudWheels, atmosphere.mudBody)
     lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow, visibility)
     storm.update(camera, hemi)
     // Basic foliage has no Three light uniforms. Normalize the warm direct

@@ -58,6 +58,8 @@ import { presets, type Preset, type Regional } from './weather/atmosphere'
 import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
 import { thunder } from './weather/thunder'
+import { creaky, quiet, softAudio, softSound } from './weather/softAudio'
+import { muddyBoots, soil } from './fx/mud'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
 import { saveKey } from './career/save'
@@ -424,10 +426,16 @@ const onFoot = await walkAround({
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
   moved: () => aircraftModel.place(p),
+  snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
   tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
   footfall: (feet, facing, kg, speed) => {
     // Not on a floor, a porch or a wing.
-    if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+    const ground = altitude(feet.x, feet.z), water = contact(feet.x, feet.z, world.season(), ground)
+    const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
+    if (Math.abs(feet.y - ground) < 0.15) {
+      tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+      muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg).depth, wading)
+    } else if (wading) muddyBoots(world.weather, { soak: 0, fresh: 0 }, 0, wading)
   },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
@@ -539,6 +547,8 @@ shelters.fixed = [
 ]
 shelters.built = field.roofs
 const peal = thunder(world.weather.lightning)
+// Blowing snow, and what the wheels are rolling through.
+const softBeds = softAudio(), softLevels = quiet()
 const chest = new T.Vector3()
 // The roof over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
@@ -1428,6 +1438,7 @@ function fly(input: Controls) {
     if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
   }
   tracks.wheels(p, root)
+  soil(world.weather, p, p.speed, step)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
@@ -2187,6 +2198,8 @@ function frame(now: number) {
         : shelters.at(camera.position)
   const overheadCover = !roof ? 'open' : roof.kind === 'hangar' ? 'hangar' : 'shelter'
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, overheadCover, heard))
+  softSound(world.weather, p, heard.altitudeAgl, overheadCover, mode === 'flight' && cockpit, softLevels)
+  softBeds.update(freeze || sound.muted ? undefined : sound.bus('environment'), softLevels)
   peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
@@ -2579,6 +2592,7 @@ if (live && import.meta.hot) {
     perfTelemetry.dispose()
     nav.root.removeFromParent()
     effects.dispose()
+    softBeds.dispose()
     damageSound.dispose()
     surroundings?.dispose()
     dog.dispose()

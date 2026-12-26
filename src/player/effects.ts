@@ -9,7 +9,7 @@ const guns = firearms()
 
 // Synthesized sounds for the walk: gunshots, answered by the land or the room, the actions of both guns,
 // footsteps on gravel and grass, fuel pouring, the door. Uses the game's audio context.
-export function sounds(context: () => AudioContext | undefined, muted: () => boolean) {
+export function sounds(context: () => AudioContext | undefined, muted: () => boolean, snowCold: () => number = () => 0.5) {
   guns.warm()
   type Bus = { ctx: AudioContext; out: GainNode; gun: GainNode; noise: AudioBuffer; buffers: Map<Clip, AudioBuffer>; nodes: AudioNode[] }
   let bus: Bus | undefined
@@ -123,14 +123,21 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
         for (let i = 0; i < 8; i++)
           burst({ gain: (0.02 + r() * 0.045) * loud, decay: 0.012 + r() * 0.02, freq: 1600 + r() * 3200, q: 1.2, at: 0.008 + r() * r() * 0.11 })
       } else if (surface === 'snow') {
-        // Packing snow squeaks and creaks as the weight goes down.
-        burst({ gain: 0.09 * loud, decay: 0.2, freq: 1100 + r() * 300, q: 0.8, type: 'lowpass', attack: 0.04, rate: 0.8 })
-        for (let i = 0; i < 5; i++)
-          burst({ gain: (0.012 + r() * 0.02) * loud, decay: 0.03, freq: 2200 + r() * 1200, q: 3, at: 0.03 + i * 0.025 + r() * 0.015 })
+        // Wet snow only packs, soft and dull. The colder it is, the more it sticks and lets go under
+        // the weight, until by -13 °C every step creaks.
+        const cold = snowCold()
+        burst({ gain: 0.09 * loud, decay: 0.2, freq: 650 + 550 * cold + r() * 300, q: 0.8, type: 'lowpass', attack: 0.04, rate: 0.8 })
+        const slips = Math.round(9 * cold), note = 900 + r() * 500
+        for (let i = 0; i < slips; i++)
+          burst({ gain: (0.02 + r() * 0.035) * loud * cold, decay: 0.022, freq: note + i * 60 + r() * 120, q: 7, at: 0.025 + i * 0.017 + r() * 0.006 })
       } else if (surface === 'mud') {
         // In with a slap, then the suck of the boot coming out.
         burst({ gain: 0.1 * loud, decay: 0.09, freq: 480 + r() * 160, q: 1, type: 'lowpass', attack: 0.01 })
-        burst({ gain: 0.08 * loud, decay: 0.13, freq: 900 + r() * 500, q: 4, at: 0.16 + r() * 0.05, attack: 0.06, rate: 0.8 })
+        // It rises as the hole fills with air, and ends in a pop.
+        const out = 0.15 + r() * 0.05
+        for (let i = 0; i < 3; i++)
+          burst({ gain: (0.05 + 0.025 * i) * loud, decay: 0.075, freq: 420 + 330 * i + r() * 150, q: 4, at: out + i * 0.045, attack: 0.03, rate: 0.8 })
+        thump(230 + r() * 80, 0.05 * loud, 0.04, out + 0.15)
       } else
         burst({ gain: 0.07 * loud, decay: 0.15, freq: 650 + r() * 250, q: 0.6, type: 'lowpass', attack: 0.02, rate: 0.7 })
     },

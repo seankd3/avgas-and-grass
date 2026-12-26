@@ -47,6 +47,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       flow: { value: flow },
       streak: { value: streak },
       grain: { value: field },
+      mud: { value: 0 },
     },
     vertexShader: `
       varying vec2 pane;
@@ -64,6 +65,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       uniform vec2 impact; // rain and snow striking the pane now
       uniform vec3 velocity; // signed travel per second across, up and aft
       uniform vec4 flow; // clock, forward glass travel, ram air, side travel
+      uniform float mud; // thrown up by the wheels
       uniform vec2 streak; // local rainfall, integrated crossflow travel
       uniform sampler2D grain;
       varying vec2 pane;
@@ -208,6 +210,21 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           tint=mix(tint,reflection,liquid/max(.001,liquid+crust+.29*fog));
         }
         float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
+        if(mud>.004){
+          // The wheels stand under the side windows, so those take most of it, low down. The propeller
+          // throws only flecks at the windshield.
+          float reachUp=roof ? .1 : side ? mix(1.,.5,smoothstep(0.,.9,pane.y)) : mix(.55,.28,pane.y);
+          float load=mud*reachUp;
+          vec4 spot=texture2D(grain,st*2.3+.37), fleck=texture2D(grain,st*7.9+.11);
+          float splat=smoothstep(.79-.2*load,.82-.2*load,.72*spot.b+.28*fleck.b);
+          splat=max(splat,smoothstep(.86-.24*load,.9-.24*load,fleck.b+.2*(spot.a-.5)));
+          splat*=smoothstep(0.,.05,load);
+          // Thick in the middle of a spot, a thin brown stain round it.
+          float stain=.3*load*smoothstep(.45,.75,spot.b);
+          float brown=max(.94*splat,stain);
+          tint=mix(tint,mix(vec3(.34,.25,.17),vec3(.2,.135,.085),splat),brown/max(.001,max(brown,opacity)));
+          opacity=max(opacity,brown);
+        }
         // This layer blends after the world tone curve, in display space.
         tint*=sqrt(clamp(incident,vec3(.0),vec3(1.)));
         gl_FragColor=vec4(tint,clamp(opacity,0.,.96));
@@ -259,7 +276,8 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       air = weather.sample(root.position, air)
       impact.set(air.rain, air.snow)
     } else impact.set(0, 0)
-    const visible = !!root && (wet.lengthSq() > 0.00001 || impact.x + impact.y > 0.002)
+    const visible = !!root && (wet.lengthSq() > 0.00001 || weather.mudGlass > 0.004 || impact.x + impact.y > 0.002)
+    material.uniforms.mud.value = weather.mudGlass
     mask(visible || (!!root && shower))
     if (panes.length && panes[0].visible !== visible) {
       for (const pane of panes) pane.visible = visible

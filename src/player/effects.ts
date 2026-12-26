@@ -113,7 +113,7 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
     eject: () => handle('eject', 'revolver'),
     load: () => handle('load', 'revolver'),
     close: () => handle('close', 'revolver'),
-    step(surface: 'gravel' | 'grass' | 'metal' | 'snow' | 'mud', loud: number) {
+    step(surface: 'gravel' | 'grass' | 'metal' | 'snow' | 'mud' | 'snowshoe', loud: number) {
       const r = Math.random
       // A boot: a soft heel thud, then the ground settling under it.
       thump(85 + r() * 25, 0.1 * loud, 0.07)
@@ -127,6 +127,11 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
         burst({ gain: 0.09 * loud, decay: 0.2, freq: 1100 + r() * 300, q: 0.8, type: 'lowpass', attack: 0.04, rate: 0.8 })
         for (let i = 0; i < 5; i++)
           burst({ gain: (0.012 + r() * 0.02) * loud, decay: 0.03, freq: 2200 + r() * 1200, q: 3, at: 0.03 + i * 0.025 + r() * 0.015 })
+      } else if (surface === 'snowshoe') {
+        // A broad, soft pat, then the lacing and the tail hissing through as the shoe slides on.
+        burst({ gain: 0.12 * loud, decay: 0.16, freq: 420 + r() * 120, q: 0.7, type: 'lowpass', attack: 0.015 })
+        burst({ gain: 0.035 * loud, decay: 0.32, freq: 2600 + r() * 700, q: 0.8, at: 0.1, attack: 0.12, rate: 0.9 })
+        for (let i = 0; i < 2; i++) burst({ gain: 0.03 * loud, decay: 0.03, freq: 900 + r() * 500, q: 5, at: 0.04 + r() * 0.09 })
       } else if (surface === 'mud') {
         // In with a slap, then the suck of the boot coming out.
         burst({ gain: 0.1 * loud, decay: 0.09, freq: 480 + r() * 160, q: 1, type: 'lowpass', attack: 0.01 })
@@ -143,6 +148,28 @@ export function sounds(context: () => AudioContext | undefined, muted: () => boo
       click(0.3, 2600)
       burst({ gain: 0.12, decay: 0.35, freq: open ? 520 : 420, q: 6, at: 0.05 })
       if (!open) thump(160, 0.25, 0.08, 0.32)
+    },
+    // The blade going in and the load coming off it.
+    dig(what: 'snow' | 'mud') {
+      const snow = what === 'snow', r = Math.random
+      burst({ gain: snow ? 0.16 : 0.13, decay: 0.24, freq: (snow ? 1500 : 620) + r() * 250, q: 0.8, attack: 0.05, rate: snow ? 0.9 : 0.7 })
+      if (snow) for (let i = 0; i < 4; i++) burst({ gain: 0.02 + r() * 0.02, decay: 0.03, freq: 2100 + r() * 1300, q: 3, at: 0.05 + r() * 0.14 })
+      else burst({ gain: 0.1, decay: 0.16, freq: 1000 + r() * 300, q: 4, at: 0.24, attack: 0.07, rate: 0.8 })
+      thump(snow ? 70 : 95, snow ? 0.12 : 0.2, 0.1, 0.52)
+      burst({ gain: 0.07, decay: 0.2, freq: snow ? 800 : 450, q: 0.7, type: 'lowpass', at: 0.52, attack: 0.02 })
+    },
+    // A board dropped flat.
+    board() {
+      thump(170, 0.28, 0.09)
+      burst({ gain: 0.12, decay: 0.07, freq: 820, q: 2.5 })
+      burst({ gain: 0.05, decay: 0.06, freq: 1150, q: 3, at: 0.07 })
+    },
+    // Two leather straps pulled through their buckles.
+    strap() {
+      for (const at of [0, 0.32]) {
+        burst({ gain: 0.09, decay: 0.2, freq: 1700, q: 1.4, at, attack: 0.09 })
+        click(0.12, 3000, at + 0.2)
+      }
     },
     thud: (loud: number) => thump(110, 0.3 * loud, 0.12),
     // The gascolator's drain valve pushed up, and a short trickle into the cup.
@@ -270,6 +297,15 @@ export function particles(scene: T.Scene) {
       flash.intensity = 60
       flashTime = 0.06
       puff(at.clone().addScaledVector(dir, 0.15), dir.clone().multiplyScalar(0.9).add(temp.set(0, 0.25, 0)), 0.12, 1.4, tints.muzzle, 0.35)
+    },
+    // What a shovel throws aside.
+    spade(what: 'snow' | 'mud', x: number, z: number, side: T.Vector3) {
+      const at = new T.Vector3(x, altitude(x, z) + 0.35, z)
+      for (let i = 0; i < 5; i++) {
+        temp.copy(side).multiplyScalar(1.4 + Math.random() * 1.2)
+        temp.y = 0.8 + Math.random() * 0.8
+        puff(at, temp, what === 'snow' ? 0.22 : 0.1, 0.5 + Math.random() * 0.3, what === 'snow' ? 0xe8eef4 : 0x3a2c1e, what === 'snow' ? 0.6 : 0.8)
+      }
     },
     eject(mesh: T.Object3D, at: T.Vector3, vel: T.Vector3) {
       mesh.position.copy(at)

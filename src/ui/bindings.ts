@@ -39,7 +39,7 @@ const padRows: Record<Place, readonly (readonly [PadButton, string])[]> = {
     ['lb', 'Jump, or turn a build left'],
     ['rb', 'Reload, or turn a build right'],
     ['lt', 'Aim, or previous thing to build'],
-    ['rt', 'Fire, or put a build down'],
+    ['rt', 'Fire, dig, push, or put a build down'],
     ['up', 'Crew radio'],
     ['down', 'Drop, or take a build down'],
     ['left', 'Crew radio microphone'],

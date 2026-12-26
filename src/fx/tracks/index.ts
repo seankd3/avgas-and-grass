@@ -6,7 +6,7 @@ import { sampleSurface } from '../../surface'
 import { contact } from '../../wilderness/water'
 import type { Season } from '../../wilderness/seasons'
 import { Exposure, type Air } from './exposure'
-import { press, snowfield, trudge, type Going } from '../../sim/soft'
+import { deepest, press, snowfield, trudge, type Going } from '../../sim/soft'
 import { foot, type Walker } from './ground'
 import { trackMask } from './mask'
 import { Store, type Press } from './store'
@@ -18,6 +18,17 @@ const g = 9.81
 /** People live by these strips and keep the snow graded down. Out on the bars, passes and glaciers it lies as it fell. */
 const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'])
 const graded = 0.05
+/** A shovel's patch, its reach into mud, and the skin of snow it leaves, m. Nothing that rolls is as wide as the patch. */
+export const spade = 0.6
+const scrape = 0.06, skin = 0.03
+/** A snowshoe: the mark it treads, and the lacing under the boot that carries the weight, m. */
+const shoe = { length: 0.6, width: 0.3 }, lacing = { length: 0.5, width: 0.26 }
+/** One pass on snowshoes packs the snow this far toward what a wheel would. The second finishes it. */
+const firming = 0.6
+/** A main wheel with a loaded Cub on it: what a path has to carry. */
+const roller = { load: 3500, width: 0.33, radius: 0.37 }
+/** A board lying on the ground: its middle, the way it runs (as a mark's heading) and its size, m. */
+export type Board = { x: number; z: number; heading: number; length: number; width: number }
 
 /**
  * Marks that wheels, boots, paws and hooves press into the ground. They stay
@@ -36,13 +47,41 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   const lying = (height: number) => Math.max(exposure.fresh, snowfield(height, season().snowlineShiftM))
   /** How soaked the soil is. Break-up leaves it half full of meltwater, and hard frost sets it. */
   const soak = () => exposure.frozen ? 0 : Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
+  let boards: readonly Board[] = []
+  const planked = (x: number, z: number) => boards.some((b) => {
+    const dx = x - b.x, dz = z - b.z, sin = Math.sin(b.heading), cos = Math.cos(b.heading)
+    return Math.abs(dx * sin + dz * cos) < b.length / 2 && Math.abs(dx * cos - dz * sin) < b.width / 2 + 0.05
+  })
+  /** How far the soft top of the mud has been shovelled away, 0 to 1. Rain works it soft again. */
+  function scraped(x: number, z: number) {
+    let clear = 0
+    for (const m of store.within(x, z, x, z)) {
+      if (m.shape !== 'strip' || m.width < 0.9 * spade || m.ground === 'snow' || m.ground === 'dusting') continue
+      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
+      if (u >= 0 && u <= m.length && Math.abs(dx * cos - dz * sin) <= m.width / 2) clear = Math.max(clear, store.remaining(m) / Math.min(deepest, scrape))
+    }
+    return clamp(clear)
+  }
+  /** What a shovel would take out here: the snow, or the soft top of the mud. Nothing where it is already clear or firm. */
+  function spadeful(x: number, z: number): Press | undefined {
+    const { fresh, old, soak, packed } = going(x, z, under), lying = Math.max(fresh, old)
+    if (lying > skin) {
+      const depth = Math.min(deepest, lying - skin)
+      return packed < 0.9 * depth ? { width: spade, depth, ground: 'snow' } : undefined
+    }
+    const surface = sampleSurface(x, z, wet)
+    if (soak < 0.1 || scraped(x, z) > 0.9 || surface.kind === 'rock' || surface.kind === 'ice') return
+    return { width: spade, depth: Math.min(deepest, scrape), ground: surface.kind === 'tundra' ? 'soil' : surface.kind }
+  }
   /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
   function going(x: number, z: number, out: Going) {
     const y = altitude(x, z), water = contact(x, z, season(), y)
     out.fresh = out.old = out.soak = out.packed = 0
     if (water.ice || water.top > water.bed || y <= 0) return out
+    if (planked(x, z)) return out
     Object.assign(out, snow(x, z, y))
     out.soak = soak()
+    if (out.soak > 0) out.soak *= 1 - 0.85 * scraped(x, z)
     if (out.fresh > 0 || out.old > 0) out.packed = store.packed(x, z)
     return out
   }
@@ -52,7 +91,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   let left = false, wet = 0
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
     const c = p.wheelContacts[i]
-    if (!c.surface || !(c.load > 0) || c.water > 0) return
+    if (!c.surface || !(c.load > 0) || c.water > 0 || planked(x, z)) return
     const y = altitude(x, z)
     // Lake ice belongs to the water, which has no ground to press.
     if (c.surface.kind === 'ice' && contact(x, z, p.season, y).ice) return
@@ -68,7 +107,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   function print(who: Walker, x: number, z: number, dx: number, dz: number, load = foot(who).kg * g / 2) {
     const { length, width, boot } = foot(who), y = altitude(x, z)
     const water = contact(x, z, season(), y)
-    if (water.ice || water.top > water.bed || y <= 0) return
+    if (water.ice || water.top > water.bed || y <= 0 || planked(x, z)) return
     const mark = press(load, { length, width }, sampleSurface(x, z, wet, y), snow(x, z, y))
     if (!mark) return
     const heading = Math.atan2(dx, dz), sin = Math.sin(heading), cos = Math.cos(heading)
@@ -80,9 +119,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     /** The going at a point. */
     at: (x: number, z: number) => ({ ...going(x, z, under) }),
     /** How far a boot goes in at a point with `kg` more than the walker in the arms, and the share of the pace left. */
-    walk(x: number, z: number, carried: number) {
+    walk(x: number, z: number, carried: number, snowshoes = false) {
       const { length, width, kg } = foot('pilot')
-      return trudge(kg + carried, { length, width }, sampleSurface(x, z, wet), going(x, z, under))
+      return trudge(kg + carried, snowshoes ? lacing : { length, width }, sampleSurface(x, z, wet), going(x, z, under))
     },
     /** Once each physics step, after the airplane has been placed. */
     wheels(p: Plane, at: { position: Vector3; quaternion: Quaternion }) {
@@ -126,6 +165,44 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
       const side = left ? 0.09 : -0.09, n = Math.hypot(dx, dz) || 1
       const load = (foot('pilot').kg + carried) * g * (1 + 0.12 * speed)
       print('pilot', x + side * dz / n, z - side * dx / n, dx, dz, load)
+    },
+    /** What a shovel would find to clear at a point. */
+    soft(x: number, z: number) {
+      const found = spadeful(x, z)
+      return found && (found.ground === 'snow' ? 'snow' as const : 'mud' as const)
+    },
+    /** One stroke of a shovel, clearing a patch round a point, worked along (dx, dz). */
+    dig(x: number, z: number, dx: number, dz: number) {
+      const cut = spadeful(x, z), n = Math.hypot(dx, dz) || 1
+      if (!cut) return
+      store.add(x - dx / n * spade / 2, z - dz / n * spade / 2, Math.atan2(dx, dz), spade, cut, 'strip')
+      felt.fill(NaN)
+      return cut.ground === 'snow' ? 'snow' as const : 'mud' as const
+    },
+    /** A step on snowshoes. Each foot slides up through the snow it has just trodden, so its marks join into a path. */
+    tramp(x: number, z: number, dx: number, dz: number, carried: number) {
+      left = !left
+      const n = Math.hypot(dx, dz) || 1, side = left ? shoe.width / 2 : -shoe.width / 2
+      dx /= n
+      dz /= n
+      x += side * dz
+      z -= side * dx
+      const g = going(x, z, under), y = altitude(x, z), water = contact(x, z, season(), y)
+      if (water.ice || water.top > water.bed || y <= 0 || planked(x, z)) return
+      const surface = sampleSurface(x, z, wet, y)
+      const print = press((foot('pilot').kg + carried) * 9.81, lacing, surface, g)
+      if (!print) return
+      const full = g.fresh > 0.004 || g.old > 0.004 ? press(roller.load, roller, surface, g)!.depth : 0
+      const depth = Math.max(print.depth, Math.min(full, g.packed + firming * full))
+      const length = 2 * shoe.length
+      store.add(x - dx * length * 0.75, z - dz * length * 0.75, Math.atan2(dx, dz), length, { width: shoe.width, depth, ground: print.ground }, 'strip')
+    },
+    /** The boards lying about. A wheel or a boot on one is on firm ground. */
+    planks(list: readonly Board[]) {
+      const same = list.length === boards.length && list.every((b, i) => Math.hypot(b.x - boards[i].x, b.z - boards[i].z) + Math.abs(b.heading - boards[i].heading) < 0.01)
+      if (same) return
+      boards = list
+      felt.fill(NaN)
     },
     /** Once a frame, before drawing. `air` gives the weather at a career minute. */
     update(minutes: number, air: (minutes: number) => Air, wetness: number, eye: Vector3) {

@@ -424,10 +424,13 @@ const onFoot = await walkAround({
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
   moved: () => aircraftModel.place(p),
-  tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
-  footfall: (feet, facing, kg, speed) => {
+  ground: tracks,
+  tread: (feet, kg, shod) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
+  footfall: (feet, facing, kg, speed, shod) => {
     // Not on a floor, a porch or a wing.
-    if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+    if (Math.abs(feet.y - altitude(feet.x, feet.z)) >= 0.15) return
+    if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
+    else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
   },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
@@ -945,6 +948,7 @@ function help() {
       ['Use what the dot is on', w('KeyE'), wx('a')],
       ['Jump / crouch', w('Space', 'KeyC'), wx('lb', 'b')],
       ['Aim / fire', 'Right / left mouse', wx('lt', 'rt')],
+      ['Dig, lay a board or push (empty hands)', 'Left mouse', wx('rt')],
       ['Reload or pour / drop', w('KeyR', 'KeyQ'), wx('x', 'down')],
       ['Switch what you hold', w('Digit1') + ', ' + w('Digit2') + ', ' + w('Digit3'), wx('y')],
       ['On foot: field workshop', w('KeyO'), 'Menu → Field workshop'],
@@ -1342,8 +1346,9 @@ function tick() {
   if (afoot) {
     onFoot.step(step)
     // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
-    if (!systems.rpm && p.asleep) return
-    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true })
+    const shove = onFoot.shove(step)
+    if (!systems.rpm && p.asleep && !shove) return
+    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true, ...(shove && { shove }) })
     return
   }
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad

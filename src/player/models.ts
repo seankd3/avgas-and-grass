@@ -7,6 +7,7 @@ import { gloveFinish } from './hide'
 import { rod } from '../shapes'
 import { random } from '../land'
 import { bake } from '../shapes'
+import { catalog } from './catalog'
 import type { Kit } from './inventory'
 
 export { shotgun, revolver, shellModel, type Shotgun, type Revolver } from './weapons'
@@ -449,7 +450,111 @@ export function firewood(m: Materials, green = false) {
   return root
 }
 
-export function itemModel(kind: Kit, m: Materials): T.Group {
+// A short aluminium scoop on an ash shaft with a D handle. It lies along z, blade forward, face up.
+export function shovel(m: Materials) {
+  const root = new T.Group()
+  const blade = new T.PlaneGeometry(0.25, 0.32, 10, 10)
+  blade.rotateX(-Math.PI / 2)
+  const at = blade.attributes.position as T.BufferAttribute
+  for (let i = 0; i < at.count; i++) {
+    const x = at.getX(i) / 0.125, z = at.getZ(i) / 0.16
+    // Dished across, with a raised back where it meets the socket, and rounded front corners.
+    at.setXYZ(i, at.getX(i) * (1 - 0.14 * Math.max(0, -z) ** 6), 0.03 * x * x + 0.035 * Math.max(0, z) ** 3 - 0.02, at.getZ(i) * (1 - 0.06 * x * x * Math.max(0, -z)) - 0.355)
+  }
+  blade.computeVertexNormals()
+  const under = blade.clone()
+  under.translate(0, -0.0025, 0)
+  const index = under.index!
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i)
+    index.setX(i, index.getX(i + 1))
+    index.setX(i + 1, a)
+  }
+  under.computeVertexNormals()
+  add(root, blade, m.chrome)
+  add(root, under, m.chrome)
+  for (const s of [-1, 1]) rod(root, m.chrome, [s * 0.124, 0.011, -0.5], [s * 0.125, 0.012, -0.21], 0.003, 0.003, 6)
+  rod(root, m.chrome, [0, -0.02, -0.33], [0, 0.012, -0.12], 0.013, 0.019, 12)
+  for (const z of [-0.16, -0.135]) rod(root, m.parkerized, [-0.021, 0.006, z], [0.021, 0.006, z], 0.004, 0.004, 8)
+  const shaft = rod(root, m.walnut, [0, 0.01, -0.15], [0, 0, 0.4], 0.016, 0.0145, 14)
+  shaft.name = 'Shaft'
+  // The D: a socket, two bowed cheeks and a turned bar across them.
+  rod(root, m.parkerized, [0, 0, 0.37], [0, 0, 0.42], 0.018, 0.018, 12)
+  for (const s of [-1, 1]) {
+    const curve = new T.CatmullRomCurve3([[0, 0.405], [0.03, 0.42], [0.05, 0.455], [0.052, 0.5]].map(([x, z]) => new T.Vector3(s * x, 0, z)))
+    add(root, new T.TubeGeometry(curve, 10, 0.007, 8), m.parkerized)
+  }
+  rod(root, m.walnut, [-0.052, 0, 0.5], [0.052, 0, 0.5], 0.013, 0.013, 14)
+  bake(root, true)
+  const handle = new T.Object3D(), support = new T.Object3D()
+  handle.position.set(0, 0, 0.5)
+  support.position.set(0, 0.005, 0.03)
+  root.add(handle, support)
+  return { root, handle, support }
+}
+
+// A pair of bear paws, one on the other: steamed ash frames, rawhide lacing and a leather binding.
+export function snowshoes(m: Materials) {
+  const root = new T.Group()
+  const edge = (t: number) => {
+    // Round at the toe (-z) and drawn in to a short tail.
+    const a = t * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a)
+    return [0.128 * s * (1 - 0.24 * Math.max(0, c) ** 1.5), 0.335 * c] as const
+  }
+  for (const [side, y] of [[-1, -0.017], [1, 0.017]]) {
+    const rim = Array.from({ length: 28 }, (_, i) => {
+      const [x, z] = edge(i / 28)
+      return new T.Vector3(x, y + 0.018 * Math.max(0, -z / 0.335) ** 4, z)
+    })
+    add(root, new T.TubeGeometry(new T.CatmullRomCurve3(rim, true), 56, 0.0095, 7, true), m.batten)
+    const across = (z: number) => {
+      let x = 0
+      for (let i = 0; i <= 64; i++) {
+        const [ex, ez] = edge(i / 128)
+        if (Math.abs(ez - z) < 0.012) x = Math.max(x, ex)
+      }
+      return x
+    }
+    for (const z of [-0.13, 0.13]) rod(root, m.batten, [-across(z), y, z], [across(z), y, z], 0.008, 0.008, 7)
+    // Lacing both ways on the slant, which leaves diamond gaps.
+    for (let i = -7; i <= 7; i++)
+      for (const way of [-1, 1]) {
+        const ends: number[][] = []
+        for (let k = 0; k <= 40 && ends.length < 2; k++) {
+          const z = -0.32 + k * 0.016, x = way * (z - i * 0.052) * 0.8, inside = Math.abs(x) <= across(z)
+          if (inside && !ends.length) ends.push([x, y, z])
+          else if (!inside && ends.length) ends.push([x - way * 0.0128, y, z - 0.016])
+        }
+        if (ends.length === 2 && ends[1][2] - ends[0][2] > 0.03) rod(root, m.tarp, ends[0], ends[1], 0.0018, 0.0018, 4)
+      }
+    const toe = add(root, new RoundedBoxGeometry(0.11, 0.006, 0.075, 1, 0.003), m.rubber, 0, y + 0.012, -0.06)
+    toe.rotation.x = 0.06
+    for (const s of [-1, 1]) rod(root, m.rubber, [s * 0.05, y + 0.013, -0.04], [s * 0.035 + side * 0.004, y + 0.013, 0.075], 0.0045, 0.0045, 5)
+    boxAt(root, m.chrome, 0.043, y + 0.015, 0, 0.016, 0.004, 0.018)
+  }
+  bake(root, true)
+  return root
+}
+
+// One rough spruce board, or both of the pair lying together.
+export function planks(m: Materials, boards = 2) {
+  const root = new T.Group()
+  const [x, y, z] = catalog.planks.half
+  for (let i = 0; i < boards; i++) {
+    const g = new RoundedBoxGeometry(2 * z, 2 * y, 2 * x, 1, 0.004)
+    // The crates' pine, from the board of it that has no lettering.
+    const uv = g.attributes.uv
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k), 0.765 + 0.22 * uv.getY(k))
+    const board = add(root, g, m.pine, 0, (2 * i + 1 - boards) * y, 0)
+    board.rotation.y = i ? -Math.PI / 2 : Math.PI / 2
+    // A cleat under each end keeps a wheel from spitting it out.
+    for (const end of [-1, 1]) boxAt(root, m.batten, 0, (2 * i + 1 - boards) * y + y, end * (z - 0.06), 2 * x - 0.02, 0.004, 0.045)
+  }
+  bake(root, true)
+  return root
+}
+
+export function itemModel(kind: Kit, m: Materials, boards?: number): T.Group {
   let root: T.Group
   switch (kind) {
     case 'shotgun':
@@ -466,6 +571,12 @@ export function itemModel(kind: Kit, m: Materials): T.Group {
       return crate(m).root
     case 'firewood':
       return firewood(m)
+    case 'shovel':
+      return shovel(m).root
+    case 'snowshoes':
+      return snowshoes(m)
+    case 'planks':
+      return planks(m, boards)
   }
   // Far props can share the same steel shader. Vertex tints retain the
   // two finishes and leave a batch for the moving parts now frozen in place.
@@ -484,6 +595,9 @@ export const modelOffset: Record<Kit, [number, number, number]> = {
   toolbox: [0, -0.025, 0],
   crate: [0, 0, 0],
   firewood: [0, 0, 0],
+  shovel: [0, 0, 0],
+  snowshoes: [0, 0, 0],
+  planks: [0, 0, 0],
 }
 
 export function tarp(m: Materials) {

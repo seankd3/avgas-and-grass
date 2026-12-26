@@ -41,7 +41,10 @@ export type Controls = {
   mixture?: number
   carbHeat?: boolean
   empty?: boolean // nobody aboard: the airplane can be hurt, its pilot cannot
+  shove?: Shove // someone on the ground leaning on it (src/player/push.ts)
 }
+/** A push from outside: where, in body axes (forward, up, right of the reference point), and the force in the world, N. */
+export type Shove = { at: [number, number, number]; force: [number, number, number] }
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
 type Vec = { x: number; y: number; z: number }
@@ -662,6 +665,10 @@ export class Plane {
       M[2] -= dot(t, u)
     }
     const world = (b: V3) => toWorld([f, u, r], b)
+    if (c.shove) {
+      for (let k = 0; k < 3; k++) F[k] += c.shove.force[k]
+      torque(sub(world(c.shove.at), world(ms.cg)), c.shove.force)
+    }
     // The airframe's mass as felt at a point `at` from the centre of gravity along `dir` (world).
     const effective = (at: V3, dir: V3) => {
       const a = cross(at, dir)

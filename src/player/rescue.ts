@@ -72,7 +72,8 @@ export function rescue(d: {
     if (along < 0.1 || along > reach) return Infinity
     const far = to.length()
     const hit = d.ray(eye, to.normalize(), far)
-    if (hit && hit.distance < far - 0.6) return Infinity
+    // From straight behind, the rudder stands between the eye and the tail. The hands go round it, but not through the cabin.
+    if (hit && hit.distance < far - (hit.what === 'plane' ? 1 : 0.6)) return Infinity
     return Math.sqrt(Math.max(0, far * far - along * along))
   }
   const nearest = <V>(list: readonly V[], of: (v: V) => Point, radius: number, eye: T.Vector3, dir: T.Vector3) => {

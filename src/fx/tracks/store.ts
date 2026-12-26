@@ -199,7 +199,6 @@ export class Store {
     return out
   }
   packed = (x: number, z: number) => this.under(x, z).packed
-  rut = (x: number, z: number, out?: { packed: number; rut: number; wallX: number; wallZ: number }) => this.under(x, z, out).rut
 
   clear() {
     this.cells.clear()

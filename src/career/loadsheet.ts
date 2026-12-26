@@ -4,6 +4,7 @@ import type { Place, Surface } from './places'
 import { tires } from '../sim/gear'
 import { compile } from '../sim/parts/compile'
 import { glide } from '../sim/skis'
+import { clamp } from '../land'
 import { wallow, type Going } from '../sim/soft'
 
 export type Station = 'rear' | 'baggage' | 'pod'

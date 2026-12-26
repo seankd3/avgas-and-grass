@@ -29,6 +29,28 @@ it('cuts bare slopes, splits rock and leaves turf and built ground be', () => {
   expect(erode(0, 0, hill({ free: 0 }))).toBeUndefined()
 })
 
+it('heaves turf into rough ground, not into a field of like domes', () => {
+  const flat: Ground = { height: () => 100, site: () => ({ ...site, plants: 1, gravel: 0 }) }
+  const { delta } = erode(0, 0, flat)!
+  // Domes of one spacing would line up again one spacing along.
+  const alike = (step: number) => {
+    let sum = 0, size = 0, mean = 0
+    for (const v of delta) mean += v / delta.length
+    for (let j = 0; j < side; j += 3) for (let i = 0; i < side - step; i++) {
+      const p = delta[j * side + i] - mean
+      sum += p * (delta[j * side + i + step] - mean)
+      size += p * p
+    }
+    return sum / size
+  }
+  let last = 1
+  for (const step of [2, 4, 8, 16]) {
+    expect(alike(step)).toBeLessThan(last)
+    last = alike(step)
+  }
+  expect(alike(1)).toBeGreaterThan(0.6)
+})
+
 it('works squares that overlap to nearly the same shape, and joins them without a seam', () => {
   const near = []
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) near.push(erode(i * core, j * core, hill()))

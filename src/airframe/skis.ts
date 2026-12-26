@@ -36,7 +36,7 @@ function plank(parent: T.Group, m: Finishes, { length, flat, width, ahead, heigh
       [w - 0.6 * lip, y + thick, -s], [-w + 0.6 * lip, y + thick, -s], [-w, y + lip + thick, -s]]
   }
   for (let panel = 0; panel < 8; panel++)
-    loft(parent, panel > 0 && panel < 4 ? m.metal : m.yellow, rows, 2, (i, j) => [...section(i)[panel + j], i / rows, j], false)
+    loft(parent, panel > 0 && panel < 4 ? m.metal : m.yellow, rows, 2, (i, j) => [...section(i)[panel + j], i / rows, j], true)
   const [a, b, c, d, e, f, g, h] = section(rows - 1)
   sheet(parent, m.yellow, a, b, c, h)
   sheet(parent, m.yellow, h, c, d, g)

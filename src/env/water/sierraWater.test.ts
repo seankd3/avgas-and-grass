@@ -324,12 +324,17 @@ it('couples controls to local wind and optics while preserving frozen state', ()
     T.ShaderMaterial
   >
   expect(mesh.renderOrder).toBe(3)
-  expect(scene.children.filter(o => o instanceof T.Mesh && o.geometry.hasAttribute('flow'))).toEqual([mesh])
+  // The snow on frozen lakes shares the water's buffers, and is drawn only while they are frozen.
+  const drifts = scene.children.filter(o => o instanceof T.Mesh && o.geometry.hasAttribute('flow') && o !== mesh) as T.Mesh[]
+  expect(drifts).toHaveLength(1)
+  expect(drifts[0].geometry).toBe(mesh.geometry)
+  expect([mesh.visible, drifts[0].visible]).toEqual([true, false])
   const u = mesh.material.uniforms
   const wx = new Atmosphere(),
     eye = new T.Vector3()
   wx.set({ wx: 8, wz: -2 }, 0)
   river.season(seasonModifiers('winter'))
+  expect(drifts[0].visible).toBe(true)
   river.waterControls.set({ wind: 0, flow: 90, clarity: 155, polar: true, light: 'dusk' })
   river(1, eye, wx)
   expect(u.winds.value[4].length()).toBe(0)

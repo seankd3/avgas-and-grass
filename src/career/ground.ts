@@ -28,7 +28,7 @@ export const words: Record<State, string> = {
 }
 export const phrase = ({ state, end }: Ground) => words[state] + (end ? ` on the ${end} end` : '')
 /** Against this much a loaded Cub at full throttle barely moves. Against `drags` it only takes longer, and `muddy` is just felt. */
-export const stuck = 0.25, drags = 0.04
+export const stuck = 0.25, drags = 0.08
 const muddy = 0.025
 
 const looks = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1]

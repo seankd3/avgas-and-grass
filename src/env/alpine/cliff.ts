@@ -34,18 +34,27 @@ export function standsOut(x: number, y: number, z: number) {
   return out + 5.2 * buttress + 1.9 * column
 }
 
-/** Where a steep point of the land is drawn, or undefined to leave it be. */
-export function cliffFace(x: number, y: number, z: number) {
+function fall(x: number, z: number) {
   const dx = (altitude(x + reach, z) - altitude(x - reach, z)) / (2 * reach)
   const dz = (altitude(x, z + reach) - altitude(x, z - reach)) / (2 * reach)
-  const slope = Math.hypot(dx, dz)
+  return { dx, dz, slope: Math.hypot(dx, dz) }
+}
+
+/** Where a steep point of the land is drawn, or undefined to leave it be. */
+export function cliffFace(x: number, y: number, z: number) {
+  const { dx, dz, slope } = fall(x, z)
   // Nobody can stand on a face this steep, so no one ends up inside it.
   const steep = smooth(1.1, 1.75, slope)
   if (!steep) return
   const dry = smooth(0.06, 0.22, -signedInland(x, z)) * smooth(12, 40, bank(x, z)) * smooth(20, 60, y)
   const amount = steep * dry && steep * dry * clearOfFalls(x, z)
   if (!amount) return
-  const out = amount * standsOut(x, y, z)
+  let out = amount * standsOut(x, y, z)
+  // Never lean out over the foot of the wall, where someone may well stand.
+  if (out > 0) {
+    const full = out
+    for (const t of [0.35, 0.7, 1]) out = Math.min(out, full * smooth(1.05, 1.5, fall(x - (dx / slope) * full * t, z - (dz / slope) * full * t).slope))
+  }
   // Downhill, with a little lift so shelves stay level instead of sagging.
   return { x: x - (dx / slope) * out, y: y + 0.12 * out, z: z - (dz / slope) * out }
 }

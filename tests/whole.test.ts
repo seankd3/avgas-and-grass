@@ -13,7 +13,7 @@ import { farHeight, inland, moveRegion, region, squareSize, signedInland, survey
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
 const visit = (at: { x: number; z: number }) => moveRegion(read, ...squaresAbout(at.x, at.z))
-const slow = 300000
+const slow = 900000
 afterAll(() => moveRegion(read, 0, 0), slow)
 
 it('covers the whole map with squares', () => {

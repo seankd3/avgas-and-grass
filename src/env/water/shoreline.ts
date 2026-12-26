@@ -1,16 +1,28 @@
 import { altitude } from '../../land'
-import { freshwaterKind, hasFreshwater, signedInland } from '../../worldsim'
+import { chartHasLake, freshwaterKind, hasFreshwater, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 
 export function hasRaisedFreshwater(x: number, z: number, size: number, spacing: number) {
-  return spacing <= 32 && hasFreshwater(x, z, size, spacing <= 8 ? 0 : 14)
+  return spacing <= 32 ? hasFreshwater(x, z, size, spacing <= 8 ? 0 : 14) : chartHasLake(x, z, size)
 }
+/** Metres between the points of the coarsest tile. */
+const coarsest = 256
+/** Spacings of coarser neighbours that can still carry water. */
+export const wetSteps = (spacing: number) => coarsest / spacing
 
 export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {
   const depth = signedInland(x, z)
   // Suppress sub-pixel runoff as the terrain grid coarsens. A lone
   // wet vertex on a distant LOD otherwise flashes like a wide lake.
-  return spacing <= 8 || depth > 1.4 ? depth : -2
+  if (spacing <= 8) return depth
+  // The shallows of a lake belong to its sheet.
+  if (depth <= 1.4 && (depth <= 0.3 || spacing > 32 || freshwaterKind(x, z) !== 'lake')) return -2
+  if (spacing <= 16) return depth
+  // From farther off only lakes are sheets of water, and only their open parts.
+  // Rivers narrower than these cells would break up. The ground wears their colour.
+  if (freshwaterKind(x, z) !== 'lake') return -2
+  const d = spacing <= 32 ? 0 : 0.3 * spacing
+  return !d || (signedInland(x - d, z) > 0 && signedInland(x + d, z) > 0 && signedInland(x, z - d) > 0 && signedInland(x, z + d) > 0) ? depth : -2
 }
 
 // Use the same signed bed and raised freshwater classification as channelGeometry.

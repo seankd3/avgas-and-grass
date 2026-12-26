@@ -65,6 +65,7 @@ export function terrain(
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
     shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
+    shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
@@ -146,7 +147,7 @@ export function terrain(
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
-      uniform float snowlineShiftM, riverStageM;
+      uniform float snowlineShiftM, riverStageM, frozenWater;
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
@@ -641,6 +642,21 @@ export function terrain(
             ${muskegPool}
             ${wedgePool}
             crownWeight *= 1.-pool;
+            #ifdef TERRAIN_FIELDS
+              // Beyond the reach of drawn rivers, and where a coarse tile
+              // misses a shore, the ground wears the water that lies on it.
+              if(region>0. && dist>250.){
+                float open = textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a;
+                open = mix(smoothstep(.3,.62,open),open,smoothstep(6.,30.,max(length(pDx),length(pDy))));
+                open *= region*smoothstep(250.,600.,dist);
+                // Close to shore it mirrors the hills behind as much as the sky.
+                pool = max(pool,open*(1.-frozenWater)*mix(.34,.8,smoothstep(1500.,7000.,dist)));
+                soil = mix(soil,mix(vec3(.010,.052,.092),vec3(.62,.69,.76),frozenWater),open);
+                axis = normalize(mix(axis,vec3(0.,1.,0.),open));
+                crownWeight *= 1.-open;
+                rock *= 1.-open;
+              }
+            #endif
           }
           #ifdef TERRAIN_FIELDS
           if(dist<14000. && max(abs(off.x),abs(off.y))<21980.){

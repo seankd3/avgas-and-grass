@@ -414,6 +414,17 @@ function charted(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
   const p = chart[plane]
   return (1 - tz) * ((1 - tx) * p[i] + tx * p[i + 1]) + tz * ((1 - tx) * p[i + cols] + tx * p[i + cols + 1])
 }
+/** Metres of lake on the 200 m map, whose heights are those of the water. */
+export const chartDepth = (x: number, z: number) => charted('lake', x, z) * 0.1
+/** Whether that map has a lake in a square. */
+export function chartHasLake(x: number, z: number, size: number) {
+  if (!chart) return false
+  const { cols, rows, lake } = chart, { cell, west, north } = survey.map
+  const at = (n: number, count: number) => Math.max(0, Math.min(count - 1, Math.floor(n / cell)))
+  for (let r = at(z - north, rows); r <= at(z + size - north, rows); r++)
+    for (let c = at(x - west, cols); c <= at(x + size - west, cols); c++) if (lake[r * cols + c]) return true
+  return false
+}
 /** Forest and glacier beyond the square, each 0 to 1. */
 export const farCanopy = (x: number, z: number) => charted('canopy', x, z) / 255
 export const farIce = (x: number, z: number) => charted('ice', x, z) / 255
@@ -553,7 +564,7 @@ function lakeCell(w: Uint8Array, i: number) {
 // Match signedInland at mixed outlets.
 export function freshwaterKind(x: number, z: number) {
   const data = landAt(x, z)
-  if (!data) return
+  if (!data) return chartDepth(x, z) > 0 ? 'lake' : undefined
   const a = Math.min(width - 2, Math.floor((x - data.left) / step))
   const b = Math.min(width - 2, Math.floor((z - data.top) / step))
   const i = b * width + a
@@ -565,7 +576,7 @@ export function freshwaterKind(x: number, z: number) {
 // Continue the water plane below the bank. Clamping here would snap the
 // shoreline to the next dry vertex of the terrain mesh.
 export function signedInland(x: number, z: number, data = landAt(x, z)) {
-  if (!data) return region ? charted('lake', x, z) * 0.1 || -0.25 : -0.25
+  if (!data) return chartDepth(x, z) || -0.25
   const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
   const i = b * width + a, tx = Math.min(1, u - a), tz = Math.min(1, v - b)

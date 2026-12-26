@@ -1,6 +1,6 @@
 import survey from './survey.json'
 import { townGap } from './clearings'
-import { elevation, farHeight, farIce, glacierCover, homeRegion, inland, landAt, region, ruggedness, shoreDistance, wayGap, type Region } from './worldsim'
+import { chartDepth, elevation, farHeight, farIce, glacierCover, homeRegion, inland, landAt, region, ruggedness, shoreDistance, wayGap, type Region } from './worldsim'
 export { ecology, worldReady } from './worldsim'
 
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
@@ -186,6 +186,9 @@ function farGround(x: number, z: number) {
   return h + rough * (relief(x, z, 5) - 0.75)
 }
 function far(x: number, z: number) {
+  const depth = chartDepth(x, z)
+  // The chart holds the level of a lake. Its bed lies below.
+  if (depth > 0) return Math.max(0.05, farHeight(x, z) - depth)
   const h = farGround(x, z)
   return h < 0 ? Math.max(-26, h) : h
 }

@@ -4,7 +4,7 @@ import { freshwaterKind, region, runoff } from '../../worldsim'
 import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cells, row } from '../patch'
 import { clamp, smooth } from '../../land'
-import { hasRaisedFreshwater, raisedFreshwaterDepth } from './shoreline'
+import { hasRaisedFreshwater, raisedFreshwaterDepth, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -71,8 +71,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     }
     // Emit perimeter triangles whose boundary vertex can be raised above dry
     // when stitched onto a coarser neighbor's wet edge.
-    if (spacing < 32) {
-      for (let step = 2; spacing * step <= 32 && step <= cells; step *= 2) {
+    if (wetSteps(spacing) > 1) {
+      for (let step = 2; step <= wetSteps(spacing) && step <= cells; step *= 2) {
         const coarse = spacing * step
         for (let side = 0; side < 4; side++) {
           for (let k0 = 0; k0 < cells; k0 += step) {

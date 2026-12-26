@@ -60,6 +60,8 @@ export type Deps = {
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
   /** How far a boot goes into snow or mud here, and the share of the pace left. */
   tread?: (feet: T.Vector3, carriedKg: number) => Tread | undefined
+  /** How far the snow is cold enough to creak, 0 to 1. */
+  snowCold?: () => number
   footfall?: (feet: T.Vector3, facing: T.Vector3, carriedKg: number, speed: number) => void // each step on the ground
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   sump?: () => string // drains the gascolator and the wing sumps; says what ran out (./sump)
@@ -176,7 +178,7 @@ export async function onFoot(d: Deps) {
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
   const audio = oneShots(d.audio)
-  const sfx = sounds(audio.context, d.muted)
+  const sfx = sounds(audio.context, d.muted, d.snowCold)
   const controls = new Controls(d.canvas, d.walking, d.pause)
   const look = new StickLook()
   const world = new T.Group()

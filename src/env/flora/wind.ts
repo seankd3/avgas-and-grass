@@ -34,15 +34,7 @@ const habits: Record<keyof typeof species, [number, number, number, number]> = {
 const list = Object.keys(species) as (keyof typeof species)[]
 const rows = list.flatMap(kind => Array.from({ length: species[kind].count }, () => `vec4(${habits[kind]})`))
 
-export const plantMotion = /* glsl */ `
-  // Columns: the wind over the ground, its gusts and how freely plants move;
-  // its bearing, the clock and the propeller's blast; how far the air has
-  // drifted and which way the blast blows; where it blows from.
-  uniform mat4 plantAir, plantAirBefore;
-  // Height of the view in pixels.
-  uniform float plantLines;
-  const vec4 plantHabits[${rows.length}]=vec4[${rows.length}](${rows});
-
+export const lattice = /* glsl */ `
   float plantHash(ivec2 p) {
     uint n=uint(p.x)*374761393u+uint(p.y)*668265263u;
     n=(n^(n>>13u))*1274126177u;
@@ -56,6 +48,18 @@ export const plantMotion = /* glsl */ `
     return mix(mix(plantHash(i),plantHash(i+ivec2(1,0)),f.x),
       mix(plantHash(i+ivec2(0,1)),plantHash(i+ivec2(1,1)),f.x),f.y);
   }
+`
+
+export const plantMotion = /* glsl */ `
+  // Columns: the wind over the ground, its gusts and how freely plants move;
+  // its bearing, the clock and the propeller's blast; how far the air has
+  // drifted and which way the blast blows; where it blows from.
+  uniform mat4 plantAir, plantAirBefore;
+  // Height of the view in pixels.
+  uniform float plantLines;
+  const vec4 plantHabits[${rows.length}]=vec4[${rows.length}](${rows});
+
+  ${lattice}
   float plantBeat(mat4 air, float rate, float phase) {
     return sin(6.2831853*fract(floor(rate*${wrap}.+.5)/${wrap}.*air[1].z)+phase);
   }

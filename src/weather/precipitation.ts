@@ -3,6 +3,7 @@ import { weatherBlend } from './glass'
 import { random } from '../land'
 import type { Atmosphere } from './atmosphere'
 import { rainMapLib } from './rainMap'
+import { depthUniforms, sceneZ, softLayers } from './soft'
 import { splashes } from './splashes'
 
 // Wrap a world-locked volume around the observer. Only the origin and
@@ -39,10 +40,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       frozen: { value: 0 },
       density: { value: 0 },
       light: { value: incident },
-      useSceneDepth: { value: 0 },
-      sceneDepth: { value: null as T.DepthTexture | null },
-      clipPlanes: { value: new T.Vector2(0.45, 17000) },
-      invRes: { value: new T.Vector2(1, 1) },
+      ...depthUniforms(),
     },
     vertexShader: `
       attribute vec4 seed;
@@ -89,15 +87,10 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
       varying vec2 xy;
       varying float opacity, vDepth;
       varying vec3 shade;
-      uniform float frozen, useSceneDepth;
-      uniform sampler2D sceneDepth;
-      uniform vec2 clipPlanes, invRes;
+      uniform float frozen;
+      ${sceneZ}
       void main(){
-        if(useSceneDepth>.5){
-          float d=texture2D(sceneDepth,gl_FragCoord.xy*invRes).r;
-          float z=clipPlanes.x/mix(1.,clipPlanes.x/clipPlanes.y,d);
-          if(vDepth>z+.05) discard;
-        }
+        if(useSceneDepth>.5 && vDepth>sceneZ()+.05) discard;
         float a=1.-smoothstep(.04,1.,dot(xy,xy));
         gl_FragColor=vec4(shade,a*opacity*mix(.47,.96,frozen));
       }`,
@@ -107,21 +100,15 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   particles.renderOrder = 6
   scene.add(particles)
   const splash = splashes(scene, land, incident)
-  const deferredScene = new T.Scene()
-  const deferredMesh = new T.Mesh(geometry, material)
-  deferredMesh.frustumCulled = false
-  deferredScene.add(deferredMesh)
-  const drawBuf = new T.Vector2()
-  let last = -1,
-    active = false,
-    deferred = false
+  const layers = softLayers(scene)
+  layers.add(particles)
+  let last = -1
   const update = (camera: T.Camera) => {
     weather.shelters.update(camera.position)
     const { rain, snow } = weather.sample(camera.position)
     const amount = rain + snow
-    active = amount > 0.002
     splash(camera, weather.time, rain)
-    particles.visible = active && !deferred
+    particles.visible = amount > 0.002
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
     const frozen = snow / Math.max(0.001, amount)
@@ -140,27 +127,5 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     material.uniforms.density.value = Math.min(1, amount * 4)
     geometry.instanceCount = Math.min(count, Math.ceil(count * amount))
   }
-  function setDeferred(next: boolean) {
-    deferred = next
-    particles.visible = active && !deferred
-  }
-  function renderDeferred(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture) {
-    if (!active) return
-    renderer.getDrawingBufferSize(drawBuf)
-    material.uniforms.useSceneDepth.value = 1
-    material.uniforms.sceneDepth.value = depthTex
-    material.uniforms.clipPlanes.value.set(camera.near, camera.far)
-    material.uniforms.invRes.value.set(1 / Math.max(1, drawBuf.x), 1 / Math.max(1, drawBuf.y))
-    material.depthTest = false
-    const prevClear = renderer.autoClear
-    renderer.autoClear = false
-    try {
-      renderer.render(deferredScene, camera)
-    } finally {
-      renderer.autoClear = prevClear
-      material.depthTest = true
-      material.uniforms.useSceneDepth.value = 0
-    }
-  }
-  return Object.assign(update, { setDeferred, renderDeferred })
+  return Object.assign(update, { layers })
 }

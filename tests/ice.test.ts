@@ -14,7 +14,7 @@ import { freshwaterKind, inland } from '../src/worldsim'
 import { glsl } from './glsl'
 import { lake } from './spots'
 
-const winter = seasonModifiers('winter'), spot = lake(1.5)
+const winter = seasonModifiers('winter'), spot = lake(1.5, { x: 13180, z: -12860 })
 const cold: Air = { rain: 0, snow: 0, temp: -15, wx: 0, wz: 0 }
 const tyre = { width: 0.33, radius: 0.37 }, frozen = { kind: 'ice', compaction: 0 } as const
 

@@ -8,6 +8,7 @@ import { gathering, run, shoulder } from './herd'
 import { blow, touching, tumble, weight } from './impact'
 import { carcassDays, expire, remember, type Kill } from './kills'
 import { footfall, lightFrom, type Sense } from './senses'
+import { follow, leave } from './travel'
 import { strike } from './wounds'
 import { standing, type Standing } from '../collision'
 import type { WalkMap } from './paths'
@@ -165,7 +166,10 @@ export function createWildlife(scene: T.Scene, options: Options) {
         keep.add(id)
         if (!plots.has(id)) plots.set(id, grow(i, j, hour))
       }
-    for (const id of plots.keys()) if (!keep.has(id)) plots.delete(id)
+    // Whoever has walked in from a cell that is now out of range stays until they are too.
+    for (const [id, animals] of plots)
+      if (!keep.has(id) && !animals.some((a) => !a.flight && Math.max(Math.abs(a.p.x - player.x), Math.abs(a.p.z - player.z)) < radius * cellSize))
+        plots.delete(id)
   }
 
   // 0..1 commotion when the dog is working the ground between the pilot and an animal.
@@ -285,7 +289,13 @@ export function createWildlife(scene: T.Scene, options: Options) {
       a.course = Math.atan2(feed.x - p.x, feed.z - p.z) + (Math.PI / 2) * (1 - clamp((reach - ring) / ring, -0.5, 1))
     const band = flight || b.action === 'flee' ? undefined : gathering(a)
     if (!flight && b.action !== 'flee') b.effort = 1
-    if (band) {
+    let trail: number | undefined
+    if (options.trails && !flight) {
+      if (b.action === 'graze' || b.action === 'walk') trail = follow(a, dt, options.trails)
+      // A raised head only stops it. Anything more takes it off the trail.
+      else if (a.travel && b.action !== 'listen') leave(a, 40 + 40 * b.nerve)
+    }
+    if (band && !a.travel) {
       // Drift back to the band, at a trot from far off.
       const x = band.x - p.x,
         z = band.z - p.z,
@@ -296,7 +306,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
         a.course = Math.atan2(x, z)
       }
     }
-    let target = a.course + 0.27 * Math.sin(time * 0.34 + b.nerve * 2)
+    let target = trail ?? a.course + 0.27 * Math.sin(time * 0.34 + b.nerve * 2)
     // A bear standing off a dog watches the dog.
     if (b.alert && dog && surroundings.dog && (b.action === 'stand' || b.action === 'warn'))
       target = Math.atan2(surroundings.dog.x - p.x, surroundings.dog.z - p.z)
@@ -345,6 +355,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
         !(Math.abs(x - p.x) > 0.001 && valid(x, p.z))
       ) {
         a.course = a.yaw + 1.8
+        if (a.travel) a.travel.skirt = 1
         a.yaw += dt * 5
         return
       }

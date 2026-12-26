@@ -2,7 +2,10 @@
 // Reuse the drainage colours and the westerly lee aspect from highCountry.
 export const groundDusting = /* glsl */ `
   float wxDust = 0.;
-  if((wxSnow>0. || wxLying.x>0.) && wet==0. && pool==0. && ground.y>.1){
+  // The wind has sorted the snow, and the water has found the low ground.
+  vec3 wxHere = laying(lying,wxLying.zw,land.z,wxLying.y);
+  float wxDeep = wxLying.x*wxHere.x;
+  if((wxSnow>0. || wxDeep>0.) && wet==0. && pool==0. && ground.y>.1){
     float pocket = smoothstep(.025,.72,species.z);
     float crest = smoothstep(.05,.82,-species.z);
     float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
@@ -17,9 +20,11 @@ export const groundDusting = /* glsl */ `
     wxDust = .62*wxSnow*bench*catchment*(1.-max(snow,land.w));
     // What has fallen stays. A few centimetres fill the hollows first, and a
     // hand's depth covers all but the steep faces and the knobs of the relief.
-    float lain = smoothstep(.12,.62,10.*wxLying.x+min(1.,40.*wxLying.x)*.5*(shelter-.45));
+    float lain = smoothstep(.12,.62,10.*wxDeep+min(1.,40.*wxDeep)*.5*(shelter-.45));
     wxDust = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-max(snow,land.w)));
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
+    // Drifts stand bright and full. Wet snow is grey, and a glaze shows blue where the wind has polished it.
+    powder *= (1.-.2*wxLain.y)*mix(vec3(1.),vec3(.84,.93,1.02),.7*wxLain.z)*(1.+.05*clamp(wxHere.x-1.,-1.,1.));
     // Isolate the non-crown ground contribution so autumn canopy keeps its exact
     // weight and receives zero powder while dry layer weights stay unchanged.
     vec3 crownPart = crownWeight*crown*shadeScale;
@@ -31,7 +36,7 @@ export const groundDusting = /* glsl */ `
 // Wetness already decays in Atmosphere. Raised gravel loses its film early,
 // while hollows remain dark through the tail of that same drying curve.
 export const groundRain = /* glsl */ `
-  float wxDamp = max(wxHaze.z,.85*wxLying.y);
+  float wxDamp = max(wxHaze.z,.85*wxHere.z);
   if(wxDamp>0.){
     float retention = clamp(.58*rough.b+.42*grain.b+.42*species.z+.24*(1.-exposure),0.,1.);
     float drain = gravel*(1.-retention);

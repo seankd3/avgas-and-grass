@@ -21,6 +21,7 @@ import {
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import { lanes } from './lanes'
+import { trenches } from '../fx/tracks/shader'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -33,6 +34,7 @@ const terrainAttrs = [
   ['biome', 4],
   ['grove', 4],
   ['airfield', 4],
+  ['lie', 4],
 ] as const
 
 type TerrainPool = ReturnType<typeof fixedTilePool>
@@ -100,6 +102,8 @@ function lostRelief(grove: Float32Array, step: number) {
 }
 // The ground nearby is simulated at 25 cm, and the mesh follows it down.
 const closeUp = (d: number, height: number) => Math.max(d, height) < 48
+// A square with a deep track in it is cut down to 6 cm, so wheels and boots stand in real holes.
+const trodden = ({ x, z, size }: Tile) => size <= 32 && size > 1 && trenches.cells.some(c => c[0] >= x && c[0] < x + size && c[1] >= z && c[1] < z + size)
 // A face past 45 degrees over a few samples earns another level up close.
 function steepRock(normal: Float32Array) {
   let steep = 0
@@ -345,6 +349,7 @@ export function stream(
         biome: syncTile.getAttribute('biome').array as Float32Array,
         grove: syncTile.getAttribute('grove').array as Float32Array,
         airfield: syncTile.getAttribute('airfield').array as Float32Array,
+        lie: syncTile.getAttribute('lie').array as Float32Array,
       }
       const baseIndices = syncTile.getIndex()!.array as Uint16Array
       localIndices =
@@ -511,10 +516,11 @@ export function stream(
   // every frame when orbiting close to a boundary.
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
-  let pendingTiles = 0, pendingGroves = 0, low = false
+  let pendingTiles = 0, pendingGroves = 0, low = false, cut = -1
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
-    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36)) return
+    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) return
+    cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
@@ -560,9 +566,10 @@ export function stream(
       const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
       t.above = parentRange
       const refine = (t.shoreline && refineShore(t.size, d, height, !!t.children)) ||
+        trodden(t) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= (closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        t.size <= (trodden(t) ? 1 : closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)

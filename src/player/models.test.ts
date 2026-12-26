@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { crate, itemModel, jerrycan, revolver, shotgun, toolbox, type Materials } from './models'
+import { catalog } from './catalog'
+import { crate, itemModel, jerrycan, planks, revolver, shotgun, shovel, snowshoes, toolbox, type Materials } from './models'
 
 // Distinct materials matter here. A single stand-in hides failures when an
 // animated mesh and a painted group share a material but differ in attributes.
@@ -35,11 +36,25 @@ it('retains every triangle when dropping the held model without exceeding its dr
     ['jerrycan', jerrycan, 2, 2],
     ['toolbox', toolbox, 3, 3],
     ['crate', crate, 3, 3],
+    ['shovel', shovel, 3, 3],
+    ['snowshoes', (m: Materials) => ({ root: snowshoes(m) }), 4, 4],
+    ['planks', (m: Materials) => ({ root: planks(m) }), 2, 2],
   ] as const) {
     const held = budget(build(m).root)
     const dropped = budget(itemModel(kind, m))
     expect(dropped.triangles, kind).toBe(held.triangles)
     expect(held.draws, kind).toBeLessThanOrEqual(heldLimit)
     expect(dropped.draws, kind).toBeLessThanOrEqual(droppedLimit)
+  }
+})
+
+it('fits the snow and mud gear inside the boxes it is stowed and dropped by', () => {
+  const m = palette()
+  for (const kind of ['shovel', 'snowshoes', 'planks'] as const) {
+    const size = new T.Box3().setFromObject(itemModel(kind, m, 1)).getSize(new T.Vector3()), { half } = catalog[kind]
+    size.toArray().forEach((v, i) => {
+      expect(v, kind + i).toBeLessThan(2 * half[i] + 0.012)
+      expect(v, kind + i).toBeGreaterThan(1.4 * half[i])
+    })
   }
 })

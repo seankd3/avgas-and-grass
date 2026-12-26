@@ -17,7 +17,8 @@ import type { CloseGround } from './close'
 import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
-import { trackGround, trackLib, trackUniforms } from '../fx/tracks/shader'
+import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
+import { layingLib } from '../sim/lie'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -78,10 +79,10 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
+      'varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
     shader.vertexShader =
-      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
-      varyings + closeLib + closeLift +
+      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
+      varyings + closeLib + closeLift + trenchLib +
       canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -106,6 +107,8 @@ export function terrain(
         transformed.y += canopyLift(range,biome.z,grove.x);
         // The mesh follows the ground simulated nearby.
         transformed.y += closeLift(position.xz,range);
+        if(lie.w>.5) transformed.y += trenchLift(position.xz,range);
+        lying = lie.xyz;
         ground = position;
         up = normal;
         land = biome;
@@ -113,7 +116,7 @@ export function terrain(
       `,
       )
     shader.fragmentShader =
-      varyings + closeLib +
+      varyings + closeLib + layingLib +
       `
       uniform sampler2D field, shadows;
       uniform highp sampler2DArray patterns;
@@ -742,7 +745,7 @@ export function terrain(
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT
-          moisture = max(moisture,wxHaze.z*(1.-max(iceCover,snow))*(1.-wxDust));
+          moisture = max(moisture,max(wxHaze.z,wxHere.z)*(1.-max(iceCover,snow))*(1.-wxDust));
         #endif
         // Keep the broad, filtered rain response in flight. Up close on loose
         // ground, water pools in cavities while raised aggregate keeps its native

@@ -12,6 +12,7 @@ import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
 import { transmission } from './transmission'
 import { plantMotion, type PlantWind } from './wind'
+import { trackUniforms, trenchLib } from '../../fx/tracks/shader'
 
 // The short, continuous layer underneath the taller sedges. Each instance
 // scatters a handful of shoots across the local terrain triangle.
@@ -193,13 +194,14 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz' })
   material.onBeforeRender = wind.measure
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms)
-    shader.vertexShader = plantMotion + /* glsl */ `
+    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms, trackUniforms)
+    shader.vertexShader = plantMotion + trenchLib + /* glsl */ `
       attribute vec4 root, section;
       attribute float horizon;
       varying float ridge;
       attribute vec2 turnTint, grade, lean, habit;
       attribute vec3 blade;
+      uniform float trackSnow;
       uniform sampler2D treeShade;
       mat2 shootTurn() {
         float a=turnTint.x;
@@ -223,7 +225,10 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         float pixel=2.*range/(projectionMatrix[1][1]*plantLines);
         float keep=min(1.,width/(.75*pixel));
         float rank=fract(habit.x+turnTint.x*43.758);
-        return vec2(cover/keep,clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
+        // Wheels and boots press it flat, and snow buries it.
+        vec4 mark=trackAt(root.xz);
+        float stands=(1.-.9*smoothstep(.02,.2,mark.a+.5*mark.r))*(1.-smoothstep(.04,.24,trackSnow));
+        return vec2(cover/keep,stands*clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
       }
       // Where the centre line of a shoot is, and how pale it shows; its face;
       // and the way it grows.

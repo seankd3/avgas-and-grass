@@ -803,7 +803,7 @@ export class Plane {
         const force = scale(n, load)
         for (let k = 0; k < 3; k++) F[k] += force[k]
         torque(arm, force)
-        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i]) })
+        contacts.push({ at: arm, load, n, strut: s, wheel: i, surface, mire: mire.drag, hold: waterDepth > 0 || ice ? 1 : Soft.snowGrip(this.going[i], surface.compaction) })
       }
     } else {
       this.gearCompression.fill(0)

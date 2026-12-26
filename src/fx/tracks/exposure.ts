@@ -21,6 +21,15 @@ export class Exposure {
   soak = 0
   /** The ground is frozen hard, soaked or not. */
   frozen = false
+  /** Where the wind has carried the lying snow, x and z. A length of 1 is as drifted as it gets. */
+  blowX = 0
+  blowZ = 0
+  /** The crust on the snow: 0 loose, 1 hard enough to walk on. Wind packs one, and so does a frost after a thaw. */
+  crust = 0
+  /** How wet the lying snow is, 0 to 1. */
+  damp = 0
+  /** How far its top has turned to ice, 0 to 1. */
+  glaze = 0
 
   /** Catch up to a career time. Sleeping through a storm counts all of it. */
   advance(minutes: number, air: (minutes: number) => Air) {
@@ -51,7 +60,43 @@ export class Exposure {
     this.snow += fell
     this.fill += fell + thaw + drift
     this.fresh = Math.min(0.6, Math.max(0, this.fresh * Math.exp(-hours / 72) + fell - thaw))
+    this.age(hours, temp, rain, wind, fell, wx, wz)
     // Snow on the ground shelters what lies under it.
     if (this.fresh < 0.004) this.wear += (8 * rain / 30 + (rain > 0.05 ? 0 : 0.002 * Math.max(0, wind - 6))) * hours
   }
+
+  /** What the weather makes of the snow already lying. */
+  private age(hours: number, temp: number, rain: number, wind: number, fell: number, wx: number, wz: number) {
+    if (this.fresh <= 0) {
+      this.blowX = this.blowZ = this.crust = this.damp = this.glaze = 0
+      return
+    }
+    // New snow comes down loose and even over whatever was there.
+    const buried = Math.exp(-fell / 0.05)
+    this.blowX *= Math.exp(-fell / 0.2)
+    this.blowZ *= Math.exp(-fell / 0.2)
+    this.crust *= buried
+    this.damp *= buried
+    this.glaze *= buried
+    if (temp > 0) {
+      this.damp += (1 - this.damp) * (1 - Math.exp(-hours * (0.2 * temp + 2 * rain)))
+      this.crust *= Math.exp(-hours * temp / 6)
+      this.glaze *= Math.exp(-hours * temp / 6)
+      return
+    }
+    // Loose dry snow moves above 4 m/s, and a windy night sorts all of it.
+    const sorted = (1 - Math.exp(-hours * Math.max(0, wind - 4) / 18)) * (1 - this.damp) * (1 - this.crust * 0.7)
+    if (sorted > 0) {
+      this.blowX += (wx / wind - this.blowX) * sorted
+      this.blowZ += (wz / wind - this.blowZ) * sorted
+    }
+    this.crust += (0.8 - Math.min(0.8, this.crust)) * (1 - Math.exp(-hours * Math.max(0, wind - 7) / 40))
+    if (temp > -1) return
+    const set = this.damp * (1 - Math.exp(-hours / 2))
+    this.damp -= set
+    this.crust = Math.min(1, this.crust + set)
+    this.glaze = Math.min(1, this.glaze + 0.6 * set)
+  }
 }
+/** What the save keeps of it besides the depth of the snow. */
+export const kinds = ['blowX', 'blowZ', 'crust', 'damp', 'glaze'] as const

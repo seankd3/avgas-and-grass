@@ -1,5 +1,5 @@
 import { clamp } from '../../land'
-import type { Exposure } from './exposure'
+import { kinds, type Exposure } from './exposure'
 import { deepest, faintest, surfaces, type Ground } from '../../sim/soft'
 import { looks } from './ground'
 
@@ -24,14 +24,16 @@ export type Mark = {
   wear: number
 }
 export type Press = { width: number; depth: number; ground: Ground }
-export type Saved = { v: 1; minutes: number; fresh: number; soak?: number; marks: string }
+export type Saved = { v: 1 | 2; minutes: number; fresh: number; soak?: number; kinds?: number[]; marks: string }
 
 export const cell = 64
 export const capacity = 16384, cellCapacity = 768
 /** A straight run is one mark up to this length. */
 export const longest = 4
 const bytes = 12
-const field = 0.1, widest = 0.8, stretch = 4.5, buried = 0.6
+const field = 0.4, widest = 1.2, stretch = 4.5, buried = 0.6
+/** Saves from before deep snow kept shallower and narrower marks. */
+const before = { field: 0.1, widest: 0.8 }
 
 type Node = { t: number; x: number; y: number; z: number }
 /** A contact is kept only once it is both later and further on than the last. Equal is not enough. */
@@ -162,10 +164,13 @@ export class Store {
   }
 
   /** How deep the snow is already packed at a point, m. */
-  packed(x: number, z: number) {
+  packed = (x: number, z: number) => this.under(x, z, true)
+  /** How deep an old rut in the soil is at a point, m. */
+  rut = (x: number, z: number) => this.under(x, z, false)
+  private under(x: number, z: number, snowy: boolean) {
     let depth = 0
     for (const m of this.within(x, z, x, z)) {
-      if (m.ground !== 'snow' && m.ground !== 'dusting') continue
+      if ((m.ground === 'snow' || m.ground === 'dusting') !== snowy) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
       const u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
@@ -216,7 +221,7 @@ export class Store {
     }
     let text = ''
     for (let k = 0; k < size; k += 8192) text += String.fromCharCode(...new Uint8Array(data.buffer, k, Math.min(8192, size - k)))
-    return { v: 1, minutes: this.exposure.minutes, fresh: this.exposure.fresh, soak: this.exposure.soak, marks: btoa(text) }
+    return { v: 2, minutes: this.exposure.minutes, fresh: this.exposure.fresh, soak: this.exposure.soak, kinds: kinds.map(k => this.exposure[k]), marks: btoa(text) }
   }
 
   /** Put saved marks back. Anything unreadable leaves clean ground. */
@@ -225,8 +230,9 @@ export class Store {
     const e = this.exposure
     e.minutes = NaN
     e.fresh = e.soak = 0
+    for (const k of kinds) e[k] = 0
     const s = saved as Partial<Saved> | null | undefined
-    if (s?.v !== 1 || typeof s.marks !== 'string' || !Number.isFinite(s.minutes)) return false
+    if ((s?.v !== 1 && s?.v !== 2) || typeof s.marks !== 'string' || !Number.isFinite(s.minutes)) return false
     let text: string
     try {
       text = atob(s.marks)
@@ -236,6 +242,8 @@ export class Store {
     e.minutes = s.minutes!
     e.fresh = Number.isFinite(s.fresh) ? Math.min(buried, Math.max(0, s.fresh!)) : 0
     e.soak = Number.isFinite(s.soak) ? clamp(s.soak!) : 0
+    kinds.forEach((k, i) => { e[k] = Number.isFinite(s.kinds?.[i]) ? Math.max(-1, Math.min(1, s.kinds![i])) : 0 })
+    const scale = s.v === 1 ? before : { field, widest }
     const data = new DataView(Uint8Array.from(text, c => c.charCodeAt(0)).buffer)
     for (let o = 0; o + 6 <= data.byteLength;) {
       const i = data.getInt16(o), j = data.getInt16(o + 2), n = data.getUint16(o + 4)
@@ -249,8 +257,8 @@ export class Store {
           z: (j + Math.min(65534, data.getUint16(o + 2)) / 65535) * cell,
           heading: data.getUint16(o + 4) / 65535 * 2 * Math.PI,
           length: data.getUint8(o + 6) / 255 * stretch,
-          width: data.getUint8(o + 7) / 255 * widest,
-          depth: Math.min(deepest, data.getUint16(o + 8) / 65535 * field),
+          width: data.getUint8(o + 7) / 255 * scale.widest,
+          depth: Math.min(deepest, data.getUint16(o + 8) / 65535 * scale.field),
           ground, shape, order: this.order++,
           snow: e.snow - data.getUint8(o + 11) / 255 * buried, fill: e.fill, wear: e.wear,
         })

@@ -53,6 +53,13 @@ export const sierraOptics = /* glsl */ `
     return (lakeAbsorption*(path+incoming)+${beamLoss}*path+${diffuseLoss}*drop)/climate.z;
   }
 
+  // Optical depth of a column of this water, looking down path with the
+  // light coming in over incoming. The bed and anything above it share it.
+  vec3 columnLoss(float path, float incoming, float drop, float load, float tannin, vec3 flourLoss){
+    return mix(lakeOpticalDepth(path,incoming,drop)+vec3(.03,.085,.24)*tannin*(path+incoming)/climate.z,
+               flourLoss*(path+incoming),load);
+  }
+
   // Fast water entrains flour only where the catchment supplies it.
   // Surveyed mountain tributaries run clear even at the same velocity.
   float flourLoad(float river, float tributary, float speed, float stream){

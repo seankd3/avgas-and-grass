@@ -16,7 +16,7 @@ import type { Trails } from '../../wildlife/trails'
 const wheels = ['left', 'right', 'tail'] as const
 const g = 9.81
 /** People live by these strips and keep the snow graded down. Out on the bars, passes and glaciers it lies as it fell. */
-const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'])
+const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port', 'river town', 'arctic village', 'gold camp'])
 const graded = 0.05
 
 /**

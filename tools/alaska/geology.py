@@ -6,7 +6,7 @@ beds stand out as ridges only where the land has been stripped to them.
 import numpy as np
 from numba import njit
 from scipy import ndimage as nd
-from world import axes, blur, drape, noise, ramp, resample
+from world import WIDTH, axes, blur, drape, noise, ramp, resample
 
 
 def rock(world, crust):
@@ -38,7 +38,9 @@ def rock(world, crust):
     old = ramp(1.7, 2.4, welded)*(1-granite)
     softness = np.exp(-.62*hard*(1-.65*old)*(1-granite))*(1-.45*old)*(1-.62*granite)
     damage = drape(crust.damage, cell)
-    broken = ramp(.55, 1.5, damage-blur(damage, 6000/cell)+.35)*ramp(.2, .6, damage)
+    # Taken from the whole map, so that any part of it finds the same faults.
+    wide = nd.gaussian_filter(crust.damage, 6000*crust.damage.shape[1]/WIDTH, mode='nearest')
+    broken = ramp(.55, 1.5, damage-drape(wide, cell)+.35)*ramp(.2, .6, damage)
     softness *= 1+1.3*broken
     lava = world.maps.get('lava')
     kind = np.where(granite > .5, 1, np.where(old > .5, 2, 0))

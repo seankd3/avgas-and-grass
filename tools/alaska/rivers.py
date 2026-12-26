@@ -53,7 +53,7 @@ def ocean(h, sea, east=False):
     eastern edge of the whole map is land, that of a part may not be."""
     rows, cols = h.shape
     wet = np.zeros((rows, cols), np.bool_)
-    queue = np.empty(rows*cols, np.int64)
+    queue = np.empty(rows*cols, np.int32)
     n = 0
     for r in range(rows):
         for c in range(cols):
@@ -74,26 +74,33 @@ def ocean(h, sea, east=False):
     return wet
 
 
-@njit(cache=True)
-def drain(h, sea, wander, seed, gates=None):
+def drain(h, sea, wander, seed, gates=None, fine='f8'):
     """Flood inward from the sea.
 
     Returns the land cells ordered from mouths to divides, the cell each drains
-    to, that step's length in cells, the spill level and the ocean mask.
+    to, the spill level and the ocean mask.
     `wander` lets a channel pick among downhill neighbours in proportion to
     their slope, which frees rivers from the eight grid directions. `gates`
-    marks cells whose water leaves the map overland.
+    marks cells whose water leaves the map overland. `fine` is the precision
+    of the spill levels, which a map of a billion cells cannot afford in full.
     """
+    return _drain(np.asarray(h, fine), sea, wander, seed, gates)
+
+
+@njit(cache=True)
+def _drain(h, sea, wander, seed, gates):
     rows, cols = h.shape
     np.random.seed(seed)
     wet = ocean(h, sea, gates is not None)
-    level = h.astype(np.float64).copy()
+    level = h.copy()
     done = np.zeros(rows*cols, np.uint8)
-    receiver = np.arange(rows*cols)
-    length = np.ones(rows*cols, np.float32)
-    order = np.empty(rows*cols, np.int64)
-    keys = np.empty(rows*cols+8, np.float64)
-    items = np.empty(rows*cols+8, np.int64)
+    receiver = np.empty(rows*cols, np.int32)
+    for i in range(rows*cols):
+        receiver[i] = i
+    order = np.empty(rows*cols, np.int32)
+    # Only the part the flood's edge needs is ever touched.
+    keys = np.empty(rows*cols+8, h.dtype)
+    items = np.empty(rows*cols+8, np.int32)
     n = m = 0
     for r in range(rows):
         for c in range(cols):
@@ -106,7 +113,7 @@ def drain(h, sea, wander, seed, gates=None):
                 a, b = r+DR[d], c+DC[d]
                 if 0 <= a < rows and 0 <= b < cols and wet[a, b]:
                     rim = True
-                    receiver[i], length[i] = a*cols+b, DD[d]
+                    receiver[i] = a*cols+b
                     break
             if rim or (gates is not None and gates[r, c]):
                 done[i] = 1
@@ -139,7 +146,6 @@ def drain(h, sea, wander, seed, gates=None):
                     best, pick = s, d
             if pick >= 0:
                 receiver[i] = (r+DR[pick])*cols+c+DC[pick]
-                length[i] = DD[pick]
         for d in range(8):
             a, b = r+DR[d], c+DC[d]
             if not (0 <= a < rows and 0 <= b < cols):
@@ -148,17 +154,17 @@ def drain(h, sea, wander, seed, gates=None):
             if done[j]:
                 continue
             done[j] = 1
-            receiver[j], length[j] = i, DD[d]
+            receiver[j] = i
             if level[a, b] <= z:
                 level[a, b] = z+1e-4*DD[d]
             n = _push(keys, items, n, level[a, b], j)
-    return order[:m].copy(), receiver, length, level.astype(np.float32), wet
+    return order[:m].copy(), receiver, level.astype(np.float32), wet
 
 
 @njit(cache=True)
 def gather(order, receiver, amount):
     """Sum `amount` down the drainage tree."""
-    total = amount.astype(np.float64).ravel().copy()
+    total = amount.copy().ravel()
     for k in range(len(order)-1, -1, -1):
         i = order[k]
         j = receiver[i]
@@ -168,22 +174,23 @@ def gather(order, receiver, amount):
 
 
 @njit(cache=True)
-def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
+def cut(h, lift, order, receiver, level, wet, flow, softness, repose,
         rain, settle, sea, cell, dt, rounds, fed):
     """One implicit erosion step. Returns new heights and sediment outflow.
 
     flow is discharge in m3/yr, lift the metres added this step and settle the
     share of its load a river drops for each cell of its basin (Yuan's G).
-    `fed` is sediment arriving from beyond the map, in metres of one cell.
+    `fed` is sediment arriving from beyond the map, in metres of one cell. The
+    precision of `flow` is the precision of the work.
     """
-    n = h.size
-    start = (h+lift).ravel().astype(np.float64)
+    n, cols = h.size, h.shape[1]
+    start = (h+lift).ravel().astype(flow.dtype)
     old = h.ravel()
     now = start.copy()
     lake = level.ravel()
     q = flow.ravel()
     soft, stand, dry, wetting = softness.ravel(), repose.ravel(), ~wet.ravel(), rain.ravel()
-    load = np.zeros(n)
+    load = np.zeros(n, flow.dtype)
     for _ in range(rounds):
         load[:] = fed.ravel()
         for k in range(len(order)-1, -1, -1):
@@ -197,7 +204,7 @@ def cut(h, lift, order, receiver, length, level, wet, flow, softness, repose,
             j = receiver[i]
             base = sea if not dry[j] else now[j]
             carried = max(0., load[i]-(start[i]-now[i]))
-            step = cell*length[i]
+            step = cell if abs(i-j) == 1 or abs(i-j) == cols else cell*2**.5
             if j == i:
                 # A gate: the river beyond holds this level.
                 now[i] = old[i]
@@ -275,15 +282,28 @@ def deltas(h, load, wet, sea, cell, reach, plain, shelf):
 def settle_lakes(h, before, level, sweeps):
     """Mud drifts through still water: even out what a lake received."""
     rows, cols = h.shape
-    still = level > before+.5
-    for _ in range(sweeps):
-        old = h.copy()
+    count = 0
+    for turn in range(2):
+        if turn:
+            at = np.empty(count, np.int32)
+            count = 0
         for r in range(1, rows-1):
             for c in range(1, cols-1):
-                if not still[r, c]:
-                    continue
-                for d in range(4):
-                    a, b = r+DR[d], c+DC[d]
-                    if still[a, b]:
-                        h[r, c] += .2*(old[a, b]-old[r, c])
+                if level[r, c] > before[r, c]+.5:
+                    if turn:
+                        at[count] = r*cols+c
+                    count += 1
+    move = np.empty(count, h.dtype)
+    for _ in range(sweeps):
+        for k in range(count):
+            r, c = divmod(at[k], cols)
+            total = 0.
+            for d in range(4):
+                a, b = r+DR[d], c+DC[d]
+                if level[a, b] > before[a, b]+.5:
+                    total += .2*(h[a, b]-h[r, c])
+            move[k] = total
+        for k in range(count):
+            r, c = divmod(at[k], cols)
+            h[r, c] += move[k]
     return h

@@ -86,7 +86,7 @@ def settle(world, mean, swing, rain, kind, door=None, inflow=0., gates=None):
     h, cell, m = world.h, world.cell, world.maps
     ice = m['ice'] > 8
     surface = h+m['ice']
-    order, receiver, length, level, wet = rivers.drain(surface, 0., .35, 5, gates)
+    order, receiver, level, wet = rivers.drain(surface, 0., .35, 5, gates)
     runoff, loss = yield_of(mean, swing, rain)
     water = (runoff*cell*cell).astype('f8')
     if door is not None:

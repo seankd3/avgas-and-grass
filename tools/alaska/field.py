@@ -148,7 +148,7 @@ def threads(h, cell, water, gates, seed, least, plain, sea):
         bed = h*(1-flat*.75)+smooth*flat*.75+bumps
         # By the sea each flood takes its own winding way over the plain.
         bed = np.where(plain, np.minimum(plain_of(plain, sea, cell, seed+320+k), h), bed).astype('f')
-        order, receiver, _, level, wet = rivers.drain(bed, 0., .5, seed+k, gates)
+        order, receiver, level, wet = rivers.drain(bed, 0., .5, seed+k, gates)
         q = rivers.gather(order, receiver, water)/SECOND*share
         total += q
     return total, flat
@@ -246,7 +246,7 @@ def survey(world, crust, near, seed=3):
 def seek(world, crust, near, s):
     """Choose home and the other fields, and grade them."""
     cell, h, ice = near.cell, s['h'], s['ice']
-    order, receiver, _, level, wet = rivers.drain(h, 0., .4, 5, s['gates'])
+    order, receiver, level, wet = rivers.drain(h, 0., .4, 5, s['gates'])
     flow = rivers.gather(order, receiver, s['water'])/SECOND
     s['flow'] = flow
     pool = (level-h > .8) & ~wet
@@ -390,7 +390,7 @@ def flood(near, s):
     flow = np.where(open_, flow, 0)
     carved = np.where(flow > least, h-np.minimum(.9, .25+.2*flow**.3), h)
     dm = np.where(h > 0, np.maximum(1, np.rint(carved*10)), 0).astype('f')
-    order, receiver, _, level, wet = rivers.drain(dm, .5, 0., 1, s['gates'])
+    order, receiver, level, wet = rivers.drain(dm, .5, 0., 1, s['gates'])
     level = np.rint(level)
     # Silt soon fills a hollow that a flood can reach over. Deeper ones hold.
     tag, count = nd.label((level > dm) & ~wet)

@@ -15,7 +15,7 @@ def hills(n=90, seed=2):
 
 def water_reaches_the_sea():
     h = hills()
-    order, receiver, length, level, wet = rivers.drain(h, 0., .8, 1)
+    order, receiver, level, wet = rivers.drain(h, 0., .8, 1)
     flow = rivers.gather(order, receiver, np.ones(h.shape))
     assert len(order) == (~wet).sum(), 'every land cell drains once'
     assert np.isclose(flow[wet].sum()-wet.sum(), (~wet).sum()), 'no water is lost on the way'
@@ -24,10 +24,10 @@ def water_reaches_the_sea():
 
 def rivers_keep_their_sediment():
     h = hills()
-    order, receiver, length, level, wet = rivers.drain(h, 0., .8, 1)
+    order, receiver, level, wet = rivers.drain(h, 0., .8, 1)
     rain = np.full(h.shape, .8)
     flow = rivers.gather(order, receiver, rain*400.**2)
-    new, load = rivers.cut(h, np.zeros_like(h), order, receiver, length, level, wet, flow,
+    new, load = rivers.cut(h, np.zeros_like(h), order, receiver, level, wet, flow,
                            np.full(h.shape, 6e-6), np.full(h.shape, .6), rain, .7, 0., 400., 5e4, 4, np.zeros(h.shape))
     lost = (h-new)[~wet].sum()
     assert np.isclose(lost, load[wet].sum(), rtol=1e-3), 'rock cut equals rock delivered'
@@ -78,7 +78,7 @@ def a_range_casts_a_rain_shadow():
 
 def rivers_run_downhill():
     h = hills()
-    order, receiver, length, level, wet = rivers.drain(h, 0., .8, 1)
+    order, receiver, level, wet = rivers.drain(h, 0., .8, 1)
     flow = rivers.gather(order, receiver, np.ones(h.shape)).ravel()
     down = level.ravel()[order]-np.where(wet.ravel()[receiver[order]], 0, level.ravel()[receiver[order]])
     assert (down >= -1e-3).all(), 'no river climbs'
@@ -92,7 +92,7 @@ def the_same_seed_grows_the_same_land():
         shape = shape_of(4000.)
         world = World(4000., (rng.random(shape)*900-120).astype('f'), 4)
         for k in range(3):
-            world.h, _ = wash(world, 5e4, np.full(shape, 20., 'f'), np.full(shape, .8, 'f'),
+            world.h = wash(world, 5e4, np.full(shape, 20., 'f'), np.full(shape, .8, 'f'),
                               np.ones(shape, 'f'), np.full(shape, .6, 'f'), 0., k)
         return world.h
     assert np.array_equal(grow(), grow()), 'chance is tied to the seed'

@@ -147,6 +147,13 @@ export const trackLib = /* glsl */ `
     return textureGrad(trackMask,vec3((p-ring.xy)*ring.z,layer),dx*ring.z,dy*ring.z);
   }
   ${trackHeight}
+  // How near a mark in bare soil lies, out to a couple of feet: the same marks, seen blurred.
+  float trackHalo(vec2 p){
+    float near = trackShare(trackRing[0],p), far = trackShare(trackRing[1],p)*(1.-near), halo = 0.;
+    if(near>0.) halo = near*textureLod(trackMask,vec3((p-trackRing[0].xy)*trackRing[0].z,0.),3.6).a;
+    if(far>0.) halo += far*textureLod(trackMask,vec3((p-trackRing[1].xy)*trackRing[1].z,1.),1.6).a;
+    return halo;
+  }
   // One read on clean ground, and two more for the slope of a mark.
   void trackRead(float layer, vec4 ring, float share, vec2 p, vec2 dx, vec2 dy, inout vec4 mark, inout vec3 shape){
     if(share<=0.) return;

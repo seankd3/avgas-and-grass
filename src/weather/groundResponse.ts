@@ -52,17 +52,29 @@ export const groundRain = /* glsl */ `
   }
 `
 
-/** For the terrain above main. How near a point lies to a crack between plates of dried mud, 0 on the crack. */
+/** For the terrain above main: the lumps of churned mud, and how near a point lies to a crack between plates of dried mud. */
 export const mudLib = /* glsl */ `
+  uint mudHash(ivec2 cell){
+    uvec2 q = uvec2(cell);
+    uint h = (q.x*1597334677u)^(q.y*3812015801u);
+    h = (h^(h>>15u))*2246822519u;
+    return h^(h>>13u);
+  }
+  float mudRoll(ivec2 cell){ return float(mudHash(cell)&65535u)/65535.; }
+  float mudSwell(vec2 p){
+    ivec2 c = ivec2(floor(p));
+    vec2 f = fract(p);
+    f *= f*(3.-2.*f);
+    return mix(mix(mudRoll(c),mudRoll(c+ivec2(1,0)),f.x),mix(mudRoll(c+ivec2(0,1)),mudRoll(c+ivec2(1,1)),f.x),f.y);
+  }
+  // Clods a hand across with crumbs on them, 0 to 1.
+  float mudLump(vec2 p){ return .66*mudSwell(p*6.3)+.34*mudSwell(p*17.+7.3); }
   float mudCrack(vec2 p){
     ivec2 cell = ivec2(floor(p));
     vec2 f = fract(p);
     float near = 9., next = 9.;
     for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
-      uvec2 q = uvec2(cell+ivec2(i,j));
-      uint h = (q.x*1597334677u)^(q.y*3812015801u);
-      h = (h^(h>>15u))*2246822519u;
-      h ^= h>>13u;
+      uint h = mudHash(cell+ivec2(i,j));
       float d = length(vec2(i,j)+.1+.8*vec2(h&65535u,h>>16u)/65535.-f);
       next = min(next,max(near,d));
       near = min(near,d);
@@ -99,22 +111,33 @@ export const groundMud = /* glsl */ `
     vec3 earth = mix(vec3(.040,.027,.016),vec3(.088,.060,.036),clamp(grit.b+.5*(grain.a-.5),0.,1.));
     diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb*.6,earth,.45+.4*gravel),thawed*margin*.8);
 
-    // Wheels churn it. The floor is dark, and the sides are squeezed up smooth.
+    // Wheels tear the turf and throw mud out a foot or so on both sides, in lumps and smears.
+    float halo = soaked>.25 && open>0. && dist<60. ? trackHalo(p) : 0., lump = .5, spatter = 0.;
+    vec2 clods = vec2(0.);
+    if(halo>.004){
+      lump = mudLump(p);
+      if(dist<25.) clods = (vec2(mudLump(p+vec2(.02,0.)),mudLump(p+vec2(0.,.02)))-lump)*(1.-smoothstep(12.,25.,dist));
+      spatter = open*smoothstep(.25,.5,soaked)*smoothstep(.045,.085,halo+.15*(lump-.5)+.07*(grain.a-.5));
+    }
+    // The floor is dark, and the sides are squeezed up smooth.
     float sunk = max(0.,-trackShape.z);
     float churned = open*(1.-clamp(track.b,0.,1.))*smoothstep(.05,.2,track.a+4.*sunk+8.*max(0.,trackShape.z));
+    churned = max(churned,spatter);
     float side = smoothstep(.12,.6,length(trackShape.xy))+smoothstep(.001,.008,trackShape.z);
     float mud = churned*smoothstep(.12,.4,soaked);
-    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(1.+.35*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
+    diffuseColor.rgb = mix(diffuseColor.rgb,earth*(.75+1.3*lump)*(1.+.35*min(1.,side))*(1.-.35*smoothstep(.02,.12,sunk)),.9*mud*thawed);
     slick = thawed*max(max(mud*(.45+.55*min(1.,side)),.55*margin),.7*mire);
     grit.rg = mix(grit.rg,vec2(.5),.55*slick);
+    axis = normalize(axis-vec3(clods.x,0.,clods.y)*2.2*churned);
 
     // Water stands level in a rut once it is deeper than the water lies below the ground.
-    float stands = mix(.13,.02,smoothstep(.3,.95,soaked));
+    // Clods stand out of it, so it lies in broken pools.
+    float stands = mix(.13,.06,smoothstep(.3,.95,soaked))+.22*(lump-.5);
     float filled = churned*smoothstep(.3,.42,soaked)*smoothstep(-.003,.004,sunk-stands);
     standing = max(puddles,filled);
     ice = wxFrozen;
     axis = normalize(mix(axis,vec3(0.,1.,0.),.96*standing));
-    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.034,.027,.018),.8*standing*thawed);
+    diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.040,.031,.020),vec3(.095,.066,.041),churned),.85*standing*thawed);
 
     if(wxFrozen>0.){
       // Set hard: grey, every crumb rimed, and a white-edged skin of ice below.

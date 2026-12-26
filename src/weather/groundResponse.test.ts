@@ -261,12 +261,13 @@ function compute(input: string, cases: number) {
 
 // The mud itself, over 400 points of noise like the ground's own for each case.
 it('makes puddles that grow and join, bogs in low ground, water in ruts and ice in frost, and leaves dry ground alone', ({ skip }) => {
-  type Ground = { soak?: number; frozen?: number; hollow?: number; sunk?: number; rain?: number; steep?: number }
+  type Ground = { soak?: number; frozen?: number; hollow?: number; sunk?: number; rain?: number; steep?: number; halo?: number }
   const cases: Ground[] = [
     { soak: 0 }, { soak: .3 }, { soak: .6 }, { soak: 1 },
     { soak: 1, hollow: -.5 }, { soak: 1, hollow: .6 }, { soak: .6, hollow: .6 },
-    { soak: 0, sunk: .09 }, { soak: .9, sunk: .09, hollow: -.5 }, { soak: .9, sunk: .02, hollow: -.5 }, { frozen: .9, sunk: .09, hollow: -.5 },
+    { soak: 0, sunk: .09 }, { soak: .9, sunk: .09, hollow: -.5, halo: .25 }, { soak: .9, sunk: .02, hollow: -.5 }, { frozen: .9, sunk: .09, hollow: -.5, halo: .25 },
     { soak: .2, sunk: .04 }, { soak: .2, sunk: .04, rain: 1 }, { soak: 1, steep: .9 },
+    { soak: .9, hollow: -.5 }, { soak: .9, hollow: -.5, halo: .15 }, { soak: .1, hollow: -.5, halo: .15 }, { soak: .1, hollow: -.5 },
   ]
   const f = (n = 0) => n.toFixed(4), outs = ['standing', 'slick', 'light', 'ice'] as const
   const input = `#version 310 es
@@ -274,6 +275,8 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
     layout(std430,binding=0) buffer Counts { int out_[]; };
     ${layingLib}
     ${mudLib}
+    float nearMark = 0.;
+    float trackHalo(vec2 p){ return nearMark; }
     float roll(uint n){ n = (n^(n>>16u))*2654435769u; n = (n^(n>>15u))*2246822519u; n ^= n>>13u; return float(n&65535u)/65535.; }
     float bell(uint n){ return .5+.18*(roll(n)+roll(n+7919u)+roll(n+104729u)-1.5); }
     void main(){
@@ -284,7 +287,8 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
         vec4 track = vec4(0.), diffuseColor = vec4(.2);
         vec3 trackShape = vec3(0.), axis = vec3(0.,1.,0.), ground = vec3(0.,50.,0.), lying = vec3(0.);
         float slope = 1., standing = 0., slick = 0., ice = 0.;
-        ${cases.map((c, i) => `if(kase==${i}u){ wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; }`).join('\n')}
+        nearMark = 0.;
+        ${cases.map((c, i) => `if(kase==${i}u){ nearMark=${f(c.halo)}; wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; }`).join('\n')}
         float wxFrozen = wxLain.w>0. ? 1. : 0.;
         vec3 wxHere = laying(lying,wxLying.zw,0.,max(wxLying.y,wxLain.w));
         vec4 rough = vec4(.5,.5,bell(n*3u+1u),.5), grain = vec4(.5,.5,bell(n*3u+50000u),.5), grit = vec4(.5,.5,bell(n*3u+90000u),.5);
@@ -300,7 +304,7 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
   const counts = compute(input, cases.length * outs.length)
   if (!counts) return skip('Needs Mesa, EGL/GLES development headers and cc')
   // Thousandths, averaged over the points.
-  const [dry, damp, wet, soaked, high, low, lowDamp, dryRut, wetRut, faint, icyRut, drying, raining, steep] = cases.map((_, i) =>
+  const [dry, damp, wet, soaked, high, low, lowDamp, dryRut, wetRut, faint, icyRut, drying, raining, steep, turf, torn, firm, firmBeside] = cases.map((_, i) =>
     Object.fromEntries(outs.map((k, j) => [k, counts[i * outs.length + j]])) as Record<(typeof outs)[number], number>)
   expect(dry).toMatchObject({ standing: 0, slick: 0, ice: 0 })
   expect(dry.light).toBeCloseTo(200, -1)
@@ -314,7 +318,11 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
   expect(low.light).toBeLessThan(.4 * high.light)
   expect(lowDamp.standing).toBeLessThan(low.standing)
   expect(steep.standing).toBe(0)
-  expect(wetRut.standing).toBeGreaterThan(900)
+  // Clods break the water in a rut, and the turf beside it is torn to wet mud, but not on firm ground.
+  expect(wetRut.standing).toBeGreaterThan(400)
+  expect(torn.light).toBeLessThan(.7 * turf.light)
+  expect(torn.slick).toBeGreaterThan(turf.slick + 200)
+  expect(firmBeside).toEqual(firm)
   expect(faint.standing).toBeLessThan(200)
   // Frost keeps the water where it was, as ice, and there is no wet mud left to shine.
   expect(icyRut.standing).toBe(wetRut.standing)

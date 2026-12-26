@@ -1,5 +1,5 @@
 import { altitude, bank, clamp, noise, random } from '../../land'
-import { inland, region, surveyStep as cell } from '../../worldsim'
+import { inland, landAt, surveyStep as cell, surveyWidth as width } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
 import { nearSupply } from '../../places/settlements'
 import { scatterStone, type Sink } from '../alpine/talus'
@@ -12,14 +12,15 @@ const empty: Shore = { distance: 0, tx: 0, tz: 0, shelter: 0 }
 // A lake node contributes positive bilinear depth throughout its four
 // adjoining cells. Measure to their union, not to the nearest node.
 function surveyShore(left: number, top: number, size: number) {
-  if (!region?.hasFreshwater(left, top, size, 0)) return
-  const width = Math.sqrt(region.water.length)
-  const origin = (width - 1) / 2
+  const data = landAt(left + size / 2, top + size / 2)
+  if (!data?.hasFreshwater(left, top, size, 0)) return
+  const west = data.left / cell, north = data.top / cell
   const nodes: { x: number, z: number, stream: boolean }[] = []
   for (let v = Math.ceil((top - 2 * cell) / cell); v * cell <= top + size + 2 * cell; v++) {
     for (let u = Math.ceil((left - 2 * cell) / cell); u * cell <= left + size + 2 * cell; u++) {
-      if (Math.max(Math.abs(u), Math.abs(v)) > origin) continue
-      const code = region.water[(v + origin) * width + u + origin]
+      const a = u - west, b = v - north
+      if (Math.min(a, b) < 0 || Math.max(a, b) >= width) continue
+      const code = data.water[b * width + a]
       if (code && code < 255) nodes.push({ x: u * cell, z: v * cell, stream: code > 220 })
     }
   }

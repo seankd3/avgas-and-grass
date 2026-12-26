@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
-import { altitude, worldReady } from '../land'
+import { altitude, detail } from '../land'
+import { discharge, enlist, landMoved } from '../roam'
+import { workerName } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
@@ -208,13 +210,63 @@ export function stream(
   const unstitchedKey = '1,1,1,1,1,1,1,1'
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
+    enlist(new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
   const jobs = worker && lanes<Tile>(worker, 8)
   const crownJobs = worker && lanes<Tile>(worker, 10)
   const results = new Map<Tile, FinishedTile>()
   const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
+  // Far land is drawn from the chart. Where detailed land has since come in, a
+  // new tile is worked out beside the old one, and takes its place when done.
+  const sketched = new Set<Tile>(), renewed = new Map<Tile, Tile>()
+  const surveyedRoot = (t: Tile) => {
+    for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++)
+      if (detail(t.x + (i * root) / 4, t.z + (j * root) / 4) < 300) return false
+    return true
+  }
+  const touched = (t: Tile) => detail(t.x + root / 2, t.z + root / 2) > -root / 2
+  let moved = false
+  const recheck = () => { moved = true }
+  landMoved.add(recheck)
+  function renew() {
+    if (moved) {
+      moved = false
+      for (const t of sketched) if (touched(t)) {
+        const old = renewed.get(t)
+        if (old) {
+          jobs?.drop(old)
+          results.delete(old)
+        }
+        renewed.set(t, { x: t.x, z: t.z, size: root })
+      }
+    }
+    for (const [old, t] of renewed) {
+      const id = rootId(old.x / root, old.z / root)
+      if (roots.get(id) !== old || (worker && jobs!.hopeless(t))) {
+        jobs?.drop(t)
+        renewed.delete(old)
+        continue
+      }
+      const result = results.get(t)
+      if (worker && !result) {
+        if (!jobs!.has(t)) jobs!.send(t, { x: t.x, z: t.z, size: root })
+        continue
+      }
+      results.delete(t)
+      renewed.delete(old)
+      release(old)
+      ridges.hide(old.x, old.z, old.size)
+      plantRoot(id, t, result)
+    }
+  }
+  function plantRoot(id: number, t: Tile, result?: FinishedTile) {
+    for (const old of sketched) if (old.x === t.x && old.z === t.z) sketched.delete(old)
+    roots.set(id, t)
+    build(t, result, true)
+    if (!surveyedRoot(t)) sketched.add(t)
+  }
   function stop() {
-    worker?.terminate()
+    landMoved.delete(recheck)
+    discharge(worker)?.terminate()
     worker = undefined
     results.clear()
     crownResults.clear()
@@ -231,7 +283,7 @@ export function stream(
   material.addEventListener('dispose', stop)
   if (worker) {
     worker.onerror = () => {
-      worker?.terminate()
+      discharge(worker)?.terminate()
       worker = undefined
       results.clear()
       crownResults.clear()
@@ -514,7 +566,7 @@ export function stream(
   let pendingTiles = 0, pendingGroves = 0, low = false
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
-    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36)) return
+    if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36)) return
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
@@ -610,7 +662,10 @@ export function stream(
           release(t)
           ridges.hide(t.x, t.z, t.size)
           roots.delete(id)
+          sketched.delete(t)
         }
+      renew()
+      pendingTiles += renewed.size
       let rootsCommitted = 0
       const a = Math.floor(p.x / root),
         b = Math.floor(p.z / root)
@@ -624,8 +679,7 @@ export function stream(
             continue
           }
           rootsCommitted++
-          roots.set(id, t)
-          build(t, undefined, true)
+          plantRoot(id, t)
         }
       roots.forEach((t) => visit(t))
       // Always make progress even if traversal consumed this frame's budget.

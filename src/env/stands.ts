@@ -1,7 +1,8 @@
 import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { worldReady } from '../land'
+import { workerName } from '../worldsim'
+import { discharge, enlist } from '../roam'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
@@ -78,10 +79,10 @@ export function streamStands(
   // Only the immediate neighbourhood participates in collisions. Prepare
   // outer stands on a bounded queue, consuming finished plots in update().
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./stands.worker.ts', import.meta.url), {
+    enlist(new Worker(new URL('./stands.worker.ts', import.meta.url), {
       type: 'module',
-      name: worldReady ? 'world-sim' : '',
-    })
+      name: workerName(),
+    }))
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()
   if (worker) {
@@ -90,7 +91,7 @@ export function streamStands(
       if (!data.failed && !plots.has(data.id)) ready.set(data.id, data.data)
     }
     worker.onerror = () => {
-      worker?.terminate()
+      discharge(worker)?.terminate()
       worker = undefined
       next = 0
       waiting.clear()
@@ -316,7 +317,7 @@ export function streamStands(
     visDirty = true
   }
   cards.addEventListener('dispose', () => {
-    worker?.terminate()
+    discharge(worker)?.terminate()
     for (const cell of cells.values()) {
       cell.mesh?.removeFromParent()
       cell.mesh?.dispose()

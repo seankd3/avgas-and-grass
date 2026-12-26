@@ -794,9 +794,12 @@ function home() {
 function title() {
   visible('resume', !!career.model().state.parked)
 }
+// Without its detailed land a place would not match what was left there.
+const comeTo = (s?: Snapshot) => s && world.settle(s.plane).catch(console.error)
 // Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
-function carryOn() {
+async function carryOn() {
   career.catchUp(true)
+  await comeTo(career.model().state.parked as Snapshot | undefined)
   if (!goOn()) return home()
   career.play()
   if (!p.ground) pause()
@@ -2531,7 +2534,9 @@ if (import.meta.env.DEV)
     },
   }
 // ── end inspection handle ──
-if (live && (carried.career || reloaded()) && goOn()) career.play(!!carried.career)
+const parked = live && (carried.career || reloaded()) ? (career.model().state.parked as Snapshot | undefined) : undefined
+await comeTo(parked)
+if (parked && goOn()) career.play(!!carried.career)
 else home()
 nav.setJob(from, p.destination)
 if (!carried.scene) {

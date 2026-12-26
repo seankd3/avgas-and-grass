@@ -1,0 +1,83 @@
+import type * as T from 'three'
+import { moveRegion, readPlane, region, squareSize, worldReady, type LandMove } from './worldsim'
+import type { Painted } from './env/fields.worker'
+
+// Keeps the detailed land about the player. Once they are well off its middle,
+// the page and every worker fetch the squares ahead, and all go over to them.
+// The edge is never closer than 15 km.
+const drift = 0.8 * squareSize
+
+const workers = new Set<Worker>()
+/** Keep a worker on the same land as the page. Returns it. */
+export function enlist(worker: Worker) {
+  workers.add(worker)
+  return worker
+}
+/** Forget a worker that is about to stop. Returns it. */
+export function discharge<W extends Worker | undefined>(worker: W) {
+  if (worker) workers.delete(worker)
+  return worker
+}
+
+/** Called when other land has come in, before the next frame is built. */
+export const landMoved = new Set<() => void>()
+/** Called with the maps that colour and shade the new land. They follow the ground by a second or two. */
+export const landPainted = new Set<(maps: Painted) => void>()
+
+/** The first square of the land that lies best about a place. */
+export function squaresAbout(x: number, z: number) {
+  const first = (n: number) => Math.round(n / squareSize)
+  return [first(z), first(x)] as const
+}
+
+const middle = (n: number) => n * squareSize
+/** Whether a place has come too far from the middle of the land held. */
+export function strayed(x: number, z: number, row = region?.row ?? 0, col = region?.col ?? 0) {
+  return Math.max(Math.abs(x - middle(col)), Math.abs(z - middle(row))) > drift
+}
+
+function paint(row: number, col: number) {
+  return new Promise<Painted>((done, fail) => {
+    const worker = new Worker(new URL('./env/fields.worker.ts', import.meta.url), { type: 'module', name: `world-sim-colour ${row} ${col}` })
+    worker.onmessage = ({ data }: MessageEvent<Painted>) => {
+      worker.terminate()
+      done(data)
+    }
+    worker.onerror = event => {
+      worker.terminate()
+      fail(event)
+    }
+  })
+}
+
+let moving: Promise<void> | undefined, retry = 0
+async function move(row: number, col: number, rest: boolean) {
+  for (const worker of workers) worker.postMessage({ land: [row, col] } satisfies LandMove)
+  const maps = landPainted.size ? paint(row, col) : undefined
+  maps?.catch(() => {})
+  await moveRegion(readPlane, row, col, rest)
+  for (const tell of landMoved) tell()
+  if (maps) {
+    const painted = await maps
+    for (const show of landPainted) show(painted)
+  }
+}
+
+/** Call every frame. Does nothing until the player nears the end of the detailed land. */
+export function roam({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
+  if (!worldReady || moving || !region || !strayed(x, z) || performance.now() < retry) return
+  const [row, col] = squaresAbout(x, z)
+  moving = move(row, col, true).catch(error => {
+    console.error('Could not load the land ahead', error)
+    retry = performance.now() + 5000
+  }).finally(() => { moving = undefined })
+}
+
+/** Bring the detailed land to a place before anyone stands there. */
+export async function settle({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
+  if (!worldReady) return
+  await worldReady
+  await moving
+  if (strayed(x, z)) await move(...squaresAbout(x, z), false)
+}
+

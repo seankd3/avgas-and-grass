@@ -1,6 +1,6 @@
 import survey from './survey.json'
 import { townGap } from './clearings'
-import { elevation, farHeight, farIce, glacierCover, inland, region, ruggedness, shoreDistance, wayGap } from './worldsim'
+import { elevation, farHeight, farIce, glacierCover, homeRegion, inland, landAt, region, ruggedness, shoreDistance, wayGap, type Region } from './worldsim'
 export { ecology, worldReady } from './worldsim'
 
 export const clamp = (n: number, lo = 0, hi = 1) => Math.max(lo, Math.min(n, hi))
@@ -32,8 +32,8 @@ export function apron(x: number, z: number) {
   return Math.max(Math.abs(x + 44) - 41, Math.abs(z + 5) - 71)
 }
 
-// Home sits at the origin with 22 km of close survey on every side. The rest
-// of the map is as real, but surveyed ten times more coarsely.
+// Home sits at the origin, with 22 km of land on every side that the game always
+// holds in detail. Elsewhere the detail follows the player (worldsim.ts).
 export const surveyLimit = 22000
 const { west, north, cols, rows, cell } = survey.map
 export const worldBounds = {
@@ -112,25 +112,28 @@ export function approach(x: number, z: number, radius = 0) {
 export type Fall = (typeof survey.falls)[number]
 export const falls: Fall[] = survey.falls
 
-const outside = (x: number, z: number) => surveyLimit - Math.max(Math.abs(x), Math.abs(z))
+/** Metres inside the detailed land, negative out where only the chart reaches. */
+export const detail = (x: number, z: number) => Math.max(region?.within(x, z) ?? -Infinity, homeRegion?.within(x, z) ?? -Infinity)
 
 /** Metres to the sea along the ground, negative over water. */
 export function bank(x: number, z: number) {
-  if (region && outside(x, z) > 0) return shoreDistance(region, x, z)
+  const data = landAt(x, z)
+  if (data) return shoreDistance(data, x, z)
   return clamp(farGround(x, z) * 7, -300, 300)
 }
 
 /** How much of the ground is glacier, 0 to 1. */
 export function ice(x: number, z: number) {
-  return region && outside(x, z) > 0 ? glacierCover(region, x, z) : farIce(x, z)
+  const data = landAt(x, z)
+  return data ? glacierCover(data, x, z) : farIce(x, z)
 }
 
 /** Ground that feeds no plant and holds no loose thing: roads, town lots, ice and open water. */
 export function barren(x: number, z: number) {
   if (wayGap(x, z) < 0.2 || townGap(x, z) < 0) return true
-  // Off-chart forest is projected into the terrain instead of placing
+  // Forest beyond the detailed land is painted on the terrain instead of placing
   // individual obstacles, brush and transparent crown cards past the edge.
-  return outside(x, z) < 0 || inland(x, z) > 0.05 || ice(x, z) > 0.21
+  return !landAt(x, z) || inland(x, z) > 0.05 || ice(x, z) > 0.21
 }
 
 // Fracture long, warped watersheds into spurs. Smaller creases die away
@@ -213,7 +216,7 @@ export function clearOfFalls(x: number, z: number) {
   return clear
 }
 
-function surveyed(x: number, z: number, data: NonNullable<typeof region>) {
+function surveyed(x: number, z: number, data: Region) {
   const d = shoreDistance(data, x, z)
   if (d <= 0) return Math.max(-26, d * 0.16)
   const depth = inland(x, z)
@@ -228,9 +231,9 @@ function surveyed(x: number, z: number, data: NonNullable<typeof region>) {
   return Math.max(0.05, blend(Math.min(d * 0.16, Math.max(h, 0.05)), y, smooth(8, 40, d)))
 }
 function natural(x: number, z: number) {
-  const edge = outside(x, z)
-  if (!region || edge <= 0) return far(x, z)
-  const y = surveyed(x, z, region)
+  const data = landAt(x, z)
+  if (!data) return far(x, z)
+  const y = surveyed(x, z, data), edge = detail(x, z)
   return edge < 300 ? blend(far(x, z), y, smooth(0, 300, edge)) : y
 }
 

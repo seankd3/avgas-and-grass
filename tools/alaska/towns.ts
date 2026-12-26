@@ -11,7 +11,7 @@ import { nearSupply } from '../../src/places/settlements'
 import { Yard } from '../../src/places/yard'
 import type { Solid } from '../../src/places/solid'
 import survey from '../../src/survey.json'
-import { coverWidth, ecology, inland, loadRegion, region, wayGap } from '../../src/worldsim'
+import { coverWidth, ecology, inland, loadRegion, wayGap, ways } from '../../src/worldsim'
 
 type Point = { x: number; z: number }
 type Field = Point & { y: number; turn: number; long: number; oneWay: boolean }
@@ -215,8 +215,8 @@ export async function settle(maps?: string) {
     }
     towns.push(town)
   }
-  pave(region!.ways!, roads)
-  await writeFile('public/worldsim/ways.bin', gzipSync(region!.ways!, { level: 9 }))
+  pave(ways!, roads)
+  await writeFile('public/worldsim/ways.bin', gzipSync(ways!, { level: 9 }))
   await writeFile('src/survey.json', JSON.stringify(sheet, null, 1) + '\n')
   const blob = gzipSync(JSON.stringify(towns), { level: 9 })
   await writeFile('public/worldsim/towns.bin', blob)

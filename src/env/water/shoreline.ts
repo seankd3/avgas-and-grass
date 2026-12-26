@@ -1,9 +1,9 @@
 import { altitude } from '../../land'
-import { freshwaterKind, region, signedInland } from '../../worldsim'
+import { freshwaterKind, hasFreshwater, signedInland } from '../../worldsim'
 import { cells, row } from '../patch'
 
 export function hasRaisedFreshwater(x: number, z: number, size: number, spacing: number) {
-  return !!region && spacing <= 32 && region.hasFreshwater(x, z, size, spacing <= 8 ? 0 : 14)
+  return spacing <= 32 && hasFreshwater(x, z, size, spacing <= 8 ? 0 : 14)
 }
 
 export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {

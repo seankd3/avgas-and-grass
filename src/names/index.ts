@@ -1,5 +1,5 @@
 import { strips } from '../land'
-import { chart, region } from '../worldsim'
+import { chart, homeRegion, region } from '../worldsim'
 import { findFeatures } from './features'
 import { groundOf } from './ground'
 import { whereabouts } from './lookup'
@@ -7,7 +7,7 @@ import { nameLand, type Name } from './names'
 export type { Name } from './names'
 
 /** Read the names off the survey. A second or two of work, so the chart worker does it. */
-export const nameSurvey = () => chart ? nameLand(findFeatures(groundOf(chart, region)), strips) : []
+export const nameSurvey = () => chart ? nameLand(findFeatures(groundOf(chart, homeRegion ?? region)), strips) : []
 
 // The printed chart is where the names are first set down. Everyone else reads them from it.
 let known: readonly Name[] = []

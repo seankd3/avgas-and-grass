@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Street } from '../clearings'
 import { surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
-import { region } from '../worldsim'
+import { towns as settled } from '../worldsim'
 import { smokePlumes } from './destinations'
 import { solid } from './solid'
 import { open, patchOf, unpack, type Patch, type Raised } from './village/raise'
@@ -14,7 +14,7 @@ type Look = { material: T.Material; trim: T.Material; field: T.Texture; afterDar
 
 /** The towns of the simulated land. Their walls stand from the start; the meshes come as someone nears. */
 export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: { x: number; z: number }) {
-  const list = (region?.towns ?? []).flatMap(t => t.streets)
+  const list = settled.flatMap(t => t.streets)
   for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
   const worker = typeof Worker === 'undefined' || !list.length ? undefined
     : new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })

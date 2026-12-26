@@ -1,7 +1,10 @@
 import * as T from 'three'
 import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
-import { coverWidth as size, region, surveyWidth } from '../worldsim'
+import type { Painted } from '../env/fields.worker'
+import { landPainted } from '../roam'
+import { coverWidth as size, heldSize, region } from '../worldsim'
+import { landShadeHeights } from './landHeights'
 
 // The shadow of the land on itself, one texel per 20 m.
 //   R  height in metres below which the land blocks the sun or moon
@@ -38,8 +41,9 @@ const shadeFragment = /* glsl */ `
 
 export const landShadeLib = /* glsl */ `
   uniform sampler2D wxLandShade;
+  uniform vec2 wxLandMiddle;
   float wxLand(vec3 world){
-    vec2 uv=(world.xz+${size * 10}.)/${size * 20}.;
+    vec2 uv=(world.xz-wxLandMiddle+${size * 10}.)/${size * 20}.;
     vec2 edge=abs(uv-.5);
     float inside=1.-smoothstep(.488,.497,max(edge.x,edge.y));
     #ifdef WX_TERRAIN
@@ -61,21 +65,39 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   const blank = openSky()
   uniforms.wxLandShade.value = blank
   if (!region) return { render() {}, dispose: () => blank.dispose() }
-  const { head } = region
-  const heights = new Uint16Array(size * size)
-  // Half floats keep half a metre up to 1,024 m and one metre above that.
-  for (let z = 0, i = 0; z < size; z++)
-    for (let x = 0; x < size; x++, i++) heights[i] = T.DataUtils.toHalfFloat(head[2 * (z * surveyWidth + x)] * 0.1)
-  const land = new T.DataTexture(heights, size, size, T.RedFormat, T.HalfFloatType)
-  land.generateMipmaps = true
-  land.minFilter = T.LinearMipmapLinearFilter
-  land.magFilter = T.LinearFilter
-  land.needsUpdate = true
-  const target = new T.WebGLRenderTarget(size, size, {
-    format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false, generateMipmaps: true,
-    minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter,
-  })
-  target.scissorTest = true
+  const { left, top } = region
+  const landMap = (heights: Uint16Array) => {
+    const land = new T.DataTexture(heights as Uint16Array<ArrayBuffer>, size, size, T.RedFormat, T.HalfFloatType)
+    land.generateMipmaps = true
+    land.minFilter = T.LinearMipmapLinearFilter
+    land.magFilter = T.LinearFilter
+    land.needsUpdate = true
+    return land
+  }
+  const shadeMap = () => {
+    const target = new T.WebGLRenderTarget(size, size, {
+      format: T.RGFormat, type: T.HalfFloatType, depthBuffer: false, generateMipmaps: true,
+      minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter,
+    })
+    target.scissorTest = true
+    return target
+  }
+  let land = landMap(landShadeHeights(region)), target = shadeMap()
+  const middle = new T.Vector2(left + heldSize / 2, top + heldSize / 2)
+  uniforms.wxLandMiddle.value.copy(middle)
+  // Other land gets a map of its own. The old one serves until it is drawn.
+  let old: T.WebGLRenderTarget | undefined
+  function repaint({ x, z, heights }: Painted) {
+    land.dispose()
+    land = material.uniforms.land.value = landMap(heights)
+    old?.dispose()
+    old = target
+    target = shadeMap()
+    middle.set(x + heldSize / 2, z + heldSize / 2)
+    aim.copy(direction())
+    strip = 0
+  }
+  landPainted.add(repaint)
   const drawn = new T.Vector3(), aim = new T.Vector3()
   const material = new T.ShaderMaterial({
     vertexShader: fullscreen, fragmentShader: shadeFragment,
@@ -111,6 +133,9 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
       if (strip === strips) {
         drawn.copy(aim)
         uniforms.wxLandShade.value = target.texture
+        uniforms.wxLandMiddle.value.copy(middle)
+        old?.dispose()
+        old = undefined
       }
     } finally {
       renderer.setRenderTarget(previous)
@@ -118,6 +143,8 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
     }
   }
   function dispose() {
+    landPainted.delete(repaint)
+    old?.dispose()
     for (const item of [blank, land, target, material]) item.dispose()
   }
   return { render, dispose }

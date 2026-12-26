@@ -1,27 +1,52 @@
 import survey from './survey.json'
 import type { Town } from './clearings'
 
-// The land comes from tools/alaska. A square of 44 km around home is stored at
-// 10 m and everything beyond it, out to the edge of the map, at 200 m.
+// The land comes from tools/alaska. All of it is stored at 10 m in squares of
+// 8.8 km, and once more at 200 m in a single chart. The game holds five by five
+// squares, 44 km across, and swaps rows of them as the player travels (roam.ts).
+// Around home they never leave, so whatever stands there keeps its ground.
 //
-// Each of 25 tiles includes the east and south edge of its neighbour. They are
-// joined into single lattices before the world is built, so collision and
-// worker samples agree, even on an LOD boundary.
-const limit = 22000
+// Each square includes the east and south edge of its neighbour. They are
+// joined into single lattices, so collision and worker samples agree, even on
+// an LOD boundary.
 const step = 10, broad = 20
-const side = 881, half = 441
-export const surveyWidth = 4401
+const side = 881, half = 441, across = 5
+/** Metres along one stored square, and along all that is held at once. */
+export const squareSize = 8800, heldSize = across * squareSize
+const limit = heldSize / 2
+export const surveyWidth = across * (side - 1) + 1
 const width = surveyWidth
-export const coverWidth = 2201
+export const coverWidth = across * (half - 1) + 1
 const wide = coverWidth
 const cells = width * width, count = side * side
 const covers = wide * wide, few = half * half
 // One entry of the water index covers 16 cells, 160 m.
-const block = 16
-const blocks = Math.ceil(width / block)
+const block = 16, blocksAlong = (side - 1) / block
+const blocks = across * blocksAlong
 export const surveyStep = step
 
+type Read = (name: string) => Promise<Uint8Array>
+/** What a holder of land has use for. */
+type Need = 'all' | 'surface' | 'chart'
+const stored = new Set(survey.tiles)
+const pause = () => new Promise<void>(done => setTimeout(done))
+
+// Undo field.py `wrung`: steps along rows, then down them.
+function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z: number, value: number) => void) {
+  const above = new Uint16Array(n), all = n * n
+  for (let z = 0, k = at; z < n; z++)
+    for (let x = 0, run = 0; x < n; x++, k++) {
+      const code = bytes[k] | (bytes[k + all] << 8)
+      run += (code >>> 1) ^ -(code & 1)
+      visit(x, z, above[x] = above[x] + run)
+    }
+}
+
+/** 44 km of land at 10 m. `row` and `col` are its north-west square, counted from home's. */
 export class Region {
+  /** Metres from home to the first node. */
+  readonly left: number
+  readonly top: number
   /** Height of the ground, or of the water over it, in decimetres. */
   head = new Uint16Array(cells)
   water = new Uint8Array(cells)
@@ -30,70 +55,132 @@ export class Region {
   shore = new Int16Array(covers)
   glacier = new Uint8Array(covers)
   habitat: Uint8Array
-  constructor(chartOnly = false) {
-    // The chart worker only prints elevation and water.
-    this.habitat = new Uint8Array(chartOnly ? 0 : 9 * covers)
-  }
+  /** River gravel, then snow. Only the ground's colour needs them. */
   surface?: Uint8Array
-  /** Side and distance of the nearest road or trail, then the width of its bed. */
-  ways?: Uint8Array
-  /** Towns, with every lot, walk and wall in place. */
-  towns: readonly Town[] = []
+  constructor(readonly row = 0, readonly col = 0, need: Need = 'all') {
+    this.left = col * squareSize - limit
+    this.top = row * squareSize - limit
+    this.habitat = new Uint8Array(need === 'chart' ? 0 : 9 * covers)
+    if (need === 'surface') this.surface = new Uint8Array(2 * covers)
+  }
+  /** How far inside the edge a place lies, in metres. */
+  within(x: number, z: number) {
+    const u = x - this.left, v = z - this.top
+    return Math.min(u, v, heldSize - u, heldSize - v)
+  }
 
   // Peak freshwater depth in each block, and whether it or a neighbour is wet.
   freshwater = new Uint8Array(blocks * blocks)
   nearWater = new Uint8Array(blocks * blocks)
-  indexWater() {
-    for (let z = 0; z < width; z++)
-      for (let x = 0; x < width; x++) {
-        const water = this.water[z * width + x]
-        if (!water) continue
-        const at = Math.floor(z / block) * blocks + Math.floor(x / block)
-        this.nearWater[at] = 2
-        if (water !== 255) this.freshwater[at] = Math.max(this.freshwater[at], depth(water))
-      }
+  private indexWater() {
+    this.nearWater.fill(0)
     for (let row = 0; row < blocks; row++)
       for (let col = 0; col < blocks; col++) {
-        if (this.nearWater[row * blocks + col] !== 2) continue
+        if (!this.wet[row * blocks + col]) continue
         for (let r = Math.max(0, row - 1); r <= Math.min(blocks - 1, row + 1); r++)
-          for (let c = Math.max(0, col - 1); c <= Math.min(blocks - 1, col + 1); c++)
-            this.nearWater[r * blocks + c] ||= 1
+          for (let c = Math.max(0, col - 1); c <= Math.min(blocks - 1, col + 1); c++) this.nearWater[r * blocks + c] = 1
       }
   }
+  private wet = new Uint8Array(blocks * blocks)
 
   // Include both sides of the reconstruction kernel, also across tile seams.
   hasFreshwater(x: number, z: number, size: number, minDm: number) {
     const cell = block * step, reach = 2 * step
-    const endX = Math.min(blocks - 1, Math.floor((x + size + limit + reach) / cell))
-    const endZ = Math.min(blocks - 1, Math.floor((z + size + limit + reach) / cell))
-    const startX = Math.max(0, Math.floor((x + limit - reach) / cell))
-    const startZ = Math.max(0, Math.floor((z + limit - reach) / cell))
+    const endX = Math.min(blocks - 1, Math.floor((x + size - this.left + reach) / cell))
+    const endZ = Math.min(blocks - 1, Math.floor((z + size - this.top + reach) / cell))
+    const startX = Math.max(0, Math.floor((x - this.left - reach) / cell))
+    const startZ = Math.max(0, Math.floor((z - this.top - reach) / cell))
     for (let row = startZ; row <= endZ; row++)
       for (let col = startX; col <= endX; col++)
         if (this.freshwater[row * blocks + col] > minDm) return true
     return false
   }
 
-  put(row: number, col: number, bytes: Uint8Array) {
-    if (bytes.length !== 3 * count + 13 * few) throw Error('Invalid world tile')
-    for (let z = 0, k = 0; z < side; z++) {
-      let h = 0
-      let i = (row * (side - 1) + z) * width + col * (side - 1)
-      for (let x = 0; x < side; x++, i++, k++) {
-        h = (h + bytes[k] + (bytes[k + count] << 8)) & 65535
-        this.head[i] = h
-        this.water[i] = bytes[k + 2 * count]
+  /** Unpack one stored square, `row` and `col` counted from this region's own corner. */
+  private put(row: number, col: number, bytes: Uint8Array) {
+    if (bytes.length !== 3 * count + 15 * few) throw Error('Invalid world tile')
+    const first = row * (side - 1) * width + col * (side - 1)
+    unwring(bytes, 0, side, (x, z, h) => { this.head[first + z * width + x] = h })
+    const from = row * blocksAlong * blocks + col * blocksAlong, last = blocksAlong - 1
+    for (let z = 0, k = 2 * count; z < side; z++) {
+      const down = from + Math.min(last, Math.floor(z / block)) * blocks, i = first + z * width
+      for (let x = 0; x < side; x++, k++) {
+        const code = this.water[i + x] = bytes[k]
+        if (!code) continue
+        const at = down + Math.min(last, Math.floor(x / block))
+        this.wet[at] = 1
+        if (code !== 255) this.freshwater[at] = Math.max(this.freshwater[at], depth(code))
       }
     }
+    const corner = row * (half - 1) * wide + col * (half - 1), planes = 3 * count
+    unwring(bytes, planes, half, (x, z, d) => { this.shore[corner + z * wide + x] = d })
+    for (let z = 0; z < half; z++) {
+      const i = corner + z * wide
+      const plane = (p: number) => bytes.subarray(planes + p * few + z * half, planes + p * few + (z + 1) * half)
+      this.flow.set(plane(2), i)
+      this.glacier.set(plane(3), i)
+      for (let p = 0; p * covers < this.habitat.length; p++) this.habitat.set(plane(4 + p), p * covers + i)
+      if (this.surface) for (let p = 0; p < 2; p++) this.surface.set(plane(13 + p), p * covers + i)
+    }
+  }
+
+  /** Open water, far from any land. */
+  private sea(row: number, col: number) {
+    for (let z = 0; z < side; z++) this.water.fill(255, (row * (side - 1) + z) * width + col * (side - 1), (row * (side - 1) + z) * width + (col + 1) * (side - 1) + 1)
     for (let z = 0; z < half; z++) {
       const i = (row * (half - 1) + z) * wide + col * (half - 1)
-      const plane = (p: number) => bytes.subarray(3 * count + p * few + z * half, 3 * count + p * few + (z + 1) * half)
-      this.flow.set(plane(0), i)
-      this.glacier.set(plane(1), i)
-      const low = plane(2), high = plane(3)
-      for (let x = 0; x < half; x++) this.shore[i + x] = low[x] | (high[x] << 8)
-      for (let p = 0; p * covers < this.habitat.length; p++) this.habitat.set(plane(4 + p), p * covers + i)
+      this.shore.fill(-3000, i, i + half)
     }
+    for (let z = 0; z < blocksAlong; z++) {
+      const i = (row * blocksAlong + z) * blocks + col * blocksAlong
+      this.wet.fill(1, i, i + blocksAlong)
+    }
+  }
+
+  /** Take over the square both regions hold. */
+  private copy(row: number, col: number, old: Region, fromRow: number, fromCol: number) {
+    const lay = (to: Uint8Array | Uint16Array | Int16Array, from: typeof to, line: number, size: number, base = 0) => {
+      for (let z = 0; z < size; z++) {
+        const i = base + (fromRow * (size - 1) + z) * line + fromCol * (size - 1)
+        to.set(from.subarray(i, i + size) as never, base + (row * (size - 1) + z) * line + col * (size - 1))
+      }
+    }
+    lay(this.head, old.head, width, side)
+    lay(this.water, old.water, width, side)
+    for (const name of ['flow', 'shore', 'glacier'] as const) lay(this[name], old[name], wide, half)
+    for (let p = 0; p * covers < this.habitat.length; p++) lay(this.habitat, old.habitat, wide, half, p * covers)
+    if (this.surface && old.surface) for (let p = 0; p < 2; p++) lay(this.surface, old.surface, wide, half, p * covers)
+    for (const name of ['wet', 'freshwater'] as const)
+      for (let z = 0; z < blocksAlong; z++) {
+        const i = (fromRow * blocksAlong + z) * blocks + fromCol * blocksAlong
+        this[name].set(old[name].subarray(i, i + blocksAlong), (row * blocksAlong + z) * blocks + col * blocksAlong)
+      }
+  }
+
+  /** Fill every square, from `old` where it already has one. Rests between squares when asked. */
+  async fill(read: Read, old?: Region, rest = false) {
+    const shared: [number, number][] = [], fresh: Promise<[number, number, Uint8Array?]>[] = []
+    for (let row = 0; row < across; row++) for (let col = 0; col < across; col++) {
+      const r = row + this.row - (old?.row ?? 0), c = col + this.col - (old?.col ?? 0)
+      if (old && r >= 0 && c >= 0 && r < across && c < across) shared.push([row, col])
+      else {
+        const name = `${this.row + row}_${this.col + col}`
+        fresh.push(stored.has(name) ? read(name).then(bytes => [row, col, bytes]) : Promise.resolve([row, col, undefined]))
+      }
+    }
+    // The sea writes its whole edge, so land comes after it.
+    const squares = (await Promise.all(fresh)).sort((a, b) => +!!a[2] - +!!b[2])
+    for (const [row, col, bytes] of squares) if (!bytes) this.sea(row, col)
+    for (const [row, col] of shared) {
+      this.copy(row, col, old!, row + this.row - old!.row, col + this.col - old!.col)
+      if (rest) await pause()
+    }
+    for (const [row, col, bytes] of squares) if (bytes) {
+      this.put(row, col, bytes)
+      if (rest) await pause()
+    }
+    this.indexWater()
+    return this
   }
 }
 
@@ -119,28 +206,49 @@ export class Chart {
   }
 }
 
+/** The land about the player, and the land about home, which is often the same. */
 export let region: Region | undefined
+export let homeRegion: Region | undefined
 export let chart: Chart | undefined
+/** Side and distance of the nearest road or trail about home, then the width of its bed. */
+export let ways: Uint8Array | undefined
+/** Towns, with every lot, walk and wall in place. */
+export let towns: readonly Town[] = []
 
-export async function loadRegion(
-  read: (name: string) => Promise<Uint8Array>,
-  surface = false,
-  chartOnly = false,
-) {
-  const data = new Region(chartOnly)
-  const tiles = Array.from({ length: 25 }, async (_, k) => {
-    const row = Math.floor(k / 5), col = k % 5
-    data.put(row, col, await read(`${row}-${col}`))
-  })
-  const [map, material, ways, towns] = await Promise.all([
-    read('chart'), surface ? read('surface') : undefined, chartOnly ? undefined : read('ways'),
-    chartOnly ? undefined : read('towns'), ...tiles])
-  data.surface = material
-  data.ways = ways
-  if (towns) data.towns = JSON.parse(new TextDecoder().decode(towns))
-  data.indexWater()
+/** The detailed land that holds a place, if any does. */
+export function landAt(x: number, z: number) {
+  if (!region) return
+  const here = region.within(x, z)
+  // Where both reach, take the one that goes on further: cliffs need their neighbours.
+  if (homeRegion && homeRegion !== region) {
+    const there = homeRegion.within(x, z)
+    if (there > here && there >= 0) return homeRegion
+  }
+  if (here >= 0) return region
+}
+/** Whether fresh water deeper than `minDm` may stand or run in a square. */
+export function hasFreshwater(x: number, z: number, size: number, minDm = 0) {
+  return !!landAt(x + size / 2, z + size / 2)?.hasFreshwater(x, z, size, minDm)
+}
+
+export async function loadRegion(read: Read, surface = false, chartOnly = false, row = 0, col = 0) {
+  const need = chartOnly ? 'chart' : surface ? 'surface' : 'all'
+  const [map, roads, places, data] = await Promise.all([
+    read('chart'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
+    new Region(row, col, need).fill(read)])
+  ways = roads
+  if (places) towns = JSON.parse(new TextDecoder().decode(places))
   chart = new Chart(map)
   region = data
+  // Only the page has places to look after. Workers build near the player.
+  if (surface) homeRegion = data
+}
+
+/** Hold other squares. Nothing changes until all of them are here. */
+export async function moveRegion(read: Read, row: number, col: number, rest = false) {
+  const old = region!, need = old.surface ? 'surface' : 'all'
+  if (old.row === row && old.col === col) return
+  region = homeRegion?.row === row && homeRegion.col === col ? homeRegion : await new Region(row, col, need).fill(read, old, rest)
 }
 
 /**
@@ -150,7 +258,7 @@ export async function loadRegion(
  * nothing and only the distance counts.
  */
 export function wayGap(x: number, z: number) {
-  const data = region?.ways
+  const data = ways
   if (!data || Math.abs(x) >= limit || Math.abs(z) >= limit) return Infinity
   const u = (x + limit) / broad, v = (z + limit) / broad
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
@@ -163,18 +271,32 @@ export function wayGap(x: number, z: number) {
   return Math.abs((p + (q - p) * f) * (1 - g) + (r + (s - r) * f) * g) - half
 }
 
-const chartWorker = typeof self !== 'undefined' && typeof document === 'undefined' && self.name === 'world-sim-chart'
-const requested = typeof location !== 'undefined' &&
-  (typeof document !== 'undefined' || chartWorker || self.name === 'world-sim')
+// A worker is told by its name what land to hold: 'world-sim' and the row and
+// column of the first square, or 'world-sim-chart' for the paper map.
+const onPage = typeof document !== 'undefined'
+const [title, row, col] = !onPage && typeof self !== 'undefined' ? (self.name ?? '').split(' ') : []
+const chartWorker = title === 'world-sim-chart'
+const requested = typeof location !== 'undefined' && (onPage || chartWorker || title?.startsWith('world-sim'))
 
-async function readPlane(name: string) {
+export async function readPlane(name: string) {
   const response = await fetch(`/worldsim/${name}.bin`)
   if (!response.ok || !response.body) throw Error(`Missing world survey data: ${name}`)
   const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-export const worldReady = requested ? loadRegion(readPlane, typeof document !== 'undefined', chartWorker) : undefined
+/** Settles when the land asked for last is here. In a worker, await it before every job. */
+export let worldReady = requested ? loadRegion(readPlane, onPage || title === 'world-sim-colour', chartWorker, +(row ?? 0), +(col ?? 0)) : undefined
+/** Name for a worker that starts out with the same land as this page. */
+export const workerName = (title = 'world-sim') => worldReady ? `${title} ${region?.row ?? 0} ${region?.col ?? 0}` : ''
+
+export type LandMove = { land: [row: number, col: number] }
+if (requested && !onPage) self.addEventListener('message', ({ data }: MessageEvent<LandMove | undefined>) => {
+  if (!data?.land) return
+  const [row, col] = data.land
+  // A square that will not load leaves the worker on the land it has.
+  worldReady = worldReady!.then(() => moveRegion(readPlane, row, col)).catch(console.error)
+})
 
 /** Cubic through the nodes of the whole map, metres above the sea. */
 export function farHeight(x: number, z: number) {
@@ -206,16 +328,16 @@ const clip = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi :
 const cubic = (p: number, q: number, r: number, s: number, t: number) =>
   q + 0.5 * t * (r - p + t * (2 * p - 5 * q + 4 * r - s + t * (3 * (q - r) + s - p)))
 
-// Bilinear on the 20 m lattice.
+// Bilinear on the 20 m lattice, from metres off its corner.
 function cover(plane: ArrayLike<number>, x: number, z: number) {
-  const u = clip((x + limit) / broad, 0, wide - 1), v = clip((z + limit) / broad, 0, wide - 1)
+  const u = clip(x / broad, 0, wide - 1), v = clip(z / broad, 0, wide - 1)
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
   const i = b * wide + a, tx = u - a, tz = v - b
   return (1 - tz) * ((1 - tx) * plane[i] + tx * plane[i + 1]) + tz * ((1 - tx) * plane[i + wide] + tx * plane[i + wide + 1])
 }
 /** Metres to the sea, negative in it. Holds at 300 m inland and out. */
-export const shoreDistance = (data: Region, x: number, z: number) => cover(data.shore, x, z) * 0.1
-export const glacierCover = (data: Region, x: number, z: number) => cover(data.glacier, x, z) / 255
+export const shoreDistance = (data: Region, x: number, z: number) => cover(data.shore, x - data.left, z - data.top) * 0.1
+export const glacierCover = (data: Region, x: number, z: number) => cover(data.glacier, x - data.left, z - data.top) / 255
 
 // 255 denotes the sea, whose bank comes from shoreDistance.
 // 1..220 are lake depths in dm, 221..254 are channel depths in dm + 220.
@@ -237,7 +359,7 @@ function lakeWeight(w: Uint8Array, i: number, tx: number, tz: number) {
 // touches water.
 export function ruggedness(data: Region, x: number, z: number) {
   const none = { crag: 0, rise: 0 }
-  const u = (x + limit) / step, v = (z + limit) / step
+  const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.floor(u), b = Math.floor(v)
   if (a < 2 || b < 2 || a > width - 4 || b > width - 4) return none
   const i = b * width + a, tx = u - a, tz = v - b
@@ -269,7 +391,7 @@ export function ruggedness(data: Region, x: number, z: number) {
 }
 
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {
-  const u = (x + limit) / step, v = (z + limit) / step
+  const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.max(0, Math.min(width - 2, Math.floor(u)))
   const b = Math.max(0, Math.min(width - 2, Math.floor(v)))
   const i = b * width + a, tx = Math.max(0, Math.min(1, u - a)), tz = Math.max(0, Math.min(1, v - b))
@@ -334,21 +456,21 @@ function lakeCell(w: Uint8Array, i: number) {
 
 // Match signedInland at mixed outlets.
 export function freshwaterKind(x: number, z: number) {
-  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
-  const a = Math.min(width - 2, Math.floor((x + limit) / step))
-  const b = Math.min(width - 2, Math.floor((z + limit) / step))
+  const data = landAt(x, z)
+  if (!data) return
+  const a = Math.min(width - 2, Math.floor((x - data.left) / step))
+  const b = Math.min(width - 2, Math.floor((z - data.top) / step))
   const i = b * width + a
-  const w = region.water
+  const w = data.water
   if (lakeCell(w, i)) return 'lake'
   if (channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1])) return 'stream'
 }
 
 // Continue the water plane below the bank. Clamping here would snap the
 // shoreline to the next dry vertex of the terrain mesh.
-export function signedInland(x: number, z: number, data = region) {
-  if (!data) return -0.25
-  if (Math.abs(x) >= limit || Math.abs(z) >= limit) return far('lake', x, z) * 0.1 || -0.25
-  const u = (x + limit) / step, v = (z + limit) / step
+export function signedInland(x: number, z: number, data = landAt(x, z)) {
+  if (!data) return region ? far('lake', x, z) * 0.1 || -0.25 : -0.25
+  const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
   const i = b * width + a, tx = Math.min(1, u - a), tz = Math.min(1, v - b)
   const w = data.water
@@ -383,36 +505,38 @@ export function inland(x: number, z: number) {
 }
 
 export function runoff(x: number, z: number, followStream = false) {
-  if (!region || Math.abs(x) >= limit || Math.abs(z) >= limit) return
-  const u = (x + limit) / step, v = (z + limit) / step
+  const data = landAt(x, z)
+  if (!data) return
+  const u = (x - data.left) / step, v = (z - data.top) / step
   let col = Math.round(u), row = Math.round(v)
   // The reconstructed bank can be nearer a dry corner than either
   // stream node. Do not switch off the current halfway down each link.
-  if (followStream && !channel(region.water[row * width + col])) {
+  if (followStream && !channel(data.water[row * width + col])) {
     const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
     let best = Infinity
     for (let j = b; j <= b + 1; j++) for (let k = a; k <= a + 1; k++) {
       const d = (u-k)**2 + (v-j)**2
-      if (d < best && channel(region.water[j*width+k])) {
+      if (d < best && channel(data.water[j*width+k])) {
         col = k
         row = j
         best = d
       }
     }
   }
-  const water = region.water[row * width + col]
-  const flow = region.flow[Math.min(wide - 1, row + 1 >> 1) * wide + Math.min(wide - 1, col + 1 >> 1)]
+  const water = data.water[row * width + col]
+  const flow = data.flow[Math.min(wide - 1, row + 1 >> 1) * wide + Math.min(wide - 1, col + 1 >> 1)]
   return { angle: (flow & 7) * Math.PI / 4, area: 2 ** ((flow >> 3) / 2), stream: water > 220 && water < 255 }
 }
 
 // Bilinear lookup on the 20 m lattice. Two square-root densities
 // share a byte. Interpolate after decoding so cover is linear across seams.
 export function ecology(x: number, z: number) {
-  if (!region?.habitat.length || Math.abs(x) > limit || Math.abs(z) > limit) return
-  const u = (x + limit) / broad, v = (z + limit) / broad
+  const land = landAt(x, z)
+  if (!land?.habitat.length) return
+  const u = (x - land.left) / broad, v = (z - land.top) / broad
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
   const i = b * wide + a, tx = u - a, tz = v - b
-  const data = region.habitat
+  const data = land.habitat
   function sample(field: number) {
     const k = i + (field >> 1) * covers
     const shift = (field & 1) * 4

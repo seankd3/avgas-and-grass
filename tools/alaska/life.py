@@ -7,7 +7,7 @@ uphill, stopping at rivers, wet ground and rock. What stands after a thousand
 years is the vegetation map, scars and all.
 """
 import numpy as np
-from numba import njit
+from numba import njit, prange
 from scipy import ndimage as nd
 from world import blur, ramp
 
@@ -58,19 +58,41 @@ def _burn(fuel, h, strikes, seed, most):
     return burnt
 
 
+@njit(cache=True, parallel=True)
+def _decade(cover, site, seeds, since, dry, fuel, ups, tall, pace, burns, step):
+    """One step of growth and shade, and how readily each place would burn."""
+    kinds, rows, cols = cover.shape
+    for r in prange(rows):
+        for c in range(cols):
+            shade = heat = np.float32(0)
+            for i in ups:
+                room = min(1., max(0., 1-shade))
+                goal = site[i, r, c]*(room**1.6 if tall[i] < 6 else room)
+                now = cover[i, r, c]
+                if goal > now:
+                    now = min(goal, now+pace[i]*(now+.35*seeds[i, r, c]+.004))
+                else:
+                    now += (goal-now)*.35
+                cover[i, r, c] = now
+                shade += now*(.95 if tall[i] > 6 else .8)
+                heat += now*burns[i]
+            since[r, c] += step
+            t = min(1., max(0., (since[r, c]-15)/45))
+            fuel[r, c] = min(1., heat*1.15)*dry[r, c]*t*t*(3-2*t)
+
+
 def grow(world, years=1000, step=10, seed=3):
     m, cell = world.maps, world.cell
     mean, swing = m['mean'], m['swing']
     summer = mean+swing*.92+1.3*m['sun']
     bare = (m['sea'] > 0) | (m['lake'] > 0) | (m['ice'] > 5)
-    site = []
-    for warm, wet, breadth, soil, rain, *_ , frost in KINDS.values():
-        s = ramp(warm-1.6, warm+1.8, summer)
-        s = s*np.exp(-((m['wetness']-wet)/breadth)**2)
-        s = s*ramp(soil*.25, soil*1.6, m['soil'])*ramp(rain*.6, rain*1.2, m['rain'])
-        s = s*(1-(1-frost)*m['frozen'])*ramp(1.05, .55, m['slope'])
-        site.append(np.where(bare, 0, s**.6))
-    site = np.array(site, 'f')
+    site = np.empty((len(KINDS), *world.shape), 'f')
+    for i, (warm, wet, breadth, soil, rain, *_, frost) in enumerate(KINDS.values()):
+        k = ramp(warm-1.6, warm+1.8, summer)
+        k = k*np.exp(-((m['wetness']-wet)/breadth)**2)
+        k = k*ramp(soil*.25, soil*1.6, m['soil'])*ramp(rain*.6, rain*1.2, m['rain'])
+        k = k*(1-(1-frost)*m['frozen'])*ramp(1.05, .55, m['slope'])
+        site[i] = np.where(bare, 0, k**.6)
     # Salt wind and winter kill keep forest from the most exposed ground.
     out = np.clip((world.h-blur(world.h, 1200/cell))/90, 0, 1)
     site[:4] *= 1-.6*out
@@ -82,30 +104,26 @@ def grow(world, years=1000, step=10, seed=3):
     site[:3] *= 1-.9*np.maximum(slide, .8*flood)
     site[3] = np.maximum(site[3]*(1-.8*slide), .9*flood*ramp(6.5, 8.5, summer)*(~bare))
     site[4] = np.maximum(site[4], .95*slide*ramp(5.2, 7., summer)*ramp(.95, .75, m['slope'])*(~bare))
-    cover = site*.1
+    cover = site*np.float32(.1)
     tall = np.array([k[5] for k in KINDS.values()])
     pace = np.array([k[6] for k in KINDS.values()])
-    burns = np.array([k[8] for k in KINDS.values()], 'f')[:, None, None]
+    burns = np.array([k[8] for k in KINDS.values()])
+    reach = [max(1, 2*int(k[7]*1000/cell)+1) for k in KINDS.values()]
     since = np.full(world.shape, 400., 'f')
     # This interior is a fifth the size of the real one, so the sea takes a few
     # degrees off its summers. Fuel here dries at correspondingly cooler ones.
-    dry = ramp(1.1, .3, m['rain'])*ramp(5.5, 9.5, summer)*(1-m['wetness']*.6)
+    dry = (ramp(1.1, .3, m['rain'])*ramp(5.5, 9.5, summer)*(1-m['wetness']*.6)).astype('f')
+    del draw, slide, flood, out, bare, summer
+    fuel, seeds = np.zeros(world.shape, 'f'), np.empty_like(cover)
     ups = np.argsort(-tall)
     rng = np.random.default_rng([world.seed, seed])
+    area = world.h.size*cell*cell/1e6
     for k in range(years//step):
         if k % 4 == 0:
-            seeds = np.array([nd.uniform_filter(cover[i], max(1, 2*int(list(KINDS.values())[i][7]*1000/cell)+1)) for i in range(len(cover))])
-        shade = np.zeros(world.shape, 'f')
-        for i in ups:
-            room = np.clip(1-shade, 0, 1)
-            goal = site[i]*room**(1.6 if tall[i] < 6 else 1.)
-            rate = pace[i]*(cover[i]+.35*seeds[i]+.004)
-            cover[i] = np.where(goal > cover[i], np.minimum(goal, cover[i]+rate), cover[i]+(goal-cover[i])*.35)
-            shade += cover[i]*(.95 if tall[i] > 6 else .8)
-        since += step
-        fuel = np.clip((cover*burns).sum(0)*1.15, 0, 1)*dry*ramp(15, 60, since)
-        area = world.h.size*cell*cell/1e6
-        lit = _burn(fuel.astype('f8'), world.h.astype('f8'), int(area*.0011*step), int(rng.integers(1 << 30)), 900e6/cell**2)
+            for i, wide in enumerate(reach):
+                nd.uniform_filter(cover[i], wide, output=seeds[i])
+        _decade(cover, site, seeds, since, dry, fuel, ups, tall, pace, burns, step)
+        lit = _burn(fuel, world.h, int(area*.0011*step), int(rng.integers(1 << 30)), 900e6/cell**2)
         cover[:, lit] *= .06
         since[lit] = 0
     m['cover'] = cover

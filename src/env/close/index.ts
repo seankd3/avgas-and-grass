@@ -1,5 +1,7 @@
 import * as T from 'three'
-import { altitude, setCloseRelief, worldReady } from '../../land'
+import { altitude, setCloseRelief } from '../../land'
+import { workerName } from '../../worldsim'
+import { discharge, enlist } from '../../roam'
 import { core, fine } from './erode'
 import { span, type Finished } from './finish'
 import { across, rings, type Ring } from './rings'
@@ -97,7 +99,7 @@ export function closeGround(renderer: T.WebGLRenderer) {
   const near = rings.map((r, k) => ring(r, k, map, renderer))
   const cores = typeof Worker === 'undefined' ? 0 : navigator.hardwareConcurrency || 4
   const workers = Array.from({ length: cores && Math.max(1, Math.min(4, Math.floor(cores / 3))) }, () =>
-    new Worker(new URL('./close.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' }))
+    enlist(new Worker(new URL('./close.worker.ts', import.meta.url), { type: 'module', name: workerName() })))
   const busy = workers.map(() => undefined as Job | undefined)
   let disposed = false
   workers.forEach((worker, k) => {
@@ -109,7 +111,7 @@ export function closeGround(renderer: T.WebGLRenderer) {
     }
     // Without its worker the ground here stays as smooth as the survey.
     worker.onerror = () => {
-      worker.terminate()
+      discharge(worker).terminate()
       busy[k] = { ring: -1, i: 0, j: 0 }
     }
   })
@@ -143,7 +145,7 @@ export function closeGround(renderer: T.WebGLRenderer) {
     },
     dispose() {
       disposed = true
-      for (const w of workers) w.terminate()
+      for (const w of workers) discharge(w).terminate()
       for (const r of near) r.dispose()
       map.dispose()
       // A replacement may already have taken over.

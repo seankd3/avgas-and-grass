@@ -52,6 +52,8 @@ export function lanes<K>(worker: Pick<Worker, 'postMessage'>, limit: number, tri
  */
 export function serve<Q extends { id: number }>(work: (request: Q) => Promise<{ result: object; transfer: Transferable[] }>) {
   self.onmessage = async ({ data }: MessageEvent<Q>) => {
+    // Orders to hold other land carry no id. worldsim.ts sees to those.
+    if (!('id' in data)) return
     try {
       const { result, transfer } = await work(data)
       self.postMessage({ ...result, id: data.id }, { transfer })

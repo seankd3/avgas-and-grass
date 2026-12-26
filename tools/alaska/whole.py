@@ -5,17 +5,18 @@ ridge ever meets a seam. Home was grown first and stays as it is: the land
 around settles against it. What is too big to hold is worked a band of rows
 at a time.
 """
-import argparse, json
+import argparse, gzip, json
+from types import SimpleNamespace
 from pathlib import Path
 import numpy as np
 from numba import njit
 from scipy import ndimage as nd
-import geology, ground, ice, rivers
-from bake import CHILL, load, say, wash
+import field, geology, ground, ice, rivers, ways
+from bake import CHILL, UPSTREAM, inlet, load, say, wash
 from bands import banded, look, shared
 from climate import LAPSE, snow_budget, weather
 from close import air
-from world import HEIGHT, World, blur, drape, noise, ramp, resample, shape_of, spread, zoom
+from world import HEIGHT, WIDTH, World, blur, drape, noise, ramp, resample, shape_of, spread, zoom
 
 SKY = 100.  # grid of whatever varies slowly
 
@@ -171,12 +172,111 @@ def grow(world, crust, home, zero, out, fine=10.):
     say('ground done')
 
 
+def crop(a, box):
+    """The same cut from an array at 10 or 20 m, `box` being in 10 m cells."""
+    (r0, r1), (c0, c1) = box
+    n = 1 if a.shape[-1] > round(WIDTH/15) else 2
+    return a[..., r0//n:r1//n, c0//n:c1//n]
+
+
+def about(home, s, w, slow):
+    """The part around home, for what is laid out by hand of man. Heights and
+    water are the same memory, so a road cut here is cut for all."""
+    west, south, wide = home.frame
+    rows, cols = s['head'].shape
+    r0, c0, n = round((HEIGHT-south-wide)/10), round(west/10), round(wide/10)
+    box = (r0, r0+n), (c0, c0+n)
+    part = {k: crop(s[k], box) for k in ('head', 'code', 'total', 'pads', 'sea', 'ice', 'thread')}
+    r, c = np.divmod(crop(s['receiver'], box), cols)
+    part['receiver'] = np.clip(r-r0, 0, n-1)*n+np.clip(c-c0, 0, n-1)
+    shift = lambda p: (p[0]-west, p[1]-r0*10.)
+    part['zero'] = shift(s['zero'])
+    part['strips'] = [dict(t, x=shift((t['x'], t['z']))[0], z=shift((t['x'], t['z']))[1]) for t in s['strips']]
+    look_ = SimpleNamespace(cell=10., seed=home.seed, frame=home.frame)
+    if w is None:
+        return look_, part
+    return look_, part, SimpleNamespace(maps=dict(cover=crop(w.maps['cover'], box)))
+
+
+def live(world, crust, home, sheet, out, public, to):
+    """Ice, water, plants and roads on the finished ground, packed for the game."""
+    zoom()
+    cell, seed = 10., world.seed
+    map_ = sheet['map']
+    zero = -map_['west'], -map_['north']
+    with np.load(out/'slow.npz') as d:
+        slow = {k: d[k] for k in d.files}
+    sky = weather(world.h, world.cell)
+    h, plain, sea = field.lowlands(np.load(out/'ground.npy'), cell, seed)
+    say('lowlands done')
+    def top(a, b):
+        look(a, b, cell)
+        return field.surface(world, sky, h[a:b], cell)
+    h, thick, off = banded(top, h.shape, 64, ('f4', 'f2', 'f4'))
+    zoom()
+    off *= cell*cell
+    say(f'glaciers {(thick > 8).mean():.3f} of the map, {thick.max():.0f} m thick')
+    strips = [dict(t, x=float(t['x']+zero[0]), z=float(t['z']+zero[1])) for t in sheet['strips'] if t['type'] != 'port']
+    for t in strips:
+        field.grade(h, cell, t)
+    off[inlet(h, cell)] += UPSTREAM
+    n = round(world.cell/cell)
+    under = block(h, sea, n)
+    s = dict(h=h, ice=thick, water=off, gates=np.zeros(h.shape, bool), plain=plain, shore=sea, strips=strips, zero=zero, sheet=sky)
+    del h, thick, off, plain, sea
+    whole = SimpleNamespace(cell=cell, seed=seed, frame=(0., 0., HEIGHT), maps=dict(till=drape(slow['till'], 20., 1)))
+    field.flood(whole, s)
+    for k in ('water', 'gates', 'plain', 'shore'):
+        del s[k]
+    near, part = about(home, s, None, slow)
+    ways.lay(near, part)
+    low = field.half(s['head'])*np.float32(.1)
+    def stone(a, b):
+        look(a, b, 20.)
+        return geology.rock(World(20., low[a:b], seed, {k: drape(slow[k], 20., 1) for k in ('raised', 'lava')}), crust)[2]
+    kind = banded(stone, low.shape, 0, ('u1',))
+    zoom()
+    door = inlet(low, 20.)
+    del low
+    public.mkdir(parents=True, exist_ok=True)
+    m = round(world.cell/20)
+    (public/'rock.bin').write_bytes(gzip.compress(kind[m//2::m, m//2::m].tobytes(), 9, mtime=0))
+    w = field.plants(world, crust, whole, s, kind, door=door, inflow=UPSTREAM)
+    _, more, about_w = about(home, s, w, slow)
+    part.update(more, ways=part['ways'], bridges=part['bridges'], way=part['way'], strips=part['strips'])
+    part['falls'] = field.waterfalls(near, part)
+    j0, k0 = (-int((z/cell-2200)//880)-1 for z in (zero[1], zero[0]))
+    names = [(j, k) for j in range(j0, j0+37) for k in range(k0, k0+26)]
+    wanted = field.tiles(whole, s, w, public, names)
+    water = block(s['head'], ~s['sea'], n)*.1
+    depth = block(s['code']*(s['code'] <= 220), None, n)*.1
+    wet = block(((s['code'] > 0) & (s['code'] <= 220)).astype('u1'), None, n)
+    lakes = np.where(wet > .5, depth/np.maximum(wet, .1), 0)
+    trees = block(np.clip(w.maps['cover'][:4].sum(0), 0, 1), None, m)
+    broad = under+water, lakes, trees, block(s['ice'], None, n)
+    field.write(world, near, part, about_w, public, to, wanted, broad)
+
+
+def block(a, mask, n):
+    """Means over squares of n cells, with nothing where `mask` is false."""
+    rows, cols = a.shape[0]//n, a.shape[1]//n
+    out = np.empty((rows, cols), 'f')
+    for r in range(rows):
+        part = a[r*n:r*n+n, :cols*n].astype('f')
+        if mask is not None:
+            part *= mask[r*n:r*n+n, :cols*n]
+        out[r] = part.reshape(n, cols, n).mean((0, 2))
+    return out
+
+
 if __name__ == '__main__':
     ask = argparse.ArgumentParser()
     ask.add_argument('world'); ask.add_argument('near'); ask.add_argument('sheet'); ask.add_argument('out')
-    ask.add_argument('--fine', type=float, default=10.)
+    ask.add_argument('--public', default='public/worldsim'); ask.add_argument('--to', default='src/survey.json')
     args = ask.parse_args()
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     (world, crust), (home, _) = load(args.world), load(args.near)
-    map_ = json.loads(Path(args.sheet).read_text())['map']
-    grow(world, crust, home, (-map_['west'], -map_['north']), out, args.fine)
+    sheet = json.loads(Path(args.sheet).read_text())
+    if not (out/'ground.npy').exists():
+        grow(world, crust, home, (-sheet['map']['west'], -sheet['map']['north']), out)
+    live(world, crust, home, sheet, out, Path(args.public), Path(args.to))

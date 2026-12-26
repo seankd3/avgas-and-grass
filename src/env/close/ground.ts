@@ -1,7 +1,7 @@
 import survey from '../../survey.json'
 import { altitude, apron, bank, clamp, ice, smooth, strips } from '../../land'
 import { townGap } from '../../clearings'
-import { ecology, region, runoff, signedInland, wayGap } from '../../worldsim'
+import { ecology, hasFreshwater, runoff, signedInland, wayGap } from '../../worldsim'
 import type { Ground, Site } from './erode'
 
 const sites = Object.values(survey.sites)
@@ -13,7 +13,7 @@ const sites = Object.values(survey.sites)
 function free(x: number, z: number, grow: number) {
   let f = smooth(4, 16, apron(x, z) - grow) * smooth(4, 14, bank(x, z) - grow)
   if (!f) return 0
-  if (region?.hasFreshwater(x - grow, z - grow, 2 * grow, 0)) {
+  if (hasFreshwater(x - grow, z - grow, 2 * grow)) {
     f *= smooth(0.05, 0.24, -signedInland(x, z))
     for (let v = -grow; f && v <= grow; v += Math.min(grow, 8))
       for (let u = -grow; u <= grow; u += Math.min(grow, 8)) if (signedInland(x + u, z + v) > 0) return 0

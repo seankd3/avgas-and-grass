@@ -3,6 +3,8 @@ import { baseline, seasonModifiers, type Season, type SeasonName } from './wilde
 import * as T from 'three'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
+import { roam, settle } from './roam'
+import { pourer } from './render/pour'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { sward } from './env/flora/sward'
@@ -30,7 +32,8 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const close = closeGround(renderer)
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close)
+  const maps = pourer(renderer)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
@@ -78,8 +81,12 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
+    /** Bring the detailed land to a place before anyone stands there. */
+    settle,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
+      roam(camera.position)
+      maps.update()
       plantWind.update()
       grass(camera.position)
       meadow(camera.position, current)

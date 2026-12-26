@@ -5,7 +5,8 @@ rows to spare on both sides, and lands in memory they all share.
 """
 import mmap, multiprocessing as mp, os
 import numpy as np
-from world import HEIGHT, WIDTH, World, axes, drape, spread, zoom
+import world
+from world import HEIGHT, WIDTH, shape_of, zoom
 
 BIG = 60_000_000  # below this a map is worked in one go
 JOBS = int(os.environ.get('BANDS', os.cpu_count() or 4))
@@ -62,3 +63,16 @@ def local(work, *arrays, pad, dtypes=('f4',)):
         got = work(*arrays)
         return list(got) if isinstance(got, tuple) else got
     return banded(lambda a, b: work(*(x[a:b] for x in arrays)), shape, pad, dtypes)
+
+
+def noise(cell, *how):
+    """`world.noise`, however big the part in view."""
+    shape = shape_of(cell)
+    if shape[0]*shape[1] < BIG:
+        return world.noise(cell, *how)
+    def work(a, b):
+        look(a, b, cell)
+        return world.noise(cell, *how)
+    out = banded(work, shape)
+    zoom()
+    return out

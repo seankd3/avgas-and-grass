@@ -17,14 +17,16 @@ import type { CloseGround } from './close'
 import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
+import type { pourer } from '../render/pour'
 import { trackGround, trackLib, trackUniforms } from '../fx/tracks/shader'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.
-type Fields = { cover: T.DataArrayTexture; relief: T.DataTexture; dispose(): void }
-const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
+type Fields = { cover: T.IUniform<T.DataArrayTexture>; relief: T.IUniform<T.DataTexture>; middle: T.IUniform<T.Vector2>; dispose(): void }
+type Pour = ReturnType<typeof pourer>['pour']
+const providers = import.meta.glob<{ createTerrainFields(pour?: Pour): Fields | undefined }>('./fields.ts', {
   eager: true,
 })
 
@@ -37,6 +39,7 @@ export function terrain(
   season = () => baseline,
   fullDetail = true,
   close?: CloseGround,
+  pour?: Pour,
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
@@ -47,7 +50,7 @@ export function terrain(
   const patterns = stack([crownAtlas(), jointMap()])
   const ridges = ridgeMap()
   const pbr = createPbrTerrain(fullDetail)
-  const fields = providers['./fields.ts']?.createTerrainFields()
+  const fields = providers['./fields.ts']?.createTerrainFields(pour)
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
   function release() {
     material.removeEventListener('dispose', release)
@@ -65,8 +68,9 @@ export function terrain(
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
     if (fields) {
-      shader.uniforms.cover = { value: fields.cover }
-      shader.uniforms.worldRelief = { value: fields.relief }
+      shader.uniforms.cover = fields.cover
+      shader.uniforms.worldRelief = fields.relief
+      shader.uniforms.landMiddle = fields.middle
     }
     shader.uniforms.patterns = { value: patterns }
     shader.uniforms.field = { value: field }
@@ -80,7 +84,7 @@ export function terrain(
     const varyings =
       'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
     shader.vertexShader =
-      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
+      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
       varyings + closeLib + closeLift +
       canopyLift +
       shader.vertexShader.replace(
@@ -98,9 +102,10 @@ export function terrain(
         // Inside the survey the weather pass brings a finer land shadow,
         // and the relief map how much sky each point can see.
         #ifdef TERRAIN_FIELDS
-          float outer = smoothstep(21480.,21870.,max(abs(position.x),abs(position.z)));
+          vec2 off = position.xz-landMiddle;
+          float outer = smoothstep(21480.,21870.,max(abs(off.x),abs(off.y)));
           species.w *= outer;
-          float openSky = textureLod(worldRelief,(position.xz+22005.)/44010.,0.).a;
+          float openSky = textureLod(worldRelief,(off+22005.)/44010.,0.).a;
           lightResponse.x *= mix(mix(.36,1.,openSky),1.,outer);
         #endif
         transformed.y += canopyLift(range,biome.z,grove.x);
@@ -120,10 +125,12 @@ export function terrain(
       #ifdef TERRAIN_FIELDS
         uniform sampler2D worldRelief;
         uniform highp sampler2DArray cover;
+        // Middle of the land the maps show. It moves with the player.
+        uniform vec2 landMiddle;
         // Metres from the middle of the nearest road or trail, signed by side,
         // and half the width of its bed. src/worldsim.ts reads it alike.
         vec2 wayAt(vec2 p){
-          vec2 c = clamp((p+22000.)/20.,vec2(0.),vec2(2199.999));
+          vec2 c = clamp((p-landMiddle+22000.)/20.,vec2(0.),vec2(2199.999));
           ivec2 i = ivec2(c);
           vec2 f = c-vec2(i);
           vec2 a = texelFetch(cover,ivec3(i,2),0).rg*255., b = texelFetch(cover,ivec3(i+ivec2(1,0),2),0).rg*255.;
@@ -170,8 +177,9 @@ export function terrain(
         vec2 pDx = dFdx(p), pDy = dFdy(p);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         #ifdef TERRAIN_FIELDS
-          vec2 reliefUV = (p+22005.)/44010.;
-          float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
+          vec2 off = p-landMiddle;
+          vec2 reliefUV = (off+22005.)/44010.;
+          float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)));
           if(!submerged && reliefRegion>0. && dist>180.){
             vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44010.,pDy/44010.);
             vec2 wNxz = wRel.rg*2.-1.;
@@ -317,8 +325,8 @@ export function terrain(
           #ifdef TERRAIN_FIELDS
             // 20 m texels, north at v=0. Preserve local relief between
             // samples and fade to the procedural material at the map edge.
-            vec2 regionUV = (p+22010.)/44020.;
-            float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
+            vec2 regionUV = (off+22010.)/44020.;
+            float region = 1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)));
             vec4 water = textureGrad(cover,vec3(regionUV,0.),pDx/44020.,pDy/44020.);
             vec4 coverMap = textureGrad(cover,vec3(regionUV,1.),pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);

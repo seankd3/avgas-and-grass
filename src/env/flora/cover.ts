@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
-import { region } from '../../worldsim'
+import { hasFreshwater } from '../../worldsim'
 import { plotCache } from '../../render/plots'
 import { dryPlant } from './clearance'
 import { canopy } from '../canopy'
@@ -134,7 +134,7 @@ export function groundPlots(
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
       const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
-      const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
+      const freshwater = hasFreshwater(u * 8 - 4, v * 8 - 4, 16)
       function clear(x: number, z: number) {
         return apron(x, z) >= 3 && !barren(x, z) && (!freshwater || dryPlant(x, z)) &&
           !nearSupply(x, z, 0.4) &&

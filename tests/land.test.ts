@@ -1,7 +1,7 @@
 import { townGap } from '../src/clearings'
 import { expect, it } from 'vitest'
 import { altitude, bank, barren, falls, ice, localPoint, strips, surveyLimit, worldBounds } from '../src/land'
-import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth } from '../src/worldsim'
+import { ecology, farHeight, freshwaterKind, inland, region, Region, runoff, signedInland, wayGap, coverWidth, surveyStep, surveyWidth, towns, ways } from '../src/worldsim'
 import { placesFrom } from '../src/career/places'
 import { awayLayout, homeLayout } from '../src/career/office'
 import { createTerrainFields } from '../src/env/fields'
@@ -24,7 +24,7 @@ it('gives every field the stories know a level bed on ground that suits it', () 
   expect(strips.slice(0, 10).map(s => s.name)).toEqual(['Spruce Creek', 'Otter Bar', 'Tamarack', 'Copper Jack', 'Loon Lake',
     'Split Tail', 'Blue Tongue', 'Needle Pass', 'Cape Seal', 'Last Light'])
   // Towns bring fields of their own.
-  for (const s of ports) expect(data.towns.some(t => t.name === s.name), s.name).toBe(true)
+  for (const s of ports) expect(towns.some(t => t.name === s.name), s.name).toBe(true)
   expect(strips[0]).toMatchObject({ x: 0, z: -190, heading: 0 })
   const places = placesFrom(strips)
   for (const [i, s] of strips.entries()) {
@@ -163,7 +163,7 @@ it('finds fresh water from its index at every seam and never wraps around an edg
     }
   expect(checked).toBeGreaterThan(50)
   expect(data.hasFreshwater(surveyLimit + 1000, 0, 128, 0)).toBe(false)
-  const made = new Region(true), alone = new Region(true)
+  const made = new Region(0, 0, 'chart'), alone = new Region(0, 0, 'chart')
   made.water[5 * n] = made.water[5 * n + 1] = made.water[5 * n - 1] = alone.water[5 * n - 1] = 235
   const x = surveyLimit - 2, z = -surveyLimit + 4 * surveyStep + 5
   expect(signedInland(x, z, made)).toBeCloseTo(signedInland(x, z, alone), 6)
@@ -173,10 +173,10 @@ it('finds fresh water from its index at every seam and never wraps around an edg
 it('hands the terrain its plants, gravel, snow and ice without shifting them', () => {
   const { cover, relief, dispose } = createTerrainFields()!
   let disposed = 0
-  for (const texture of [cover, relief]) texture.addEventListener('dispose', () => disposed++)
-  expect(cover.image.width).toBe(coverWidth)
-  expect(relief.image.width).toBe(surveyWidth)
-  const layer = 4 * coverWidth * coverWidth, bytes = cover.image.data as Uint8Array
+  for (const texture of [cover.value, relief.value]) texture.addEventListener('dispose', () => disposed++)
+  expect(cover.value.image.width).toBe(coverWidth)
+  expect(relief.value.image.width).toBe(surveyWidth)
+  const layer = 4 * coverWidth * coverWidth, bytes = cover.value.image.data as Uint8Array
   const h = bytes.subarray(0, layer), s = bytes.subarray(layer, 2 * layer)
   const peak = Array(8).fill(0)
   for (let j = 0; j < coverWidth; j += 22)
@@ -197,7 +197,7 @@ it('hands the terrain its plants, gravel, snow and ice without shifting them', (
   expect(Math.min(...peak.slice(0, 7))).toBeGreaterThan(60)
   // The roads lie in the third, as the game reads them from the survey.
   const w = bytes.subarray(2 * layer), n = coverWidth * coverWidth
-  for (let i = 0; i < n; i += 97) if (w[4 * i] !== data.ways![i] || w[4 * i + 1] !== data.ways![n + i]) throw Error(`Misplaced road at ${i}`)
+  for (let i = 0; i < n; i += 97) if (w[4 * i] !== ways![i] || w[4 * i + 1] !== ways![n + i]) throw Error(`Misplaced road at ${i}`)
   dispose()
   expect(disposed).toBe(2)
 })

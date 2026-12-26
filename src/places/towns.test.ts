@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { clearOf, townGap } from '../clearings'
 import { approach, barren, localPoint, strips, surveyAltitude, surveyLimit } from '../land'
 import { ecology } from '../env/ecology'
-import { inland, region, wayGap } from '../worldsim'
+import { inland, towns, wayGap } from '../worldsim'
 import { corners, overlap, solid } from './solid'
 import { landOn, open, patchOf, raise, type Raised } from './village/raise'
 
-const towns = region!.towns, streets = towns.flatMap(t => t.streets)
+const streets = towns.flatMap(t => t.streets)
 const orderOf = (id: number) => {
   const patch = patchOf(streets[id])
   for (let j = 0; j < patch.side; j++)

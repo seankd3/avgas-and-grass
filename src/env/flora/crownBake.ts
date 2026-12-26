@@ -112,7 +112,7 @@ function subjectMaterial(map: T.Texture) {
         vec3 tone=texel.rgb*vColor;
         // Needles crowd the upper bole of a spruce from every side. Drawn as
         // bark it reads from afar as a pole nailed to the front of the crown.
-        if(conifer && leaf<.5) tone=mix(tone,vec3(.040,.055,.028),smoothstep(.07,.26,vPoint.y));
+        if(conifer && leaf<.5) tone=mix(tone,vec3(.045,.075,.03),.8*smoothstep(.07,.26,vPoint.y));
         albedo=vec4(tone*shade,1.);
         relief=vec4(facet*.5+.5,leaf);
       }

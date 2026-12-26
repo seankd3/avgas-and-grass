@@ -32,7 +32,7 @@ export const crownHue = /* glsl */ `
       // the clear gold of birch and poplar, with some trees still green.
       float ratio=tint.x/max(.001,tint.y), turned=clamp((ratio-1.27)/1.1,0.,1.);
       float gold=clamp(.5+.6*turned+.8*(own-.5),0.,1.);
-      return vec3(mix(.8,1.3,gold)/ratio,mix(1.02,.93,gold),mix(.95,1.1,gold));
+      return 1.2*vec3(mix(.8,1.32,gold)/ratio,mix(1.02,.93,gold),mix(.95,1.1,gold));
     }
     vec3 needles=mix(vec3(.74,.86,1.02),vec3(1.12,1.07,.80),own);
     return id<4. ? needles : needles*vec3(.88,.92,.96);

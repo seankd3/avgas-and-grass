@@ -240,7 +240,7 @@ function white(id: number, radius: number): Form {
     form = random(7307 + 53 * id)
   const lean = spruceBow(rng)
   const height = 0.992
-  const limbs = [axis(lean, height, radius, 0.14, 9, 0)]
+  const limbs = [axis(lean, height, radius, 0.05, 9, 0)]
   const profile = whiteCrowns[id]
   const { whorls, infill: between } = profile
   const base = profile.base + form() * 0.03
@@ -298,7 +298,7 @@ function black(id: number, radius: number): Form {
   const lean = spruceBow(rng)
   const height = 0.992
   const wobble = [0, 0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
-  const limbs = [axis(lean, height, radius, 0.14, 9, 0, wobble)]
+  const limbs = [axis(lean, height, radius, 0.05, 9, 0, wobble)]
   const base = 0.015 + form() * 0.02
   const stations: { t: number; part: number }[] = []
   for (let j = 0; j < 16; j++) stations.push({ t: form() * 0.1, part: 0 })

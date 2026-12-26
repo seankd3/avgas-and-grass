@@ -194,10 +194,12 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
   // Balsam poplar bark is grey and deeply furrowed.
   if (kind === 'poplar') bole.setRGB(0.95, 1.12, 1.22)
   // The dark footing blends up into the pale stem over the ring between them.
+  // The young top of a spruce is clad in needles of its own.
+  const leader = new T.Color(0.42, 0.66, 0.3)
   const ring = (i: number, dark: number) =>
     i < dark ? bark
       : i === dark && dark ? bark.clone().lerp(bole, 0.45)
-        : spruce && i > 3 ? bole.clone().multiplyScalar(i > 4 ? 0.55 : 0.78) : bole
+        : spruce && i > 3 ? (i > 4 ? leader : bole.clone().multiplyScalar(0.7)) : bole
   for (const { points, radii, sides, dark } of limbs)
     for (let i = 1; i < points.length; i++)
       tree.stem(
@@ -290,7 +292,7 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
           const inner = color.clone().multiplyScalar(i ? 1.42 * shelf : 0.86)
           // Each slope runs on past the wood. Seen along one of them, the other
           // still ends in shoots and not in a ruled line.
-          const past = 0.3
+          const past = 0.6
           const [v0, v1] = side < 0 ? [low, 0.5 + past * (0.5 - low)] : [0.5 - past * (high - 0.5), high]
           const u: [number, number] = [0.004 + 0.985 * along[i], 0.004 + 0.985 * along[i + 1]]
           const edge = [eave[i], eave[i + 1]]

@@ -355,7 +355,9 @@ export function crownsMaterial(
       float coverage=clamp((rawAlpha-cutoff)/width+.5,0.,1.);
       // Near the walking ring each texel is a hand's breadth of twigs and sky.
       // Give multisampling its share of both instead of a hard paper edge.
-      float openness=.85*magnified;
+      // A hard edge fuses small leaves into large ones, so broadleaved crowns
+      // stay open at every distance.
+      float openness=.85*mix(1.,magnified,isConifer);
       float airy=clamp((sampleColor.a+.8*(rawAlpha-solid)-.26)*2.+.5,0.,1.)*smoothstep(0.,.6,visibility);
       coverage=mix(coverage,airy,openness);
       if(visibility<.03 || coverage<.05) discard;
@@ -640,8 +642,8 @@ export function branchMaterial(
           float crowded = smoothstep(1.2,5.,sqrt(area)*float(textureSize(map,0).x)) * step(.01,leaf) * (1.-fadeOut);
           // Boughs that overlap share their samples, so each has to fill a
           // little more than its own share or the sky pricks through.
-          width = mix(width,.5,crowded);
-          cutoff = mix(cutoff,.26,crowded);
+          width = mix(width,.62,crowded);
+          cutoff = mix(cutoff,.35,crowded);
           diffuseColor.a = clamp((rawAlpha-cutoff)/width+.5,0.,1.);
           if(fadeOut > .97 || diffuseColor.a < .05) discard;
         `,

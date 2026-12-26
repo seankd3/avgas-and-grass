@@ -76,7 +76,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   /** How deep a shovel has cleared the snow, or the soft top of the mud, m. Weather fills it in again. */
   function dug(x: number, z: number, snowy: boolean) {
     let depth = 0
-    for (const m of store.within(x, z, x, z)) {
+    for (const m of store.near(x, z)) {
       // A spadeful is square. A ski going sideways is as wide, but never as short.
       if (m.shape !== 'strip' || m.width < 0.9 * spade || Math.abs(m.length - spade) > 0.03 || snowy !== inSnow(m.ground)) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos

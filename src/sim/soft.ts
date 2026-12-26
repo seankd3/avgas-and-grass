@@ -104,8 +104,10 @@ export type Going = Snow & Kind & {
   low: number
   /** An old rut in the soil under the wheel, m. */
   rut: number
+  /** How far a drift or a ploughed bank stands above the ground here, m. */
+  rise: number
 }
-export const firm = (): Going => ({ fresh: 0, old: 0, crust: 0, damp: 0, glaze: 0, soak: 0, packed: 0, low: 0, rut: 0 })
+export const firm = (): Going => ({ fresh: 0, old: 0, crust: 0, damp: 0, glaze: 0, soak: 0, packed: 0, low: 0, rut: 0, rise: 0 })
 /** Drying mud clings hardest. Dry it lets go, and running wet it slides off. */
 export const sticky = (soak: number) => smooth(0.1, 0.35, soak) * (1 - 0.8 * smooth(0.5, 0.9, soak))
 

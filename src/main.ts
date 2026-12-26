@@ -12,6 +12,7 @@ import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, wor
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
+import { Drifts } from './sim/drifts'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { createTapes, type TapeFrame } from './cockpit/tape'
@@ -145,7 +146,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
-const tracks = createTracks(renderer, world.season, trails)
+const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), scene)
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -204,7 +205,7 @@ const career = createCareer(scene, {
     return {
       ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
       baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
-      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z), temperatureC: temp - 0.0065 * Math.max(0, p.y),
+      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z, false), temperatureC: temp - 0.0065 * Math.max(0, p.y),
       power: faults.power * faults.thrust, grounded: faults.seized,
     }
   },

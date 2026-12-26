@@ -139,6 +139,7 @@ export function closeGround(renderer: T.WebGLRenderer) {
       const above = camera.y - altitude(camera.x, camera.z)
       for (const r of near) r.move(camera, above)
       closeUniforms.closeAmount.value = near.map(r => r.amount())
+      closeUniforms.closeEye.value.copy(camera)
       ask()
     },
     dispose() {

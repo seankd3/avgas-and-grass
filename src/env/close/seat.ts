@@ -9,6 +9,7 @@ const uv = (k: number) => `(p+${glsl((fine * rings[k].scale) / 2)})/${glsl(rings
 export const closeUniforms: Record<string, T.IUniform> = {
   closeMap: { value: null as T.Texture | null },
   closeAmount: { value: rings.map(() => 0) },
+  closeEye: { value: new T.Vector3() },
 }
 
 const each = (line: (k: number) => string) => rings.map((_, k) => line(k)).join('\n')
@@ -54,18 +55,20 @@ export const closeSample = /* glsl */ `
 
 /**
  * Stand whatever a material draws on the ground worked out nearby. \`root\` is
- * GLSL for the world position of its foot.
+ * GLSL for the world position of its foot. A shadow is drawn from the sun, so a
+ * depth material measures from the pilot's eye instead of from its own camera.
  */
 export function seat<M extends T.Material>(material: M, root: string) {
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey
+  const eye = material instanceof T.MeshDepthMaterial ? 'closeEye' : 'cameraPosition'
   material.onBeforeCompile = function (shader, renderer) {
     before.call(this, shader, renderer)
     Object.assign(shader.uniforms, closeUniforms)
-    shader.vertexShader = closeLib + closeLift + shader.vertexShader.replace('#include <project_vertex>', `
+    shader.vertexShader = 'uniform vec3 closeEye;\n' + closeLib + closeLift + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vec3 foot = ${root};
-      mvPosition += viewMatrix*vec4(0.,closeLift(foot.xz,distance(cameraPosition,foot)),0.,0.);
+      mvPosition += viewMatrix*vec4(0.,closeLift(foot.xz,distance(${eye},foot)),0.,0.);
       gl_Position = projectionMatrix*mvPosition;
     `)
   }

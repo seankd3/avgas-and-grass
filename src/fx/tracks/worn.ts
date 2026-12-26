@@ -1,11 +1,15 @@
-import { altitude } from '../../land'
+import { altitude, noise } from '../../land'
 import { tread, type Line, type Trails } from '../../wildlife/trails'
 import type { Stroke } from './mask'
 
+// The trough from its shoulders to its floor: share of the width, of the depth and of the wear.
+const trough = [[1.7, 0.12, 0.3], [1.2, 0.35, 0.55], [0.9, 0.65, 0.8], [0.6, 1, 1]] as const
+const pace = 0.6 // m of trail between one wander and the next
+
 /**
- * Game trails, drawn with the marks: a bare tread, trampled plants on both sides and, close by, the
- * prints of whoever walked there. They are worn every day, so weather never takes them. `lying` is
- * the snow at a height, m, which hides them.
+ * Game trails, drawn with the marks: a shallow trough of bare soil between trampled plants, never
+ * quite straight or even, and, close by, the prints of whoever walked there. They are worn every
+ * day, so weather never takes them. `lying` is the snow at a height, m, which hides them.
  */
 export function wornTrails(trails: Pick<Trails, 'within'>, lying: (height: number) => number) {
   const heights = new WeakMap<Line, Float32Array>()
@@ -23,8 +27,13 @@ export function wornTrails(trails: Pick<Trails, 'within'>, lying: (height: numbe
       if (deep <= 0) return
       // From the air the tread and its trampled edges are one line.
       if (texel >= 1) return stroke(x[k], z[k], sin, cos, length, 2 * half + 1, deep, 0, 0, 0, 0.24 + 0.08 * use)
-      stroke(x[k], z[k], sin, cos, length, 2 * half + 0.9, Math.min(deep, 0.006), 0, 0, 0, 0.17)
-      stroke(x[k], z[k], sin, cos, length, 2 * half, deep, 0, 0.12, 0, 0.36)
+      const step = texel < 0.1 ? pace : length
+      for (let u = 0; u < length; u += step) {
+        const px = x[k] + sin * u, pz = z[k] + cos * u
+        const wander = 0.5 * half * (noise(px * 1.3, pz * 1.3) - 0.5), room = 0.75 + 0.5 * noise(px * 0.9 + 40, pz * 0.9)
+        for (const [width, share, bare] of trough)
+          stroke(px + cos * wander, pz - sin * wander, sin, cos, Math.min(step, length - u), 2 * half * width * room, deep * share, 0, 0, 0, 0.3 * bare)
+      }
       if (texel < 0.1)
         for (let n = 0; n < 5; n++) {
           // Two files of feet, never quite in step. The same prints each time it is drawn.

@@ -16,7 +16,7 @@ import { Plume, puffLife, type Wind } from './smoke'
 export type Altitude = (x: number, z: number) => number
 export interface Target {
   object: T.Object3D
-  kind: 'slip' | 'cargo' | 'door' | 'fuel' | 'squawk' | 'catalog' | 'rest' | 'tray' | 'logbook' | 'cash'
+  kind: 'slip' | 'cargo' | 'door' | 'fuel' | 'squawk' | 'catalog' | 'leaf' | 'rest' | 'tray' | 'logbook' | 'cash'
   id: string
   reach: number
 }

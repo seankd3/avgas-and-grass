@@ -315,6 +315,7 @@ export const upgrades = {
   floats: { name: 'EDO 2000 straight floats', price: 9800, note: 'Rebuilt pair, 263 lb. Hank swaps wheels and floats at Spruce Creek, no charge' },
 } as const satisfies Record<keyof Equipment | 'floats', { name: string; price: number; note: string }>
 export type Upgrade = keyof typeof upgrades
+export const forSale = (owned: readonly Upgrade[]) => (Object.keys(upgrades) as Upgrade[]).filter((u) => !owned.includes(u))
 export const equipment = (owned: readonly Upgrade[]): Equipment => ({
   pod: owned.includes('pod'),
   gross: owned.includes('gross'),

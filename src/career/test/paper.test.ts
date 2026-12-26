@@ -1,5 +1,6 @@
 // Nothing written on paper runs off it. The pages are drawn onto a recording canvas, with the
 // letter widths of the real typefaces, for every job, rescue and memory the game can print.
+import { forSale } from '../economy'
 import { describe, expect, it } from 'vitest'
 import { strips as worldStrips } from '../../land'
 import { healthy } from '../../systems'
@@ -125,7 +126,8 @@ describe('paper', () => {
       draw(512, 704, (c) => print.squawkSheet(c, career))
       for (let m = 0; m < 12; m++) draw(384, 448, (c) => print.calendar(c, startMinutes + m * 30 * 1440))
       const kit = ['pod', 'gross', 'longRange', 'vgs'] as const
-      for (let n = 0; n <= kit.length; n++) draw(512, 640, (c) => print.catalog(c, kit.slice(0, n) as never, 1e6))
+      for (let n = 0; n <= kit.length; n++)
+        for (const u of forSale(kit.slice(0, n))) draw(512, 640, (c) => print.catalog(c, kit.slice(0, n), 1e6, u))
     }
     expect({ off: uniq(off), squeezed: uniq(squeezed), lost: uniq(lost) }).toEqual({ off: [], squeezed: [], lost: [] })
   })

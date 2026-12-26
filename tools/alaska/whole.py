@@ -297,7 +297,7 @@ def live(world, crust, home, sheet, out, public, to):
         field.grade(h, cell, t)
     off[inlet(h, cell)] += UPSTREAM
     n = round(world.cell/cell)
-    under = block(h, sea, n)
+    under = block(h, sea, n//2)
     s = dict(h=h, ice=thick, water=off, gates=np.zeros(h.shape, bool), plain=plain, shore=sea, strips=strips, zero=zero, sheet=sky)
     del h, thick, off, plain, sea
     whole = SimpleNamespace(cell=cell, seed=seed, frame=(0., 0., HEIGHT), maps=dict(till=drape(slow['till'], 20., 1)))
@@ -329,12 +329,13 @@ def live(world, crust, home, sheet, out, public, to):
     j0, k0 = (-int((z/cell-2200)//880)-1 for z in (zero[1], zero[0]))
     names = [(j, k) for j in range(j0, j0+37) for k in range(k0, k0+26)]
     wanted = field.tiles(whole, s, w, public, names)
-    water = block(s['head'], ~s['sea'], n)*.1
+    tall = under+block(s['head'], ~s['sea'], n//2)*.1
+    field.horizon(tall, public)
     depth = block(s['code']*(s['code'] <= 220), None, n)*.1
     wet = block(((s['code'] > 0) & (s['code'] <= 220)).astype('u1'), None, n)
     lakes = np.where(wet > .5, depth/np.maximum(wet, .1), 0)
     trees = block(np.clip(w.maps['cover'][:4].sum(0), 0, 1), None, m)
-    broad = under+water, lakes, trees, block(s['ice'], None, n)
+    broad = block(tall, None, 2), lakes, trees, block(s['ice'], None, n)
     field.write(world, near, part, about_w, public, to, wanted, broad)
 
 

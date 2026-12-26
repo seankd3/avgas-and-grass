@@ -658,6 +658,11 @@ def chart(big, lakes, canopy, ice, public):
     (public/'chart.bin').write_bytes(gzip.compress(raw, 9, mtime=0))
 
 
+def horizon(big, public):
+    """The same ground at 100 m, for the ranges seen from afar."""
+    (public/'far.bin').write_bytes(gzip.compress(wrung(np.rint((np.clip(big, -999, 5500)+1000)*10).astype('<u2')), 9, mtime=0))
+
+
 def write(world, near, s, w, public, sheet, wanted, broad):
     """Pack the whole map, the roads and the list of what stands about home."""
     cell = near.cell
@@ -769,4 +774,6 @@ if __name__ == '__main__':
     public = Path(args.public)
     public.mkdir(parents=True, exist_ok=True)
     wanted = tiles(near, s, w, public, [(j, k) for j in range(5) for k in range(5)])
-    write(world, near, s, w, public, Path(args.sheet), wanted, laid_back(world, near, s))
+    broad = laid_back(world, near, s)
+    horizon(resample(broad[0], tuple(2*n for n in world.shape)), public)
+    write(world, near, s, w, public, Path(args.sheet), wanted, broad)

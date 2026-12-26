@@ -108,6 +108,7 @@ a cockpit).
 | `ways.bin` | At 20 m, around home, side and distance of the nearest road, and the width of its bed |
 | `towns.bin` | Every town: streets, lots, houses, walks, fences and what is solid, as JSON |
 | `chart.bin` | The whole map at 200 m: height, lakes, forest and ice |
+| `far.bin` | The whole map's height at 100 m, for ranges on the horizon |
 
 Water is 0 on dry ground, 1 to 220 for a lake's depth in decimetres, 221 to 254
 for a river's and 255 for the sea. Runoff holds the direction of flow in three

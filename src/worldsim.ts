@@ -33,9 +33,9 @@ const stored = new Set(survey.tiles)
 const pause = () => new Promise<void>(done => setTimeout(done))
 
 // Undo field.py `wrung`: steps along rows, then down them.
-function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z: number, value: number) => void) {
-  const above = new Uint16Array(n), all = n * n
-  for (let z = 0, k = at; z < n; z++)
+function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z: number, value: number) => void, rows = n) {
+  const above = new Uint16Array(n), all = n * rows
+  for (let z = 0, k = at; z < rows; z++)
     for (let x = 0, run = 0; x < n; x++, k++) {
       const code = bytes[k] | (bytes[k + all] << 8)
       run += (code >>> 1) ^ -(code & 1)
@@ -209,9 +209,12 @@ export class Chart {
   readonly lake: Uint8Array
   readonly canopy: Uint8Array
   readonly ice: Uint8Array
-  constructor(bytes: Uint8Array) {
+  /** The ground again at twice the detail, in decimetres from 1000 m below the sea. Ranges on the horizon are drawn from it. */
+  readonly far = new Uint16Array(4 * this.cols * this.rows)
+  constructor(bytes: Uint8Array, far: Uint8Array) {
     const n = this.cols * this.rows
-    if (bytes.length !== 5 * n) throw Error('Invalid world chart')
+    if (bytes.length !== 5 * n || far.length !== 8 * n) throw Error('Invalid world chart')
+    unwring(far, 0, 2 * this.cols, (x, z, h) => { this.far[2 * z * this.cols + x] = h }, 2 * this.rows)
     for (let z = 0, i = 0; z < this.rows; z++)
       for (let x = 0, h = 0; x < this.cols; x++, i++) {
         h = (h + bytes[i] + (bytes[i + n] << 8)) & 65535
@@ -249,12 +252,12 @@ export function hasFreshwater(x: number, z: number, size: number, minDm = 0) {
 
 export async function loadRegion(read: Read, surface = false, chartOnly = false, row = 0, col = 0) {
   const need = chartOnly ? 'chart' : surface ? 'surface' : 'all'
-  const [map, roads, places, data] = await Promise.all([
-    read('chart'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
+  const [map, far, roads, places, data] = await Promise.all([
+    read('chart'), read('far'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
     new Region(row, col, need).fill(read)])
   if (roads) data.lay(homeWays = roads)
   if (places) towns = JSON.parse(new TextDecoder().decode(places))
-  chart = new Chart(map)
+  chart = new Chart(map, far)
   region = data
   // Only the page has places to look after. Workers build near the player.
   if (surface) homeRegion = data
@@ -317,18 +320,18 @@ if (requested && !onPage) self.addEventListener('message', ({ data }: MessageEve
 /** Cubic through the nodes of the whole map, metres above the sea. */
 export function farHeight(x: number, z: number) {
   if (!chart) return 0
-  const { height, cols, rows } = chart, { cell, west, north } = survey.map
+  const { far } = chart, cols = 2 * chart.cols, rows = 2 * chart.rows, { west, north } = survey.map, cell = survey.map.cell / 2
   const u = clip((x - west) / cell - 0.5, 0, cols - 1.001), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
   const a = Math.floor(u), b = Math.floor(v)
   const across = (row: number) => {
     const at = clip(row, 0, rows - 1) * cols
-    return cubic(height[at + Math.max(0, a - 1)], height[at + a], height[at + Math.min(cols - 1, a + 1)],
-      height[at + Math.min(cols - 1, a + 2)], u - a)
+    return cubic(far[at + Math.max(0, a - 1)], far[at + a], far[at + Math.min(cols - 1, a + 1)],
+      far[at + Math.min(cols - 1, a + 2)], u - a)
   }
-  return cubic(across(b - 1), across(b), across(b + 1), across(b + 2), v - b)
+  return cubic(across(b - 1), across(b), across(b + 1), across(b + 2), v - b) * 0.1 - 1000
 }
 
-function far(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
+function charted(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
   if (!chart) return 0
   const { cols, rows } = chart, { cell, west, north } = survey.map
   const u = clip((x - west) / cell - 0.5, 0, cols - 1.001), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
@@ -337,8 +340,8 @@ function far(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
   return (1 - tz) * ((1 - tx) * p[i] + tx * p[i + 1]) + tz * ((1 - tx) * p[i + cols] + tx * p[i + cols + 1])
 }
 /** Forest and glacier beyond the square, each 0 to 1. */
-export const farCanopy = (x: number, z: number) => far('canopy', x, z) / 255
-export const farIce = (x: number, z: number) => far('ice', x, z) / 255
+export const farCanopy = (x: number, z: number) => charted('canopy', x, z) / 255
+export const farIce = (x: number, z: number) => charted('ice', x, z) / 255
 
 const clip = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi : n)
 const cubic = (p: number, q: number, r: number, s: number, t: number) =>
@@ -485,7 +488,7 @@ export function freshwaterKind(x: number, z: number) {
 // Continue the water plane below the bank. Clamping here would snap the
 // shoreline to the next dry vertex of the terrain mesh.
 export function signedInland(x: number, z: number, data = landAt(x, z)) {
-  if (!data) return region ? far('lake', x, z) * 0.1 || -0.25 : -0.25
+  if (!data) return region ? charted('lake', x, z) * 0.1 || -0.25 : -0.25
   const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.min(width - 2, Math.floor(u)), b = Math.min(width - 2, Math.floor(v))
   const i = b * width + a, tx = Math.min(1, u - a), tz = Math.min(1, v - b)

@@ -176,13 +176,13 @@ export function relief(x: number, z: number, octaves = 7) {
   return ridges
 }
 
-// Beyond the close survey the 200 m map carries the ranges, and ridges that
-// grow with the slope stand in for the spurs it is too coarse to hold.
+// Beyond the detailed land a 100 m map carries the ranges, and ridges that grow
+// with the slope stand in for the gullies it is too coarse to hold.
 function farGround(x: number, z: number) {
   const h = farHeight(x, z)
   if (h < -40) return h
-  const slope = Math.hypot(farHeight(x + 200, z) - farHeight(x - 200, z), farHeight(x, z + 200) - farHeight(x, z - 200)) / 400
-  const rough = smooth(-40, 60, h) * (6 + 260 * Math.min(slope, 0.8)) * smooth(0.9, 0.2, farIce(x, z))
+  const slope = Math.hypot(farHeight(x + 100, z) - farHeight(x - 100, z), farHeight(x, z + 100) - farHeight(x, z - 100)) / 200
+  const rough = smooth(-40, 60, h) * (3 + 90 * Math.min(slope, 0.8)) * smooth(0.9, 0.2, farIce(x, z))
   return h + rough * (relief(x, z, 5) - 0.75)
 }
 function far(x: number, z: number) {

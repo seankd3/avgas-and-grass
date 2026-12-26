@@ -3,7 +3,7 @@ import { grow, limbs, sample, slimmer, taper, treeForm, type Form, type Kind, ty
 import { random } from '../../land'
 
 // Width ratios and base stem radius exactly as the prototype mesh uses them.
-const ratio = { white: 0.32, black: 0.21, birch: 0.61, aspen: 0.44, poplar: 0.51, alder: 1.3, willow: 1.12, snag: 0.21 }
+const ratio = { white: 0.32, black: 0.21, birch: 0.44, aspen: 0.36, poplar: 0.4, alder: 1.3, willow: 1.12, snag: 0.21 }
 const ids: [Kind, number][] = [
   ...[0, 1, 2, 3].map((id) => ['white', id] as [Kind, number]),
   ...[4, 5, 6, 7].map((id) => ['black', id] as [Kind, number]),

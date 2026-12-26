@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { atlasHeight, atlasWidth, crownHeight, crownWidth, gutter, row, sprayRow, stride } from '../crowns'
+import { crownShelter } from './transmission'
 import { girths, obliqueCamera, obliqueCells, obliqueHeight, obliqueWidth, tileHeight, tileWidth } from './oblique'
 
 // Photograph the walking-distance tree meshes into the distant crown atlas,
 // so a tree keeps its branches, leaf clusters and gaps when it becomes a card.
 //
-// color  RGB: premultiplied linear albedo with crown self-shadowing, A: coverage
+// color  RGB: premultiplied linear albedo with the shelter of the crown, A: coverage
 // relief RGB: premultiplied normal in prototype space, A: covered leaf fraction
 
 // Cells in pixels, measured from the top left of the atlas at 1×.
@@ -77,13 +78,14 @@ function subjectMaterial(map: T.Texture) {
         leaf=step(0.,flex);
         vColor=color;
         if(flex>0.) vColor*=vec3(.91,1.09,1.14);
-        else if(flex==0.) vColor*=mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,r));
+        else if(flex==0.) vColor*=1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,r));
         vNormal=leaf>0. ? normalize(normal+vec3(p.x,p.y-.43,p.z)*1.35) : normal;
         gl_Position=projectionMatrix*viewMatrix*vec4(p.x*girth,p.y,p.z*girth,1.);
       }
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
+      ${crownShelter}
       uniform sampler2D map;
       // 0 whole tree, 1 half a conifer to either side, 2 hardwood clusters.
       uniform int layer;
@@ -94,25 +96,19 @@ function subjectMaterial(map: T.Texture) {
       layout(location=0) out vec4 albedo;
       layout(location=1) out vec4 relief;
       void main() {
-        if(layer==1 && abs(vPoint.z)>.05+.62*abs(vPoint.x)) discard;
+        if(layer==1 && (abs(vPoint.z)>.05+.62*abs(vPoint.x) || leaf<.5)) discard;
         if(layer==2 && (vPoint.z<-.12 || leaf<.5)) discard;
         vec4 texel=texture(map,vUv,-.7);
         // Cut at the true edge of each needle and leaf, so the sky that shows
         // through a branch on foot still shows through its photograph.
         if(leaf>.5 && texel.a<.46) discard;
-        // Light reaches the outer shell and the leader. Shoots near the
-        // bole, and the lower skirt under them, stay in open shade.
-        float r=length(vPoint.xz);
-        float depth=conifer
-          ? r/(.05+.46*(1.-vPoint.y))
-          : length(vec3(vPoint.xz/.5,(vPoint.y-.6)/.4));
-        float open=smoothstep(.12,.95,depth);
         // The folds between neighbouring sprays face down or inwards.
         vec3 plane=normalize(cross(dFdx(vPoint),dFdy(vPoint)));
         vec3 n=normalize(vNormal);
         if(dot(plane,n)<0.) plane=-plane;
         vec3 facet=normalize(n+plane*(leaf>.5 ? .55 : 0.));
-        float shade=leaf>.5 ? mix(.5,conifer ? 1.04 : 1.22,open)*(.82+.2*facet.y) : .8;
+        // The sun and the sky fall on it when it is drawn, as on the mesh.
+        float shade=leaf>.5 ? crownShelter(vPoint,conifer) : 1.;
         vec3 tone=texel.rgb*vColor;
         // Needles crowd the upper bole of a spruce from every side. Drawn as
         // bark it reads from afar as a pole nailed to the front of the crown.
@@ -124,16 +120,19 @@ function subjectMaterial(map: T.Texture) {
   })
 }
 
-function copyMaterial(color: T.Texture, relief: T.Texture) {
+function copyMaterial(color: T.Texture, relief: T.Texture, depth: T.Texture) {
   return new T.ShaderMaterial({
     glslVersion: T.GLSL3,
     depthTest: false,
     depthWrite: false,
-    uniforms: { color: { value: color }, relief: { value: relief }, feather: { value: false } },
+    uniforms: { color: { value: color }, relief: { value: relief }, depth: { value: depth }, feather: { value: false }, span: { value: new T.Vector3() } },
     vertexShader: 'out vec2 vUv; void main() { vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D color, relief;
+      uniform highp sampler2D depth;
+      // The plate in tree heights, and the depth of its view.
+      uniform vec3 span;
       uniform bool feather;
       in vec2 vUv;
       layout(location=0) out vec4 a;
@@ -144,6 +143,25 @@ function copyMaterial(color: T.Texture, relief: T.Texture) {
         vec2 p=(vUv-.5)*2.;
         float keep=feather ? 1.-smoothstep(.62,1.,length(p)) : 1.;
         a=textureLod(color,vUv,lod)*keep;
+        // Boughs shade the ones behind them. The mesh has live shadows for
+        // that. A card has only what its photograph holds.
+        float own=0., seen=0.;
+        for(int i=0;i<4;i++) {
+          float d=textureLod(depth,vUv+(vec2(i%2,i/2)-.5)*2./vec2(textureSize(depth,0)),0.).r;
+          if(d<1.) { own+=d; seen++; }
+        }
+        if(seen>0.) {
+          own*=span.z/seen;
+          float shade=0.;
+          for(int i=0;i<24;i++) {
+            // More of the light comes from above.
+            float r=.055*sqrt((float(i)+.5)/24.), turn=2.39996*float(i);
+            vec2 at=vUv+(vec2(cos(turn),sin(turn))*r+vec2(0.,.014))/span.xy;
+            float d=textureLod(depth,at,0.).r*span.z;
+            shade+=smoothstep(.004,.03,own-d)*(1.-smoothstep(.1,.3,own-d));
+          }
+          a.rgb*=1.12-.62*shade/24.;
+        }
         b=textureLod(relief,vUv,lod)*keep;
       }
     `,
@@ -155,7 +173,7 @@ type Photograph = {
   layer: number
   girth: number
   feather: boolean
-  camera: T.Camera
+  camera: T.OrthographicCamera
   rect: [x: number, y: number, width: number, height: number]
 }
 
@@ -171,7 +189,7 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
   // of its cell. `width` and `height` are the sheet and the plate, in texels.
   function sheet(width: number, height: number, plateWidth: number, plateHeight: number, scale: number, shots: Photograph[]) {
     const atlas = new T.WebGLRenderTarget(width * scale, height * scale, { count: 2, depthBuffer: false })
-    const plate = new T.WebGLRenderTarget(plateWidth * scale * supersample, plateHeight * scale * supersample, { count: 2 })
+    const plate = new T.WebGLRenderTarget(plateWidth * scale * supersample, plateHeight * scale * supersample, { count: 2, depthTexture: new T.DepthTexture(plateWidth * scale * supersample, plateHeight * scale * supersample, T.UnsignedIntType) })
     for (const target of [atlas, plate]) {
       target.textures[0].colorSpace = T.SRGBColorSpace
       for (const texture of target.textures) {
@@ -180,7 +198,7 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
         texture.magFilter = T.LinearFilter
       }
     }
-    const copy = copyMaterial(plate.textures[0], plate.textures[1])
+    const copy = copyMaterial(plate.textures[0], plate.textures[1], plate.depthTexture!)
     const print = new T.Mesh(paper, copy), darkroom = new T.Scene()
     print.frustumCulled = false
     darkroom.add(print)
@@ -196,6 +214,7 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
       renderer.clear()
       renderer.render(studio, camera)
       copy.uniforms.feather.value = feather
+      copy.uniforms.span.value.set(camera.right - camera.left, camera.top - camera.bottom, camera.far - camera.near)
       copy.uniformsNeedUpdate = true
       atlas.viewport.set(x * scale, atlas.height - (y + h) * scale, w * scale, h * scale)
       // Build the full mip chain once, after the last cell lands.
@@ -203,6 +222,7 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
       renderer.setRenderTarget(atlas)
       renderer.render(darkroom, lens)
     })
+    plate.depthTexture!.dispose()
     plate.dispose()
     copy.dispose()
     const [color, relief] = atlas.textures
@@ -237,7 +257,7 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
   try {
     return {
       ...sheet(atlasWidth, atlasHeight, crownWidth, crownHeight, highDetail ? 2 : 1, upright),
-      oblique: sheet(obliqueWidth, obliqueHeight, tileWidth, tileHeight, highDetail ? 1.5 : 1, above),
+      oblique: sheet(obliqueWidth, obliqueHeight, tileWidth, tileHeight, highDetail ? 2 : 1, above),
     }
   } finally {
     renderer.setRenderTarget(previous)

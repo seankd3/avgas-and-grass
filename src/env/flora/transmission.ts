@@ -8,6 +8,45 @@ export const transmission = /* glsl */ `
   }
 `
 
+// Light that finds its way into a crown, from the shell and the leader down to
+// the bole and the lower skirt. `p` is in prototype space. The mesh and the
+// photograph of a tree both use it, so its inside is as dark in either.
+export const crownShelter = /* glsl */ `
+  float crownShelter(vec3 p, bool conifer) {
+    float depth=conifer
+      ? length(p.xz)/(.05+.46*(1.-p.y))
+      : length(vec3(p.xz/.5,(p.y-.6)/.4));
+    return mix(.66,conifer ? 1.05 : 1.16,smoothstep(.12,.95,depth));
+  }
+`
+
+// What sets one tree's colour apart from its neighbour's: blue-green needles
+// in the shade of others, warmer growth in the open. `tint` is the red and
+// green of the stem and `angle` its yaw.
+export const crownHue = /* glsl */ `
+  vec3 crownHue(float id, float angle, vec2 tint) {
+    float own=fract(1.79*angle+tint.y*7.31);
+    if(id>=14.) return vec3(1.);
+    if(id>=8.) {
+      // The stand sets how far the season has gone. Turn that from orange to
+      // the clear gold of birch and poplar, with some trees still green.
+      float ratio=tint.x/max(.001,tint.y), turned=clamp((ratio-1.27)/1.1,0.,1.);
+      float gold=clamp(.5+.6*turned+.8*(own-.5),0.,1.);
+      return vec3(mix(.8,1.3,gold)/ratio,mix(1.02,.93,gold),mix(.95,1.1,gold));
+    }
+    vec3 needles=mix(vec3(.74,.86,1.02),vec3(1.12,1.07,.80),own);
+    return id<4. ? needles : needles*vec3(.88,.92,.96);
+  }
+`
+
+// Neighbours keep the sky from the lower half of a tree in a stand. `cover` is
+// the share of light left at its foot, `up` the height in the tree.
+export const standLight = /* glsl */ `
+  float standLight(float cover, float up) {
+    return mix(.8+.2*cover,1.,smoothstep(.1,.78,up));
+  }
+`
+
 // Unlit cards pass a relative boost to the weather pass. It applies the
 // current direct beam and the same cloud sample used for diffuse shade.
 export const cardTransmission = /* glsl */ `

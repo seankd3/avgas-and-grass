@@ -31,10 +31,11 @@ export type Mark = { at: Point; out: Point; size: number }
 export type Form = { limbs: Limb[]; boughs: Bough[]; marks: Mark[] }
 
 const tau = Math.PI * 2
-const rings = [-0.03, 0.045, 0.16, 0.29, 0.45]
-const widths = [1.65, 1.21, 1.03, 0.93, 0.77]
+// The foot flares over its own short rings, so it meets the ground in a curve.
+const rings = [-0.03, 0.012, 0.05, 0.16, 0.29, 0.45]
+const widths = [1.8, 1.36, 1.17, 1.03, 0.92, 0.77]
 
-function axis(lean: number, top: number, radius: number, tip: number, sides: number, dark: number, wobble = [0, 0, 0, 0, 0, 0]): Limb {
+function axis(lean: number, top: number, radius: number, tip: number, sides: number, dark: number, wobble = [0, 0, 0, 0, 0, 0, 0]): Limb {
   const ys = [...rings, top]
   return {
     points: ys.map((y, i) => [lean * y * y + wobble[i], y, 0] as Point),
@@ -180,29 +181,22 @@ function inside(start: Point, angle: number, length: number, edge = 0.48) {
   return over > 0 ? Math.max(0.04, length - over) : length
 }
 
-// Balsam poplar and snags keep their original form, stream for stream.
-function original(kind: Kind, id: number, radius: number): Form {
+// Snags: a bare, leaning bole with broken stubs.
+function snag(id: number, radius: number): Form {
   const rng = random(4163 + id * 712)
-  const dead = kind === 'snag'
-  const lean = (rng() - 0.5) * (dead ? 0.5 : 0.14)
-  const height = dead ? 1 : 0.84
-  const limbs = [axis(lean, height, radius, dead ? 0.37 : 0.14, 7, 0)]
+  const lean = (rng() - 0.5) * 0.5
+  const limbs = [axis(lean, 1, radius, 0.37, 9, 0)]
   const boughs: Bough[] = []
-  const count = dead ? 20 : 35
+  const count = 20
   const base = 0.16 + rng() * 0.18
   let angle = 0
   for (let i = 0; i < count; i++) {
     angle += 2.4 + (rng() - 0.5) * 0.91
     const t = (i + rng() * 0.7) / count
-    const y = base + t * (height - base)
+    const y = base + t * (1 - base)
     const length = (0.29 + rng() * 0.23) * (0.21 + 0.79 * Math.sin(0.87 + t * 1.87))
-    const rise = (1 - y) * (0.1 + rng() * 0.75)
-    const start: Point = [lean * y * y, y, 0]
-    if (dead) boughs.push(bough(start, angle, t, length, (rng() - 0.53) * 0.15, { bare: true }))
-    else {
-      const { at, r } = atHeight(limbs[0], y)
-      boughs.push(leafy(bough(at, angle, t, length, rise, { girth: r }), rng))
-    }
+    rng()
+    boughs.push(bough([lean * y * y, y, 0], angle, t, length, (rng() - 0.53) * 0.15, { bare: true }))
   }
   return { limbs, boughs, marks: [] }
 }
@@ -246,7 +240,7 @@ function white(id: number, radius: number): Form {
     form = random(7307 + 53 * id)
   const lean = spruceBow(rng)
   const height = 0.992
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0)]
+  const limbs = [axis(lean, height, radius, 0.14, 9, 0)]
   const profile = whiteCrowns[id]
   const { whorls, infill: between } = profile
   const base = profile.base + form() * 0.03
@@ -303,8 +297,8 @@ function black(id: number, radius: number): Form {
     form = random(7307 + 53 * id)
   const lean = spruceBow(rng)
   const height = 0.992
-  const wobble = [0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
-  const limbs = [axis(lean, height, radius, 0.14, 7, 0, wobble)]
+  const wobble = [0, 0, 0, (form() - 0.5) * 0.02, (form() - 0.5) * 0.03, (form() - 0.5) * 0.03, (form() - 0.5) * 0.02]
+  const limbs = [axis(lean, height, radius, 0.14, 9, 0, wobble)]
   const base = 0.015 + form() * 0.02
   const stations: { t: number; part: number }[] = []
   for (let j = 0; j < 16; j++) stations.push({ t: form() * 0.1, part: 0 })
@@ -332,9 +326,9 @@ function black(id: number, radius: number): Form {
       return conifer(bough(start, angle, t, length, -(y - 0.012) * (0.75 + 0.25 * form())), rng, 0.6)
     }
     if (part === 1) {
-      let length = 0.5 * (0.5 + 0.42 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
+      let length = 0.5 * (0.6 + 0.36 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
       length *= shelter(angle, t, id)
-      if (form() < 0.25) length *= 0.5
+      if (form() < 0.14) length *= 0.55
       if (t < 0.45 && form() < 0.22 && snags-- > 0)
         return bough(start, angle, t, length, (form() - 0.6) * 0.06, { bare: true })
       return conifer(bough(start, angle, t, length, length * (-0.34 + 0.16 * form())), rng, 0.4)
@@ -345,108 +339,104 @@ function black(id: number, radius: number): Form {
       return conifer(bough(start, angle, t, length, Math.min(0.995 - y, length * (0.1 + 0.2 * form()))), rng, 0.2)
     }
     const bell = 0.62 + 0.38 * Math.sin((Math.PI * (t - 0.77)) / 0.14)
-    const length = 0.5 * (0.5 + 0.24 * form()) * bell * shelter(angle, t, id)
+    const length = 0.5 * (0.52 + 0.24 * form()) * bell * shelter(angle, t, id)
     const cone = t > 0.82 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.2)
   })
   return { limbs, boughs, marks: [] }
 }
 
-// Paper birch: light arching leaders, either from one forked bole or as a
-// clump from the root.
+// Breadth of a hardwood crown from its lowest leaves at 0 to its top at 1. It
+// swells quickly, is broadest at `belly` and closes to a rounded point.
+const swell = (s: number, belly: number, point: number) =>
+  s < belly ? Math.sqrt(1 - 0.72 * (1 - s / belly) ** 2) : 1 - ((s - belly) / (1 - belly)) ** point
+
+type Crown = { low: number; top: number; belly: number; point: number; count: number; climb: number; ratio: number }
+// Limbs that end on the surface of the crown and in the body of it. Each one
+// leaves the nearest stem as far below its end as its climb asks for.
+function crowned(stems: Limb[], { low, top, belly, point, count, climb, ratio }: Crown, form: () => number, rng: () => number) {
+  const boughs: Bough[] = []
+  const highest = Math.max(...stems.map(({ points }) => points[points.length - 1][1]))
+  let angle = form() * tau
+  for (let i = 0; i < count; i++) {
+    angle += 2.4 + (form() - 0.5) * 0.9
+    const s = (i + 0.2 + 0.7 * form()) / count
+    const end = low + (top - low) * s
+    // Uneven limbs leave notches in the outline and light in the crown.
+    const reach = Math.max(0.035, 0.475 * swell(s, belly, point) * (0.68 + 0.32 * Math.sqrt(form())))
+    // Old limbs near the base level out. Young ones by the top stand up.
+    const y = Math.min(highest - 0.02, Math.max(low * 0.86, end - reach * ratio * climb * (0.55 + 0.75 * s) * (0.75 + 0.5 * form()) - 0.012))
+    const x = Math.cos(angle) * reach, z = Math.sin(angle) * reach
+    const { at, r } = stems
+      .filter(({ points }) => points[0][1] < y && points[points.length - 1][1] > y)
+      .map(stem => atHeight(stem, y))
+      .reduce((a, b) => Math.hypot(a.at[0] - x, a.at[2] - z) < Math.hypot(b.at[0] - x, b.at[2] - z) ? a : b)
+    const dx = x - at[0], dz = z - at[2]
+    boughs.push(leafy(bough(at, Math.atan2(dz, dx), s, Math.max(0.03, Math.hypot(dx, dz)), end - at[1], { girth: r }), rng))
+  }
+  return boughs.sort((a, b) => a.start[1] - b.start[1])
+}
+
+// Alaska paper birch: a slim white tree with an upright oval crown, either on
+// one bole that divides high or as a clump of two or three from the root.
 function birch(id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id),
     bark = random(12345 + 19 * id)
-  const limbs: Limb[] = [],
-    leaders: Limb[] = [],
-    marks: Mark[] = []
-  const a0 = form() * tau
-  if (id % 2 === 0) {
+  const limbs: Limb[] = [], marks: Mark[] = []
+  const a0 = form() * tau, single = id % 2 === 0
+  if (single) {
     const lean = (rng() - 0.5) * 0.1
-    const fork = 0.17 + form() * 0.1
-    const bole: Limb = {
-      points: [-0.03, 0.12, fork].map((y) => [lean * y * y, y, 0] as Point),
-      radii: [1.65, 1.25, 1.06].map((w) => w * radius),
+    const ys = [-0.03, 0.01, 0.05, 0.2, 0.4, 0.62, 0.8, 0.95]
+    limbs.push({
+      points: ys.map((y, i) => [lean * y * y + 0.012 * Math.sin(3.1 * i), y, 0.012 * Math.sin(2.3 * i + a0)] as Point),
+      radii: [1.8, 1.38, 1.18, 1.02, 0.86, 0.6, 0.36, 0.08].map((w) => w * radius),
       sides: 10,
       dark: 1,
-    }
-    limbs.push(bole)
-    const top = bole.points[2]
-    for (let k = 0; k < 2; k++) {
-      const a = a0 + k * Math.PI * (0.85 + 0.3 * form())
-      const leader = arch(top, a, 0.15 + 0.07 * form(), 0.86 + 0.06 * form(), 1.5, [0.95, 0.74, 0.5, 0.14].map((w) => w * radius), 7, 0)
-      leaders.push(leader)
-    }
+    })
+    // The second leader leaves the bole inside the crown.
+    const { at } = atHeight(limbs[0], 0.4)
+    limbs.push(arch(at, a0, 0.17, 0.88, 1.2, [0.62, 0.48, 0.32, 0.08].map((w) => w * radius), 7, 0))
   } else {
     for (let k = 0; k < 3; k++) {
       const a = a0 + (k * tau) / 3 + (form() - 0.5) * 0.7
-      const from: Point = [Math.cos(a) * 0.025, -0.03, Math.sin(a) * 0.025]
-      leaders.push(arch(from, a, 0.11 + 0.08 * form(), 0.8 + 0.1 * form(), 1.35, [1.3, 1.0, 0.74, 0.44, 0.12].map((w) => w * radius * 0.8), 6, 1))
+      const from: Point = [Math.cos(a) * 0.035, -0.03, Math.sin(a) * 0.035]
+      const top = [0.95, 0.88, 0.8][k]
+      limbs.push(arch(from, a, 0.1 + 0.07 * k + 0.03 * form(), top, 1.25, [1.3, 1.0, 0.78, 0.5, 0.09].map((w) => w * radius * (0.9 - 0.08 * k)), 7, 1))
     }
   }
-  limbs.push(...leaders)
   // Peeling strips on the lower stems.
   for (let i = 0; i < 12; i++) {
-    const limb = limbs[i % limbs.length]
-    const { at, r } = along(limb, 0.05 + bark() * (limb === limbs[0] && id % 2 === 0 ? 0.9 : 0.45))
+    const limb = limbs[single ? 0 : i % limbs.length]
+    const { at, r } = along(limb, 0.18 + bark() * 0.32)
     const a = bark() * tau
     const out: Point = [Math.cos(a), 0, Math.sin(a)]
     marks.push({ at: [at[0] + out[0] * r, at[1], at[2] + out[2] * r], out, size: r })
   }
-  const crown = 0.3
-  const boughs: Bough[] = []
-  // A clump spends more of the budget on stems, so it carries one less limb.
-  const count = id % 2 ? 40 : 42
-  for (let i = 0; i < count; i++) {
-    const leader = leaders[i % leaders.length]
-    const s = 0.16 + form() * 0.82
-    const { at, r } = along(leader, s)
-    const p = leader.points
-    const heading = Math.atan2(p[p.length - 1][2] - p[0][2], p[p.length - 1][0] - p[0][0])
-    // Most limbs grow away from the clump. A few cross back inside it.
-    const angle = form() < 0.15 ? heading + Math.PI * (0.6 + 0.8 * form()) : heading + (form() - 0.5) * 2.4
-    const t = Math.min(1, Math.max(0, (at[1] - crown) / (0.92 - crown)))
-    const length = inside(at, angle, (0.21 + 0.17 * form()) * (1 - 0.3 * s) * (0.9 + 0.2 * rng()), 0.5)
-    const rise = (1 - at[1]) * (0.1 + 0.4 * form())
-    boughs.push(leafy(bough(at, angle, t, length, rise, { girth: r }), rng))
-  }
-  boughs.sort((a, b) => a.start[1] - b.start[1])
+  const boughs = crowned(limbs, {
+    low: single ? 0.32 : 0.27, top: 0.985, belly: 0.4, point: 1.75, count: single ? 44 : 42, climb: 1.15, ratio: 0.009 / radius,
+  }, form, rng)
   return { limbs, boughs, marks }
 }
 
 // Aspen: a straight grey bole under a compact, rounded crown held high.
-function aspen(id: number, radius: number): Form {
+// Balsam poplar: a heavier bole and a deeper, looser crown that comes to a spire.
+function tall(kind: 'aspen' | 'poplar', id: number, radius: number): Form {
   const rng = random(4163 + id * 712),
     form = random(7307 + 53 * id)
-  const lean = (rng() - 0.5) * 0.03
-  const height = 0.93
+  const quaking = kind === 'aspen'
+  const lean = (rng() - 0.5) * (quaking ? 0.03 : 0.08)
   const limbs: Limb[] = [
     {
-      points: [-0.03, 0.06, 0.24, 0.46, 0.68, height].map((y) => [lean * y * y, y, 0] as Point),
-      radii: [1.5, 1.18, 1.02, 0.88, 0.62, 0.12].map((w) => w * radius),
+      points: [-0.03, 0.01, 0.055, 0.24, 0.46, 0.68, 0.955].map((y, i) => [lean * y * y, y, i > 3 ? 0.006 * Math.sin(5 * i) : 0] as Point),
+      radii: [1.75, 1.36, 1.17, 1.02, 0.86, 0.56, 0.08].map((w) => w * radius),
       sides: 10,
       dark: 1,
     },
   ]
-  const low = 0.5 + form() * 0.05,
-    top = 0.985
-  const middle = (low + top) / 2 - 0.02,
-    half = (top - low) / 2
-  const boughs: Bough[] = []
-  let angle = 0
-  for (let i = 0; i < 35; i++) {
-    angle += 2.4 + (form() - 0.5) * 0.9
-    // Ends land on an ellipse: a round crown, never a flat umbrella.
-    const phi = -0.85 + (2.2 * (i + form())) / 35
-    const end = middle + Math.sin(phi) * half
-    const reach = Math.cos(phi) * 0.45 * (0.82 + 0.18 * form())
-    const y = Math.min(height - 0.03, Math.max(low - 0.03, end - (0.04 + 0.14 * form()) * (1 - 0.5 * Math.max(0, Math.sin(phi)))))
-    const { at, r } = atHeight(limbs[0], y)
-    const t = Math.min(1, Math.max(0, (y - low + 0.03) / (height - low)))
-    boughs.push(leafy(bough(at, angle, t, Math.max(0.05, reach), end - y, { girth: r }), rng))
-  }
-  boughs.sort((a, b) => a.start[1] - b.start[1])
+  const boughs = crowned(limbs, quaking
+    ? { low: 0.52, top: 0.985, belly: 0.42, point: 1.9, count: 38, climb: 0.7, ratio: 0.009 / radius }
+    : { low: 0.26, top: 0.99, belly: 0.3, point: 1.35, count: 42, climb: 1, ratio: 0.009 / radius }, form, rng)
   return { limbs, boughs, marks: [] }
 }
 
@@ -495,11 +485,12 @@ export function treeForm(kind: Kind, id: number, radius: number): Form {
     case 'birch':
       return birch(id, radius)
     case 'aspen':
-      return aspen(id, radius)
+    case 'poplar':
+      return tall(kind, id, radius)
     case 'alder':
     case 'willow':
       return shrub(kind, id, radius)
     default:
-      return original(kind, id, radius)
+      return snag(id, radius)
   }
 }

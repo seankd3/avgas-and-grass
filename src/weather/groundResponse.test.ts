@@ -9,7 +9,8 @@ import { expect, it, vi } from 'vitest'
 import { terrain } from '../env/terrain'
 import { weather } from '../env/weather'
 import { smooth, strips } from '../land'
-import { groundDusting, groundRain } from './groundResponse'
+import { layingLib } from '../sim/lie'
+import { groundDusting, groundMud, groundRain, mudLib } from './groundResponse'
 
 // Stop at the streaming boundary. Keep both real onBeforeCompile hooks.
 vi.mock('../env/tiles', () => ({
@@ -118,8 +119,8 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     .replace(/\b(float|vec3)\s+/g, 'let ')
     .replace(/\bdiffuseColor\.rgb\b/g, 'diffuse')
   const run = new Function(
-    's', 'smoothstep', 'mix', 'vec3', 'dot',
-    `const { max, min } = Math, clamp = (v, a, b) => min(b, max(a, v));
+    's', 'clamp', 'smoothstep', 'mix', 'vec3', 'dot',
+    `const { max, min } = Math;
      const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
      let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
@@ -131,7 +132,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       diffuse: soil * shadeScale,
       wxSnow,
       wxLying: { x: lying, y: 0 },
-      wxLain: { x: 0, y: 0, z: 0 },
+      wxLain: { x: 0, y: 0, z: 0, w: 0 },
       wet: 0,
       pool: 0,
       ground: { y: 100 },
@@ -150,6 +151,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       crown: tree,
       shadeScale,
     },
+    T.MathUtils.clamp,
     smooth,
     (a: number, b: number, t: number) => a + (b - a) * t,
     // One channel stands for a colour, and the parts are there for what is not one.
@@ -235,13 +237,97 @@ it('loads sheltered benches gradually, scours ribs and lights the lee lip', () =
   }
 })
 
+const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'
+/** Runs a compute shader on Mesa's CPU renderer, one whole number for each case, or gives nothing where Mesa is missing. */
+function compute(input: string, cases: number) {
+  if (!existsSync(mesa) || !existsSync('/usr/include/GLES3/gl31.h') || !existsSync('/usr/include/EGL/egl.h')
+      || spawnSync('cc', ['--version']).error) return
+  const temp = mkdtempSync(`${tmpdir()}/terrain-`)
+  try {
+    const binary = `${temp}/compute`
+    const build = spawnSync('cc', ['tests/terrain-compute.c', '-lEGL', '-lGLESv2', '-o', binary], { encoding: 'utf8' })
+    expect(build.status, build.stderr).toBe(0)
+    const result = spawnSync(binary, [String(cases)], { input, encoding: 'utf8',
+      env: { LIBGL_ALWAYS_SOFTWARE: 'true', GALLIUM_DRIVER: 'llvmpipe', __EGL_VENDOR_LIBRARY_FILENAMES: mesa } })
+    if (result.status === 77) return
+    expect(result.status, result.stderr).toBe(0)
+    const counts = result.stdout.trim().split('\n').map(Number)
+    expect(counts).toHaveLength(cases)
+    return counts
+  } finally {
+    rmSync(temp, { recursive: true })
+  }
+}
+
+// The mud itself, over 400 points of noise like the ground's own for each case.
+it('makes puddles that grow and join, bogs in low ground, water in ruts and ice in frost, and leaves dry ground alone', ({ skip }) => {
+  type Ground = { soak?: number; frozen?: number; hollow?: number; sunk?: number; rain?: number; steep?: number }
+  const cases: Ground[] = [
+    { soak: 0 }, { soak: .3 }, { soak: .6 }, { soak: 1 },
+    { soak: 1, hollow: -.5 }, { soak: 1, hollow: .6 }, { soak: .6, hollow: .6 },
+    { soak: 0, sunk: .09 }, { soak: .9, sunk: .09, hollow: -.5 }, { soak: .9, sunk: .02, hollow: -.5 }, { frozen: .9, sunk: .09, hollow: -.5 },
+    { soak: .2, sunk: .04 }, { soak: .2, sunk: .04, rain: 1 }, { soak: 1, steep: .9 },
+  ]
+  const f = (n = 0) => n.toFixed(4), outs = ['standing', 'slick', 'light', 'ice'] as const
+  const input = `#version 310 es
+    layout(local_size_x=1) in;
+    layout(std430,binding=0) buffer Counts { int out_[]; };
+    ${layingLib}
+    ${mudLib}
+    float roll(uint n){ n = (n^(n>>16u))*2654435769u; n = (n^(n>>15u))*2246822519u; n ^= n>>13u; return float(n&65535u)/65535.; }
+    float bell(uint n){ return .5+.18*(roll(n)+roll(n+7919u)+roll(n+104729u)-1.5); }
+    void main(){
+      uint kase = gl_GlobalInvocationID.x/${outs.length}u, which = gl_GlobalInvocationID.x%${outs.length}u;
+      float total = 0.;
+      for(uint n=0u;n<400u;n++){
+        vec4 wxLying = vec4(0.), wxLain = vec4(0.), wxHaze = vec4(0.);
+        vec4 track = vec4(0.), diffuseColor = vec4(.2);
+        vec3 trackShape = vec3(0.), axis = vec3(0.,1.,0.), ground = vec3(0.,50.,0.), lying = vec3(0.);
+        float slope = 1., standing = 0., slick = 0., ice = 0.;
+        ${cases.map((c, i) => `if(kase==${i}u){ wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; }`).join('\n')}
+        float wxFrozen = wxLain.w>0. ? 1. : 0.;
+        vec3 wxHere = laying(lying,wxLying.zw,0.,max(wxLying.y,wxLain.w));
+        vec4 rough = vec4(.5,.5,bell(n*3u+1u),.5), grain = vec4(.5,.5,bell(n*3u+50000u),.5), grit = vec4(.5,.5,bell(n*3u+90000u),.5);
+        const float crownWeight = 0., rock = 0., snow = 0., iceCover = 0., pool = 0., wet = 0., wxDust = 0., closeHollow = 0., gravel = 0., dist = 10.;
+        const bool submerged = false;
+        vec2 p = vec2(float(n)*.31,float(n)*.17), pDx = vec2(.002,0.), pDy = vec2(0.,.002);
+        ${groundMud}
+        float values[4] = float[4](standing,slick,dot(diffuseColor.rgb,vec3(1./3.)),ice);
+        total += values[which];
+      }
+      out_[gl_GlobalInvocationID.x] = int(total*2.5);
+    }`
+  const counts = compute(input, cases.length * outs.length)
+  if (!counts) return skip('Needs Mesa, EGL/GLES development headers and cc')
+  // Thousandths, averaged over the points.
+  const [dry, damp, wet, soaked, high, low, lowDamp, dryRut, wetRut, faint, icyRut, drying, raining, steep] = cases.map((_, i) =>
+    Object.fromEntries(outs.map((k, j) => [k, counts[i * outs.length + j]])) as Record<(typeof outs)[number], number>)
+  expect(dry).toMatchObject({ standing: 0, slick: 0, ice: 0 })
+  expect(dry.light).toBeCloseTo(200, -1)
+  expect(dryRut).toEqual(dry)
+  expect(damp.standing).toBeLessThan(wet.standing)
+  expect(wet.standing).toBeLessThan(soaked.standing)
+  expect(soaked.standing).toBeGreaterThan(50)
+  expect(soaked.standing).toBeLessThan(400)
+  // From the air the low ground is dark and half under water, and the high ground pale.
+  expect(low.standing).toBeGreaterThan(3 * high.standing)
+  expect(low.light).toBeLessThan(.4 * high.light)
+  expect(lowDamp.standing).toBeLessThan(low.standing)
+  expect(steep.standing).toBe(0)
+  expect(wetRut.standing).toBeGreaterThan(900)
+  expect(faint.standing).toBeLessThan(200)
+  // Frost keeps the water where it was, as ice, and there is no wet mud left to shine.
+  expect(icyRut.standing).toBe(wetRut.standing)
+  expect(icyRut).toMatchObject({ ice: 1000, slick: 0 })
+  expect(icyRut.light).toBeGreaterThan(wetRut.light)
+  // Drying mud is pale, and rain on it is not.
+  expect(drying.light).toBeGreaterThan(raining.light)
+})
+
 // Execute the material on Mesa's CPU renderer. One compute invocation per
 // fragment, with fixed derivatives and neutral texels. This counts every call
 // inside the hex/plane loops, including only branches taken by the fixture.
 it('bounds terrain texture reads against b113962', ({ skip }) => {
-  const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'
-  if (!existsSync(mesa) || !existsSync('/usr/include/GLES3/gl31.h') || !existsSync('/usr/include/EGL/egl.h')
-      || spawnSync('cc', ['--version']).error) skip('Needs Mesa, EGL/GLES development headers and cc')
   const cases = [
     // height, normal, distance, apron boundary, baseline reads
     [8, '0,1,0', 12, -10, 4],      // graded ramp
@@ -277,24 +363,12 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
       taps[i] = count;
     }
   `
-  const temp = mkdtempSync(`${tmpdir()}/terrain-`)
-  try {
-    const binary = `${temp}/compute`
-    const build = spawnSync('cc', ['tests/terrain-compute.c', '-lEGL', '-lGLESv2', '-o', binary], { encoding: 'utf8' })
-    expect(build.status, build.stderr).toBe(0)
-    const result = spawnSync(binary, [String(cases.length)], { input, encoding: 'utf8',
-      env: { LIBGL_ALWAYS_SOFTWARE: 'true', GALLIUM_DRIVER: 'llvmpipe', __EGL_VENDOR_LIBRARY_FILENAMES: mesa } })
-    if (result.status === 77) skip('Mesa llvmpipe unavailable')
-    expect(result.status, result.stderr).toBe(0)
-    const counts = result.stdout.trim().split('\n').map(Number)
-    expect(counts).toHaveLength(cases.length)
-    cases.forEach((fixture, i) => {
-      expect(counts[i]).toBeGreaterThan(0)
-      expect(counts[i], String(fixture)).toBeLessThanOrEqual(fixture[4])
-    })
-  } finally {
-    rmSync(temp, { recursive: true })
-  }
+  const counts = compute(input, cases.length)
+  if (!counts) return skip('Needs Mesa, EGL/GLES development headers and cc')
+  cases.forEach((fixture, i) => {
+    expect(counts[i]).toBeGreaterThan(0)
+    expect(counts[i], String(fixture)).toBeLessThanOrEqual(fixture[4])
+  })
 })
 
 it('blocks the Split Tail 20:12 sunset highlight behind the ridge while leaving a local light visible', () => {

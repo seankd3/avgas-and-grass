@@ -19,6 +19,7 @@ import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { layingLib } from '../sim/lie'
+import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -146,6 +147,7 @@ export function terrain(
       ${pbrTerrainLib}
       ${slabs}
       ${trackLib}
+      ${mudLib}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -742,10 +744,14 @@ export function terrain(
           `
         axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
         ${trackGround}
+        float standing = 0., slick = 0., ice = 0.;
+        #ifdef WX_CLOUD_LIGHT
+          ${groundMud}
+        #endif
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT
-          moisture = max(moisture,max(wxHaze.z,wxHere.z)*(1.-max(iceCover,snow))*(1.-wxDust));
+          moisture = max(moisture,max(wxHaze.z,wxSoaked)*(1.-max(iceCover,snow))*(1.-wxDust));
         #endif
         // Keep the broad, filtered rain response in flight. Up close on loose
         // ground, water pools in cavities while raised aggregate keeps its native
@@ -770,6 +776,10 @@ export function terrain(
           puddle *= nearLoose;
           diffuseColor.rgb *= 1.-.12*puddle;
         }
+        // Wet mud shines, and open water or ice shines more. Far off, waves roughen it.
+        perceptual = mix(perceptual,min(perceptual,.33),slick);
+        perceptual = mix(perceptual,.07+.2*ice+.1*smoothstep(60.,600.,dist),standing);
+        puddle = max(puddle,standing*(1.-.3*ice));
         float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;
         vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland + groundPbrNorm*mix(.82*(1.-canopy*.72),.65,gravel);
         // Compaction softens metre-scale relief while keeping aggregate and ruts crisp past 15 m.
@@ -815,7 +825,7 @@ export function terrain(
         vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.y);
-        reflectedLight.indirectSpecular *= skyAO*skyView;
+        reflectedLight.indirectSpecular *= skyAO*skyView*(1.-standing);
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
           reflectedLight.indirectDiffuse += glint*irradiance*vec3(.018,.098,.142)
@@ -828,6 +838,9 @@ export function terrain(
           '#include <opaque_fragment>',
           `
         outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+        #ifdef WX_CLOUD_LIGHT
+          ${mudSky}
+        #endif
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;

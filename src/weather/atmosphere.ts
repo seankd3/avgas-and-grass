@@ -177,8 +177,8 @@ export class Atmosphere {
   slush = 0
   /** Snow lying on the ground, m, how soaked the soil is, and which way the snow has blown (src/fx/tracks/exposure.ts). */
   readonly lying = new Vector4()
-  /** How crusted, wet and glazed that snow is, each 0 to 1. */
-  readonly lain = new Vector3()
+  /** How crusted, wet and glazed that snow is, and how soaked the soil was when it froze, each 0 to 1. */
+  readonly lain = new Vector4()
   film = 0
   condensation = 0
   speed = 0

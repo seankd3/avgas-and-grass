@@ -104,6 +104,8 @@ export const fragmentShader = /* glsl */ `
     float len = vForm.x, width = vForm.y, depth = vForm.z, shape = vForm.w;
     float rim = vLook.x, snow = vLook.y, tone = vLook.z;
     ${stamp}
+    // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
+    if(vLook.w>0. && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
     mark = vec4(pressed,raised,packed,darker);
   }
 `
@@ -159,13 +161,13 @@ export const trackLib = /* glsl */ `
 
 /** For the terrain once its colour, normal axis and dusting are settled. */
 export const trackGround = /* glsl */ `
+  vec4 track = vec4(0.);
+  vec3 trackShape = vec3(0.); // slope along x and z, height
   if(!submerged){
     vec4 trackPart = vec4(trackShare(trackRing[0],p),trackShare(trackRing[1],p),trackShare(trackRing[2],p),trackShare(trackRing[3],p));
     trackPart.y *= 1.-trackPart.x;
     trackPart.z *= 1.-trackPart.x-trackPart.y;
     trackPart.w *= 1.-trackPart.x-trackPart.y-trackPart.z;
-    vec4 track = vec4(0.);
-    vec3 trackShape = vec3(0.); // slope along x and z, height
     trackRead(0.,trackRing[0],trackPart.x,p,pDx,pDy,track,trackShape);
     trackRead(1.,trackRing[1],trackPart.y,p,pDx,pDy,track,trackShape);
     trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);

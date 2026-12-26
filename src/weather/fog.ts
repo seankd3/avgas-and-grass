@@ -15,7 +15,7 @@ const sharedUniforms = /* glsl */ `
   uniform vec4 wxFall; // horizontal fall slope, curtain here, shaft strength
   uniform float wxSnow, wxPostCloud;
   uniform vec4 wxLying; // snow on the ground in metres, soaked soil, and where the wind has carried the snow
-  uniform vec3 wxLain; // how crusted, wet and glazed that snow is
+  uniform vec4 wxLain; // how crusted, wet and glazed that snow is, and how soaked the soil was when it froze
   ${regionField}
 
   vec2 wxInterval(float lo,float hi,float slope,float limit){

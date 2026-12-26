@@ -11,9 +11,9 @@ export const corner = (focus: number, texel: number, texels = size, step = strid
 /** Where a world position falls in a square that starts at `origin`. */
 export const maskUv = (at: number, origin: number, width: number) => (at - origin) / width
 
-/** One shape on the ground, starting at (x, z) and running along (sin, cos). Its last three are rim, snow and tone. */
+/** One shape on the ground, starting at (x, z) and running along (sin, cos). Its last ones are rim, snow, tone and 1 for the tread of a tyre. */
 export type Stroke = (x: number, z: number, sin: number, cos: number, length: number, width: number, depth: number,
-  shape: number, rim: number, snow: number, tone: number) => void
+  shape: number, rim: number, snow: number, tone: number, lugs?: number) => void
 /** Ground worn for good: calls `stroke` for whatever lies in a square drawn at `texel` metres. */
 export type Worn = (x0: number, z0: number, x1: number, z1: number, texel: number, stroke: Stroke) => void
 
@@ -61,7 +61,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
   const at = { snow: 0, fill: 0, wear: 0, fresh: 0 }
 
   let n = 0
-  const stroke: Stroke = (x, z, sin, cos, length, width, depth, shape, rim, snow, tone) => {
+  const stroke: Stroke = (x, z, sin, cos, length, width, depth, shape, rim, snow, tone, lugs = 0) => {
     if (n === capacity) return
     const out = data.array as Float32Array, o = n++ * floats
     out[o] = x - ax
@@ -75,6 +75,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     out[o + 8] = rim
     out[o + 9] = snow
     out[o + 10] = tone
+    out[o + 11] = lugs
   }
   function load(marks: Iterable<Mark>) {
     for (const m of marks) {
@@ -82,7 +83,8 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       if (depth < faintest / 2) continue
       const { rim, tone } = looks[m.ground]
       stroke(m.x, m.z, Math.sin(m.heading), Math.cos(m.heading), m.length, m.width, depth,
-        shapes.indexOf(m.shape), rim, m.ground === 'snow' ? 1 : 0, tone)
+        shapes.indexOf(m.shape), rim, m.ground === 'snow' ? 1 : 0, tone,
+        m.shape === 'strip' && m.ground !== 'snow' && m.width > 0.12 ? 1 : 0)
     }
   }
   function send() {

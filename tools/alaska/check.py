@@ -28,7 +28,7 @@ def rivers_keep_their_sediment():
     rain = np.full(h.shape, .8)
     flow = rivers.gather(order, receiver, rain*400.**2)
     new, load = rivers.cut(h, np.zeros_like(h), order, receiver, level, wet, flow,
-                           np.full(h.shape, 6e-6), np.full(h.shape, .6), rain, .7, 0., 400., 5e4, 4, np.zeros(h.shape))
+                           np.full(h.shape, 6e-6), np.full(h.shape, .6), rain, .7, 0., 400., 5e4, 4, np.zeros((0, 2)))
     lost = (h-new)[~wet].sum()
     assert np.isclose(lost, load[wet].sum(), rtol=1e-3), 'rock cut equals rock delivered'
     assert lost > 0 and new.max() < h.max(), 'land wears down'

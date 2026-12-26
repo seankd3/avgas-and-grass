@@ -16,9 +16,45 @@ from bake import CHILL, UPSTREAM, inlet, load, say, wash
 from bands import banded, look, shared
 from climate import LAPSE, snow_budget, weather
 from close import air
-from world import HEIGHT, WIDTH, World, blur, drape, noise, ramp, resample, shape_of, spread, zoom
+from world import HEIGHT, WIDTH, World, axes, blur, drape, noise, ramp, resample, shape_of, spread, zoom
 
 SKY = 100.  # grid of whatever varies slowly
+
+
+def prepare(world, zero):
+    """Two things the whole map is too coarse to get right, put right before
+    anything is grown on it. Home keeps its place and shape.
+
+    Water on a grid runs in eight directions, so long valleys come out ruled.
+    Everything is drawn over by a few hundred metres, first one way and then
+    another, which bends ridge, river, ice and lake alike. And time and again
+    a higher sea has planed the northern lowland flat."""
+    zoom()
+    cell, seed, h = world.cell, world.seed, world.h
+    rows, cols = world.shape
+    r, c = np.indices(h.shape, dtype='f')
+    away = np.maximum(np.abs(r*cell-zero[1]), np.abs(c*cell-zero[0]))
+    free = ramp(27_500, 40_000, away)
+    push = [free*(340*noise(cell, 4.6, seed+90+k, 1)+110*noise(cell, 1.7, seed+92+k, 1))/cell for k in (0, 1)]
+    at = r+push[0], c+push[1]
+    drawn = lambda a, order=1: nd.map_coordinates(np.asarray(a, 'f'), at, order=order, mode='nearest')
+    world.h = h = np.where(free > 0, drawn(h, 3), h).astype('f')
+    for name, a in world.maps.items():
+        if getattr(a, 'shape', None) == h.shape:
+            world.maps[name] = drawn(a, 0 if a.dtype.kind in 'iu' else 1).astype(a.dtype)
+        elif getattr(a, 'shape', (0,))[1:] == h.shape:
+            world.maps[name] = np.stack([drawn(x) for x in a])
+    _, north = axes(cell)
+    sea = rivers.ocean(h, 0.)
+    inland = nd.distance_transform_edt(~sea)*cell
+    lake = nd.gaussian_filter((world.maps['lake'] > 0).astype('f'), 3)
+    plain = ramp(25_000, 13_000, inland+2600*noise(cell, 9, seed+95, 2))*ramp(246, 256, north)*ramp(270, 140, h)*np.clip(1-2.5*lake, 0, 1)*~sea
+    level = 1.3+.0011*inland
+    move = ((level+.09*(h-level)-h)*plain).astype('f')
+    world.h = h+move
+    world.maps['raised'] = world.maps['raised']+move
+    say(f'coastal plain on {(plain > .5).mean():.3f} of the map, cut and filled {np.abs(move).max():.0f} m at most')
+    return world
 
 
 def finer(h, old, cell, seed):
@@ -152,20 +188,18 @@ def grow(world, crust, home, zero, out, fine=10.):
         h = finer(h, 50., 25., seed)
         h = rain(world, crust, warm, slow, h, 25., 10, 10_000., 250, .95, 2., .15, 0.)
         np.savez(kept, h=h, **slow)
-    keep = holder(home, zero) if home else None
+    keep = holder(load(home)[0], zero)
     kept = out/'after-ice.npz'
     if kept.exists():
         d = np.load(kept)
         h, slow = d['h'], {k: d[k] for k in ('raised', 'lava', 'till')}
     else:
         h = last_ice(world, crust, h, 25., slow, seed)
-        if keep:
-            keep(h, 25.)
+        keep(h, 25.)
         h = rain(world, crust, warm, slow, h, 25., 10, 1500., 400, .5, harsh=4., keep=keep)
         np.savez(kept, h=h, **slow)
     h = finer(h, 25., fine, seed)
-    if keep:
-        keep(h, fine)
+    keep(h, fine)
     h = rain(world, crust, warm, slow, h, fine, 8, 900., 500, harsh=6., keep=keep)
     np.save(out/'ground.npy', h)
     np.savez(out/'slow.npz', **slow)
@@ -198,6 +232,47 @@ def about(home, s, w, slow):
     return look_, part, SimpleNamespace(maps=dict(cover=crop(w.maps['cover'], box)))
 
 
+def thaw(world, sky, h, cell, seed):
+    """Sink the lakes that melting ground ice makes on cold flats.
+
+    The whole map grew the wide ones. Here they get their shores, and smaller
+    ponds start between them. Each lies level, cut below its lowest bank, so
+    the high side ends in a low bluff."""
+    n = round(40/cell)
+    pitch = cell*n
+    low = block(h, None, n)
+    mean = air(sky, world.h, low, pitch, 0.)[0]
+    slope = nd.gaussian_filter(np.hypot(*np.gradient(nd.gaussian_filter(low, 1.5), pitch)), 2)
+    icy = ramp(-3.4, -7, mean)*ramp(.007, .002, slope)*ramp(130, 60, low)
+    icy = icy+.32*ramp(-1, -4, mean)*ramp(.006, .002, slope)
+    icy = np.clip(icy*(.75+.35*noise(pitch, 9, seed+70, 2)), 0, 1)*(low > .8)
+    # Wide lakes need centuries of open ground, so they are grown on a coarser grid.
+    m = 5
+    whole = ground.thaw_lakes(block(low, None, m).astype('f8'), block(icy, None, m).astype('f8'), pitch*m, 70, 9) > 0
+    wide = drape(whole.astype('f'), pitch, 1)+.2*noise(pitch, .9, seed+81, 4) > .5
+    small = ground.thaw_lakes(low.astype('f8'), (icy*.8).astype('f8'), pitch, 26, 11) > 0
+    wet = (wide & (icy > .04)) | (small & ~nd.binary_dilation(wide, iterations=3))
+    tag, count = nd.label(wet)
+    if not count:
+        return
+    size = np.bincount(tag.ravel(), minlength=count+1)
+    lowest = np.full(count+1, np.inf)
+    np.minimum.at(lowest, tag.ravel(), low.ravel())
+    deep = 1.7+np.minimum(2.2, (size*pitch*pitch)**.5/900)
+    near = nd.maximum_filter(tag, 3)
+    soft = nd.gaussian_filter(wet.astype('f'), .7)
+    def sink(a, b):
+        look(a, b, cell)
+        r, c = (np.arange(a, b)+.5)/n-.5, (np.arange(h.shape[1])+.5)/n-.5
+        edge = spread(soft, r, c, 1)+.09*noise(cell, .12, seed+82, 3)
+        at = near[np.clip(np.arange(a, b)//n, 0, near.shape[0]-1)][:, np.clip(np.arange(h.shape[1])//n, 0, near.shape[1]-1)]
+        bank = lowest[at]-deep[at]*ramp(.44, .8, edge)
+        return np.where((at > 0) & (edge > .44), np.minimum(h[a:b], bank), h[a:b])
+    h[:] = banded(sink, h.shape)
+    zoom()
+    say(f'{count} thaw lakes on {wet.mean():.4f} of the map')
+
+
 def live(world, crust, home, sheet, out, public, to):
     """Ice, water, plants and roads on the finished ground, packed for the game."""
     zoom()
@@ -216,6 +291,7 @@ def live(world, crust, home, sheet, out, public, to):
     zoom()
     off *= cell*cell
     say(f'glaciers {(thick > 8).mean():.3f} of the map, {thick.max():.0f} m thick')
+    thaw(world, sky, h, cell, seed)
     strips = [dict(t, x=float(t['x']+zero[0]), z=float(t['z']+zero[1])) for t in sheet['strips'] if t['type'] != 'port']
     for t in strips:
         field.grade(h, cell, t)
@@ -275,8 +351,9 @@ if __name__ == '__main__':
     ask.add_argument('--public', default='public/worldsim'); ask.add_argument('--to', default='src/survey.json')
     args = ask.parse_args()
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
-    (world, crust), (home, _) = load(args.world), load(args.near)
+    world, crust = load(args.world)
     sheet = json.loads(Path(args.sheet).read_text())
+    prepare(world, (-sheet['map']['west'], -sheet['map']['north']))
     if not (out/'ground.npy').exists():
-        grow(world, crust, home, (-sheet['map']['west'], -sheet['map']['north']), out)
-    live(world, crust, home, sheet, out, Path(args.public), Path(args.to))
+        grow(world, crust, args.near, (-sheet['map']['west'], -sheet['map']['north']), out)
+    live(world, crust, load(args.near)[0], sheet, out, Path(args.public), Path(args.to))

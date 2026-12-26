@@ -180,53 +180,75 @@ def cut(h, lift, order, receiver, level, wet, flow, softness, repose,
 
     flow is discharge in m3/yr, lift the metres added this step and settle the
     share of its load a river drops for each cell of its basin (Yuan's G).
-    `fed` is sediment arriving from beyond the map, in metres of one cell. The
-    precision of `flow` is the precision of the work.
+    `fed` lists sediment arriving from beyond the map, as (cell, metres of one
+    cell). The precision of `flow` is the precision of the work.
     """
-    n, cols = h.size, h.shape[1]
-    start = (h+lift).ravel().astype(flow.dtype)
-    old = h.ravel()
-    now = start.copy()
-    lake = level.ravel()
-    q = flow.ravel()
-    soft, stand, dry, wetting = softness.ravel(), repose.ravel(), ~wet.ravel(), rain.ravel()
-    load = np.zeros(n, flow.dtype)
-    for _ in range(rounds):
-        load[:] = fed.ravel()
-        for k in range(len(order)-1, -1, -1):
-            i = order[k]
-            load[i] += start[i]-now[i]
-            j = receiver[i]
-            if j != i:
-                load[j] += load[i]
-        for k in range(len(order)):
-            i = order[k]
-            j = receiver[i]
-            base = sea if not dry[j] else now[j]
-            carried = max(0., load[i]-(start[i]-now[i]))
-            step = cell if abs(i-j) == 1 or abs(i-j) == cols else cell*2**.5
-            if j == i:
-                # A gate: the river beyond holds this level.
-                now[i] = old[i]
-                continue
-            if lake[i] > old[i]+.01:
-                # Still water: everything settles until the basin is full.
-                now[i] = max(start[i], min(start[i]+carried, max(lake[i], base)))
-                continue
-            f = soft[i]*q[i]**.45*dt/step
-            drop = settle*wetting[i]*cell*cell/q[i]*carried
-            z = (start[i]+min(drop, carried)+f*base)/(1+f)
-            if z < base:
-                z = min(base, start[i]+carried)
-            now[i] = min(z, base+stand[i]*step)
-    load[:] = fed.ravel()
-    for k in range(len(order)-1, -1, -1):
+    # Everything is laid out from mouths to divides first, so that the sweeps
+    # below run straight through memory.
+    kind, m, cols = flow.dtype, len(order), h.shape[1]
+    rise, old, lake, q = lift.ravel(), h.ravel(), level.ravel(), flow.ravel()
+    soft, stand, sunk, wetting = softness.ravel(), repose.ravel(), wet.ravel(), rain.ravel()
+    place = np.full(h.size, -1, np.int32)
+    for k in range(m):
+        place[order[k]] = k
+    below = np.empty(m, np.int32)  # -1 is the sea, -2 a gate
+    start, still, wear = np.empty(m, kind), np.empty(m, kind), np.empty(m, kind)
+    lays, stands = np.empty(m, kind), np.empty(m, kind)
+    for k in range(m):
         i = order[k]
-        load[i] += start[i]-now[i]
         j = receiver[i]
-        if j != i:
-            load[j] += load[i]
-    return now.reshape(h.shape).astype(np.float32), load.reshape(h.shape)
+        start[k] = old[i]+rise[i]
+        step = cell if abs(i-j) == 1 or abs(i-j) == cols else cell*2**.5
+        wear[k] = soft[i]*q[i]**.45*dt/step
+        lays[k] = settle*wetting[i]*cell*cell/q[i]
+        stands[k] = stand[i]*step
+        # Still water: everything settles until the basin is full.
+        still[k] = lake[i] if lake[i] > old[i]+.01 else -np.inf
+        below[k] = place[j]
+        if sunk[j]:
+            below[k] = -1
+        elif j == i:
+            # The river beyond a gate holds this level.
+            below[k], still[k] = -2, old[i]
+    now, load = start.copy(), np.empty(m, kind)
+    for turn in range(rounds+1):
+        load[:] = 0
+        for i, amount in fed:
+            if place[int(i)] >= 0:
+                load[place[int(i)]] += amount
+        for k in range(m-1, -1, -1):
+            load[k] += start[k]-now[k]
+            if below[k] >= 0:
+                load[below[k]] += load[k]
+        if turn == rounds:
+            break
+        for k in range(m):
+            j = below[k]
+            if j == -2:
+                now[k] = still[k]
+                continue
+            base = sea if j == -1 else now[j]
+            carried = max(0., load[k]-(start[k]-now[k]))
+            if still[k] > -1e9:
+                now[k] = max(start[k], min(start[k]+carried, max(still[k], base)))
+                continue
+            f = wear[k]
+            z = (start[k]+min(lays[k]*carried, carried)+f*base)/(1+f)
+            if z < base:
+                z = min(base, start[k]+carried)
+            now[k] = min(z, base+stands[k])
+    new = np.empty(h.size, np.float32)
+    out = np.zeros(h.size, kind)
+    for i in range(h.size):
+        if place[i] < 0:
+            new[i] = old[i]+rise[i]
+    for k in range(m-1, -1, -1):
+        i = order[k]
+        new[i] = now[k]
+        out[i] = load[k]
+        if below[k] == -1:
+            out[receiver[i]] += load[k]
+    return new.reshape(h.shape), out.reshape(h.shape)
 
 
 @njit(cache=True)

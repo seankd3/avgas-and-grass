@@ -2411,6 +2411,7 @@ if (import.meta.env.DEV)
       replay: async (taped: import('./record/tape').Tape) => (await import('./record/tape')).replay(taped) ?? 'identical',
     },
     ready: world.ready,
+    settle: world.settle,
     water: world.waterControls,
     season: world.season,
     aov: (mode: string | number) => world.setAov?.(mode) ?? 0,

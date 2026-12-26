@@ -445,7 +445,7 @@ def flood(near, s):
     code = np.where(stream, 220+np.clip(np.rint(depth*10), 2, 34), code)
     code = np.where(wet, 255, code)
     head = np.where(wet, 0, np.maximum(head, 1))
-    s.update(head=head.astype('u2'), code=code.astype('u1'), receiver=receiver, total=total, thread=flow, pads=pads, sea=wet)
+    s.update(head=head.astype('u2'), code=code.astype('u1'), receiver=receiver.reshape(head.shape), total=total, thread=flow, pads=pads, sea=wet)
     say(f"lakes {still.mean():.4f}, rivers {stream.mean():.4f} of the square, biggest {total.max():.0f} m3/s")
     return s
 
@@ -500,7 +500,7 @@ def waterfalls(near, s, most=9):
     cell, head = near.cell, s['head']*.1
     n = head.shape[1]
     flow = np.where(s['code'] > 220, s['total'], 0)
-    receiver = s['receiver']
+    receiver = s['receiver'].ravel()
     found = []
     zero = s['zero']
     for i in np.flatnonzero((flow.ravel() > .12) & (flow.ravel() < 40)):
@@ -674,12 +674,11 @@ def write(world, near, s, w, public, sheet, wanted, broad):
                    line=[[round(c*cell-ox), round(r*cell-oz)] for r, c in [*t['line'][:-1:8], t['line'][-1]]]) for t in s['ways']]
     strips = [dict(t, x=round(t['x']-ox), z=round(t['z']-oz)) for t in s['strips']]
     rows, cols = world.shape
-    # What the simulation settled inside the square. towns.ts gives each its streets.
+    # What the simulation settled. towns.ts gives each its streets.
     settled = []
     for p in world.places:
         x, z = (p['col']+.5)*world.cell-home_east, home_north-HEIGHT+(p['row']+.5)*world.cell
-        if max(abs(x), abs(z)) < REACH-1000:
-            settled.append(dict(name=p['name'], kind=p['kind'], people=int(p['people']), x=round(x), z=round(z)))
+        settled.append(dict(name=p['name'], kind=p['kind'], people=int(p['people']), x=round(x), z=round(z)))
     (public/'towns.bin').write_bytes(gzip.compress(b'[]', 9, mtime=0))
     sheet.write_text(json.dumps(dict(
         map=dict(cols=cols, rows=rows, cell=world.cell, west=round(-home_east), north=round(home_north-HEIGHT)),

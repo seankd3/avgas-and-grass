@@ -63,6 +63,9 @@ async function move(row: number, col: number, rest: boolean) {
   }
 }
 
+/** Whether other land is on its way. */
+export const roaming = () => !!moving
+
 /** Call every frame. Does nothing until the player nears the end of the detailed land. */
 export function roam({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
   if (!worldReady || moving || !region || !strayed(x, z) || performance.now() < retry) return

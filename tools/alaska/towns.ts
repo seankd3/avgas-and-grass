@@ -5,13 +5,14 @@ import { writeFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { clearOf, type Street, type Town } from '../../src/clearings'
-import { approach, bank, strips, surveyAltitude, surveyLimit } from '../../src/land'
+import { approach, bank, detail, strips, surveyAltitude, surveyLimit } from '../../src/land'
 import { buildVillage, drawPlan, landFrom, planVillage, type Land, type Site, type Village } from '../../src/places/village'
 import { nearSupply } from '../../src/places/settlements'
 import { Yard } from '../../src/places/yard'
 import type { Solid } from '../../src/places/solid'
 import survey from '../../src/survey.json'
-import { coverWidth, ecology, inland, loadRegion, wayGap, ways } from '../../src/worldsim'
+import { squaresAbout } from '../../src/roam'
+import { coverWidth, ecology, inland, loadRegion, moveRegion, wayGap, ways } from '../../src/worldsim'
 
 type Point = { x: number; z: number }
 type Field = Point & { y: number; turn: number; long: number; oneWay: boolean }
@@ -46,7 +47,7 @@ function seats(town: Point & { kind: string }, from: Point, within: number, step
   for (let x = from.x - within; x <= from.x + within; x += step)
     for (let z = from.z - within; z <= from.z + within; z += step) {
       const away = Math.hypot(x - from.x, z - from.z)
-      if (away > within || Math.max(Math.abs(x), Math.abs(z)) > surveyLimit - 900) continue
+      if (away > within || detail(x, z) < 900) continue
       const y = surveyAltitude(x, z), sea = bank(x, z)
       if (town.kind === 'port' && (sea < 25 || sea > 110 || y < 1.5 || y > 22)) continue
       if (strips.some(s => far(s, { x, z }) < 420)) continue
@@ -192,17 +193,21 @@ function pave(ways: Uint8Array, roads: readonly Point[][]) {
 
 export async function settle(maps?: string) {
   const none = gzipSync('[]')
-  await loadRegion(async name => gunzipSync(name === 'towns' ? none : await readFile(`public/worldsim/${name}.bin`)))
+  const read = async (name: string) => new Uint8Array(gunzipSync(name === 'towns' ? none : await readFile(`public/worldsim/${name}.bin`)))
+  await loadRegion(read)
   if (maps) await mkdir(maps, { recursive: true })
   const roads: Point[][] = [], towns: Town[] = [], sheet = JSON.parse(await readFile('src/survey.json', 'utf8'))
   for (const p of survey.places) {
+    // Hold the land about home for the places there, whose roads and fields reach across it.
+    const local = Math.max(Math.abs(p.x), Math.abs(p.z)) < surveyLimit - 1000
+    await moveRegion(read, ...local ? [0, 0] as const : squaresAbout(p.x, p.z))
     const town = grow(p, maps)
     let air: ReturnType<typeof join>
     if (!town) {
       console.log(`${p.name}: no ground to build on`)
       continue
     }
-    if (p.kind === 'port') {
+    if (p.kind === 'port' && local) {
       const sizes = [false, true].flatMap(oneWay => [600, 500, 400, 320].map(long => ({ long, oneWay })))
       for (const { long, oneWay } of sizes) air ??= join(town, fields(town, long, oneWay))
       if (air) {

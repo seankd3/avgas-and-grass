@@ -54,21 +54,22 @@ def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7
     h, cell = world.h, world.cell
     order, receiver, level, wet = rivers.drain(h, sea, wander, seed, gates, fine)
     water = (rain*cell*cell).astype(fine)
-    fed = np.zeros_like(water)
+    fed = [(0, 0.)]
     if doors is None:
         # The interior river is born beyond the eastern edge, low in the basin.
         doors = [(*inlet(level, cell), UPSTREAM)]
     for r, c, arrives in doors:
         if not wet[r, c]:
             water[r, c] += arrives
-            fed[r, c] += min(arrives*SILT*years/cell**2, 900.*(800/cell)**2)
+            fed.append((int(r)*h.shape[1]+int(c) % h.shape[1], float(min(arrives*SILT*years/cell**2, 900.*(800/cell)**2))))
     flow = rivers.gather(order, receiver, water)
+    del water
     new, load = rivers.cut(h, lift, order, receiver, level, wet, flow,
                            (soft*K).astype(fine, copy=False), stand.astype(fine, copy=False),
                            rain.astype(fine, copy=False), settle, sea, cell,
-                           years, rounds, fed)
+                           years, rounds, np.array(fed))
     # The biggest map only just fits, so let go of what is done with.
-    del order, receiver, water, flow, fed
+    del order, receiver, flow
     new = np.where(wet, h+lift, new).astype('f')
     # Frost and roots work soil downhill and keep small valleys from running
     # dead straight side by side.

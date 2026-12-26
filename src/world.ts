@@ -3,7 +3,7 @@ import { baseline, seasonModifiers, type Season, type SeasonName } from './wilde
 import * as T from 'three'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
-import { roam, settle } from './roam'
+import { roam, roaming, settle } from './roam'
 import { pourer } from './render/pour'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
@@ -50,7 +50,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
         rendered() {
           readiness.rendered(
             !!region?.surface,
-            ground.pendingTiles() + close.pending(),
+            ground.pendingTiles() + close.pending() + +(roaming() || maps.busy),
             ground.pendingGroves() + trees.pendingGroves(),
             ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
           )

@@ -189,7 +189,7 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
           last=smoothstep(edge-fuzz,edge+fuzz,n+.8*broad);
           // Thickest round the ankles, and gone without an edge at the top.
           float high=clamp((p.y-base)/drift.y,0.,1.);
-          thick+=last*last*exp(-3.2*high)*pow(1.-high,1.5);
+          thick+=last*last*exp(-mix(3.2,5.6,turning.y)*high)*pow(1.-high,1.5);
         }
         return vec2(.25*thick,last)*smoothstep(0.,.12,cover);
       }
@@ -213,7 +213,7 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
         // The skin of snow sliding on the ground itself, which wheels and tails stand clear of.
         float skin=(.55+.25*turning.y)*blown.y*(1.-smoothstep(.03,.25,hit));
         // Far off, the low line of sight runs through a great deal of it. Thinned, it ends without a rim.
-        float cover=1.-(1.-skin)*exp(-(2.6+3.*turning.y)*blown.x*(end-start)/(1.+end/90.));
+        float cover=1.-(1.-skin)*exp(-(2.6+turning.y)*blown.x*(end-start)/(1.+end/90.));
         // Lit like the falling snow. The thin edges let the blue shade of the ground through.
         vec3 shade=sqrt(clamp(light,vec3(0.),vec3(1.)))*mix(vec3(.87,.92,.98),vec3(.95,.975,1.),blown.y);
         gl_FragColor=vec4(shade,.93*seen*cover);

@@ -13,7 +13,7 @@ const white = new T.Color(0.95, 0.975, 1)
 
 /** How much powder the propeller can lift from the ground under it, 0 to 1. Wet and packed snow stay put. */
 export const powdery = (fresh: number, packed: number, temp: number) =>
-  smooth(0.008, 0.09, fresh) * (1 - smooth(-4, 1, temp)) * (1 - 0.7 * clamp(packed))
+  smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp)) * (1 - 0.7 * clamp(packed))
 
 /**
  * The white cloud a propeller blows out of loose snow. It rolls back past the tail. Standing at high
@@ -98,20 +98,20 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
       drift.lerp(weather.wind, 1 - Math.exp(-dt / 1.2))
       const ground = p.ground ? height : root.position.y - Math.max(0, p.agl)
       for (owed += dt * (10 + 30 * force); owed >= 1; owed--) {
-        const around = rng() < 0.62 * cloud.hang, side = rng() * 2 - 1, back = rng()
+        const around = rng() < 0.7 * cloud.hang, side = rng() * 2 - 1, back = rng()
         if (around) {
           // Rolls up off the ground ahead and to the sides, and hangs.
           at.copy(root.position).addScaledVector(aft, -3.6 + 4.2 * back).addScaledVector(right, side * 3.4)
           at.y = ground + 0.3
-          puffs.add(at, time - rng() * dt, right.x * side * 1.6 - aft.x * 1.3 * (1 - back), 0.7 + 1.5 * rng(), right.z * side * 1.6 - aft.z * 1.3 * (1 - back),
-            2.6 + 1.7 * rng(), white, 0.34 + 0.26 * cloud.hang, 0.5, 1.5 + 1.1 * rng(), 0, ground)
+          puffs.add(at, time - rng() * dt, right.x * side * 1.6 - aft.x * 1.3 * (1 - back), 1 + 2 * rng(), right.z * side * 1.6 - aft.z * 1.3 * (1 - back),
+            2.6 + 1.7 * rng(), white, 0.42 + 0.32 * cloud.hang, 0.6, 1.9 + 1.5 * rng(), 0, ground)
           continue
         }
         const speed = thrust * (5 + 9 * rng()) - p.groundSpeed * 0.12, out = side * (1.2 + 2.4 * rng())
         at.copy(root.position).addScaledVector(aft, -1 + 2.6 * back).addScaledVector(right, side * 1.1)
         at.y = ground + 0.12
-        puffs.add(at, time - rng() * dt, aft.x * speed + right.x * out, (0.5 + 1.9 * rng()) * thrust, aft.z * speed + right.z * out,
-          1.7 + 1.8 * rng(), white, (0.2 + 0.32 * force), 0.28, 1 + 1.7 * rng() * (0.5 + 0.5 * force), 0, ground)
+        puffs.add(at, time - rng() * dt, aft.x * speed + right.x * out, (0.7 + 2.5 * rng()) * thrust, aft.z * speed + right.z * out,
+          1.7 + 1.8 * rng(), white, 0.24 + 0.34 * force, 0.3, 1.3 + 2.2 * rng() * (0.5 + 0.5 * force), 0, ground)
       }
     } else owed = 0
     puffs.update(time)

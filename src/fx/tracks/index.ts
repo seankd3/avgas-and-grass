@@ -167,6 +167,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
           felt[2 * i] = x
           felt[2 * i + 1] = z
           going(x, z, p.going[i])
+          p.boarded[i] = planked(x, z)
         }
         store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z))
         // Standing, it settles into a hole of its own.

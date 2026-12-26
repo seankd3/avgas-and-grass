@@ -7,11 +7,11 @@ import { anchors, type Point } from './anchors'
 // forward or back, or lifts the tail by its handle and carries it round to turn the airplane.
 
 /** One person's steady lean, N, which fades to nothing as the airplane comes up to `pace`, m/s. */
-export const steady = 370, pace = 1.3
+export const steady = 400, pace = 1.3
 /** The tail's weight taken off its wheel to carry it sideways, N. */
 const lift = 350
 /** Throwing the weight in the other way gives this much more for a moment, which is how a wheel is rocked out. */
-const heave = 0.9, spent = 0.5
+const heave = 1.2, spent = 0.5
 /** Below this the engine is only ticking over, rpm. */
 const idling = 1000
 

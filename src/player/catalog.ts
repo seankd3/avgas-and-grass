@@ -13,7 +13,7 @@ export const catalog: Record<Kit, { half: [number, number, number]; mass: number
   // An armful of broken limbs, or of green spruce boughs cut for their smoke.
   firewood: { half: [0.32, 0.12, 0.14], mass: 8, displaces: 0.015, name: 'firewood' },
   // A short scoop shovel with a D handle, a pair of snowshoes, and one spruce board of the two carried.
-  shovel: { half: [0.13, 0.06, 0.53], mass: 1.9, displaces: 0.0009, name: 'shovel' },
+  shovel: { half: [0.13, 0.045, 0.53], mass: 1.9, displaces: 0.0009, name: 'shovel' },
   snowshoes: { half: [0.14, 0.04, 0.35], mass: 2.2, displaces: 0.004, name: 'snowshoes' },
   planks: { half: [0.125, 0.019, 0.75], mass: 5.5, displaces: 0.0142, name: 'board' },
 }

@@ -170,6 +170,8 @@ export class Plane {
   /** The snow and mud each wheel is about to roll through, and how far it has sunk in, m. */
   going = [Soft.firm(), Soft.firm(), Soft.firm()]
   sunk = [0, 0, 0]
+  /** Which wheels stand on a board laid on the ground (src/player/rescue.ts). */
+  boarded = [false, false, false]
   wheelContacts = [wheelContact(), wheelContact(), wheelContact()]
   gearCompression = [0, 0, 0] // left main, right main, tailwheel, m
   rumble = 0 // 0 smooth to 1 violent: how hard the gear is working over the ground
@@ -882,8 +884,8 @@ export class Plane {
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
       const side = surface.grip * hold * s.grip * Gear.sideGrip(s, slip) * (1 - 0.8 * castor) * load
       // On muskeg, preserve the difference in flotation between tyre sizes.
-      // Snow carries the tyre clear of what it covers.
-      const covered = smooth(0.02, 0.12, contact.snow)
+      // Snow, or a board, carries the tyre clear of what it covers.
+      const covered = this.boarded[wheel] ? 1 : smooth(0.02, 0.12, contact.snow)
       const resistance = this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + this.gear.sinkDrag * surface.softness * (1 - covered)
       const drag = resistance * load * Damage.rolling(this.damage, wheel) + mire
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:

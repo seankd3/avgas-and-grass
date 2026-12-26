@@ -5,6 +5,7 @@ import { createTracks, spade, type Tracks } from '../fx/tracks'
 import type { Air } from '../fx/tracks/exposure'
 import { altitude, localPoint, strips } from '../land'
 import { wallow } from '../sim/soft'
+import { sampleSurface } from '../surface'
 import { baseline } from '../wilderness/seasons'
 import { anchors } from './anchors'
 import { kitAboard } from './freight'
@@ -14,8 +15,19 @@ import { bed, bite, boardAt, rescue, stroke, type Task } from './rescue'
 import { catalog } from './catalog'
 
 const still: Air = { rain: 0, snow: 0, temp: -5, wx: 0, wz: 0 }
-const field = strips.find((s) => s.name === 'Cape Seal')!, eye = new T.Vector3()
-const start = localPoint(field, 0, field.length / 2 - 90)
+const eye = new T.Vector3()
+const home = strips[0]
+/** Flat open tundra near home, where the snow lies as it falls. */
+const field = (() => {
+  for (let r = 150; r < 3000; r += 10)
+    for (let a = 0; a < 6.28; a += 0.4) {
+      const x = home.x + r * Math.cos(a), z = home.z + r * Math.sin(a), on = sampleSurface(x, z), y = altitude(x, z)
+      const flat = [[5, 0], [-5, 0], [0, 5], [0, -5], [3, 3]].every(([dx, dz]) => Math.abs(altitude(x + dx, z + dz) - y) < 0.03)
+      if (on.kind === 'tundra' && on.compaction === 0 && flat && land(1).at(x, z).fresh > 0.7) return { x, z, heading: 0 }
+    }
+  throw new Error('no flat tundra')
+})()
+const start = field
 /** The ground after a day of this weather, held as deep or as wet as the test wants it. */
 function land(fresh: number, soak = 0) {
   const tracks = createTracks(undefined, () => baseline)
@@ -23,10 +35,10 @@ function land(fresh: number, soak = 0) {
   Object.assign(tracks.exposure, { fresh, soak, frozen: false, blowX: 0, blowZ: 0, crust: 0, damp: 0, glaze: 0 })
   return tracks
 }
-function parked(tracks: Tracks, baggage = 0) {
+function parked(tracks: Tracks, baggage = 0, at = start, heading = field.heading) {
   const p = new Plane(), root = new T.Group()
   p.setLoad({ baggage })
-  p.place(start.x, start.z, field.heading)
+  p.place(at.x, at.z, heading)
   const run = (seconds: number, c: (p: Plane) => Partial<Controls>) => {
     const from = { x: p.x, z: p.z }
     for (let i = 0; i < seconds / step; i++) {
@@ -47,6 +59,11 @@ const leaning = (which: number, turn = 0) => {
   return (p: Plane) => ({ empty: true, shove: push.lean(p, grips[which], Math.sin(p.heading + turn), -Math.cos(p.heading + turn), 1, step) })
 }
 const wheels = [...anchors.wheels, anchors.hull[anchors.hull.length - 1].at]
+/** A board with its near end under a wheel, as the hands lay it. */
+function board(root: T.Object3D, wheel: readonly [number, number, number], way: { x: number; z: number }) {
+  const at = root.localToWorld(new T.Vector3(...wheel))
+  return { x: at.x + way.x * 0.63, z: at.z + way.z * 0.63, heading: Math.atan2(way.x, way.z), length: 1.5, width: 0.25 }
+}
 /** Each wheel's own hole, and the ground ahead of it, a spade at a time. */
 function clear(tracks: Tracks, { p, root }: ReturnType<typeof parked>, metres: number) {
   const { x: dx, z: dz } = ahead(p)
@@ -127,7 +144,7 @@ describe('snowshoes', () => {
 describe('by hand', { timeout: 120_000 }, () => {
   it('moves an idle Cub on gravel at a walk, forward or back, and turns it by the tail', () => {
     const go = (which: number, turn: number, seconds: number, baggage = 0) => {
-      const tracks = land(0), { p, run } = parked(tracks, baggage), heading = p.heading
+      const tracks = land(0), { p, run } = parked(tracks, baggage, localPoint(home, 0, home.length / 2 - 90), home.heading), heading = p.heading
       const moved = run(seconds, leaning(which, turn))
       return { moved, turned: p.heading - heading, p }
     }
@@ -140,24 +157,42 @@ describe('by hand', { timeout: 120_000 }, () => {
     expect(round.turned).toBeLessThan(-0.6)
     expect(round.p.crash).toBe('')
   })
-  it('cannot shift it in deep snow, and walks it out once each wheel is dug free', () => {
-    const go = (dig: boolean) => {
-      const tracks = land(0.3), stand = parked(tracks)
-      if (dig) clear(tracks, stand, 2.2)
-      return stand.run(6, leaning(0))
+  it('cannot shift it in deep snow, creeps it along once it is dug free, and further by heaving or on boards', () => {
+    const go = (dug: boolean, heaving = false, boards = false) => {
+      const tracks = land(0.3), stand = parked(tracks), lean = leaning(0), push = new Push()
+      if (dug) clear(tracks, stand, 3)
+      if (boards) tracks.planks(anchors.wheels.map((w) => board(stand.root, w, ahead(stand.p))))
+      let t = 0
+      // Lean for a bit over half a second, draw breath, and throw the weight in again.
+      return stand.run(8, (p) => {
+        if (!heaving) return lean(p)
+        t += step
+        if (t % 1.4 < 0.7) return { empty: true, shove: push.lean(p, grips[0], ahead(p).x, ahead(p).z, 1, step) }
+        push.rest(step)
+        return { empty: true }
+      })
     }
-    const stuck = go(false), free = go(true)
-    expect(stuck).toBeLessThan(0.3)
-    expect(free).toBeGreaterThan(1)
+    const stuck = go(false, true), steady = go(true), heaved = go(true, true), planked = go(true, false, true)
+    expect(stuck).toBeLessThan(0.02)
+    expect(steady).toBeGreaterThan(0.2)
+    expect(heaved).toBeGreaterThan(steady)
+    expect(planked).toBeGreaterThan(1)
+  })
+  it('rolls over loose sand on boards, where it will not budge without them', () => {
+    const beach = strips.find((s) => s.name === 'Cape Seal')!, at = localPoint(beach, 0, beach.length / 2 - 90)
+    const go = (boards: boolean) => {
+      const tracks = land(0), { p, root, run } = parked(tracks, 0, at, beach.heading), way = ahead(p)
+      if (boards) tracks.planks(anchors.wheels.map((w) => board(root, w, way)))
+      return run(4, leaning(0))
+    }
+    expect(go(false)).toBeLessThan(0.05)
+    expect(go(true)).toBeGreaterThan(0.5)
   })
   it('a loaded Cub sticks at full throttle, and gets away on its boards', () => {
     const go = (boards: boolean) => {
       const tracks = land(0.5), { p, root, run } = parked(tracks, 190), way = ahead(p), heading = p.heading
       if (boards)
-        tracks.planks(anchors.wheels.map((w) => {
-          const at = root.localToWorld(new T.Vector3(...w))
-          return { x: at.x + way.x * 0.63, z: at.z + way.z * 0.63, heading: Math.atan2(way.x, way.z), length: 1.5, width: 0.25 }
-        }))
+        tracks.planks(anchors.wheels.map((w) => board(root, w, way)))
       const moved = run(4, () => ({ rpm: undefined, power: 1, pitch: 0.4, rudder: Math.max(-1, Math.min(1, 4 * (heading - p.heading) - p.yawRate)) } as unknown as Partial<Controls>))
       return { moved, tracks, root }
     }

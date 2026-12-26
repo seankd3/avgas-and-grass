@@ -25,7 +25,7 @@ const spacing = (a: Animal) => stature[a.brain.species] * a.scale * (1.6 + 0.9 *
 
 /** A way of `distance` metres from a place on a trail with `room` behind it, choosing at each fork by the rolls of `rng`. */
 function plan(trails: Trails, from: Near, forward: boolean, distance: number, room: number, rng: () => number): Trip & { start: number } {
-  let line = from.line, l = trails.lines[line], length = l.at[l.at.length - 1]
+  let line = from.line, l = trails.line(line), length = l.at[l.at.length - 1]
   const legs: Leg[] = [{ line: l, forward, from: 0 }], start = Math.max(Math.min(room, 0.8 * length), forward ? from.at : length - from.at)
   let total = length
   while (total < start + distance) {
@@ -33,7 +33,7 @@ function plan(trails: Trails, from: Near, forward: boolean, distance: number, ro
     const [x, z] = heading(l, forward, true)
     let best = -0.2, next: { line: number; end: boolean } | undefined
     for (const m of trails.meeting(line, forward)) {
-      const o = trails.lines[m.line], [u, v] = heading(o, !m.end, false), turn = x * u + z * v
+      const o = trails.line(m.line), [u, v] = heading(o, !m.end, false), turn = x * u + z * v
       const worth = turn + 0.6 * o.use + 0.9 * rng()
       if (turn > -0.5 && worth > best) {
         best = worth
@@ -43,7 +43,7 @@ function plan(trails: Trails, from: Near, forward: boolean, distance: number, ro
     if (!next || legs.length > 11) break
     line = next.line
     forward = !next.end
-    l = trails.lines[line]
+    l = trails.line(line)
     legs.push({ line: l, forward, from: total })
     total += l.at[l.at.length - 1]
   }

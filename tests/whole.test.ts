@@ -7,7 +7,9 @@ import { approach, detail, localPoint, outposts, runway, stripDistance, strips, 
 import { neutral, Plane } from '../src/flight'
 import { squaresAbout } from '../src/roam'
 import survey from '../src/survey.json'
-import { farHeight, inland, moveRegion, region, signedInland, surveyWidth, towns, wayGap } from '../src/worldsim'
+import { trails } from '../src/wildlife/trails'
+import { unfit } from '../tools/wildlife/trails.ts'
+import { farHeight, inland, moveRegion, region, squareSize, signedInland, surveyWidth, towns, wayGap } from '../src/worldsim'
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
 const visit = (at: { x: number; z: number }) => moveRegion(read, ...squaresAbout(at.x, at.z))
@@ -69,6 +71,28 @@ it('stands every house on dry, solid ground', async () => {
     }
     for (const s of t.streets) for (const [x, , z, , tall] of s.solids) if (tall > 0.5 && wayGap(x, z) < 0.3) throw Error(`${t.name} has a wall on the road at ${x}, ${z}`)
   }
+}, slow)
+
+it('has game trails that fit the ground all over the map', async () => {
+  const lines = Array.from({ length: trails!.count }, (_, k) => trails!.line(k)), key = (n: number) => Math.round(n / squareSize)
+  const by = new Map<string, typeof lines>()
+  for (const line of lines) {
+    const id = `${key(line.z[0])},${key(line.x[0])}`
+    by.set(id, [...by.get(id) ?? [], line])
+  }
+  // Every seventh square that has any.
+  const places = [...by.values()].filter((_, k) => k % 7 === 0)
+  expect(by.size).toBeGreaterThan(300)
+  let points = 0
+  for (const here of places) {
+    await visit({ x: here[0].x[0], z: here[0].z[0] })
+    for (const line of here) {
+      points += line.x.length
+      const bad = unfit(line)
+      if (bad.length) throw Error(`Run node tools/wildlife/trails.mjs again: a trail does not fit at ${line.x[bad[0]]}, ${line.z[bad[0]]}`)
+    }
+  }
+  expect(points).toBeGreaterThan(100000)
 }, slow)
 
 it('never lets the ground jump where one square meets the next', async () => {

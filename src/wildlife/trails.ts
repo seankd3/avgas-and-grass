@@ -21,7 +21,9 @@ export const unit = 0.25
 const step = 127 * unit
 // How far from a trail `gap` still answers, m.
 const reach = 6
-const cell = 64
+const cell = 64, block = 16 * cell
+// How far a line may swing out past its stored points, and be asked about from, m.
+const room = 24
 
 export function pack(routes: readonly Route[]) {
   const count = routes.reduce((n, r) => n + r.points.length, 0)
@@ -46,20 +48,27 @@ export function pack(routes: readonly Route[]) {
   return bytes
 }
 
-function unpack(bytes: Uint8Array): Route[] {
-  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const heads = Array.from({ length: data.getUint32(0) }, (_, k) => {
-    const o = 4 + 11 * k
-    return { n: data.getUint16(o), use: data.getUint8(o + 2) / 255, x: data.getInt32(o + 3), z: data.getInt32(o + 7) }
-  })
-  const total = heads.reduce((n, h) => n + h.n - 1, 0)
-  let o = 4 + 11 * heads.length
-  return heads.map(({ n, use, x, z }) => {
-    const points = [{ x, z }]
-    for (let k = 1; k < n; k++, o++)
-      points.push({ x: x += data.getInt8(o), z: z += data.getInt8(o + total) })
-    return { points, use }
-  })
+// Every trail as it is stored, and the points of any one of them.
+function unpack(bytes: Uint8Array) {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = data.getUint32(0)
+  const first = new Uint32Array(count + 1), x = new Int32Array(count), z = new Int32Array(count), use = new Float32Array(count)
+  for (let k = 0, o = 4; k < count; k++, o += 11) {
+    first[k + 1] = first[k] + data.getUint16(o) - 1
+    use[k] = data.getUint8(o + 2) / 255
+    x[k] = data.getInt32(o + 3)
+    z[k] = data.getInt32(o + 7)
+  }
+  const total = first[count], steps = new Int8Array(bytes.buffer, bytes.byteOffset + 4 + 11 * count, 2 * total)
+  return {
+    count,
+    /** Calls `visit` with each point of a route in turn. */
+    walk(k: number, visit: (x: number, z: number) => void) {
+      let u = x[k], v = z[k]
+      visit(u, v)
+      for (let n = first[k]; n < first[k + 1]; n++) visit(u += steps[n], v += steps[n + total])
+    },
+    use: (k: number) => use[k],
+  }
 }
 
 // An animal's foot never falls quite on the line. The same at one place on every line, so that
@@ -93,45 +102,85 @@ export const tread = (use: number) => 0.17 + 0.2 * use
 export type Near = { line: number; at: number; distance: number }
 
 export class Trails {
-  readonly lines: readonly Line[]
+  private readonly routes: ReturnType<typeof unpack>
+  private readonly drawn: (Line | undefined)[] = []
+  // The trails near each large square, and the squares whose trails are ready. All of Alaska's at
+  // once would fill 100 MB, so a trail is only rounded off when somebody comes by.
+  private readonly blocks = new Map<number, number[]>()
+  private readonly ready = new Set<number>()
   // Every piece of line between two points, by the squares of ground it may be asked about from.
   private readonly cells = new Map<number, number[]>()
   private readonly forks = new Map<string, { line: number; end: boolean }[]>()
+  private readonly ends: [string, string][] = []
   constructor(bytes: Uint8Array) {
-    this.lines = unpack(bytes).map(curve)
-    this.lines.forEach(({ x, z }, line) => {
-      for (let k = 0; k + 1 < x.length; k++) {
-        const i1 = Math.floor((Math.max(x[k], x[k + 1]) + reach) / cell), j1 = Math.floor((Math.max(z[k], z[k + 1]) + reach) / cell)
-        for (let i = Math.floor((Math.min(x[k], x[k + 1]) - reach) / cell); i <= i1; i++)
-          for (let j = Math.floor((Math.min(z[k], z[k + 1]) - reach) / cell); j <= j1; j++) {
-            const id = i * 65536 + j, list = this.cells.get(id)
-            if (list) list.push(line, k)
-            else this.cells.set(id, [line, k])
-          }
-      }
+    this.routes = unpack(bytes)
+    for (let line = 0; line < this.count; line++) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, first = '', x = 0, z = 0
+      this.routes.walk(line, (u, v) => {
+        first ||= `${u},${v}`
+        x0 = Math.min(x0, u), x1 = Math.max(x1, u), z0 = Math.min(z0, v), z1 = Math.max(z1, v)
+        x = u, z = v
+      })
+      this.ends.push([first, `${x},${z}`])
       for (const end of [false, true]) {
-        const id = this.place(line, end), list = this.forks.get(id)
+        const id = this.ends[line][+end], list = this.forks.get(id)
         if (list) list.push({ line, end })
         else this.forks.set(id, [{ line, end }])
       }
-    })
+      const of = (n: number, by: number) => Math.floor((n * unit + by) / block)
+      for (let i = of(x0, -room); i <= of(x1, room); i++)
+        for (let j = of(z0, -room); j <= of(z1, room); j++) {
+          const id = i * 65536 + j, list = this.blocks.get(id)
+          if (list) list.push(line)
+          else this.blocks.set(id, [line])
+        }
+    }
   }
-  private place(line: number, end: boolean) {
-    const { x, z } = this.lines[line], k = end ? x.length - 1 : 0
-    return `${x[k]},${z[k]}`
+  get count() {
+    return this.routes.count
+  }
+  line(k: number): Line {
+    const known = this.drawn[k]
+    if (known) return known
+    const points: Route['points'] = []
+    this.routes.walk(k, (x, z) => points.push({ x, z }))
+    return (this.drawn[k] = curve({ points, use: this.routes.use(k) }))
+  }
+  /** What there is in a cell. */
+  private at(i: number, j: number) {
+    const id = Math.floor((i * cell) / block) * 65536 + Math.floor((j * cell) / block)
+    if (!this.ready.has(id)) {
+      this.ready.add(id)
+      for (const line of this.blocks.get(id) ?? []) if (!this.listed.has(line)) this.list(line)
+    }
+    return this.cells.get(i * 65536 + j)
+  }
+  private readonly listed = new Set<number>()
+  private list(line: number) {
+    this.listed.add(line)
+    const { x, z } = this.line(line)
+    for (let k = 0; k + 1 < x.length; k++) {
+      const i1 = Math.floor((Math.max(x[k], x[k + 1]) + reach) / cell), j1 = Math.floor((Math.max(z[k], z[k + 1]) + reach) / cell)
+      for (let i = Math.floor((Math.min(x[k], x[k + 1]) - reach) / cell); i <= i1; i++)
+        for (let j = Math.floor((Math.min(z[k], z[k + 1]) - reach) / cell); j <= j1; j++) {
+          const id = i * 65536 + j, list = this.cells.get(id)
+          if (list) list.push(line, k)
+          else this.cells.set(id, [line, k])
+        }
+    }
   }
   /** The other lines that meet this one at one of its ends, and which end of theirs does. */
   meeting(line: number, end: boolean) {
-    return this.forks.get(this.place(line, end))!.filter((m) => m.line !== line || m.end !== end)
+    return this.forks.get(this.ends[line][+end])!.filter((m) => m.line !== line || m.end !== end)
   }
 
   /** Metres from the edge of the nearest tread, negative on it. Infinite beyond a few metres. */
   gap(x: number, z: number) {
-    const list = this.cells.get(Math.floor(x / cell) * 65536 + Math.floor(z / cell))
+    const list = this.at(Math.floor(x / cell), Math.floor(z / cell))
     if (!list) return Infinity
     let gap = Infinity
     for (let n = 0; n < list.length; n += 2) {
-      const l = this.lines[list[n]], k = list[n + 1]
+      const l = this.line(list[n]), k = list[n + 1]
       gap = Math.min(gap, Math.sqrt(apart(l, k, x, z)) - tread(l.use))
     }
     return gap < reach - 1 ? gap : Infinity
@@ -142,10 +191,10 @@ export class Trails {
     let best = range * range, found = false
     for (let i = Math.floor((x - range) / cell); i <= Math.floor((x + range) / cell); i++)
       for (let j = Math.floor((z - range) / cell); j <= Math.floor((z + range) / cell); j++) {
-        const list = this.cells.get(i * 65536 + j)
+        const list = this.at(i, j)
         if (!list) continue
         for (let n = 0; n < list.length; n += 2) {
-          const l = this.lines[list[n]], k = list[n + 1], d = apart(l, k, x, z)
+          const l = this.line(list[n]), k = list[n + 1], d = apart(l, k, x, z)
           if (d >= best) continue
           best = d
           out.line = list[n]
@@ -161,10 +210,10 @@ export class Trails {
   within(x0: number, z0: number, x1: number, z1: number, visit: (line: Line, piece: number) => void) {
     for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++)
       for (let j = Math.floor(z0 / cell); j <= Math.floor(z1 / cell); j++) {
-        const list = this.cells.get(i * 65536 + j)
+        const list = this.at(i, j)
         if (!list) continue
         for (let n = 0; n < list.length; n += 2) {
-          const l = this.lines[list[n]], k = list[n + 1]
+          const l = this.line(list[n]), k = list[n + 1]
           // It is in the lists of several squares. It belongs to the one its first point is in, or
           // to the edge of what was asked for.
           const u = Math.max(Math.floor(x0 / cell), Math.min(Math.floor(x1 / cell), Math.floor(l.x[k] / cell))),

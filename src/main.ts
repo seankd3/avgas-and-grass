@@ -28,6 +28,7 @@ import { blaze } from './player/blaze'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
 import { collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
+import { trails, trailsReady } from './wildlife/trails'
 import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
 import { country } from './audio/country'
 import { brokenStems } from './trees/broken'
@@ -119,7 +120,7 @@ const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
 if (worldReady) {
   try {
-    await worldReady
+    await Promise.all([worldReady, trailsReady])
   } catch (error) {
     $('loading').textContent = 'Could not load the simulated world. Reload to try again.'
     throw error
@@ -142,7 +143,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
-const tracks = createTracks(renderer, world.season)
+const tracks = createTracks(renderer, world.season, trails)
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -366,7 +367,7 @@ off.push(
 )
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, {
-  altitude, obstacles: world.obstacles, sound, solids, ways, kills: () => (career.model().state.kills ??= []),
+  altitude, obstacles: world.obstacles, sound, solids, ways, trails, kills: () => (career.model().state.kills ??= []),
   print: tracks.print,
 })
 // Loons, wolves, mosquitoes and the rest that are heard and not seen.

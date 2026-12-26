@@ -14,6 +14,8 @@ import { press } from './ground'
 import { corner, maskUv, trackMask } from './mask'
 import { fragmentShader, full, rings, size, stamp, trackUniforms, vertexShader } from './shader'
 import { capacity, cellCapacity, moved, Store, type Press } from './store'
+import { wornTrails } from './worn'
+import { pack, Trails } from '../../wildlife/trails'
 
 const still: Air = { rain: 0, snow: 0, temp: -5, wx: 0, wz: 0 }
 const snowing = { ...still, snow: 1 }, raining = { ...still, rain: 1, temp: 8 }
@@ -145,8 +147,9 @@ describe('the mask', () => {
     const store = make(), gpu = screen(), mask = trackMask(gpu.renderer, store)
     store.add(1, 1, 0, 2, rut, 'strip')
     mask.update({ x: 0, z: 0 }, 2)
-    expect(gpu.layers.every(l => l.size > 0)).toBe(true)
-    expect(trackUniforms.trackRing.value.every(r => r.w === 1)).toBe(true)
+    // The widest square is for worn ground alone.
+    expect(gpu.layers.map(l => l.size > 0)).toEqual([true, true, true, false])
+    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([1, 1, 1, 0])
     store.clear()
     mask.update({ x: 0, z: 0 }, 2)
     expect(gpu.layers.every(l => l.size === 0)).toBe(true)
@@ -185,6 +188,26 @@ describe('the mask', () => {
     for (let a = 0.1; a < 6; a += 0.02) expect(gpu.depth(0, 4 * Math.sin(a), 4 * Math.cos(a))).toBeGreaterThan(0.045)
     const rims = [...gpu.layers[0].values()].map(t => t[1])
     expect(Math.max(...rims) * full).toBeGreaterThan(0.008)
+    mask.dispose()
+  })
+
+  it('draws a game trail with prints up close, as one line from the air, and hides it under snow', () => {
+    const trail = new Trails(pack([{ use: 1, points: [-80, -50, -20, 10, 40, 70].map(x => ({ x: x * 4, z: 0 })) }]))
+    const store = make(), gpu = screen(), { x, z } = trail.lines[0], k = x.length >> 1
+    const mask = trackMask(gpu.renderer, store, wornTrails(trail, () => store.exposure.fresh)), eye = { x: x[k], z: z[k] + 1 }
+    mask.update(eye, 2)
+    expect(gpu.depth(0, x[k], z[k])).toBeGreaterThan(0.03)
+    expect(gpu.depth(0, x[k], z[k] + 3)).toBe(0)
+    // Somewhere along it a foot went deeper than the tread.
+    const deepest = Math.max(...[...gpu.layers[0].values()].map(t => t[0])) * full
+    expect(deepest).toBeGreaterThan(0.055)
+    // High over it only the widest square is left, and the line still darkens it.
+    mask.update({ x: x[k] + 40, z: z[k] }, 600)
+    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([0, 0, 0, 1])
+    expect(Math.max(...[...gpu.layers[3].values()].map(t => t[3]))).toBeGreaterThan(0.1)
+    store.exposure.advance(10000 + 300, () => snowing)
+    mask.update(eye, 2)
+    expect(gpu.layers.every(l => l.size === 0)).toBe(true)
     mask.dispose()
   })
 

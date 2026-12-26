@@ -107,7 +107,7 @@ vi.mock('../tiles', () => ({
   },
 }))
 vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
-vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
+vi.mock('../alpine/joints', () => ({ jointMap: () => new T.DataTexture(new Uint8Array(4 * 512 * 512), 512, 512) }))
 
 function patched(debug = false) {
   const scene = new T.Scene(), field = new T.Texture()

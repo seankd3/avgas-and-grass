@@ -5,9 +5,9 @@ import { rings } from './rings'
 const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
 const uv = (k: number) => `(p+${glsl((fine * rings[k].scale) / 2)})/${glsl(rings[k].reach)}`
 
-/** The rings as every material sees them. src/env/close/index.ts fills them. */
+/** The rings as every material sees them, one to a layer. src/env/close/index.ts fills them. */
 export const closeUniforms: Record<string, T.IUniform> = {
-  ...Object.fromEntries(rings.map((_, k) => ['closeMap' + k, { value: null as T.Texture | null }])),
+  closeMap: { value: null as T.Texture | null },
   closeAmount: { value: rings.map(() => 0) },
 }
 
@@ -15,7 +15,7 @@ const each = (line: (k: number) => string) => rings.map((_, k) => line(k)).join(
 
 // Each ring gives its height, its slopes and how much loose rock lies on it.
 export const closeLib = /* glsl */ `
-  uniform sampler2D ${rings.map((_, k) => 'closeMap' + k).join(', ')};
+  uniform highp sampler2DArray closeMap;
   uniform float closeAmount[${rings.length}];
   float closeShare(int k, float range){
     vec2 fade = ${rings.map((r, k) => (k < rings.length - 1 ? `k==${k} ? ` : '') + `vec2(${r.fade.map(glsl)})`).join(' : ')};
@@ -29,7 +29,7 @@ export const closeLift = /* glsl */ `
     // No finer than this ring of the mesh.
     float level = log2(max(range,1.)*.2), lift = 0., share;
     ${each(k => `share = closeShare(${k},range);
-    if(share>0.) lift += share*textureLod(closeMap${k},${uv(k)},max(0.,level-${2 * k}.)).r;`)}
+    if(share>0.) lift += share*textureLod(closeMap,vec3(${uv(k)},${k}.),max(0.,level-${2 * k}.)).r;`)}
     return lift;
   }
 `
@@ -43,10 +43,10 @@ export const closeSample = /* glsl */ `
   ${each(k => `{
     float share = closeShare(${k},dist);
     if(share>0.){
-      vec2 at = ${uv(k)};
-      vec4 g = textureGrad(closeMap${k},at,pDx/${glsl(rings[k].reach)},pDy/${glsl(rings[k].reach)});
+      vec3 at = vec3(${uv(k)},${k}.);
+      vec4 g = textureGrad(closeMap,at,pDx/${glsl(rings[k].reach)},pDy/${glsl(rings[k].reach)});
       closeAt = vec3(closeAt.xy+share*g.gb,max(closeAt.z,share*g.a));
-      closeHollow += share*${glsl([1, 0.3, 0.1][k])}*(textureLod(closeMap${k},at,3.5).r-g.r);
+      closeHollow += share*${glsl([1, 0.3, 0.1][k])}*(textureLod(closeMap,at,3.5).r-g.r);
       closeSeen = max(closeSeen,share);
     }
   }`)}

@@ -154,6 +154,9 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
       }
       const wet = ground ? groundRain : ''
+      // The ground's noise is the weather's own. Reading it once leaves room for the other maps.
+      const shared = ground && shader.uniforms.field?.value === uniforms.wxField.value
+      if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
         vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + (wets ? wetFilm : '') + '#define WX_CLOUD_LIGHT 1\n' +

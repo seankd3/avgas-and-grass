@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { groundRelief } from './tundra'
 import { rockField } from './alpine/rocks'
+import { stack } from '../render/stack'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
@@ -22,7 +23,7 @@ export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
 // this optional provider at build time, without a network request.
-type Fields = { hydro: T.DataTexture; surface: T.DataTexture; relief: T.DataTexture; ways: T.DataTexture; dispose(): void }
+type Fields = { cover: T.DataArrayTexture; relief: T.DataTexture; dispose(): void }
 const providers = import.meta.glob<{ createTerrainFields(): Fields | undefined }>('./fields.ts', {
   eager: true,
 })
@@ -41,18 +42,17 @@ export function terrain(
   // Use the small Lambert shader template for Three's light, weather and
   // shadow plumbing. Both render equations are replaced with terrainLighting.
   const material = new T.MeshLambertMaterial()
-  const crowns = crownAtlas()
   const bed = groundRelief()
-  const joints = jointMap()
+  // The crowns of the canopy, then the joints of the rock.
+  const patterns = stack([crownAtlas(), jointMap()])
   const ridges = ridgeMap()
   const pbr = createPbrTerrain(fullDetail)
   const fields = providers['./fields.ts']?.createTerrainFields()
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
   function release() {
     material.removeEventListener('dispose', release)
-    crowns.dispose()
     bed.dispose()
-    joints.dispose()
+    patterns.dispose()
     ridges.map.dispose()
     pbr.dispose()
     fields?.dispose()
@@ -65,15 +65,12 @@ export function terrain(
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
     if (fields) {
-      shader.uniforms.hydro = { value: fields.hydro }
-      shader.uniforms.surface = { value: fields.surface }
+      shader.uniforms.cover = { value: fields.cover }
       shader.uniforms.worldRelief = { value: fields.relief }
-      shader.uniforms.ways = { value: fields.ways }
     }
-    shader.uniforms.crowns = { value: crowns }
+    shader.uniforms.patterns = { value: patterns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
-    shader.uniforms.joints = { value: joints }
     shader.uniforms.bed = { value: bed }
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
@@ -118,18 +115,19 @@ export function terrain(
     shader.fragmentShader =
       varyings + closeLib +
       `
-      uniform sampler2D field, shadows, crowns;
+      uniform sampler2D field, shadows;
+      uniform highp sampler2DArray patterns;
       #ifdef TERRAIN_FIELDS
-        uniform sampler2D hydro, surface, worldRelief;
-        uniform sampler2D ways;
+        uniform sampler2D worldRelief;
+        uniform highp sampler2DArray cover;
         // Metres from the middle of the nearest road or trail, signed by side,
         // and half the width of its bed. src/worldsim.ts reads it alike.
         vec2 wayAt(vec2 p){
           vec2 c = clamp((p+22000.)/20.,vec2(0.),vec2(2199.999));
           ivec2 i = ivec2(c);
           vec2 f = c-vec2(i);
-          vec2 a = texelFetch(ways,i,0).rg*255., b = texelFetch(ways,i+ivec2(1,0),0).rg*255.;
-          vec2 d = texelFetch(ways,i+ivec2(0,1),0).rg*255., e = texelFetch(ways,i+ivec2(1,1),0).rg*255.;
+          vec2 a = texelFetch(cover,ivec3(i,2),0).rg*255., b = texelFetch(cover,ivec3(i+ivec2(1,0),2),0).rg*255.;
+          vec2 d = texelFetch(cover,ivec3(i+ivec2(0,1),2),0).rg*255., e = texelFetch(cover,ivec3(i+ivec2(1,1),2),0).rg*255.;
           vec4 side = vec4(a.x,b.x,d.x,e.x);
           float low = min(min(side.x,side.y),min(side.z,side.w)), high = max(max(side.x,side.y),max(side.z,side.w));
           if(low>254.5) return vec2(999.,0.);
@@ -321,8 +319,8 @@ export function terrain(
             // samples and fade to the procedural material at the map edge.
             vec2 regionUV = (p+22010.)/44020.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(p.x),abs(p.y)));
-            vec4 water = textureGrad(hydro,regionUV,pDx/44020.,pDy/44020.);
-            vec4 coverMap = textureGrad(surface,regionUV,pDx/44020.,pDy/44020.);
+            vec4 water = textureGrad(cover,vec3(regionUV,0.),pDx/44020.,pDy/44020.);
+            vec4 coverMap = textureGrad(cover,vec3(regionUV,1.),pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
             // Bars and outwash the rivers left lie as bare as a beach.
             shore = max(shore,region*smoothstep(.34,.62,water.a+.34*(grain.b-.5)+.2*(rough.b-.5))*smoothstep(.76,.93,slope));
@@ -383,7 +381,7 @@ export function terrain(
               if(heathSurface){
                 // Reuse the outwash normal tap for low clumps inside a
                 // cleared flight path. Keep their relief below the trees.
-                lowHeath = textureGrad(crowns,tipsUV/215.,tipsDx,tipsDy);
+                lowHeath = textureGrad(patterns,vec3(tipsUV/215.,0.),tipsDx,tipsDy);
                 mN = (lowHeath.rg-.5)*1.58;
               }else{
                 // Remove the measured mean normal of the packed outwash layer.
@@ -469,7 +467,7 @@ export function terrain(
             float scrubby = smoothstep(16.,48.,dist)*(1.-smoothstep(420.,900.,dist))*(1.-wet);
             if(scrubby>0.){
               vec2 lean = vec2(5.,-3.)*(grain.b-.5);
-              vec4 bush = textureGrad(crowns,(mat2(.6,.8,-.8,.6)*p+lean)/38.,
+              vec4 bush = textureGrad(patterns,vec3((mat2(.6,.8,-.8,.6)*p+lean)/38.,0.),
                 (mat2(.6,.8,-.8,.6)*pDx)/38.,(mat2(.6,.8,-.8,.6)*pDy)/38.);
               float kindOf = rough.b+.55*(grain.b-.5)+.35*(bush.a-.43);
               vec3 leafy = mix(vec3(.052,.074,.026),vec3(.128,.118,.042),smoothstep(.40,.62,kindOf));
@@ -494,7 +492,7 @@ export function terrain(
                 // on their normals. Both projections stay fixed to the world.
                 mat2 turn = mat2(.8,.6,-.6,.8);
                 vec2 standUV = turn*p + vec2(-.27,.36)*ground.y + vec2(71.,43.)*(broad.b-.5);
-                vec4 clump = textureGrad(crowns,standUV/577.,(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
+                vec4 clump = textureGrad(patterns,vec3(standUV/577.,0.),(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
                 // Break coarse vertex-interpolated forest edges into real stand
                 // clumps and shed canopy crisply off steep rocky ribs.
                 float rockRib = smoothstep(.62,.84,slope+.14*(clump.a-.43));
@@ -508,7 +506,7 @@ export function terrain(
                   // round crowns into fur.
                   vec2 crownUV = (p+vec2(17.,-11.)*(broad.b-.5))/215.;
                   vec2 crownDx = pDx/215., crownDy = pDy/215.;
-                  vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(crowns,crownUV,crownDx,crownDy);
+                  vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(patterns,vec3(crownUV,0.),crownDx,crownDy);
                   float parallaxW = canopy*smoothstep(140.,380.,dist)*(1.-smoothstep(2100.,3600.,dist));
                   if(parallaxW>.01){
                     #ifdef WX_CLOUD_LIGHT
@@ -524,7 +522,7 @@ export function terrain(
                     float aboveH = 1.;
                     for(float k=1.;k<=layers;k++){
                       float h = 1.-k/(layers+.6);
-                      vec4 hit = textureGrad(crowns,crownUV+topShift*h,crownDx,crownDy);
+                      vec4 hit = textureGrad(patterns,vec3(crownUV+topShift*h,0.),crownDx,crownDy);
                       if(hit.b>=h){
                         float f = clamp((hit.b-h)/max(hit.b-h+aboveH-above.b,1e-4),0.,1.);
                         tips = mix(hit,above,f*.5);
@@ -549,7 +547,7 @@ export function terrain(
                   if(sunDir.y>.02 && dist<4800.){
                     // One directional sun-blocker tap casts crisp shadows across crowns and pockets.
                     float sunStep = clamp(.018/max(sunDir.y,.16),.012,.055);
-                    float sunBlock = textureGrad(crowns,crownUV+sunDir.xz*sunStep,crownDx,crownDy).b;
+                    float sunBlock = textureGrad(patterns,vec3(crownUV+sunDir.xz*sunStep,0.),crownDx,crownDy).b;
                     float castShade = smoothstep(.06,.34,sunBlock-tips.b-.35*sunDir.y)*(1.-smoothstep(2600.,4800.,dist));
                     crownShade = max(crownShade,.88*castShade);
                   }

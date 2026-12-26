@@ -20,7 +20,7 @@ vi.mock('../env/tiles', () => ({
   },
 }))
 vi.mock('../env/tundra', () => ({ groundRelief: () => new T.Texture() }))
-vi.mock('../env/alpine/joints', () => ({ jointMap: () => new T.Texture() }))
+vi.mock('../env/alpine/joints', () => ({ jointMap: () => new T.DataTexture(new Uint8Array(4 * 512 * 512), 512, 512) }))
 
 function terrainProgram(withWeather = true) {
   const scene = new T.Scene(), field = new T.Texture()
@@ -48,6 +48,15 @@ it('patches Lambert terrain before normals and after lighting, preserving the po
   expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('#include <normal_fragment_begin>'))
   expect(source.indexOf(groundRain)).toBeGreaterThan(source.indexOf('#include <opaque_fragment>'))
   expect(groundDusting + groundRain).not.toContain('texture')
+})
+
+// Chrome on Windows and Mac offers exactly sixteen, and a shader that asks for more draws nothing.
+it('reads no more textures than every graphics card offers, weather and sun shadow included', () => {
+  const source = terrainProgram().shader.fragmentShader.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')
+  const names = [...source.matchAll(/uniform\s+(?:\w+p\s+)?sampler\w+\s+([^;]+);/g)].flatMap(m => m[1].split(',').map(n => n.trim()))
+  const used = names.filter(n => source.match(new RegExp(`\\b${n}\\b`, 'g'))!.length > 1)
+  for (const map of ['cover', 'patterns', 'closeMap', 'trackMask', 'wxField', 'wxCloudShadow']) expect(used).toContain(map)
+  expect(new Set(used).size + 1, used.join(' ')).toBeLessThanOrEqual(16)
 })
 
 // Exercise standalone and weather-patched terrain, with and without the regional survey.

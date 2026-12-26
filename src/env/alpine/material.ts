@@ -72,9 +72,11 @@ export const highCountry = /* glsl */ `
     mat3 grid;
     vec3 block, habit;
     rockFrame(country,grid,block,habit);
-    vec3 inRock = ground*grid, faceInRock = axis*grid;
+    // Up close the slope is that of the ground worked out there.
+    vec3 face = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
+    vec3 inRock = drawn*grid, faceInRock = face*grid;
     inRock.z += 34.*landNoise(ground.xz/vec2(430.,390.))+7.*landNoise(ground.xz/vec2(137.,121.));
-    float foot = .5*(length(gDx)+length(gDy));
+    float foot = .5*(length(drawnDx)+length(drawnDy));
     // No joint runs dead straight. Chips have come off along every edge.
     float chipped = 1.-smoothstep(.08,.26,foot);
     if(chipped>0.){
@@ -110,18 +112,19 @@ export const highCountry = /* glsl */ `
     // A photograph of a cliff gives the grain. Each block shows another part of
     // it. Before its repeat could show, a larger print takes over, shifted
     // from one great block to the next, and that one runs out in its turn.
-    vec3 rockPlanes = trimWeights(planes,.05);
+    vec3 rockPlanes = face*face;
+    rockPlanes = trimWeights(rockPlanes*rockPlanes*rockPlanes,.05);
     vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);
     float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(.45,1.5,foot);
     if(larger<1.){
       vec3 print;
-      midPbr = mix(midPbr,cliffPhoto(ground/9.3+7.*piece,gDx/9.3,gDy/9.3,rockPlanes,print),1.-larger);
+      midPbr = mix(midPbr,cliffPhoto(drawn/9.3+7.*piece,drawnDx/9.3,drawnDy/9.3,rockPlanes,print),1.-larger);
       midGrad += .55*(1.-larger)*print;
     }
     if(larger*grained>0.){
       vec3 print;
-      midPbr += larger*(mix(vec4(.233,.145,.084,.669),cliffPhoto(ground.yzx/61.+5.*great,gDx.yzx/61.,gDy.yzx/61.,rockPlanes.yzx,print),grained)-vec4(.233,.145,.084,.669));
+      midPbr += larger*(mix(vec4(.233,.145,.084,.669),cliffPhoto(drawn.yzx/61.+5.*great,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print),grained)-vec4(.233,.145,.084,.669));
       midGrad += .55*larger*grained*print.zxy;
     }
 
@@ -130,8 +133,8 @@ export const highCountry = /* glsl */ `
     float nearRock = 1.-smoothstep(.018,.06,foot);
     if(nearRock>0.){
       vec3 fineScale = vec3(2.9);
-      vec3 fineQ = ground/fineScale+3.*piece.yzx;
-      vec2 fp = triDetailPbr(fineQ,gDx/fineScale,gDy/fineScale,rockPlanes,fineGrad);
+      vec3 fineQ = drawn/fineScale+3.*piece.yzx;
+      vec2 fp = triDetailPbr(fineQ,drawnDx/fineScale,drawnDy/fineScale,rockPlanes,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
       fineGrad *= .5*nearRock;
     }
@@ -278,9 +281,9 @@ export const highCountry = /* glsl */ `
     closeWall *= 1.-smoothstep(.006,.02,foot);
     if(closeWall>0.){
       vec3 scale = vec3(.93);
-      vec3 chips = ground/scale+5.*piece;
+      vec3 chips = drawn/scale+5.*piece;
       chips.y += .21*chips.x+.13*chips.z;
-      vec3 dx = gDx/scale, dy = gDy/scale;
+      vec3 dx = drawnDx/scale, dy = drawnDy/scale;
       dx.y += .21*dx.x+.13*dx.z;
       dy.y += .21*dy.x+.13*dy.z;
       vec3 chipGrad;

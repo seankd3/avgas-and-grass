@@ -124,8 +124,10 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       float span = length(turn[0]);
       // Far off it sinks out of sight a little at a time, never all at once.
       float seenTo = span<${litterSize} ? 9.+span*75. : min(24.+span*230.,span<${boulder} ? ${nearPlots * cell - 8}. : ${farPlots * cell - 8}.);
-      float sunk = smoothstep(.8,.98,distance(cameraPosition,instanceMatrix[3].xyz)/seenTo);
-      if(sunk>0.) transformed = transformed*(1.-sunk)-sunk*inverse(turn)*vec3(0.,span*fract(instanceColor.z)+.02,0.);
+      float away = distance(cameraPosition,instanceMatrix[3].xyz), sunk = smoothstep(.8,.98,away/seenTo);
+      // The ground out there is drawn from fewer points, so settle deeper into it.
+      float deeper = .4*smoothstep(90.,240.,away);
+      if(sunk+deeper>0.) transformed = transformed*(1.-sunk)-inverse(turn)*vec3(0.,span*max(deeper,sunk*(fract(instanceColor.z)+.02)),0.);
       rockAt = position*span + fract(instanceMatrix[3].xyz*vec3(.137,.211,.173))*3.;
       rockNormal = normal;
       rockLook = rockLooks[int(instanceColor.z)];
@@ -170,6 +172,11 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           diffuseColor.rgb *= .58+.62*scan.a;
           // Soil and shade gather where the rock enters the ground.
           diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));
+        `)
+        // The ground beside them takes a cool, dimmer light from the sky (terrain.ts).
+        .replace('#include <lights_fragment_end>', `
+          #include <lights_fragment_end>
+          reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));
         `)
         .replace('#include <normal_fragment_maps>', `
           // Carry the bump through the instance rotation held by the normal.

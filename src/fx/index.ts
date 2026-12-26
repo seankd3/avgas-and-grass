@@ -554,5 +554,5 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   function dispose() {
     for (const effect of [prop, jet, blades, devils, flock, spray, breath, rain, lines, field]) effect?.dispose()
   }
-  return { update, reset, dispose }
+  return { update, reset, dispose, /** For captures. */ devil: devils.devil }
 }

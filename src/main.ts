@@ -1069,11 +1069,14 @@ function saveTrouble() {
       [['Keep playing', resume]])
 }
 function mauled() {
+  const [title, advice] = wildlife.attacker === 'moose'
+    ? ['Trampled by a moose', 'Give a moose room. If its ears go back or it walks at you, leave, and get behind a tree.']
+    : ['Mauled by a bear', 'Back away slowly from a bear that stands or huffs. Carry the shotgun loaded, and stand your ground if it charges.']
   dialog(
     'result',
     'On foot',
-    'Mauled by a bear',
-    'Back away slowly from a bear that stands or huffs. Carry the shotgun loaded, and stand your ground if it charges.',
+    title,
+    advice,
     [
       ['Walk again', startWalk],
       ['Main menu', home],
@@ -2236,7 +2239,7 @@ function frame(now: number) {
   dog.update(freeze ? 0 : dt, camera, p, mode === 'walk' && !cockpit, !cockpitControls.state.doorLatched,
     world.weather.conditions, world.weather.wetness, !!stageLock, discovery?.target ?? discovery?.lead)
   if (dog.payload !== priorDogMass || !loaded) syncLoad()
-  // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
+  // ── A bear or a moose that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
   if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()
   world.weather.update(
     camera,

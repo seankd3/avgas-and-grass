@@ -92,11 +92,13 @@ describe('habitat and encounters', () => {
     const { x, z } = bear.p
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(60, 1, 0.1, 900)
-    camera.position.set(x - 5, 101.68, z - 5)
     const wildlife = createWildlife(scene, {
       ...land,
       obstacles: [{ x: x - 4.55, z: z - 1.65, w: 2, d: 2, h: 14, y: 100 }],
     })
+    camera.position.set(x, 101.68, z + 100)
+    wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
+    camera.position.set(x - 5, 101.68, z - 5)
     let damage = 0
     for (let frame = 0; frame < 185; frame++) {
       wildlife.update(1 / 60, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
@@ -113,9 +115,11 @@ describe('habitat and encounters', () => {
     const p = herd[0].p
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(60, 1, 0.1, 900)
-    camera.position.copy(p).add(new T.Vector3(0, 0.9, 4))
     const wildlife = createWildlife(scene, land)
-    wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, false, 18)
+    for (const back of [100, 4]) {
+      camera.position.copy(p).add(new T.Vector3(0, 0.9, back))
+      wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, false, 18)
+    }
     const ray = new T.Ray(camera.position, new T.Vector3(0, 0, -1))
     expect(wildlife.hit(ray, 70, 1)).toBeNull()
     const { target, onHit } = wildlife
@@ -309,9 +313,11 @@ describe('herds, scavengers and robustness', () => {
     }
     const { prey } = site!
     const view = camera()
-    view.position.copy(prey.p).add(new T.Vector3(0, 1.7, 0))
     const wildlife = createWildlife(scene(), land)
-    wildlife.update(0, view, plane, false, 23)
+    for (const back of [100, 0]) {
+      view.position.copy(prey.p).add(new T.Vector3(0, 1.7, back))
+      wildlife.update(0, view, plane, false, 23)
+    }
     const all = loaded(wildlife, view.position)
     const carcass = all.find((a) => a.p.equals(prey.p))!
     carcass.brain.shot(Infinity)

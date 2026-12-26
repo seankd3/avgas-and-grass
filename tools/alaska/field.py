@@ -426,8 +426,10 @@ def flood(near, s):
     # Silt soon fills a hollow that a flood can reach over. Deeper ones hold.
     tag, count = nd.label((level > dm) & ~wet)
     deepest = _deepest(tag, level, dm, count)
-    # Nothing stands on the river plains at all.
+    # Nothing stands on the river plains at all, but for lakes set there on purpose.
     shallow = (deepest[tag] < 14) | nd.binary_dilation(s['plain'], iterations=3)
+    if 'kept' in s:
+        shallow &= ~s['kept']
     dm = np.where((tag > 0) & shallow, level, dm).astype('f')
     total = rivers.gather(order, receiver, s['water'])/SECOND
     level, drained = under_ice(level, dm, ice, wet)

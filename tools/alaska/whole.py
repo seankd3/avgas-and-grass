@@ -237,7 +237,7 @@ def thaw(world, sky, h, cell, seed):
 
     The whole map grew the wide ones. Here they get their shores, and smaller
     ponds start between them. Each lies level, cut below its lowest bank, so
-    the high side ends in a low bluff."""
+    the high side ends in a low bluff. Returns where they lie."""
     n = round(40/cell)
     pitch = cell*n
     low = block(h, None, n)
@@ -254,7 +254,7 @@ def thaw(world, sky, h, cell, seed):
     wet = (wide & (icy > .04)) | (small & ~nd.binary_dilation(wide, iterations=3))
     tag, count = nd.label(wet)
     if not count:
-        return
+        return np.zeros(h.shape, bool)
     size = np.bincount(tag.ravel(), minlength=count+1)
     lowest = np.full(count+1, np.inf)
     np.minimum.at(lowest, tag.ravel(), low.ravel())
@@ -267,10 +267,13 @@ def thaw(world, sky, h, cell, seed):
         edge = spread(soft, r, c, 1)+.09*noise(cell, .12, seed+82, 3)
         at = near[np.clip(np.arange(a, b)//n, 0, near.shape[0]-1)][:, np.clip(np.arange(h.shape[1])//n, 0, near.shape[1]-1)]
         bank = lowest[at]-deep[at]*ramp(.44, .8, edge)
-        return np.where((at > 0) & (edge > .44), np.minimum(h[a:b], bank), h[a:b])
-    h[:] = banded(sink, h.shape)
+        here = (at > 0) & (edge > .44)
+        return np.where(here, np.minimum(h[a:b], bank), h[a:b]), here
+    ground_, lakes = banded(sink, h.shape, dtypes=('f4', '?'))
+    h[:] = ground_
     zoom()
-    say(f'{count} thaw lakes on {wet.mean():.4f} of the map')
+    say(f'{count} thaw lakes on {lakes.mean():.4f} of the map')
+    return nd.binary_dilation(lakes, iterations=2)
 
 
 def live(world, crust, home, sheet, out, public, to):
@@ -291,18 +294,18 @@ def live(world, crust, home, sheet, out, public, to):
     zoom()
     off *= cell*cell
     say(f'glaciers {(thick > 8).mean():.3f} of the map, {thick.max():.0f} m thick')
-    thaw(world, sky, h, cell, seed)
+    kept = thaw(world, sky, h, cell, seed)
     strips = [dict(t, x=float(t['x']+zero[0]), z=float(t['z']+zero[1])) for t in sheet['strips'] if t['type'] != 'port']
     for t in strips:
         field.grade(h, cell, t)
     off[inlet(h, cell)] += UPSTREAM
     n = round(world.cell/cell)
     under = block(h, sea, n//2)
-    s = dict(h=h, ice=thick, water=off, gates=np.zeros(h.shape, bool), plain=plain, shore=sea, strips=strips, zero=zero, sheet=sky)
-    del h, thick, off, plain, sea
+    s = dict(h=h, ice=thick, water=off, gates=np.zeros(h.shape, bool), plain=plain, shore=sea, strips=strips, zero=zero, sheet=sky, kept=kept)
+    del h, thick, off, plain, sea, kept
     whole = SimpleNamespace(cell=cell, seed=seed, frame=(0., 0., HEIGHT), maps=dict(till=drape(slow['till'], 20., 1)))
     field.flood(whole, s)
-    for k in ('water', 'gates', 'plain', 'shore'):
+    for k in ('water', 'gates', 'plain', 'shore', 'kept'):
         del s[k]
     near, part = about(home, s, None, slow)
     ways.lay(near, part)

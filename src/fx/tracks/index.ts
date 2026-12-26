@@ -52,7 +52,11 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const wet = lies(x, z)
     out.soak = wet.soak
     out.low = wet.low
-    out.rut = store.rut(x, z)
+    out.rut = store.rut(x, z, out)
+    // Wet mud gives way. Hard ground leans back, until the tyre climbs out over the edge.
+    const firmness = out.rut > 0.015 ? 1 - out.soak : 0, lean = firmness * Math.min(1, 0.5 / (Math.hypot(out.wallX, out.wallZ) || 1))
+    out.wallX *= lean
+    out.wallZ *= lean
     if (out.fresh > 0 || out.old > 0) out.packed = store.packed(x, z)
     return out
   }

@@ -139,11 +139,15 @@ export const usefulPayload = (fuelL: number, kit: Equipment) =>
 const surfaceDrag: Record<Surface, number> = {
   paved: 1, gravel: 1.1, dirt: 1.12, grass: 1.18, tundra: 1.35, sand: 1.55, rock: 1.25, ice: 1.08, snow: 1.3, water: 9,
 }
-// Snow and mud eat into what the propeller has left to accelerate with, about 0.4 of the weight at gross.
-const spare = 0.4
+// Snow and mud eat into what the propeller has left to accelerate with: its pull standing still, N, less
+// the rolling. The wings soon lift the wheels out of a little, but what takes nearly all of the pull never
+// lets go. Fitted to the airplane itself (tools/going.mjs).
+const pull = 3250
 function bog(grossKg: number, going?: Going) {
-  const load = (grossKg * 9.81) / 2
-  return going ? 1 / (1 - wallow(load, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / load / spare) : 1
+  if (!going) return 1
+  const weight = grossKg * 9.81, spare = pull / weight - tires.Tundra.roll
+  const held = Math.min(1, wallow(weight / 2, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / (weight / 2) / spare)
+  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * held ** 6))
 }
 export interface Conditions {
   surface: Surface

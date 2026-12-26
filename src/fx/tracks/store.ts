@@ -165,17 +165,26 @@ export class Store {
 
   /** How deep the snow is already packed at a point, m. */
   packed = (x: number, z: number) => this.under(x, z, true)
-  /** How deep an old rut in the soil is at a point, m. */
-  rut = (x: number, z: number) => this.under(x, z, false)
-  private under(x: number, z: number, snowy: boolean) {
+  /** How deep an old rut in the soil is at a point, m. Into `walls` goes the way its sides slope down there. */
+  rut = (x: number, z: number, walls?: { wallX: number; wallZ: number }) => this.under(x, z, false, walls)
+  private under(x: number, z: number, snowy: boolean, walls?: { wallX: number; wallZ: number }) {
     let depth = 0
     for (const m of this.within(x, z, x, z)) {
       if ((m.ground === 'snow' || m.ground === 'dusting') !== snowy) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
       const u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
-      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
-      depth = Math.max(depth, this.remaining(m))
+      const v = dx * cos - dz * sin, half = m.width / 2 + 0.05
+      if (u < 0 || u > m.length || Math.abs(v) > half) continue
+      // Soil keeps the round shape of the tyre, so a wheel beside the middle stands part way up the side.
+      const deep = this.remaining(m), here = snowy ? deep : deep * (1 - (v / half) ** 2)
+      if (here <= depth) continue
+      depth = here
+      if (walls) {
+        const slope = -2 * deep * v / half ** 2
+        walls.wallX = slope * cos
+        walls.wallZ = -slope * sin
+      }
     }
     return depth
   }

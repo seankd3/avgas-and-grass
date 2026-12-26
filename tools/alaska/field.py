@@ -628,9 +628,16 @@ def write(world, crust, near, s, w, public, sheet):
                    line=[[round(c*cell-ox), round(r*cell-oz)] for r, c in [*t['line'][:-1:8], t['line'][-1]]]) for t in s['ways']]
     strips = [dict(t, x=round(t['x']-ox), z=round(t['z']-oz)) for t in s['strips']]
     rows, cols = world.shape
+    # What the simulation settled inside the square. towns.ts gives each its streets.
+    settled = []
+    for p in world.places:
+        x, z = (p['col']+.5)*coarse-home_east, home_north-HEIGHT+(p['row']+.5)*coarse
+        if max(abs(x), abs(z)) < REACH-1000:
+            settled.append(dict(name=p['name'], kind=p['kind'], people=int(p['people']), x=round(x), z=round(z)))
+    (public/'towns.bin').write_bytes(gzip.compress(b'[]', 7, mtime=0))
     sheet.write_text(json.dumps(dict(
         map=dict(cols=cols, rows=rows, cell=coarse, west=round(-home_east), north=round(home_north-HEIGHT)),
-        strips=strips, falls=falls, sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']]), indent=1)+'\n')
+        strips=strips, falls=falls, sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']], places=settled), indent=1)+'\n')
     (sheet.parent/'ways.json').write_text(json.dumps(trails, separators=(',', ':'))+'\n')
     say(f'{size/1e6:.1f} MB for the game')
 

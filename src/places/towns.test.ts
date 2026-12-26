@@ -1,0 +1,83 @@
+import * as T from 'three'
+import { describe, expect, it } from 'vitest'
+import { clearOf, townGap } from '../clearings'
+import { approach, barren, surveyAltitude, surveyLimit } from '../land'
+import { ecology } from '../env/ecology'
+import { inland, region, wayGap } from '../worldsim'
+import { corners, overlap, solid } from './solid'
+import { landOn, open, patchOf, raise, type Raised } from './village/raise'
+
+const towns = region!.towns, streets = towns.flatMap(t => t.streets)
+const orderOf = (id: number) => {
+  const patch = patchOf(streets[id])
+  for (let j = 0; j < patch.side; j++)
+    for (let i = 0; i < patch.side; i++)
+      patch.heights[j * patch.side + i] = surveyAltitude(patch.x + i * patch.cell, patch.z + j * patch.cell)
+  return { id, street: streets[id], patch }
+}
+
+describe('towns', () => {
+  it('stand on dry ground of their own, off every road and runway', () => {
+    expect(towns.length).toBeGreaterThan(1)
+    for (const { name, streets } of towns)
+      streets.forEach((s, k) => {
+        const others = clearOf(streets.filter((_, i) => i !== k))
+        for (const l of s.lots)
+          for (const p of l.outline) {
+            const at = `${name} ${k + 1} at ${p.x}, ${p.z}`
+            expect(surveyAltitude(p.x, p.z), at).toBeGreaterThan(0.8)
+            expect(inland(p.x, p.z), at).toBe(0)
+            expect(approach(p.x, p.z), at).toBe(false)
+            expect(wayGap(p.x, p.z), at).toBeGreaterThan(3)
+            expect(others(p.x, p.z), at).toBeGreaterThan(3)
+            expect(Math.max(Math.abs(p.x), Math.abs(p.z))).toBeLessThan(surveyLimit)
+          }
+      })
+  })
+
+  it('keep plants and loose things off every wall, and nothing else', () => {
+    for (const s of streets) {
+      for (const [x, , z] of s.solids) {
+        expect(townGap(x, z), `${s.site.name} at ${x}, ${z}`).toBeLessThan(0)
+        expect(barren(x, z)).toBe(true)
+        expect(ecology(x, z).canopy).toBe(0)
+      }
+      const { center: c, radius: r } = s
+      expect(townGap(c.x + 3 * r + 9000, c.z)).toBe(Infinity)
+    }
+  })
+
+  it('leave every front door open', () => {
+    for (const s of streets) {
+      const walls = s.solids.map(([x, y, z, w, h, d, heading]) => solid(x, y, z, w, h, d, heading))
+      for (const { building: b } of s.lots) {
+        if (!b) continue
+        const step = corners({ x: b.door.x, z: b.door.z, w: 0.5, d: 0.5 })
+        // Decks and steps are walked on. A wall is not.
+        expect(walls.some(o => o.y + o.h > b.y + 0.6 && o.y < b.y + 1.5 && overlap(corners(o), step)), `${b.kind} in ${s.site.name}`).toBe(false)
+      }
+    }
+  })
+
+  it('are raised from numbers alone, close to where their walls were set', () => {
+    const order = orderOf(0), ground = landOn(order.patch)
+    for (const l of order.street.lots) for (const p of l.outline)
+      expect(Math.abs(ground.ground(p.x, p.z) - surveyAltitude(p.x, p.z)), `${p.x}, ${p.z}`).toBeLessThan(0.3)
+    const built = structuredClone(raise(order)) as Raised
+    expect(built.clusters.length).toBeGreaterThan(3)
+    const { center } = order.street, y = surveyAltitude(center.x, center.z)
+    let triangles = 0
+    for (const { pieces } of [{ pieces: built.shell }, ...built.clusters]) {
+      const { boxes, merged } = open(pieces)
+      if (boxes) triangles += boxes.matrices.length / 16 * 12
+      if (!merged) continue
+      triangles += merged.index!.count / 3
+      merged.computeBoundingBox()
+      const box = merged.boundingBox!.translate(new T.Vector3(center.x, y, center.z))
+      expect(box.min.y).toBeGreaterThan(-3)
+      expect(Math.max(box.max.x - center.x, center.x - box.min.x, box.max.z - center.z, center.z - box.min.z)).toBeLessThan(order.street.radius + 12)
+    }
+    expect(triangles).toBeGreaterThan(50_000)
+    expect(triangles).toBeLessThan(700_000)
+  }, 60_000)
+})

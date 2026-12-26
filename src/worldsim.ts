@@ -1,4 +1,5 @@
 import survey from './survey.json'
+import type { Town } from './clearings'
 
 // The land comes from tools/alaska. A square of 44 km around home is stored at
 // 10 m and everything beyond it, out to the edge of the map, at 200 m.
@@ -36,6 +37,8 @@ export class Region {
   surface?: Uint8Array
   /** Side and distance of the nearest road or trail, then the width of its bed. */
   ways?: Uint8Array
+  /** Towns, with every lot, walk and wall in place. */
+  towns: readonly Town[] = []
 
   // Peak freshwater depth in each block, and whether it or a neighbour is wet.
   freshwater = new Uint8Array(blocks * blocks)
@@ -129,10 +132,12 @@ export async function loadRegion(
     const row = Math.floor(k / 5), col = k % 5
     data.put(row, col, await read(`${row}-${col}`))
   })
-  const [map, material, ways] = await Promise.all([
-    read('chart'), surface ? read('surface') : undefined, chartOnly ? undefined : read('ways'), ...tiles])
+  const [map, material, ways, towns] = await Promise.all([
+    read('chart'), surface ? read('surface') : undefined, chartOnly ? undefined : read('ways'),
+    chartOnly ? undefined : read('towns'), ...tiles])
   data.surface = material
   data.ways = ways
+  if (towns) data.towns = JSON.parse(new TextDecoder().decode(towns))
   data.indexWater()
   chart = new Chart(map)
   region = data

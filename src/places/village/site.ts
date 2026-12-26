@@ -10,6 +10,8 @@ export type Site = Point & {
   /** What the place lives on, such as 'village', 'port' or 'river town'. */
   kind: string
   people: number
+  /** A further street of a town, whose store, school and church stand elsewhere. */
+  homesOnly?: boolean
   strip?: Runway
   road?: readonly Point[]
   shore?: readonly Point[]
@@ -25,6 +27,8 @@ export type Land = {
   ground(x: number, z: number): number
   /** Under water, or low enough to flood. */
   wet(x: number, z: number): boolean
+  /** Dry, but spoken for: another street, a trail or the way into a runway. */
+  taken?(x: number, z: number): boolean
 }
 export const landFrom = (ground: Land['ground']): Land => ({
   ground,

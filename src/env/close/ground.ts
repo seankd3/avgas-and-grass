@@ -1,5 +1,6 @@
 import survey from '../../survey.json'
 import { altitude, apron, bank, clamp, ice, smooth, strips } from '../../land'
+import { townGap } from '../../clearings'
 import { ecology, region, runoff, signedInland, wayGap } from '../../worldsim'
 import type { Ground, Site } from './erode'
 
@@ -25,7 +26,7 @@ function free(x: number, z: number, grow: number) {
     const along = Math.abs(dz * s.cos - dx * s.sin) - s.length / 2 - 30
     f *= smooth(0, 14, Math.max(across, along) - grow)
   }
-  f *= smooth(0.3, 5, wayGap(x, z) - grow)
+  f *= smooth(0.3, 5, Math.min(wayGap(x, z), townGap(x, z)) - grow)
   for (const s of sites) f *= smooth(14, 24, Math.hypot(x - s.x, z - s.z) - grow)
   return f
 }

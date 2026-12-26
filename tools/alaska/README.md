@@ -15,6 +15,7 @@ warm, how wet, how strong the rock.
 | Life | `life.py` | Nine plant kinds compete, spread seed and burn for a thousand years. |
 | People | `people.py` | Camps settle where a living exists. Roads, trails and airstrips follow. |
 | Roads | `ways.py` | Roads, trails and bridges take the easiest ground between the fields near home. |
+| Towns | `towns.ts` | Each settlement near home finds its harbour or creek and grows streets, lots and boardwalks. |
 | Names | `names.py` | Each place is named for something true about it. |
 
 The steps feed one another. Mountains steer the storms, storms feed the rivers
@@ -42,6 +43,18 @@ gets a log bridge where a stream is too deep to ford. Ground already opened up
 is cheaper for the next way, so trails share a road and fork off it. A field
 that would cost too much to reach stays fly-in only.
 
+## Towns
+
+The whole map only knows a town to within 200 m, so `towns.ts` settles it again on
+the fine ground. A port tries every stretch of level shore within 6.5 km. Each
+seat gets a full street plan, and the one that houses the most people wins.
+Bigger towns add streets until everyone has a roof or the good ground runs out.
+Bogs, roads, runways and wreck sites are left alone.
+
+Plans, cleared ground and walls ship in `towns.bin`. The game raises the houses
+in a worker as someone comes within about 5 km. `field.py` empties the file, so
+always run `towns.mjs` after it. `--maps folder` draws each street.
+
 ## Run it
 
 ```sh
@@ -49,6 +62,7 @@ pip install numpy scipy numba torch pillow
 python tools/alaska/bake.py --out artifacts/alaska/run --seed 7
 python tools/alaska/close.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl --at EAST NORTH
 python tools/alaska/field.py artifacts/alaska/run/today.pkl artifacts/alaska/run/near.pkl
+node tools/alaska/towns.mjs
 ```
 
 On eight cores the whole map takes about ten minutes, the close-up about
@@ -73,6 +87,7 @@ a cockpit).
 | `0-0.bin` to `4-4.bin` | 8.8 km squares. At 10 m: height of ground or water in decimetres, low and high byte, differenced along rows, then water. At 20 m: runoff, glacier, distance to the sea (two bytes) and nine planes of plants |
 | `surface.bin` | At 20 m, gravel and snow, for the ground's colour |
 | `ways.bin` | At 20 m, side and distance of the nearest road, and the width of its bed |
+| `towns.bin` | Towns near home: streets, lots, houses, walks, fences and what is solid, as JSON |
 | `chart.bin` | The whole map at 200 m: height, lakes, forest and ice |
 
 Water is 0 on dry ground, 1 to 220 for a lake's depth in decimetres, 221 to 254

@@ -1003,17 +1003,19 @@ export class Plane {
       bore += ((ski ? ski.edge + ski.hold : surface.grip * s.grip) * load * s.patch) / (1 + Math.abs(dot(velocity(at), f)) / 0.5)
     const twist = (bore * dt) / Izz
     yr -= clamp(yr, -twist, twist)
-    // A plane resting on its wheels comes to rest exactly instead of creeping, but only where the
-    // tyres can hold all that pulls on it: just past that it must be free to creep out of a bog.
+    // A plane resting on its wheels comes to rest exactly instead of creeping. Sunk in snow or mud it
+    // does so only while they hold all that pulls on it: just past that it must be free to creep out,
+    // and before that its tail must be free to lift as the power comes up.
+    const mired = contacts.some((c) => c.mire > 0 && !c.ski)
     const pull: V3 = [F[0], 0, F[2]]
     for (const { row } of ropes) for (let k = 0; k < 3; k++) pull[k] += (row.dir[k] * row.sum) / dt
     const holds = (k: 0 | 1) => !tyres.length ||
       Math.abs(dot(pull, tyres[0][k].dir)) * dt <= tyres.reduce((sum, rows) => sum + rows[k].cap, 0)
     const still =
-      holds(0) && holds(1) &&
+      (!mired || (holds(0) && holds(1))) &&
       (contacts.length === 3 || (this.sim.hulls.aground && !this.sim.hulls.wet)) &&
       tyres.every((rows) => rows.every((row) => Math.abs(row.sum) < row.cap * 0.999 && Math.abs(dot(velocity(row.at), row.dir)) < 0.005))
-    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < 0.003) {
+    if (still && Math.hypot(this.vx, this.vy, this.vz) < 0.02 && Math.abs(p) + Math.abs(pq) + Math.abs(yr) < (mired ? 0.003 : 0.02)) {
       this.vx = this.vy = this.vz = 0
       p = pq = yr = 0
     }

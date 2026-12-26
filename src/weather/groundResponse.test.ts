@@ -120,7 +120,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
   const run = new Function(
     's', 'smoothstep', 'mix', 'vec3', 'dot',
     `const { max, min } = Math;
-     const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
+     const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
      let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}

@@ -45,6 +45,7 @@ const source = { vertexShader: '', fragmentShader: '', uniforms: {} } as unknown
 fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
   ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
+  trackRing: [[0, 0, 1, 0]], trackSnow: 0, // no marks and no snow
 }
 const grass = glsl(source.vertexShader, tuft)
 function load(g: T.BufferGeometry, i: number) {

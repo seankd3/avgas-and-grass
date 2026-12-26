@@ -1105,10 +1105,13 @@ export class Career {
     this.advance(fieldMinutes[work])
     return true
   }
+  own(u: Upgrade) {
+    if (!this.state.upgrades.includes(u)) this.state.upgrades = [...this.state.upgrades, u]
+  }
   buy(u: Upgrade) {
     if (this.state.upgrades.includes(u)) return false
     this.charge(-upgrades[u].price, upgrades[u].name + ', installed')
-    this.state.upgrades = [...this.state.upgrades, u]
+    this.own(u)
     this.advance(4 * 60)
     return true
   }

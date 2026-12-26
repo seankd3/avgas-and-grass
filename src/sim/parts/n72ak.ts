@@ -32,6 +32,7 @@ export type Mass = {
   // Mirrored to the left at −bl, each side `lb`.
   pair?: boolean
   wheels?: boolean // comes off with the wheels when the floats go on
+  hubs?: boolean // comes off when skis go on the axles
   source: string
 }
 
@@ -114,7 +115,7 @@ export const empty: Mass[] = [
   { name: 'Tail brace wires and fittings', lb: 4, at: [180, 10, 0], source: 'judgement' },
   // Gear (the tyres are the tyre part's).
   { name: 'Main gear vees, bungees and axles', wheels: true, lb: 36, at: [4, -24, 0], source: 'judgement' },
-  { name: 'Main wheels and brakes', wheels: true, lb: 10, at: gear.main, source: 'TCDS item 201(a): +10 lb at (+2)' },
+  { name: 'Main wheels and brakes', wheels: true, hubs: true, lb: 10, at: gear.main, source: 'TCDS item 201(a): +10 lb at (+2)' },
   { name: 'Tailwheel and tail spring', wheels: true, lb: 12, at: gear.tail, source: 'TCDS item 203(g): Scott 3200 at (+200); spring judgement' },
   // What the itemised parts leave of the handbook's 998 lb standard empty weight.
   { name: 'Paint, dope, hardware and fittings', lb: 26.5, at: [40, 4, 0], spread: [0, 200], source: 'POH empty weight 998 lb less the items above; its spread judgement' },
@@ -167,6 +168,29 @@ export const floats = {
   // Hoerner ch. 13: a pair of floats with their struts and wires on a light airplane, about
   // C_D 0.22 on the pair's frontal area with the bracing beside it.
   area: 0.17, // m²
+}
+
+// Straight skis on the axles in place of the wheels: a pair of Federal A2000As, and a small ski
+// clamped round the tailwheel.
+// - 12 × 66 in, as an owner measured them; the A2000's are 12 × 64 (supercub.org, "Federal Ski Size
+//   Question"). Bare, a pair of A2000As weighs 40 to 49 lb by the owners' figures there and in
+//   "Federal skis - A2000-A vs. A2000"; with pedestals, cables and bungees 58 lb (judgement).
+// - The toe curves up over the first fifth, so 54 in lies flat (judgement). The axle sits 10 in up
+//   on its pedestal, near an 8.00-4's rolling radius (judgement).
+// - Tail ski 7 × 24 in and 7 lb (judgement).
+// - Drag: planks edge on, two blunt pedestals and eight cables; judgement, about what loses a Cub the
+//   5 mph its pilots speak of.
+export const skis = {
+  name: 'Federal A2000A skis',
+  lb: 58,
+  width: 12,
+  length: 66,
+  flat: 54,
+  ahead: 36, // of the axle, to the tip of the toe
+  height: 10,
+  area: 0.15, // m² (C_D × area) for the pair
+  rigged: 4, // deg the bungees hold the toes above the thrust line in flight
+  tail: { lb: 7, width: 7, length: 24, flat: 19 },
 }
 
 export const surfaces: Surface[] = [

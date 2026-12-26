@@ -32,7 +32,7 @@ export function wornTrails(trails: Pick<Trails, 'within'>, lying: (height: numbe
         const px = x[k] + sin * u, pz = z[k] + cos * u
         const wander = 0.5 * half * (noise(px * 1.3, pz * 1.3) - 0.5), room = 0.75 + 0.5 * noise(px * 0.9 + 40, pz * 0.9)
         for (const [width, share, bare] of trough)
-          stroke(px + cos * wander, pz - sin * wander, sin, cos, Math.min(step, length - u), 2 * half * width * room, deep * share, 0, 0, 0, 0.3 * bare)
+          stroke(px + cos * wander, pz - sin * wander, sin, cos, Math.min(step, length - u), 2 * half * width * room, deep * share, 0, 0, 0, 0.24 * bare)
       }
       if (texel < 0.1)
         for (let n = 0; n < 5; n++) {

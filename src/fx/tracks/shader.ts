@@ -144,7 +144,7 @@ export const trackGround = /* glsl */ `
         * (1.-bare*(track.a+.18*(1.-track.b)*smoothstep(0.,.07,sunk)));
       // Plants do not live under feet and wheels. What is left is their soil.
       float earth = dot(diffuseColor.rgb,vec3(.3,.58,.12));
-      diffuseColor.rgb = mix(diffuseColor.rgb,earth*vec3(1.24,1.,.72),bare*(1.-clamp(track.b,0.,1.))*.75*smoothstep(.04,.26,track.a));
+      diffuseColor.rgb = mix(diffuseColor.rgb,earth*vec3(1.42,1.,.58),bare*(1.-clamp(track.b,0.,1.))*.75*smoothstep(.04,.26,track.a));
       float flattened = bare*smoothstep(0.,.012,sunk);
       grit.rg = mix(grit.rg,vec2(.5),.65*flattened);
       surfaceRoughness = mix(surfaceRoughness,min(surfaceRoughness,.7),.5*track.b);

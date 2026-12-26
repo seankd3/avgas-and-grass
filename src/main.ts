@@ -148,7 +148,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
-const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), scene)
+const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), { scene, soil: world.soil })
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).

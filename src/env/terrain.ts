@@ -868,6 +868,8 @@ export function terrain(
     tiles(eye)
     rocks(eye)
   }, {
+    /** What the ground is drawn with, for whatever is heaped on it. */
+    material,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),
   })

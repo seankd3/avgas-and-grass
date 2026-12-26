@@ -6,9 +6,12 @@ import { sampleSurface } from '../../surface'
 import { contact } from '../../wilderness/water'
 import type { Season } from '../../wilderness/seasons'
 import { Exposure, type Air } from './exposure'
-import { press, snowfield, trudge, type Going } from '../../sim/soft'
+import { firm, press, snowfield, trudge, type Going } from '../../sim/soft'
+import { lieAt, laying, type Lie } from '../../sim/lie'
+import { ecology } from '../../worldsim'
 import { foot, type Walker } from './ground'
 import { trackMask } from './mask'
+import { trackUniforms } from './shader'
 import { Store, type Press } from './store'
 import { wornTrails } from './worn'
 import type { Trails } from '../../wildlife/trails'
@@ -31,23 +34,30 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
   /** Snow lying at a height: what has just fallen, and the old snow of the high country. */
   function snow(x: number, z: number, height: number) {
     const most = apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '') ? graded : Infinity
-    return { fresh: Math.min(most, exposure.fresh), old: Math.min(most, snowfield(height, season().snowlineShiftM)) }
+    const { fresh, crust, damp, glaze } = exposure
+    return { fresh: Math.min(most, fresh && fresh * lies(x, z).share), old: Math.min(most, snowfield(height, season().snowlineShiftM)), crust, damp, glaze }
   }
+  const land: Lie = [0, 0, 0]
+  /** What the shape of the land here makes of the weather. */
+  const lies = (x: number, z: number) => laying(lieAt(x, z, land), exposure.blowX, exposure.blowZ, ecology(x, z)?.canopy ?? 0, soak())
   const lying = (height: number) => Math.max(exposure.fresh, snowfield(height, season().snowlineShiftM))
   /** How soaked the soil is. Break-up leaves it half full of meltwater, and hard frost sets it. */
   const soak = () => exposure.frozen ? 0 : Math.max(exposure.soak, season().name === 'spring-breakup' ? 0.6 : 0)
   /** What lies in a wheel's or a boot's way. Wind keeps lake ice clear, and water has its own drag. */
   function going(x: number, z: number, out: Going) {
     const y = altitude(x, z), water = contact(x, z, season(), y)
-    out.fresh = out.old = out.soak = out.packed = 0
+    Object.assign(out, bare)
     if (water.ice || water.top > water.bed || y <= 0) return out
     Object.assign(out, snow(x, z, y))
-    out.soak = soak()
+    const wet = lies(x, z)
+    out.soak = wet.soak
+    out.low = wet.low
+    out.rut = store.rut(x, z)
     if (out.fresh > 0 || out.old > 0) out.packed = store.packed(x, z)
     return out
   }
-  let seen = [0, 0, 0]
-  const under: Going = { fresh: 0, old: 0, soak: 0, packed: 0 }, felt = [NaN, NaN, NaN, NaN, NaN, NaN], stood = [...felt]
+  let seen: number[] = []
+  const bare = firm(), under = firm(), felt = [NaN, NaN, NaN, NaN, NaN, NaN], stood = [...felt]
   const mask = renderer && trackMask(renderer, store, trails && wornTrails(trails, lying))
   let left = false, wet = 0
   function wheel(p: Plane, i: number, x: number, z: number): Press | undefined {
@@ -60,6 +70,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     const tyre = i === 2 ? { radius: tailwheelRadius, width: 0.05 } : { radius, width }
     const slide = c.speed > 0.3 ? clamp(c.slip / c.speed) : 0
     const mark = press(c.load, tyre, c.surface, snow(x, z, y), c.brake * clamp(c.speed / 8) + slide)
+    // Every pass through soft mud cuts the rut deeper.
+    if (mark && mark.ground !== 'snow' && p.going[i].soak > 0.3) mark.depth += 0.6 * p.going[i].rut
     // A tyre going sideways scrapes with the length of its footprint.
     return mark && { ...mark, width: tyre.width * Math.sqrt(1 - slide * slide) + tyre.radius * 0.7 * slide }
   }
@@ -100,6 +112,12 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         const x = at.position.x + vx + qw * tx + qy * tz - qz * ty
         const y = at.position.y + vy + qw * ty + qz * tx - qx * tz
         const z = at.position.z + vz + qw * tz + qx * ty - qy * tx
+        // Look every hand's breadth, before the wheel leaves its own mark there. Parked, only new weather changes what is underneath.
+        if (!(Math.hypot(x - felt[2 * i], z - felt[2 * i + 1]) < 0.08)) {
+          felt[2 * i] = x
+          felt[2 * i + 1] = z
+          going(x, z, p.going[i])
+        }
         store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z))
         // Standing, it settles into a hole of its own.
         const from = Math.hypot(x - stood[2 * i], z - stood[2 * i + 1])
@@ -112,11 +130,6 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
             store.add(x - sin * long / 2, z - cos * long / 2, Math.atan2(sin, cos), long, { ...on, width: on.width + 0.04 }, 'strip')
           }
         }
-        // Look again every hand's breadth. Parked, only new weather changes what is underneath.
-        if (Math.hypot(x - felt[2 * i], z - felt[2 * i + 1]) < 0.08) continue
-        felt[2 * i] = x
-        felt[2 * i + 1] = z
-        going(x, z, p.going[i])
       }
     },
     print,
@@ -131,9 +144,10 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     update(minutes: number, air: (minutes: number) => Air, wetness: number, eye: Vector3) {
       wet = wetness
       exposure.advance(minutes, air)
-      const now = [exposure.fresh, soak(), season().snowlineShiftM]
+      const now = [exposure.fresh, soak(), season().snowlineShiftM, exposure.blowX, exposure.blowZ, exposure.crust, exposure.damp]
       if (now.some((v, i) => v !== seen[i])) felt.fill(NaN)
       seen = now
+      trackUniforms.trackSnow.value = exposure.fresh
       mask?.update(eye, eye.y - altitude(eye.x, eye.z))
     },
     /** For the save. Restoring anything else leaves clean ground. */

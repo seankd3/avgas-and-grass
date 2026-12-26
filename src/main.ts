@@ -2249,7 +2249,9 @@ function frame(now: number) {
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
     { eye: camera.position, sun: world.weather.clock.sun.y })
   tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
-  world.weather.lying.set(tracks.exposure.fresh, tracks.soak())
+  const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
+  world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)
+  world.weather.lain.set(crust, damp, glaze)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart

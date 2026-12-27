@@ -3,6 +3,7 @@ import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
 import { eyeClip, solidScene } from '../render/solids'
 import { sunkenReach } from './water/sunken'
+import { closeUniforms } from './close/seat'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
@@ -31,7 +32,18 @@ export type WaterHandle = {
   chunk: Pick<MergedChunk, 'arrays' | 'vertCount' | 'visible'>
   sphere: T.Sphere
 }
-type PooledWater = WaterHandle & { chunk: MergedChunk }
+type PooledWater = WaterHandle & { chunk: MergedChunk, level: number }
+
+/** Height of the water in a patch, where it is deepest. */
+export function waterLevel({ position, flow }: Pick<WaterPatchData, 'position' | 'flow'>) {
+  let deepest = 0, level = 0
+  for (let i = 0; i < flow.length / 4; i++) {
+    if (flow[4 * i + 3] < 0 || flow[4 * i + 2] <= deepest) continue
+    deepest = flow[4 * i + 2]
+    level = position[3 * i + 1]
+  }
+  return level
+}
 
 export type WaterPool = {
   add(data: WaterPatchData, visible?: boolean): WaterHandle
@@ -100,7 +112,7 @@ export function glacialRiver(
     discharge.value = next.flow / 60
     waterLight(next, sunlight, storm, climate, sunWater, bedSun)
   })
-  Object.assign(material.uniforms, textures.uniforms, {
+  Object.assign(material.uniforms, closeUniforms, textures.uniforms, {
     windMap, windScale, discharge, headSea,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
@@ -141,9 +153,20 @@ export function glacialRiver(
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
+  // There is one mirror for all the water in sight, and lakes lie at every
+  // height. It takes the level of the nearest water whenever it is drawn anew.
+  const mirrorLevel = { value: 0 }
+  material.uniforms.mirrorLevel = mirrorLevel
+  let nearest = 0
+  const drawMirror = water.onBeforeRender
+  water.onBeforeRender = (...view) => {
+    water.position.y = mirrorLevel.value = nearest
+    water.updateMatrixWorld()
+    drawMirror.apply(water, view)
+  }
   const { reflect, prepare: renderReflection, advance } = reflection(water, !observeTiles)
   const patches = new Set<T.Mesh>()
-  const pooledPatches = new Set<WaterHandle>()
+  const pooledPatches = new Set<PooledWater>()
   const frustum = new T.Frustum()
   const projScreen = new T.Matrix4()
   const eye = new T.Vector3()
@@ -166,11 +189,25 @@ export function glacialRiver(
     }
     return false
   }
+  /** Level of the closest water in view that the eye stands over. */
+  function findLevel() {
+    let closest = Infinity, next = nearest
+    for (const { chunk, sphere, level } of pooledPatches) {
+      if (!chunk.visible || level > eye.y - 0.3 || !frustum.intersectsSphere(sphere)) continue
+      // Hold on to the level in use, so two lakes do not take turns.
+      const away = Math.max(0, sphere.center.distanceTo(eye) - sphere.radius) + (Math.abs(level - nearest) < 0.05 ? 0 : 6)
+      if (away >= closest) continue
+      closest = away
+      next = level
+    }
+    nearest = next
+  }
   // Render at renderStateStack depth 0 before the world pass so the mirror
   // shares renderState[0] (preventing lights.state.version program thrash) and
   // avoids breaking out of the MSAA HDR world render target mid-pass.
   function prepare(renderer: T.WebGLRenderer, targetScene: T.Scene, camera: T.Camera) {
     if (!hasVisiblePatch(camera)) return
+    findLevel()
     if (windScale.value > 0) {
       spectrum ??= createSpectrum(renderer)
       spectrum.update(material.uniforms.time.value, headSea.value)
@@ -218,7 +255,7 @@ export function glacialRiver(
         visible,
         splitAt,
       )
-      const handle: PooledWater = { chunk, sphere: data.sphere }
+      const handle: PooledWater = { chunk, sphere: data.sphere, level: waterLevel(data) }
       pooledPatches.add(handle)
       if (visible) spray.track(handle, true)
       return handle

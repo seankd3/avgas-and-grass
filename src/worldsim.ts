@@ -456,11 +456,6 @@ function bed(data: Region, i: number) {
   return data.head[i] - depth(data.water[i])
 }
 
-function lakeWeight(w: Uint8Array, i: number, tx: number, tz: number) {
-  return (1 - tx) * (1 - tz) * +lake(w[i]) + tx * (1 - tz) * +lake(w[i + 1])
-    + (1 - tx) * tz * +lake(w[i + width]) + tx * tz * +lake(w[i + width + 1])
-}
-
 // Round off the facets of dry land with a cubic through the same nodes, and
 // report how much bare rock to add. Zero over the whole of any cell that
 // touches water.
@@ -505,24 +500,27 @@ export function elevation(data: Region, x: number, z: number, waterDepth = Math.
   const terrain = ((1 - tz) * ((1 - tx) * bed(data, i) + tx * bed(data, i + 1))
     + tz * ((1 - tx) * bed(data, i + width) + tx * bed(data, i + width + 1))) * 0.1
   const w = data.water
-  if (!(channel(w[i]) || channel(w[i+1]) || channel(w[i+width]) || channel(w[i+width+1]))) return terrain
+  if (!(wet(w[i]) || wet(w[i+1]) || wet(w[i+width]) || wet(w[i+width+1]))) return terrain
 
   // A diagonal stream crosses a cell between two high, dry corners. Using
-  // the bilinear bed there sends the river uphill at every node. Interpolate
-  // hydraulic head only between stream nodes, then cut the same signed
-  // channel used by contact and the renderer. Ease back into the dry bank
-  // and fade out continuously toward any lake corner so mixed lake outlets
-  // keep their common lake level without jumping across shared stream edges.
-  const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
-  const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
+  // the bilinear bed there sends the river uphill at every node, and draws
+  // a lake up its own bank. Interpolate the water level only between wet
+  // nodes, then cut the same signed bed used by contact and the renderer.
+  // Ease back into the dry bank.
+  const a0 = (1-tx)*(1-tz)*wet(w[i]), a1 = tx*(1-tz)*wet(w[i+1])
+  const b0 = (1-tx)*tz*wet(w[i+width]), b1 = tx*tz*wet(w[i+width+1])
   const weight = a0 + a1 + b0 + b1
   if (!weight) return terrain
-  const lakeFade = Math.max(0, 1 - lakeWeight(w, i, tx, tz) / .15)
-  if (!lakeFade) return terrain
   const head = data.head
   const level = .1 * (a0*head[i] + a1*head[i+1] + b0*head[i+width] + b1*head[i+width+1]) / weight
-  const t = Math.min(1, weight / .3) * lakeFade
-  return terrain + (level - waterDepth - terrain) * t*t*(3-2*t)
+  const t = Math.min(1, weight / .3)
+  let ease = t*t*(3-2*t)
+  // A lake lies level right up to its edge, even on the point of a cape.
+  if (ease < 1 && waterDepth > 0) {
+    const still = (a0*lake(w[i]) + a1*lake(w[i+1]) + b0*lake(w[i+width]) + b1*lake(w[i+width+1])) / weight
+    ease += (1 - ease) * still * Math.min(1, waterDepth / .06)
+  }
+  return terrain + (level - waterDepth - terrain) * ease
 }
 
 function channel(code: number) {
@@ -537,24 +535,39 @@ function coverage(left: number, a: number, b: number, right: number, t: number) 
     + b*(4 - 6*u*u + 3*u*u*u) + right*t*t*t) / 6
 }
 
-function channelAt(w: Uint8Array, row: number, col: number) {
-  const r = row < 0 ? 0 : row >= width ? width - 1 : row
-  const c = col < 0 ? 0 : col >= width ? width - 1 : col
-  return channel(w[r * width + c])
+/**
+ * Where the shore lies in the smoothed cover of wet nodes. The nodes run in
+ * straight lines and even steps, and no bank does, so it wanders a metre or
+ * two. It only ever draws in, for roads and houses stand by the old line. src/env/water/farWater.ts draws the same line from afar.
+ */
+export function shoreCover(x: number, z: number) {
+  return 0.355 + 0.018 * Math.sin(x * 0.127 + 2.1 * Math.sin(z * 0.061)) + 0.016 * Math.sin(z * 0.139 + 2.3 * Math.sin(x * 0.053))
+    + 0.011 * Math.sin(x * 0.43 + z * 0.29 + 1.9 * Math.sin(z * 0.23 - x * 0.17))
 }
 
-function channelRow(w: Uint8Array, row: number, col: number, t: number) {
+function wetAt(w: Uint8Array, row: number, col: number) {
+  const r = row < 0 ? 0 : row >= width ? width - 1 : row
+  const c = col < 0 ? 0 : col >= width ? width - 1 : col
+  return wet(w[r * width + c])
+}
+
+function wetRow(w: Uint8Array, row: number, col: number, t: number) {
   return coverage(
-    channelAt(w, row, col - 1),
-    channelAt(w, row, col),
-    channelAt(w, row, col + 1),
-    channelAt(w, row, col + 2),
+    wetAt(w, row, col - 1),
+    wetAt(w, row, col),
+    wetAt(w, row, col + 1),
+    wetAt(w, row, col + 2),
     t,
   )
 }
 
 function lake(code: number) {
-  return code > 0 && code <= 220
+  return code > 0 && code <= 220 ? 1 : 0
+}
+
+/** Lake or stream, but not the sea. */
+function wet(code: number) {
+  return code > 0 && code < 255 ? 1 : 0
 }
 
 function lakeCell(w: Uint8Array, i: number) {
@@ -584,27 +597,49 @@ export function signedInland(x: number, z: number, data = landAt(x, z)) {
   const nw = depth(w[i]), ne = depth(w[i+1]), sw = depth(w[i+width]), se = depth(w[i+width+1])
   if (!(nw || ne || sw || se)) return -0.25
   const h = (1-tz)*((1-tx)*nw+tx*ne) + tz*((1-tx)*sw+tx*se)
-  // Lake depths are measured from a common level. Preserve that level once
-  // inside the lake cell, while matching the stream spline across a shared
-  // stream-only cell boundary so bed elevation stays continuous everywhere.
-  const lakeFade = Math.max(0, 1 - lakeWeight(w, i, tx, tz) / .15)
-  if (!lakeFade) return h * 0.1
+  // Well out in a lake every node about is wet, and the edge plays no part.
+  if (a > 0 && b > 0 && a < width - 2 && b < width - 2) {
+    let all = 1
+    for (let k = i - width - 1, row = 0; all && row < 4; row++, k += width) all = wet(w[k]) & wet(w[k+1]) & wet(w[k+2]) & wet(w[k+3])
+    if (all) return h * 0.1
+  }
+  // Nodes stand 10 m apart. A shore drawn from one to the next runs in steps,
+  // so both lakes and streams end on a contour of the smoothed cover.
   const cover = coverage(
-    channelRow(w, b - 1, a, tx),
-    channelRow(w, b, a, tx),
-    channelRow(w, b + 1, a, tx),
-    channelRow(w, b + 2, a, tx),
+    wetRow(w, b - 1, a, tx),
+    wetRow(w, b, a, tx),
+    wetRow(w, b + 1, a, tx),
+    wetRow(w, b + 2, a, tx),
     tz,
   )
-  const bank = (cover - 0.31) / 0.35
-  const a0 = (1-tx)*(1-tz)*channel(w[i]), a1 = tx*(1-tz)*channel(w[i+1])
-  const b0 = (1-tx)*tz*channel(w[i+width]), b1 = tx*tz*channel(w[i+width+1])
+  const a0 = (1-tx)*(1-tz)*wet(w[i]), a1 = tx*(1-tz)*wet(w[i+1])
+  const b0 = (1-tx)*tz*wet(w[i+width]), b1 = tx*tz*wet(w[i+width+1])
   const weight = a0 + a1 + b0 + b1
-  const peak = weight ? (a0*nw + a1*ne + b0*sw + b1*se) / weight : 0
-  const streamDepth = Math.min(h, bank * peak) * 0.1
-  if (!lakeCell(w, i)) return streamDepth
-  const s = lakeFade * lakeFade * (3 - 2 * lakeFade)
-  return h * 0.1 + (streamDepth - h * 0.1) * s
+  const edge = shoreCover(x, z)
+  if (!weight) return Math.min(0, cover - edge)
+  const peak = (a0*nw + a1*ne + b0*sw + b1*se) / weight
+  const still = (a0*lake(w[i]) + a1*lake(w[i+1]) + b0*lake(w[i+width]) + b1*lake(w[i+width+1])) / weight
+  let bank = (cover - edge) / 0.35
+  // Waves cut a shelf along a lake. A current keeps its bank steep.
+  bank *= 1 - still * (1 - Math.min(1, 0.3 + Math.max(0, bank)))
+  return Math.min(h, bank * peak) * 0.1
+}
+
+/**
+ * How far a place lies from fresh water: metres to the shore on dry land, 0
+ * on the water, and undefined more than 12 m from any.
+ */
+export function shoreGap(x: number, z: number) {
+  const data = landAt(x, z)
+  if (!data) return
+  const u = (x - data.left) / step, v = (z - data.top) / step
+  const a = Math.floor(u), b = Math.floor(v), w = data.water
+  if (a < 1 || b < 1 || a > width - 3 || b > width - 3) return
+  if (!data.nearWater[Math.floor(b / block) * blocks + Math.floor(a / block)]) return
+  const cover = coverage(wetRow(w, b - 1, a, u - a), wetRow(w, b, a, u - a), wetRow(w, b + 1, a, u - a), wetRow(w, b + 2, a, u - a), v - b)
+  if (cover < 0.0015) return
+  // Beside a straight bank the cover falls off as a cube.
+  return Math.max(0, step * (Math.cbrt(6 * shoreCover(x, z)) - Math.cbrt(6 * cover)))
 }
 
 export function inland(x: number, z: number) {

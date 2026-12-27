@@ -235,6 +235,7 @@ export function stream(
   const crownJobs = worker && lanes<Tile>(worker, 10)
   const results = new Map<Tile, FinishedTile>()
   const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
+  const brushResults = new Map<Tile, Packed | null>()
   // Far land is drawn from the chart. Where detailed land has since come in, a
   // new tile is worked out beside the old one, and takes its place when done.
   const sketched = new Map<Tile, number>(), renewed = new Map<Tile, Tile>()
@@ -293,6 +294,7 @@ export function stream(
     worker = undefined
     results.clear()
     crownResults.clear()
+    brushResults.clear()
     visibleRaised.clear()
     for (const { pool } of terrainBuckets.values()) pool.dispose()
     terrainBuckets.clear()
@@ -310,10 +312,12 @@ export function stream(
       worker = undefined
       results.clear()
       crownResults.clear()
+    brushResults.clear()
     }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
       const crownTile = crownJobs!.settle(data)
       if (crownTile && data.crowns) crownResults.set(crownTile, data.crowns)
+      if (crownTile && data.brush !== undefined) brushResults.set(crownTile, data.brush)
       const tile = jobs!.settle(data)
       if (tile) results.set(tile, data)
     }
@@ -511,6 +515,7 @@ export function stream(
     jobs?.drop(t)
     results.delete(t)
     crownJobs?.drop(t)
+    brushResults.delete(t)
     crownResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
@@ -604,8 +609,16 @@ export function stream(
     function visit(t: Tile, parentRange = Infinity) {
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
+        // A tile that was made far off comes without its brush. The worker sends that on.
+        const ready = brushResults.get(t)
+        if (ready !== undefined) {
+          brushResults.delete(t)
+          attachBrushPacked(t, ready)
+        } else if (worker && !initial && !crownJobs!.hopeless(t)) {
+          if (!crownJobs!.has(t) && !crownJobs!.send(t, { x: t.x, z: t.z, size: t.size, brushOnly: true })) pendingTiles++
+        }
         // A slow traversal must still drain stationary brush work.
-        if (!initial && brushCommitted && performance.now() > budget) pendingTiles++
+        else if (!initial && brushCommitted && performance.now() > budget) pendingTiles++
         else {
           attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
           brushCommitted++

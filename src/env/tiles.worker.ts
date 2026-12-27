@@ -35,12 +35,16 @@ function pack(
 export type Packed = ReturnType<typeof pack>
 export type FinishedTile = { id: number; failed?: boolean; shoreline?: boolean; land?: Packed; water?: Packed; brush?: Packed | null; crowns?: ReturnType<typeof tileGroves> }
 
-type TileRequest = { id: number; x: number; z: number; size: number; brush?: boolean; crowns?: boolean; crownsOnly?: boolean }
-serve(async ({ x, z, size, brush, crowns, crownsOnly }: TileRequest) => {
+type TileRequest = { id: number; x: number; z: number; size: number; brush?: boolean; crowns?: boolean; crownsOnly?: boolean; brushOnly?: boolean }
+serve(async ({ x, z, size, brush, crowns, crownsOnly, brushOnly }: TileRequest) => {
   if (worldReady) await Promise.all([worldReady, trailsReady])
   if (crownsOnly) {
     const generated = tileGroves(x, z)
     return { result: { crowns: generated }, transfer: [generated.roots.buffer, generated.trees.buffer] }
+  }
+  if (brushOnly) {
+    const transfer: Transferable[] = [], geometry = groundBatch(x, z, size)
+    return { result: { brush: geometry ? pack(geometry, transfer) : null }, transfer }
   }
   const tile = terrainPatch(x, z, size)
   const water = channelGeometry(tile, altitude)

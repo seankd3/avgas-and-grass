@@ -15,16 +15,15 @@ export function ribFinish(m: Finishes) {
     rng = random(214)
   const shade = c.createLinearGradient(0, 0, 128, 0)
   for (const [at, col] of [
-    [0, '#fff6e2'],
-    [0.065, '#fff9df'],
-    [0.078, '#ebca98'],
-    [0.105, '#f7e7d2'],
-    [0.15, '#fdf5e9'],
-    [0.48, '#f6eddf'],
-    [0.86, '#fcf5e6'],
-    [0.92, '#ebca98'],
-    [0.94, '#fff8de'],
-    [1, '#fff6e2'],
+    [0, '#fffdf8'],
+    [0.08, '#fffdf8'],
+    [0.1, '#f3e8d6'],
+    [0.16, '#fcf8f0'],
+    [0.5, '#fbf6ec'],
+    [0.84, '#fcf8f0'],
+    [0.9, '#f3e8d6'],
+    [0.92, '#fffdf8'],
+    [1, '#fffdf8'],
   ] as const)
     shade.addColorStop(at, col)
   c.fillStyle = shade
@@ -34,9 +33,9 @@ export function ribFinish(m: Finishes) {
     const sign = x ? -1 : 1
     for (let y = 0; y < 768; y++) {
       const tooth = 10 + Math.abs((y % 6) - 3)
-      relief.fillStyle = '#bcbcbcd9'
+      relief.fillStyle = '#a0a0a0c0'
       relief.fillRect(x, y, sign * tooth, 1)
-      c.fillStyle = '#edd6af'
+      c.fillStyle = '#efe0c6'
       c.fillRect(x + sign * tooth, y, sign, 1)
     }
     for (let y = 14; y < 768; y += 32) {
@@ -47,20 +46,20 @@ export function ribFinish(m: Finishes) {
       relief.rotate(sign * (rng() - 0.5) * 0.28)
       relief.scale(1, 0.23)
       const pinch = relief.createRadialGradient(0, 0, 0, 0, 0, 23 + rng() * 12)
-      pinch.addColorStop(0, '#303030c0')
+      pinch.addColorStop(0, '#60606070')
       pinch.addColorStop(1, '#80808000')
       relief.fillStyle = pinch
       relief.fillRect(-35, -35, 70, 70)
       relief.restore()
-      relief.fillStyle = '#fff'
+      relief.fillStyle = '#b8b8b8'
       relief.fillRect(x, y, sign * 4, 2)
-      c.fillStyle = '#d9ab66'
+      c.fillStyle = '#ecd9b8'
       c.fillRect(x, y, sign * 4, 3)
       c.fillStyle = '#fffee9'
       c.fillRect(x, y, sign * 4, 1.7)
     }
   }
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 900; i++) {
     c.fillStyle = '#946a3822'
     c.fillRect(rng() * 128, rng() * 768, rng() * 2, 1)
   }
@@ -68,19 +67,19 @@ export function ribFinish(m: Finishes) {
   // perimeter in chord coordinates even where the wingtip curves away.
   const hem = c.createLinearGradient(0, 0, 0, 768)
   for (const [t, col] of [
-    [0, '#47321cb3'],
+    [0, '#47321c30'],
     [0.014, '#fff0bc4a'],
-    [0.029, '#93643355'],
+    [0.029, '#93643314'],
     [0.058, '#93521a00'],
     [0.935, '#61442500'],
-    [0.97, '#724a2444'],
-    [0.99, '#fff3bf88'],
-    [1, '#53331d99'],
+    [0.97, '#724a2414'],
+    [0.99, '#fff3bf30'],
+    [1, '#53331d30'],
   ] as const)
     hem.addColorStop(t, col)
   c.fillStyle = hem
   c.fillRect(0, 0, 128, 768)
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 60; i++) {
     c.fillStyle = i % 2 ? '#874d2444' : '#fff9ea59'
     c.fillRect(
       128 * rng(),
@@ -118,9 +117,9 @@ export function ribFinish(m: Finishes) {
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
   paint.map.wrapS = paint.map.wrapT = T.RepeatWrapping
-  paint.normalMap = normalMapFromCanvas(relief, 0.78, true)
+  paint.normalMap = normalMapFromCanvas(relief, 0.62, true)
   paint.normalScale = new T.Vector2(1, 1)
-  paint.roughness = 0.68
+  paint.roughness = 0.62
   return paint
 }
 
@@ -168,8 +167,8 @@ function tankLid(m: Finishes) {
   c.fillStyle = '#fffdfa'
   c.fillRect(0, 0, 768, 512)
   for (const [width, colour] of [
-    [12, '#75502524'],
-    [3, '#583e25a3'],
+    [12, '#75502510'],
+    [3, '#583e2570'],
   ] as const) {
     c.lineWidth = width
     c.strokeStyle = colour
@@ -178,8 +177,8 @@ function tankLid(m: Finishes) {
   const center = ((cap.x - 0.464) / 1.154) * 768
   const high = (1 - (cap.t - 0.195) / 0.495) * 512
   const stain = c.createRadialGradient(center, high, 38, center, high, 105)
-  stain.addColorStop(0, '#765525a6')
-  stain.addColorStop(0.26, '#bb712f36')
+  stain.addColorStop(0, '#76552540')
+  stain.addColorStop(0.26, '#bb712f14')
   stain.addColorStop(1, '#b26a2300')
   c.fillStyle = stain
   c.fillRect(0, 0, 768, 512)
@@ -200,8 +199,9 @@ function tankLid(m: Finishes) {
     c.setTransform(-side, 0, 0, 1, center, high + (side > 0 ? 512 : 0))
     c.fillText('AVGAS', 0, -63)
   }
-  const paint = m.yellow.clone()
+  const paint = m.linen.clone()
   paint.map = texture(c)
+  paint.normalMap = m.yellow.normalMap
   return paint
 }
 

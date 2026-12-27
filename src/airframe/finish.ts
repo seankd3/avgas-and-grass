@@ -12,9 +12,9 @@ function outdoors() {
     [0, '#567da9'],
     [0.3, '#a2c7e0'],
     [0.445, '#f5f4e8'],
-    [0.51, '#e9dfc9'],
-    [0.56, '#675c49'],
-    [1, '#413f3b'],
+    [0.51, '#d9d8d2'],
+    [0.56, '#6b6b66'],
+    [1, '#55564f'],
   ] as const)
     gradient.addColorStop(t, color)
   c.fillStyle = gradient
@@ -108,7 +108,7 @@ function orangePeel() {
     turn = (2 * Math.PI) / size
   return surface(
     size,
-    (x, y) => 128 + peel[y * size + x] * 330,
+    (x, y) => 128 + peel[y * size + x] * 70,
     (x, y) =>
       158 +
       14 *
@@ -130,7 +130,7 @@ function dope() {
     turn = (2 * Math.PI) / size
   return surface(
     size,
-    (x, y) => 128 + tooth[y * size + x] * 120,
+    (x, y) => 128 + tooth[y * size + x] * 34,
     (x, y) =>
       219 +
       12 *
@@ -141,6 +141,26 @@ function dope() {
         ]),
     0.6,
   )
+}
+
+// Acrylic from outside. The sheet itself is almost clear, so its opacity is
+// whatever it reflects: faint face-on, a bright sky where it curves away.
+// One-sided, because the cabin draws its own view out through the panes.
+function glazing(envMap: T.Texture) {
+  const glass = new T.MeshStandardMaterial({
+    color: 0x0c1412, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, envMap, envMapIntensity: 1,
+  })
+  glass.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
+      float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+      vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular * (2.6 + 3. * pow(1. - facing, 2.));
+      float cover = clamp(.07 + .1 * pow(1. - facing, 2.) + max(shine.r, max(shine.g, shine.b)), 0., .92);
+      outgoingLight = (vec3(.02, .035, .03) * .07 + shine) / cover;
+      diffuseColor.a = cover;
+      #include <opaque_fragment>`)
+  }
+  glass.customProgramCacheKey = () => 'outer-glazing'
+  return glass
 }
 
 export function exteriorFinishes(cabin: Finishes): Finishes {
@@ -156,37 +176,36 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   // enamel on formed metal is hard and glossy under a sharp clearcoat, doped
   // fabric is satin with no separate coat.
   const enamel = fogged(cabin.yellow)
-  enamel.color.setHex(0xfeb318)
+  enamel.color.setHex(0xffb012)
   enamel.envMap = envMap
-  enamel.envMapIntensity = 1.08
-  enamel.metalness = 0.02
-  enamel.roughness = 0.62
+  enamel.envMapIntensity = 1
+  enamel.metalness = 0
+  enamel.roughness = 0.5
   enamel.roughnessMap = peel.roughness
-  enamel.clearcoat = 0.62
-  enamel.clearcoatRoughness = 0.24
-  enamel.clearcoatRoughnessMap = peel.roughness
+  enamel.clearcoat = 0.85
+  enamel.clearcoatRoughness = 0.13
+  enamel.clearcoatRoughnessMap = null
   enamel.normalMap = peel.normal
   enamel.normalScale = new T.Vector2(1, 1)
-  const linen = fogged(cabin.yellow)
-  linen.color.setHex(0xffb51a)
-  linen.envMap = envMap
-  linen.envMapIntensity = 0.92
-  linen.metalness = 0
-  linen.roughness = 0.68
+  // The finish coats on the fabric are flatted and buffed: the same colour
+  // under a thinner, softer gloss.
+  const linen = enamel.clone()
+  linen.roughness = 0.62
   linen.roughnessMap = cloth.roughness
-  linen.clearcoat = 0
-  linen.clearcoatRoughnessMap = null
+  linen.clearcoat = 0.5
+  linen.clearcoatRoughness = 0.24
   linen.normalMap = cloth.normal
-  linen.normalScale = new T.Vector2(1, 1)
   // Exterior fittings see the same sky as the enamel. Preserve the cabin's
   // warm window reflections on the cockpit controls and the inside glass.
-  const metal = fogged(cabin.metal), rim = fogged(cabin.rim), glass = fogged(cabin.glass)
-  metal.envMap = rim.envMap = glass.envMap = envMap
+  const metal = fogged(cabin.metal), rim = fogged(cabin.rim), glass = glazing(envMap),
+    polish = fogged(cabin.polish)
+  metal.envMap = rim.envMap = polish.envMap = envMap
+  polish.roughnessMap = null
+  polish.envMapIntensity = 1.1
   metal.color.setHex(0xc8c7c1)
   metal.roughness = 0.51
   metal.envMapIntensity = 0.97
   rim.envMapIntensity = 0.86
-  glass.envMapIntensity = 0.74
   return {
     ...cabin,
     // Separate exterior hardware from interior panel/controls so cockpit materials
@@ -197,6 +216,7 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     rubber: fogged(cabin.rubber),
     red: fogged(cabin.red),
     glass,
+    polish,
     linen,
     yellow: enamel,
   }

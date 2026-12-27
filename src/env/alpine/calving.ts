@@ -2,6 +2,7 @@ import * as T from 'three'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
+import type { Obstacle } from '../../world'
 
 // Ice that stands up from the surface: the cliff where a glacier meets the sea,
 // the bergs that have fallen from it, and the seracs of an icefall.
@@ -270,6 +271,42 @@ export function cliffGeometry(feet: readonly Foot[], from: number, to: number) {
   return g
 }
 
+// ---- What it stops
+
+const cell = 32
+/** Solid ice by the squares of ground it may be met from. Only what is larger than a person counts. */
+export function iceBlocks() {
+  const cells = new Map<number, Obstacle[]>(), id = (i: number, j: number) => i * 65536 + j
+  function add(o: Obstacle) {
+    // Whoever asks may reach a wing's length from the middle of the airplane.
+    const reach = o.w / 2 + 8
+    for (let i = Math.floor((o.x - reach) / cell); i <= Math.floor((o.x + reach) / cell); i++)
+      for (let j = Math.floor((o.z - reach) / cell); j <= Math.floor((o.z + reach) / cell); j++) {
+        const list = cells.get(id(i, j))
+        if (list) list.push(o)
+        else cells.set(id(i, j), [o])
+      }
+  }
+  return {
+    clear: () => cells.clear(),
+    piece({ x, y, z, size, line }: Piece) {
+      if (size < 1.2) return
+      const floats = line !== dry, w = (floats ? 1.1 : 1.3) * size
+      add({ x, y: y - size, z, w, d: w, h: size * (floats ? 1.45 : 1.8) })
+    },
+    /** Boxes behind the face, back to where the glacier itself is as high. */
+    front(feet: readonly Foot[]) {
+      for (let k = 3; k < feet.length - 3; k += 6) {
+        const { x, z, nx, nz } = feet[k], ends = smooth(0, 45, Math.min(k, feet.length - 1 - k) * along)
+        const h = Math.max(6, surveyAltitude(x - 68 * nx, z - 68 * nz)) * 0.85 * (0.25 + 0.75 * ends)
+        for (const back of [5, 14, 24, 34]) add({ x: x - back * nx, y: -3, z: z - back * nz, w: 9, d: 9, h: h + 3 })
+      }
+    },
+    near: (p: { x: number; z: number }, test: (o: Obstacle) => boolean) =>
+      !!cells.get(id(Math.floor(p.x / cell), Math.floor(p.z / cell)))?.some(test),
+  }
+}
+
 // ---- How it looks
 
 function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
@@ -379,6 +416,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   let shores = new Map<string, Seed[]>(), floats = new Map<string, Piece[]>(), traced: Foot[][] = []
   let work: (() => void)[] = []
   const plots = new Map<number, Piece[]>()
+  const solid = iceBlocks(), towers = iceBlocks()
   const last = new T.Vector3(Infinity, 0, 0)
 
   function clear() {
@@ -389,6 +427,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
     cliffs.clear()
     shores = new Map()
     floats = new Map()
+    solid.clear()
     traced = []
     work = []
   }
@@ -398,6 +437,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
     const feet = traceFront(seed)
     traced.push(feet)
     if (feet.length * along < 90) return
+    solid.front(feet)
     const meshes: T.Mesh[] = []
     cliffs.set(`${seed.x} ${seed.z}`, meshes)
     for (let from = 0; from < feet.length - 1; from += 96) work.push(() => {
@@ -452,6 +492,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
           continue
         }
         floats.set(key, ready = bergs(seeds))
+        ready.forEach(solid.piece)
         for (const seed of seeds) if (seed.sea) raise(seed)
         if (work.length) settled = false
       }
@@ -462,7 +503,10 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
     }
     // Seracs around the eye, nearest first.
     const a = Math.floor(eye.x / plotSize), b = Math.floor(eye.z / plotSize), until = performance.now() + 1.5
-    if (plots.size > 4000) plots.clear()
+    if (plots.size > 4000) {
+      plots.clear()
+      towers.clear()
+    }
     if (eye.y - altitude(eye.x, eye.z) < 700) for (const [i, j] of rounds) {
       const id = (a + i) * 65536 + b + j
       let plot = plots.get(id)
@@ -472,6 +516,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
           break
         }
         plots.set(id, plot = seracs(a + i, b + j))
+        plot.forEach(towers.piece)
       }
       for (const piece of plot) {
         const d = Math.hypot(piece.x - eye.x, piece.y - eye.y, piece.z - eye.z)
@@ -490,6 +535,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   }
   return Object.assign(update, {
     pending: () => !settled,
+    icy: (p: T.Vector3, test: (o: Obstacle) => boolean) => solid.near(p, test) || towers.near(p, test),
     dispose() {
       clear()
       for (const mesh of all) {

@@ -73,7 +73,7 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
     feet.copy(p)
     margin = room
     if (grid.get(key(Math.floor(p.x / cell), Math.floor(p.z / cell)))?.some(overlaps)) return false
-    if (obstacles.nearby?.(feet, overlaps)) return false
+    if (obstacles.nearby?.(feet, overlaps) || obstacles.icy?.(feet, overlaps)) return false
     for (const part of parts) {
       const reach = room + part.half[0] + part.half[1] + part.half[2]
       if (Math.abs(part.position.x - p.x) > reach || Math.abs(part.position.z - p.z) > reach) continue
@@ -141,10 +141,10 @@ export function standing(obstacles: Obstacles = [], extra: readonly Obstacle[] =
       const t = (sample + 0.5) / samples
       if (grid.get(key(Math.floor((start.x + way.x * t) / cell), Math.floor((start.z + way.z * t) / cell)))?.some(cross)) return 0
     }
-    if (obstacles.nearby) {
+    for (const near of [obstacles.nearby, obstacles.icy]) if (near) {
       samples = Math.max(1, Math.ceil(Math.hypot(way.x, way.z) / 12))
       for (sample = 0; sample < samples; sample++)
-        if (obstacles.nearby(feet.copy(start).addScaledVector(way, (sample + 0.5) / samples), cross)) return 0
+        if (near(feet.copy(start).addScaledVector(way, (sample + 0.5) / samples), cross)) return 0
     }
     for (const part of parts) {
       inverse.copy(part.quaternion).invert()
@@ -223,11 +223,17 @@ export async function collisions(obstacles: Obstacles, extra: readonly Obstacle[
       pose(o, center, rotation, obstacleBox.halfExtents)
       return shape.intersectsShape(pos, q, obstacleBox, center, rotation) && visit(o)
     }, true)
+  const inIce = (pos: T.Vector3, q: T.Quaternion, shape: R.Shape) =>
+    !!obstacles.icy?.(pos, (o) => {
+      pose(o, center, rotation, obstacleBox.halfExtents)
+      return shape.intersectsShape(pos, q, obstacleBox, center, rotation)
+    })
   const stop = () => true
   function overlaps(pos: T.Vector3, q: T.Quaternion, shape: R.Shape, builds = built) {
     return (
       !!world.intersectionWithShape(pos, q, shape, undefined, undefined, undefined, undefined, upright) ||
       inBuilt(pos, q, shape, builds) ||
+      inIce(pos, q, shape) ||
       inStems(pos, q, shape, stop)
     )
   }

@@ -22,6 +22,8 @@ import { surfaceNoise, weather } from './env/weather'
 export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number; lean?: { x: number; z: number } }
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
+  /** The same for ice that stands or floats. No axe or wing goes through that. */
+  icy?: (pos: T.Vector3, test: (block: Obstacle) => boolean) => boolean
 }
 type LandscapeQuality = { reflection: number; highDetailCrowns: boolean }
 export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflection, highDetailCrowns }: LandscapeQuality) {
@@ -39,6 +41,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const close = closeGround(renderer)
   const maps = pourer(renderer)
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
+  obstacles.icy = ground.icy
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)

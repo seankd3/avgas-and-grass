@@ -973,6 +973,7 @@ export function terrain(
   }, {
     /** What the ground is drawn with, for whatever is heaped on it. */
     material,
+    icy: fronts.icy,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() || strewn.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),
   })

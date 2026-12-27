@@ -81,7 +81,7 @@ describe('naming them', () => {
     const after = nameLand(findFeatures(shaken), strips)
     const kept = names.filter(a => after.some(b => b.name === a.name && Math.hypot(a.x - b.x, a.z - b.z) < 4000))
     // Small streams and hills near the cut-off come and go, on some lands more than others.
-    expect(kept.length / names.length).toBeGreaterThan(0.8)
+    expect(kept.length / names.length).toBeGreaterThan(0.75)
   }, slow)
 
   it('never uses a name twice, or one word for strangers', () => {

@@ -190,6 +190,9 @@ export const iceGround = /* glsl */ `
     }
     // Above the snow line drifts still bridge the narrow ones here and there.
     cut.x -= neve*1.5*cut.y*smoothstep(.50,.66,rough.b+.4*(grain.b-.5))*(1.-smoothstep(.8,3.,cut.y));
+    // On walls they would be drawn out into bands of paint, so they pinch shut. There the ice breaks in slabs, below.
+    float upClose = 1.-smoothstep(120.,500.,dist);
+    cut.x -= 1.05*cut.y*(1.-smoothstep(mix(.62,.70,upClose),mix(.80,.81,upClose),slope));
     float grainAcross = abs(dot(pDx,across))+abs(dot(pDy,across))+.0008;
     float crack = cut.y>0. ? smoothstep(-.7*grainAcross,.7*grainAcross,cut.x)*min(1.,2.*cut.y/grainAcross)*iceVis : 0.;
     // Follow the sightline down to whichever wall it meets.

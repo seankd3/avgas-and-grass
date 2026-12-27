@@ -220,17 +220,19 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     )
     // Each flat piece is a sprig: small round leaves in pairs along a stem, or
     // one toothed leaflet of a fern. Too far off to tell, it is a plain oval.
-    shader.fragmentShader = 'varying vec3 onSprig;\nconst float onLeaves=7.;\n' + transmission + shader.fragmentShader
+    shader.fragmentShader = 'varying vec3 onSprig;\nconst float onLeaves=12.;\n' + transmission + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         if(onSprig.z>.5) {
           float along=onSprig.x, side=abs(onSprig.y), shape;
           float blur=max(fwidth(onSprig.x)*onLeaves,fwidth(onSprig.y));
           if(onSprig.z<1.5) {
-            float row=along*onLeaves-.55*side+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
-            vec2 leaf=vec2(row-lot-.5,side-.52)*vec2(2.05,2.1);
-            float own=fract(sin(lot*12.99+step(0.,onSprig.y)*78.2)*43758.5);
-            shape=max(1.-dot(leaf,leaf),min(1.,(.07-side)*9.)*step(along,.92));
+            // Two leaves deep on either side of the stem, each set of two half a leaf on.
+            float deep=min(1.,floor(side*2.)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
+            float own=fract(sin(lot*12.99+step(0.,onSprig.y)*78.2+deep*37.7)*43758.5), roll=.7*(own-.5);
+            vec2 leaf=vec2(row-lot-.5,side*2.-deep-.5)+vec2(.12*(fract(own*7.3)-.5),.16*(fract(own*13.7)-.5));
+            leaf=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*leaf*vec2(2.25,2.05)*(1.+.35*fract(own*29.1));
+            shape=max(own<.1 ? -1. : 1.-dot(leaf,leaf),min(1.,(.05-side)*9.)*step(along,.92));
             float oval=1.-dot(vec2(along*2.-1.,side),vec2(along*2.-1.,side));
             shape=mix(shape,oval-.18,smoothstep(.35,.9,blur));
             // A pale rib, and no two leaves the same.

@@ -348,7 +348,13 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       diffuseColor.rgb*=1.+.8*smoothstep(.62,.74,stone.a)-.45*smoothstep(.44,.3,stone.a);
       // Water stands in the hollows of trodden ground and holds the sky, more the lower the eye.
       vec4 low=texture2D(wear,dirtUV*.083);
-      float puddle=smoothstep(.66,.69,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
+      float rained=0.;
+      #ifdef WX_CLOUD_LIGHT
+        // Wet gravel is as dark as the wet soil about it, and rain spreads the puddles.
+        rained=max(wxHaze.z,.85*wxLying.y);
+        diffuseColor.rgb*=1.-.5*rained;
+      #endif
+      float puddle=smoothstep(.66-.05*rained,.69-.05*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
       vec3 sheen=mix(vec3(.030,.030,.027),vec3(.24,.3,.36),.05+.8*pow(1.-clamp(eyeRise,0.,1.),3.));
       diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);
       diffuseColor.a=mix(diffuseColor.a,.94,puddle);

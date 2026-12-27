@@ -1,3 +1,4 @@
+import { bury, trodLib, trodUniforms } from '../snowCover'
 import { seat } from '../close/seat'
 import * as T from 'three'
 import { surveyAltitude, apron, bank, barren, clamp, ecology, noise, random, smooth, stripDistance, stripsBy } from '../../land'
@@ -259,8 +260,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   // Seated materials share one compile hook, so name this shader apart from the grass.
   material.customProgramCacheKey = () => 'scrub'
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms)
-    shader.vertexShader = plantMotion + /* glsl */ `
+    Object.assign(shader.uniforms, trodUniforms, { treeShade: { value: shade } }, wind.uniforms)
+    shader.vertexShader = plantMotion + trodLib + /* glsl */ `
       attribute vec4 root, form;
       attribute vec3 tone, sprig;
       varying vec3 onSprig;
@@ -303,7 +304,14 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       onSprig=sprig;
       vec3 transformed=vec3(facing*position.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=position.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
-      transformed+=root.xyz+scrubSway(plantAir)*scrubbed.x;
+      vec3 swept=scrubSway(plantAir)*scrubbed.x;
+      // A wheel over any part of it breaks the whole plant down along the track.
+      float pressed=trodNear(root.xz,min(.35,.35*root.w));
+      if(pressed>0.) {
+        vec2 way=trodWay(root.xz,vec2(ca,sa));
+        swept=mix(swept,max(0.,transformed.y)*vec3(.8*way.x,-.88,.8*way.y),pressed);
+      }
+      transformed+=root.xyz+swept;
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
       // Single leaves blur into the tone of the whole plant.
       vColor.rgb=mix(vColor.rgb,vec3(.78+.16*position.y),.6*smoothstep(45.,240.,distance(cameraPosition,root.xyz)));
@@ -349,6 +357,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       .replace('#include <normal_fragment_maps>', 'normal *= faceDirection;')
   }
   seat(material, 'root.xyz')
+  bury(material, 'root.xyz')
 
   const group = new T.Group()
   group.matrixAutoUpdate = group.matrixWorldAutoUpdate = false

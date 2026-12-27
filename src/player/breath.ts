@@ -12,12 +12,15 @@ export function breath(scene: T.Scene) {
   const c = document.createElement('canvas')
   c.width = c.height = 64
   const ctx = c.getContext('2d')!
-  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
-  g.addColorStop(0, 'rgba(255,255,255,0.8)')
-  g.addColorStop(0.55, 'rgba(255,255,255,0.28)')
-  g.addColorStop(1, 'rgba(255,255,255,0)')
-  ctx.fillStyle = g
-  ctx.fillRect(0, 0, 64, 64)
+  // A few faint wisps of different sizes. One round spot reads as a lamp in the fog.
+  for (const [x, y, r] of [[30, 34, 26], [21, 26, 16], [43, 24, 15], [40, 44, 14], [19, 43, 12], [33, 16, 11]]) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, 'rgba(255,255,255,0.3)')
+    g.addColorStop(0.5, 'rgba(255,255,255,0.12)')
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 64, 64)
+  }
   const map = new T.CanvasTexture(c)
   const puffs: Puff[] = []
   for (let i = 0; i < 24; i++) {
@@ -35,6 +38,7 @@ export function breath(scene: T.Scene) {
     next = (next + 1) % puffs.length
     p.sprite.position.copy(at)
     p.sprite.scale.setScalar(size)
+    p.mat.rotation = Math.random() * 6.28
     p.vel.copy(vel)
     p.age = 0
     p.life = life
@@ -64,7 +68,7 @@ export function breath(scene: T.Scene) {
         const at = camera.position.clone().addScaledVector(fwd, 0.16).add(down.set(0, -0.07, 0))
         const vel = fwd.clone().multiplyScalar(0.5 + 0.4 * safeHeave).add(new T.Vector3(wind.x * 0.3, 0.06, wind.z * 0.3))
         // A hard-breathing pilot blows bigger, denser clouds.
-        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06 * (1 + 0.5 * safeHeave), 0.32 * (1 + 0.4 * safeHeave), 0.22 * safeBreathe * (1 + 0.5 * safeHeave), 0xe8edf0)
+        emit(at, vel, 1.1 + 0.6 * Math.random(), 0.06 * (1 + 0.5 * safeHeave), 0.32 * (1 + 0.4 * safeHeave), 0.13 * safeBreathe * (1 + 0.5 * safeHeave), 0xa2b4c8)
       }
       // Steam curls up off the chest and arms, into the bottom of the view.
       steamClock += dt

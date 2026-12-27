@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
-import { cliffFace, cliffTile } from './alpine/cliff'
+import { cliffFace, cliffTile, nearCliff } from './alpine/cliff'
 import { altitude, apron, bank, ice, stripsBy, type Strip } from '../land'
 import { height, lieAt, lieOf, pitch, type Lie } from '../sim/lie'
 
@@ -74,16 +74,10 @@ export function patch(x: number, z: number, size: number) {
   // Steep rock stands out from the height field. Keep the halo, so shared
   // edges get the same normal from both sides.
   let faces: Float32Array | undefined
-  if (size <= cliffTile)
+  if (size <= cliffTile && nearCliff(x, z, size))
     for (let j = 0; j < pad; j++)
       for (let i = 0; i < pad; i++) {
         const k = j * pad + i
-        // Skip the slope survey wherever the tile itself is plainly gentle.
-        const rise = Math.max(
-          i ? Math.abs(heights[k] - heights[k - 1]) : Math.abs(heights[k] - heights[k + 1]),
-          j ? Math.abs(heights[k] - heights[k - pad]) : Math.abs(heights[k] - heights[k + pad]),
-        )
-        if (rise < 0.5 * spacing) continue
         const u = x + (i - 1) * spacing, v = z + (j - 1) * spacing
         const face = cliffFace(u, heights[k], v)
         if (!face) continue

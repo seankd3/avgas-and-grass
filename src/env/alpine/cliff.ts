@@ -32,6 +32,17 @@ function fall(x: number, z: number) {
   return { dx, dz, slope: Math.hypot(dx, dz) }
 }
 
+/**
+ * Whether any of a small tile lies on steep ground. Judge that over the same
+ * distance as the face itself. The step from one fine point to the next may be
+ * level on a ledge, and leaving that behind would tear it out of its wall.
+ */
+export function nearCliff(x: number, z: number, size: number) {
+  const n = Math.max(2, Math.ceil(size / 8))
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) if (fall(x + (size * i) / n, z + (size * j) / n).slope > 0.7) return true
+  return false
+}
+
 /** Where a steep point of the land is drawn, or undefined to leave it be. */
 export function cliffFace(x: number, y: number, z: number) {
   const { dx, dz, slope } = fall(x, z)

@@ -15,6 +15,7 @@ import { seat } from './close/seat'
 import { bury } from './snowCover'
 import { brushDrop } from './understory'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
+import { cliffTile } from './alpine/cliff'
 import {
   applyRaisedStitch,
   mixedShore,
@@ -134,12 +135,19 @@ export function stream(
 ) {
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
-  function terrainBucket(x: number, z: number, size: number) {
+  /** Rock pushed out from its wall can fold over itself, and from below shows the back of its triangles. */
+  const folds = (t: Tile, position: Float32Array) => {
+    if (t.size > cliffTile) return false
+    for (let k = 0; k < row * row; k++)
+      if (Math.abs(position[3 * k] - t.x - (k % row) * t.size / cells) > 0.02 || Math.abs(position[3 * k + 2] - t.z - Math.floor(k / row) * t.size / cells) > 0.02) return true
+    return false
+  }
+  function terrainBucket(x: number, z: number, size: number, folded: boolean) {
     const fine = size <= 1024
     const span = fine ? fineBucketSize : coarseBucketSize
     const bx = Math.floor(x / span)
     const bz = Math.floor(z / span)
-    const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
+    const key = (bx * 4096 + bz) * 4 + (folded ? 2 : 0) + (fine ? 1 : 0)
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
       const cx = (bx + 0.5) * span
@@ -148,6 +156,19 @@ export function stream(
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = landOrder
       pool.mesh.layers.enable(reflectLayer)
+      if (folded) {
+        // Both sides, for these few tiles only. Everywhere else the back would be shaded for nothing.
+        // three.js reads this between the two calls, and the program stays the same.
+        const { onBeforeRender, onAfterRender } = pool.mesh
+        pool.mesh.onBeforeRender = (...args) => {
+          onBeforeRender.apply(pool.mesh, args)
+          material.side = T.DoubleSide
+        }
+        pool.mesh.onAfterRender = (...args) => {
+          onAfterRender.apply(pool.mesh, args)
+          material.side = T.FrontSide
+        }
+      }
       scene.add(pool.mesh)
       bucket = { pool, cx, cz }
       terrainBuckets.set(key, bucket)
@@ -503,7 +524,7 @@ export function stream(
     if (submerged) {
       t.land = null
     } else {
-      const { key, pool } = terrainBucket(t.x, t.z, t.size)
+      const { key, pool } = terrainBucket(t.x, t.z, t.size, folds(t, landArrays.position))
       t.land = { bucketKey: key, pool, handle: pool.add(landArrays, localIndices, visible) }
       dirtyTerrainBuckets.add(key)
     }

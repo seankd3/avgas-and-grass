@@ -535,7 +535,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   }
   return Object.assign(update, {
     pending: () => !settled,
-    icy: (p: T.Vector3, test: (o: Obstacle) => boolean) => solid.near(p, test) || towers.near(p, test),
+    firm: (p: T.Vector3, test: (o: Obstacle) => boolean) => solid.near(p, test) || towers.near(p, test),
     dispose() {
       clear()
       for (const mesh of all) {

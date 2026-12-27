@@ -93,8 +93,8 @@ const pick = (value: (kind: Rock) => string) => [0, 1, 2].map(k => `kind==${k} ?
 export const strata = /* glsl */ `
   float dice(int a, int b){
     uint n = uint(a)*374761393u+uint(b)*668265263u;
-    n = (n^(n>>13))*1274126177u;
-    return float(n^(n>>16))/4294967295.;
+    n = (n^(n>>13u))*1274126177u;
+    return float(n^(n>>16u))/4294967295.;
   }
   // noise() of src/land.ts, throw for throw.
   float landNoise(vec2 p){
@@ -114,9 +114,9 @@ export const strata = /* glsl */ `
   // Three rougher throws out of one.
   vec3 dice3(int a, int b){
     uint n = uint(a)*374761393u+uint(b)*668265263u;
-    n = (n^(n>>13))*1274126177u;
-    n ^= n>>16;
-    return vec3(n&1023u,(n>>10)&1023u,(n>>20)&1023u)/1023.;
+    n = (n^(n>>13u))*1274126177u;
+    n ^= n>>16u;
+    return vec3(n&1023u,(n>>10u)&1023u,(n>>20u)&1023u)/1023.;
   }
   // Which cell of uneven width, then how far to its lower and upper end.
   vec3 part(float x, int seed){

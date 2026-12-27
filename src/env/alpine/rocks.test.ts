@@ -118,7 +118,8 @@ it('rests large rocks of every kind on the ground as drawn, without daylight or 
       const p = cuts[shape].getAttribute('position'), low = new Array(16).fill(Infinity)
       let crown = -Infinity
       for (let i = 0; i < p.count; i++) {
-        const side = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / Math.PI + 1) * 7.9999)
+        // Sides as rest() counts them, or a foot between two would count for the wrong one.
+        const side = Math.min(15, Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (2 * Math.PI) + 0.5) * 16))
         point.fromBufferAttribute(p, i).applyMatrix4(lie.matrix)
         const gap = point.y - drawn(point.x, point.z)
         low[side] = Math.min(low[side], gap)

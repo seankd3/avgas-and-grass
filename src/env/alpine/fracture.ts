@@ -253,7 +253,9 @@ export function rest(
     low = Math.min(low, surveyAltitude(x + foot.x, z + foot.z) - foot.y)
   }
   const y = low - Math.min(0.03, 0.1 * size)
-  // Too broken a place for it to settle: most of it would vanish.
+  // Too broken a place for it to settle: it would stand on its tips, or most
+  // of it would vanish.
+  if (y - ground > 0.88 * size) return
   if (y + top * size * squat - ground < 0.45 * height * size * squat) return
   return { matrix: new T.Matrix4().compose(new T.Vector3(x, y, z), turn, scale), turn: turn.clone(), ground }
 }

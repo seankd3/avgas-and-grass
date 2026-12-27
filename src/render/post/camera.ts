@@ -27,6 +27,16 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
   vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
     if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
+    // The colour of an edge is gathered over several frames, its depth is only that of the last. One
+    // that counts as sky may hold some bare land, which in thick cloud stands out black. Neither the
+    // sky nor that land can be darker than the lit cloud before the land beside it. Texels of the sky hold none.
+    if (z >= skyCut && wxMinBound < 1.) {
+      ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
+      vec3 lit = vec3(0.);
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        lit = max(lit, texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0).rgb);
+      return lit.g > 0. ? max(c, min(lit, textureLod(wxSkyCloud, skyUV, 0.).rgb)) : c;
+    }
     if (z >= skyCut || z <= wxMinBound) return c;
     float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
     float dy = z * worldY;

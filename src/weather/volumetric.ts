@@ -229,7 +229,10 @@ const sceneFrag = /* glsl */ `
   ${valley}
   ${where}
   void main(){
-    float z=distanceAt(vUv);
+    // A half-size texel lies on the corner of four pixels. Take the one that the depth beside this
+    // map was taken from (occlusion.ts), or a rock there may get the clear air of the sky here.
+    vec2 pixel=1./vec2(textureSize(sceneDepth,0));
+    float z=distanceAt((floor(vUv/pixel)+.5)*pixel);
     wxWhere=vec4(-1.,z,0.,1.);
     if(z>=clipPlanes.y*.97 || z<=wxMinBound){
       gl_FragColor=vec4(0.,0.,0.,1.);

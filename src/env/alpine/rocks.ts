@@ -122,11 +122,11 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
 }
 
 /** The snow and plants of the simulated land, as the ground shader reads them (fields.ts). */
-export type Cover = { cover: T.IUniform<T.DataArrayTexture>; middle: T.IUniform<T.Vector2> }
+export type Cover = { cover: T.IUniform<T.DataArrayTexture>; middle: T.IUniform<T.Vector2>; snowlineShiftM: T.IUniform<number> }
 /**
  * Snowfields that never melt are metres deep. Most of the rock on them has gone
- * under, and of the rest only the tops show. The ground shader takes its white
- * from the same map.
+ * under, and of the rest only the tops show. The ground takes its white from the
+ * same map and the same height (material.ts).
  */
 function drown<M extends T.Material>(material: M, land?: Cover) {
   if (!land) return material
@@ -135,10 +135,12 @@ function drown<M extends T.Material>(material: M, land?: Cover) {
     before.call(this, shader, renderer)
     shader.uniforms.cover = land.cover
     shader.uniforms.landMiddle = land.middle
-    shader.vertexShader = 'uniform highp sampler2DArray cover; uniform vec2 landMiddle;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+    shader.uniforms.snowlineShiftM = land.snowlineShiftM
+    shader.vertexShader = 'uniform highp sampler2DArray cover; uniform vec2 landMiddle; uniform float snowlineShiftM;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vec3 stands = instanceMatrix[3].xyz;
-      float firn = smoothstep(.45,.8,textureLod(cover,vec3((stands.xz-landMiddle+22010.)/44020.,1.),0.).r);
+      float surveyed = textureLod(cover,vec3((stands.xz-landMiddle+22010.)/44020.,1.),0.).r;
+      float firn = smoothstep(.42,.66,mix(smoothstep(900.,1050.,stands.y-snowlineShiftM),surveyed,.64));
       if(firn>0.) {
         float under = firn*mix(.45,1.9,fract(dot(stands.xz,vec2(.731,1.173))));
         mvPosition += viewMatrix*vec4(0.,-under*length(instanceMatrix[0].xyz),0.,0.);

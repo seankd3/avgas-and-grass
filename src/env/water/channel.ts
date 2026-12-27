@@ -1,12 +1,12 @@
 import * as T from 'three'
 import { lowStage, seasons } from '../../wilderness/seasons'
-import { freshwaterKind, region, runoff } from '../../worldsim'
+import { ecology, freshwaterKind, inland, region, runoff } from '../../worldsim'
 import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cragginess } from './tideline'
 import { cells, row } from '../patch'
-import { clamp, smooth } from '../../land'
 import { deepWater, inletAt } from '../../sim/ice'
-import { hasRaisedFreshwater, raisedFreshwaterDepth, wetSteps } from './shoreline'
+import { apron, clamp, ice, smooth } from '../../land'
+import { bankGap, bankWidth, hasRaisedFreshwater, raisedFreshwaterDepth, running, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -15,11 +15,39 @@ function bedFall(x: number, z: number, vx: number, vz: number, surface: Surface)
   if (speed <= 0) return 0
   const ux = vx / speed,
     uz = vz / speed
-  return clamp((surface(x - 4 * ux, z - 4 * uz) - surface(x + 4 * ux, z + 4 * uz)) / 8, 0, 0.5)
+  // Rapids stand where the water falls. A dip in the bed under a level reach
+  // makes none.
+  const level = (u: number, v: number) => surface(u, v) + inland(u, v)
+  return clamp((level(x - 4 * ux, z - 4 * uz) - level(x + 4 * ux, z + 4 * uz)) / 8, 0, 0.5)
 }
 
 function rapidGain(fall: number) {
   return 1 + 0.55 * smooth(0.01, 0.16, fall)
+}
+
+/**
+ * Speed and heading of a stream, eased over the thread of the river. The survey
+ * follows single drops from node to node, so a wide river holds one racing line
+ * among still ones, and its foam would lie in ruled stripes.
+ */
+function drift(x: number, z: number, depth: number, share = running(x, z)): [number, number] {
+  if (share < 0.02) return [0, 0]
+  let vx = 0, vz = 0, sum = 0, area = 0
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+    const near = runoff(x + 12 * i, z + 12 * j, !i && !j)
+    if (!near?.stream) continue
+    // The main thread sets the heading. What falls off the banks does not.
+    const near2 = Math.exp(-(i * i + j * j) / 3), pull = near2 * Math.sqrt(near.area)
+    vx += Math.cos(near.angle) * pull
+    vz += Math.sin(near.angle) * pull
+    sum += near2
+    area = Math.max(area, near.area * near2)
+  }
+  const n = Math.hypot(vx, vz)
+  if (n < 1e-6) return [0, 0]
+  // Fast where most of the river runs, slow in the shallows along its banks.
+  const speed = Math.min(3, 0.025 * Math.sqrt(area), (0.05 * n) / sum) * (0.55 + 0.45 * smooth(0.05, 0.9, depth)) * share
+  return [(vx / n) * speed, (vz / n) * speed]
 }
 
 // Single source of truth for surface water velocity (world x, z in m/s),
@@ -34,11 +62,7 @@ export function surfaceCurrent(
   if (depth <= 0) return [0, 0]
   // The sea and the lakes carry wind waves alone.
   if (y <= 0 || freshwaterKind(x, z) !== 'stream') return [0, 0]
-  const sample = runoff(x, z, true)
-  if (!sample?.stream) return [0, 0]
-  const speed = Math.min(3, 0.025 * Math.sqrt(sample.area))
-  const vx = Math.cos(sample.angle) * speed,
-    vz = Math.sin(sample.angle) * speed
+  const [vx, vz] = drift(x, z, depth)
   const gain = rapidGain(bedFall(x, z, vx, vz, surface))
   return [vx * gain, vz * gain]
 }
@@ -145,13 +169,38 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const x = positions[i * 3], z = positions[i * 3 + 2]
     const depth = raised![i]
     const kind = freshwaterKind(x, z)
-    const sample = kind === 'stream' ? runoff(x, z, true) : undefined
-    const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
-    const angle = sample?.angle ?? 0
+    const share = depth > 0 || kind ? running(x, z) : 0
+    const [vx, vz] = drift(x, z, Math.max(0, depth), share)
     position.push(x, positions[i * 3 + 1] + depth, z)
     // Lakes run from -1, and down to -2 where a creek keeps the winter ice weak.
     response.push(kind === 'lake' ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind === 'stream' ? 1 : 0)
-    waterFlow(i, x, z, kind === 'stream' ? 1001 : 1000, Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? .35 : 0)
+    waterFlow(i, x, z, 1000 + share, vx, vz, depth, vx || vz ? .35 * share : 0)
+    return index
+  }
+  // A strip of ground beside fresh water carries wet stones, sand and mud.
+  // Its depth is the distance to the water, negative on land, and its strength
+  // tells how far the river has spread its gravel.
+  const strip = new Map<number, number>()
+  const gaps = raised && beachVisible ? new Float32Array(positions.length / 3).fill(-1) : undefined
+  function gap(i: number) {
+    if (gaps![i] < 0) gaps![i] = raised![i] > 0 ? 0 : bankGap(positions[3 * i], positions[3 * i + 2])
+    return gaps![i]
+  }
+  function bankside(i: number) {
+    let index = strip.get(i)
+    if (index === undefined) {
+      strip.set(i, (index = position.length / 3))
+      const x = positions[3 * i], z = positions[3 * i + 2]
+      const land = ecology(x, z)
+      const bare = land ? smooth(.25, .7, land.scree) * (1 - .8 * land.canopy) : 0
+      // Neither stones nor sand lie on a wall.
+      const rise = Math.hypot(surface(x + 2, z) - surface(x - 2, z), surface(x, z + 2) - surface(x, z - 2)) / 4
+      const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise))
+      position.push(x, positions[3 * i + 1], z)
+      response.push(0)
+      lane.push(1001, 0)
+      flow.push(0, clear, raised![i] > 0 ? Math.min(3, raised![i]) : -gap(i), -.05 - bare)
+    }
     return index
   }
   function waterTriangle(a: number, b: number, c: number) {
@@ -177,17 +226,20 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const beach = beachVisible && low < flood + wetLineAbove && Math.max(ya, yb, yc) > lowStage - wetLineBelow
     // Only ground that dips under the sea carries it. A level sheet beneath
     // a low plain would show through from a distance.
-    if (!stream && low > 0 && !beach) return
+    if (!stream && low > 0 && !beach && !gaps) return
     // The vertical skirts that hide cracks between tiles have no plan area.
     const abX = positions[b * 3] - positions[a * 3],
       abZ = positions[b * 3 + 2] - positions[a * 3 + 2]
     const acX = positions[c * 3] - positions[a * 3],
       acZ = positions[c * 3 + 2] - positions[a * 3 + 2]
     if (abX * acZ === abZ * acX) return
+    if (gaps && low > 2 && Math.min(gap(a), gap(b), gap(c)) < bankWidth && (Math.max(gap(a), gap(b), gap(c)) > 0 || Math.min(raised![a], raised![b], raised![c]) < .5))
+      shore.push(bankside(a), bankside(b), bankside(c))
     if (stream && low > 0) {
       waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }
+    if (low > 0 && !beach) return
     if (low <= 0) waterTriangle(vertex(a, false), vertex(b, false), vertex(c, false))
     if (beach) shore.push(vertex(a, true), vertex(b, true), vertex(c, true))
   }

@@ -1,13 +1,14 @@
 import { townGap } from '../clearings'
 import { flowBytes, flowLayer } from './alpine/flow'
 import { coverWidth as side, surveyWidth, towns, type Region } from '../worldsim'
+import { wetByte } from './water/farWater'
 
 // 20 m texels centred on nodes. Four layers of four bytes: water, ground
 // cover, roads, and the flow of glaciers.
 const count = side * side, broad = 20
 const linear = Uint8Array.from({ length: 16 }, (_, k) => Math.round(k * k * 255 / 225))
 
-/** Side of the nearest road, half its width, how much of the ground is frozen for good, and how much lies under a lake or river. */
+/** Side of the nearest road, half its width, how much of the ground is frozen for good, and which nodes lie under a lake or river. */
 function wayBytes(ways: Uint8Array, habitat: Uint8Array, water: Uint8Array) {
   const bytes = new Uint8Array(4 * count).fill(255)
   for (let i = 0; i < count; i++) {
@@ -17,11 +18,12 @@ function wayBytes(ways: Uint8Array, habitat: Uint8Array, water: Uint8Array) {
     bytes[4 * i + 3] = 0
   }
   const wet = (k: number) => +(water[k] > 0 && water[k] < 255)
-  for (let j = 1; j < side - 1; j++)
-    for (let i = 1; i < side - 1; i++) {
-      // Nodes 10 m apart, weighed by how much of this texel each stands for.
-      const k = 2 * (j * surveyWidth + i), n = k - surveyWidth, s = k + surveyWidth
-      bytes[4 * (j * side + i) + 3] = 255 * (4 * wet(k) + 2 * (wet(k - 1) + wet(k + 1) + wet(n) + wet(s)) + wet(n - 1) + wet(n + 1) + wet(s - 1) + wet(s + 1)) / 16
+  // The four nodes from this texel on, 10 m apart. See water/farWater.ts.
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      const k = 2 * (j * surveyWidth + i), east = +(i < side - 1), south = j < side - 1 ? surveyWidth : 0
+      if (!(water[k] | water[k + east] | water[k + south] | water[k + south + east])) continue
+      bytes[4 * (j * side + i) + 3] = wetByte[wet(k) | (wet(k + east) << 1) | (wet(k + south) << 2) | (wet(k + south + east) << 3)]
     }
   return bytes
 }

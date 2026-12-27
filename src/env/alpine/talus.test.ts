@@ -1,3 +1,4 @@
+import { wade } from '../water/lakeMargin'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, bank, random, stripDistance, strips } from '../../land'
@@ -91,15 +92,15 @@ it('sheds rock above the brush line without brush, off the mountain strips', () 
   }
 })
 
-it('keeps foreground boulders and satellite cobbles dry and buried on simulated-world slopes and shorelines', async () => {
-  // Shoreline prop footprints must stay clear of inland water.
+it('keeps foreground boulders and satellite cobbles out of deep water and buried on simulated-world slopes and shorelines', async () => {
+  // Stones and reeds may stand in the shallows, but nothing lies out in deep water.
   const water = lake(), shorePlots = [-1, 0, 1].flatMap(i => [-1, 0, 1].map(j =>
     groundBatch((Math.floor(water.x / 128) + i) * 128, (Math.floor(water.z / 128) + j) * 128, 128))).filter(g => !!g)
   const shorePlot = shorePlots.sort((a, b) => b.getAttribute('position').count - a.getAttribute('position').count)[0]
   const sp = shorePlot.getAttribute('position')
   for (let i = 0; i < sp.count; i++) {
     const x = sp.getX(i), z = sp.getZ(i)
-    expect(inland(x, z)).toBe(0)
+    expect(inland(x, z)).toBeLessThan(wade + 0.3)
     expect(bank(x, z)).toBeGreaterThan(0)
   }
   // Plot (-11392, -8192): every stone skirt foot vertex on steep slopes must stay buried below terrain.

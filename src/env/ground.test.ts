@@ -14,6 +14,7 @@ import { castShade, shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
 import { groundBatch, type MicroPiece } from './groundBatch'
+import { wade } from './water/lakeMargin'
 import { groundRelief } from './tundra'
 
 it('casts shadows across plot seams and clears the reused slot after travelling', () => {
@@ -586,8 +587,9 @@ describe('surveyed ground props', () => {
     expect(index.length / 3).toBeLessThanOrEqual(32000)
     const light = (i: number) => color.getX(i) + color.getY(i) + color.getZ(i)
     let feet = 0, drift = 0
+    // Shore stones and roots may stand in the shallows, but not beyond.
     function dry(x: number, z: number) {
-      if (bank(x, z) <= 0 || inland(x, z) > 0) throw Error(`wet footprint at ${x}, ${z}`)
+      if (bank(x, z) <= 0 || inland(x, z) > wade + 0.3) throw Error(`wet footprint at ${x}, ${z}`)
       if (approach(x, z) || apron(x, z) < 4 || strips.some(s => stripDistance(s, x, z) < 8))
         throw Error(`obstructed landing area at ${x}, ${z}`)
     }

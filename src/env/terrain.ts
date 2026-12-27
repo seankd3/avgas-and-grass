@@ -26,6 +26,7 @@ import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/sh
 import { layingLib } from '../sim/lie'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
+import { farWaterLib } from './water/farWater'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -152,6 +153,7 @@ export function terrain(
           if(high-low>60.) side = abs(side);
           return vec2(mix(mix(side.x,side.y,f.x),mix(side.z,side.w,f.x),f.y),max(max(a.y,b.y),max(d.y,e.y))/50.);
         }
+        ${farWaterLib}
       #endif
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
@@ -667,13 +669,37 @@ export function terrain(
             #ifdef TERRAIN_FIELDS
               // Beyond the reach of drawn rivers, and where a coarse tile
               // misses a shore, the ground wears the water that lies on it.
-              if(region>0. && dist>250.){
-                float open = textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a;
-                open = mix(smoothstep(.3,.62,open),open,smoothstep(6.,30.,max(length(pDx),length(pDy))));
-                open *= region*smoothstep(250.,600.,dist);
-                // Close to shore it mirrors the hills behind as much as the sky.
-                pool = max(pool,open*(1.-frozenWater)*mix(.34,.8,smoothstep(1500.,7000.,dist)));
-                soil = mix(soil,mix(vec3(.010,.052,.092),vec3(.62,.69,.76),frozenWater),open);
+              if(region>0. && dist>200.){
+                vec2 lying = farWater(p,pDx,pDy,textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a);
+                float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
+                // The bank stays dark where waves and floods wet it.
+                soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);
+                if(open>0.){
+                  // Only a lake fills a quarter of a kilometre. It is deep and clear.
+                  // A river carries silt, and thins to its bed along the banks.
+                  float lake = smoothstep(.55,.95,textureLod(cover,vec3(regionUV,2.),3.5).a);
+                  float deep = smoothstep(.34,.8,lying.y);
+                  vec3 body = mix(vec3(.030,.040,.034),mix(vec3(.012,.044,.050),vec3(.006,.030,.044),lake),deep);
+                  body *= 1.+.64*(rough.b-.5)+.5*(broad.b-.5)+.3*(grain.b-.5);
+                  // A river that falls with its valley breaks white over the steps. The
+                  // broad slope is read, since the two banks of a channel cancel out.
+                  vec2 fall = textureLod(worldRelief,reliefUV,3.).rg*2.-1.;
+                  float broken = (1.-lake)*(1.-frozenWater)*smoothstep(.05,.16,length(fall))
+                    *smoothstep(.52,.80,.7*grain.b+.3*rough.b+.3*(grain.a-.5));
+                  body = mix(body,vec3(.36,.43,.45),.75*broken);
+                  // Close to shore it mirrors the hills behind as much as the sky.
+                  // Wind roughens it in lanes, which turn dark or bright together.
+                  float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
+                  pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken));
+                  soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
+                  // The ground under it has no say in its waves.
+                  rough = mix(rough,vec4(.5),.8*open);
+                  broad = mix(broad,vec4(.5),.9*open);
+                  grain = mix(grain,vec4(.5),.8*open);
+                  groundPbrNorm *= 1.-open;
+                  closeAt *= 1.-open;
+                  closeHollow *= 1.-open;
+                }
                 axis = normalize(mix(axis,vec3(0.,1.,0.),open));
                 crownWeight *= 1.-open;
                 rock *= 1.-open;

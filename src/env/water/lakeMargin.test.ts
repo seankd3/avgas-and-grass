@@ -5,7 +5,7 @@ import { freshwaterKind, inland } from '../../worldsim'
 import { ground, lake, nearest } from '../../../tests/spots'
 import { Atmosphere } from '../../weather/atmosphere'
 import { groundBatch } from '../groundBatch'
-import { dressShore, lakeMargin } from './lakeMargin'
+import { dressShore, lakeMargin, wade } from './lakeMargin'
 import { waterWind } from './wind'
 
 function pocket(cx: number, cz: number) {
@@ -93,4 +93,27 @@ it('measures to the drawn edge of a lake and ignores streams', () => {
   }
   expect(wet).toBeGreaterThan(0)
   expect(dry).toBeGreaterThan(0)
+})
+
+it('stands stones and reeds in the shallows, with their feet on the bed', () => {
+  const { x, z } = shores(), sample = lakeMargin(x - 64, z - 64, 128)!
+  let wading = 0, piece: { y: number; bed: number }[] = []
+  const sink = {
+    color: new T.Color(), indices: [],
+    vertex(px: number, y: number, pz: number) { return piece.push({ y, bed: altitude(px, pz) }) - 1 },
+    brush() {}, limb() {},
+  }
+  for (let v = z - 40; v < z + 40; v += 1.5) for (let u = x - 40; u < x + 40; u += 1.5) {
+    const depth = inland(u, v), shore = sample(u, v, bank(u, v))
+    if (!depth || !shore) continue
+    piece = []
+    dressShore(sink, u, altitude(u, v), v, shore)
+    if (!piece.length) continue
+    expect(depth).toBeLessThanOrEqual(wade)
+    wading++
+    // Something of every piece reaches the ground, and none of it floats high above.
+    expect(Math.min(...piece.map(p => p.y - p.bed))).toBeLessThan(0.02)
+    expect(Math.max(...piece.map(p => p.y - p.bed))).toBeLessThan(2)
+  }
+  expect(wading).toBeGreaterThan(5)
 })

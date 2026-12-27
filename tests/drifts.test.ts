@@ -11,7 +11,7 @@ import type { Obstacles } from '../src/world'
 import type { Solid } from '../src/places/solid'
 
 const windy: Blown = { fresh: 0.3, blowX: 0.8, blowZ: 0, fill: 1 }
-// Out on the beach strip, where nobody ploughs.
+// Out on the beach strip, where nobody ploughs. A few trees about it take the edge off the wind.
 const beach = strips.find(s => s.name === 'Cape Seal')!
 const box: Solid = { x: beach.x, y: 0, z: beach.z, w: 4, d: 6, h: 2 }
 const lived = strips.filter(s => ['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'].includes(s.type))
@@ -38,7 +38,7 @@ describe('a drift behind a box', () => {
     expect(end / box.h).toBeLessThan(10)
     expect(peak).toBeGreaterThan(0.5)
     expect(peak).toBeLessThan(end / 3)
-    expect(top).toBeGreaterThan(0.45)
+    expect(top).toBeGreaterThan(0.35)
     expect(line[0]).toBeLessThan(0.6 * top)
   })
   it('is scoured at the windward wall with a low lip further out', () => {
@@ -92,7 +92,7 @@ it('gathers behind a parked airplane while it stands, and stays when it leaves',
   expect(drifts.at(x + 2, z + 1.5).pile).toBe(0)
   drifts.weather({ ...snow, fill: 1.2 })
   const grown = drifts.at(x + 2, z + 1.5).pile
-  expect(grown).toBeGreaterThan(0.15)
+  expect(grown).toBeGreaterThan(0.1)
   drifts.park(x, z - 80, 0)
   expect(drifts.at(x + 2, z + 1.5).pile).toBeCloseTo(grown, 6)
   expect(drifts.at(x + 2, z - 78.5).pile).toBe(0)

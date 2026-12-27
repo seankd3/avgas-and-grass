@@ -1,6 +1,7 @@
 import { datum, surfaces } from '../sim/parts/n72ak'
 import { DEG, IN } from '../sim/parts/units'
 import type { Point } from './skin'
+import { smooth } from '../land'
 
 // Mesh, lights, wing-root plumbing and walkaround targets use aircraft
 // coordinates (+Z aft). The straight leading edge is station zero.
@@ -56,7 +57,8 @@ export function section(x: number, t: number, side: number, fabric = true) {
   const z = leadingZ + root + (chord - root) * (0.42 + (t - 0.42) * taper)
   const rib = Math.sin((Math.PI * (x - 0.397)) / 0.31) ** 2
   const sag = fabric
-    ? (0.008 * Math.sqrt(rib) - 0.0012 * (1 - rib) ** 5) * Math.sin(Math.PI * t) ** 0.65
+    ? // Sheet metal wraps the nose back to the front spar. Only the cloth behind it sags.
+      (0.006 * Math.sqrt(rib) - 0.0012 * (1 - rib) ** 5) * Math.sin(Math.PI * t) ** 0.65 * smooth(0.05, 0.26, t)
     : 0
   const y =
     datum.up + wing.root[1] * IN +

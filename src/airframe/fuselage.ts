@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { box, group, rod, sphere } from '../shapes'
+import { box, group, mesh, rod, sphere } from '../shapes'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hinge, loft, sheet, type Point } from './skin'
@@ -11,74 +11,103 @@ import { anchors } from './lights'
 import { rad } from '../flight'
 
 const black = '#191b1c'
+// Each stringer has a narrow crown and a shallow hollow on either side.
+// The heel wraps around the cockpit floor before rising to the tail post.
+// z, half-width, sill/upper longeron, lower longeron, spine height
+const frames = [
+  [-0.92, 0.403, 0.329, -0.369, 0.35],
+  [jamb.front, jamb.x, 0.327, -0.383, 0.327],
+  [jamb.back, jamb.x, 0.327, -0.382, 0.327],
+  [0.84, 0.4, 0.346, -0.373, 1.017],
+  [1.08, 0.386, 0.384, -0.364, 0.95],
+  [1.36, 0.353, 0.428, -0.331, 0.868],
+  [1.84, 0.309, 0.413, -0.259, 0.738],
+  [2.24, 0.269, 0.392, -0.207, 0.632],
+  [2.86, 0.211, 0.337, -0.134, 0.477],
+  [3.5, 0.15, 0.262, -0.071, 0.335],
+  [4.085, 0.079, 0.185, -0.006, 0.207],
+  [4.195, 0.018, 0.155, 0.002, 0.16],
+]
+for (const frame of frames) {
+  const [z, , sill, bottom, high] = frame
+  frame[2] = T.MathUtils.lerp(
+    sill,
+    bottom + 0.62 * (high - bottom),
+    T.MathUtils.smoothstep(z, 1.36, 2.48),
+  )
+}
+const profile = [
+  [0, -0.064],
+  [0.54, -0.047],
+  [0.83, -0.027],
+  [0.92, -0.012],
+  [0.96, 0],
+  [0.979, 0.019],
+  [0.987, 0.056],
+  [0.992, 0.077],
+  [1.004, 0.295],
+  [1.011, 0.325],
+  [1.013, 0.335],
+  [1.011, 0.35],
+  [1.008, 0.45],
+  [1.012, 0.6],
+  [1.02, 0.684],
+  [1.021, 0.697],
+  [1.019, 0.71],
+  [1.002, 0.88],
+  [1, 1],
+]
+// As the cabin narrows, the lower longerons move inboard, while
+// the beltline stays full until the last two fuselage stations.
+const afterbody = [
+  0, 0.45, 0.638, 0.728, 0.782, 0.832, 0.858, 0.907, 0.987, 1.018, 1.022, 1.019, 1.012, 1.019,
+  1.044, 1.046, 1.042, 1.005, 0.983,
+]
+export function skin(i: number, j: number, s: number): Point {
+  const [z, w, top, bottom] = frames[i],
+    [x, h] = profile[j]
+  const aft = T.MathUtils.smoothstep(z, 1.08, 2.52)
+  return [s * w * T.MathUtils.lerp(x, afterbody[j], aft), bottom + (top - bottom) * h, z]
+}
+// Half of the front frame, bottom centre round to the crown of the scuttle.
+export const firewall = [
+  ...profile.map((_, j) => skin(0, j, 1)),
+  [0.31, 0.341],
+  [0.17, 0.348],
+  [0, 0.35],
+].map(([x, y]) => [x, y])
+
+// Where the outer windshield stands: across from post to post, up from sill to header.
+export function windshield(across: number, up: number): Point {
+  const bow = Math.sqrt(Math.max(0, 1 - Math.abs(across) ** 2.6))
+  const z = T.MathUtils.lerp(-0.922, -0.566, up) - bow * (0.105 * (1 - up) ** 1.2 + 0.016 * Math.sin(Math.PI * up))
+  const foot = 0.331 + 0.02 * (1 - across * across) - 0.006 * bow
+  return [across * 0.399, T.MathUtils.lerp(foot, 1.018, up) + bow * 0.03 * Math.sin(Math.PI * up), z]
+}
+
+// A sheet of acrylic sprung into its frame: outward by `bow` in the middle.
+function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boolean, bow = 0.004) {
+  const [a, b, c, d] = corners.map((p) => new T.Vector3(...p))
+  const out = b.clone().sub(a).cross(d.clone().sub(a)).normalize().multiplyScalar(reverse ? 1 : -1)
+  const at = new T.Vector3(), top = new T.Vector3()
+  loft(parent, glass, 7, 7, (i, j) => {
+    const u = i / 6, v = j / 6
+    at.lerpVectors(a, b, u).lerp(top.lerpVectors(d, c, u), v)
+    at.addScaledVector(out, bow * Math.sin(Math.PI * u) ** 0.7 * Math.sin(Math.PI * v) ** 0.7)
+    return [at.x, at.y, at.z, u, v]
+  }, reverse)
+}
+
 export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   const { doorLower } = doors
-  // Each stringer has a narrow crown and a shallow hollow on either side.
-  // The heel wraps around the cockpit floor before rising to the tail post.
-  // z, half-width, sill/upper longeron, lower longeron, spine height
-  const frames = [
-    [-0.92, 0.403, 0.329, -0.369, 0.35],
-    [jamb.front, jamb.x, 0.327, -0.383, 0.327],
-    [jamb.back, jamb.x, 0.327, -0.382, 0.327],
-    [0.84, 0.4, 0.346, -0.373, 1.017],
-    [1.08, 0.386, 0.384, -0.364, 0.916],
-    [1.36, 0.353, 0.428, -0.331, 0.791],
-    [1.84, 0.309, 0.413, -0.259, 0.644],
-    [2.24, 0.269, 0.392, -0.207, 0.551],
-    [2.86, 0.211, 0.337, -0.134, 0.439],
-    [3.5, 0.15, 0.262, -0.071, 0.329],
-    [4.085, 0.079, 0.185, -0.006, 0.207],
-    [4.195, 0.018, 0.155, 0.002, 0.16],
-  ]
-  for (const frame of frames) {
-    const [z, , sill, bottom, high] = frame
-    frame[2] = T.MathUtils.lerp(
-      sill,
-      bottom + 0.62 * (high - bottom),
-      T.MathUtils.smoothstep(z, 1.36, 2.48),
-    )
-  }
-  const profile = [
-    [0, -0.064],
-    [0.54, -0.047],
-    [0.83, -0.027],
-    [0.92, -0.012],
-    [0.96, 0],
-    [0.979, 0.019],
-    [0.987, 0.056],
-    [0.992, 0.077],
-    [1.004, 0.295],
-    [1.011, 0.325],
-    [1.013, 0.335],
-    [1.011, 0.35],
-    [1.008, 0.45],
-    [1.012, 0.6],
-    [1.02, 0.684],
-    [1.021, 0.697],
-    [1.019, 0.71],
-    [1.002, 0.88],
-    [1, 1],
-  ]
-  // As the cabin narrows, the lower longerons move inboard, while
-  // the beltline stays full until the last two fuselage stations.
-  const afterbody = [
-    0, 0.45, 0.638, 0.728, 0.782, 0.832, 0.858, 0.907, 0.987, 1.018, 1.022, 1.019, 1.012, 1.019,
-    1.044, 1.046, 1.042, 1.005, 0.983,
-  ]
-  function skin(i: number, j: number, s: number): Point {
-    const [z, w, top, bottom] = frames[i],
-      [x, h] = profile[j]
-    const aft = T.MathUtils.smoothstep(z, 1.08, 2.52)
-    return [s * w * T.MathUtils.lerp(x, afterbody[j], aft), bottom + (top - bottom) * h, z]
-  }
   const oil = canvas(256, 1024),
     rng = random(829)
-  oil.fillStyle = '#fcf2e3'
+  oil.fillStyle = '#fffcf6'
   oil.fillRect(0, 0, 256, 1024)
-  for (let j = 0; j < 1700; j++) {
+  for (let j = 0; j < 500; j++) {
     const y = rng() ** 2 * 990,
       x = 128 + (rng() - 0.5) * rng() * 235
-    oil.fillStyle = j % 3 ? '#512f1916' : '#33210a23'
+    oil.fillStyle = j % 3 ? '#512f190e' : '#33210a14'
     oil.fillRect(x, y, 0.4 + rng() * 2, rng() ** 6 * 190 + 1)
   }
   const belly = m.linen.clone()
@@ -144,7 +173,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       return skinUV([T.MathUtils.lerp(x, a, t) + bow * x, T.MathUtils.lerp(y, b, t), z])
     }, s > 0)
     for (let i = 3; i < 5; i++) {
-      sheet(body, m.glass, sill(i), sill(i + 1), shoulder(i + 1), shoulder(i))
+      pane(body, m.glass, [sill(i), sill(i + 1), shoulder(i + 1), shoulder(i)], s < 0)
       rod(body, m.yellow, sill(i), sill(i + 1), 0.014)
       rod(body, m.yellow, shoulder(i), shoulder(i + 1), 0.014)
     }
@@ -161,10 +190,29 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     rod(body, m.yellow, [x, 0.329, -0.92], [x, 1.014, -0.563], 0.015)
     rod(body, m.yellow, [x, 0.326, 0.36], [x, 1.014, 0.36], 0.013)
     rod(body, m.yellow, [x, 1.014, -0.563], [x, 1.014, 0.84], 0.014)
-    for (const z of [-0.91, 0.84]) rod(body, m.yellow, [x, -0.317, z], [x, 0.329, z], 0.008)
     for (const y of [0.38, 0.94])
       rod(body, m.metal, [x, y, 0.36], [x + s * 0.015, y, 0.36], 0.004, 0.003, 6)
   }
+  // The one-piece windshield bows out from its posts and stands on the boot
+  // cowl in a curve. The side panes and skylight carry a trace of the same bow.
+  loft(body, m.glass, 13, 25, (i, j) => {
+    const [x, y, z] = windshield(j / 12 - 1, i / 12)
+    return [x, y, z, j / 24, i / 12]
+  }, true)
+  const foot = Array.from({ length: 25 }, (_, j) => new T.Vector3(...windshield(j / 12 - 1, 0)))
+  const run = new T.CatmullRomCurve3(foot)
+  mesh(body, new T.TubeGeometry(run, 40, 0.0075, 8), m.seal)
+  for (let j = 1; j < 18; j++) {
+    const p = run.getPoint(j / 18)
+    rod(body, m.metal, [p.x, p.y - 0.004, p.z - 0.013], [p.x, p.y - 0.001, p.z - 0.013], 0.0042, 0.0032, 8)
+  }
+  for (const s of [-1, 1]) {
+    const x = s * 0.4
+    pane(s > 0 ? doors.doorUpper : body, m.glass,
+      [[x, 0.334, -0.915], [x, 0.334, 0.355], [x, 1.01, 0.355], [x, 1.01, -0.563]], s < 0, 0.007)
+    pane(body, m.glass, [[x, 0.334, 0.365], [x, 0.348, 0.835], [x, 1.01, 0.835], [x, 1.01, 0.365]], s < 0, 0.006)
+  }
+  pane(body, m.glass, [[-0.318, 1.04, -0.56], [0.318, 1.04, -0.56], [0.318, 1.04, 0.67], [-0.318, 1.04, 0.67]], true, 0.016)
   // Right clamshell door seam, piano hinge, grab handle and serrated step.
   for (const i of [1, 2]) {
     const z = frames[i][0]
@@ -180,8 +228,8 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   for (let i = 0; i < 30; i++)
     box(body, m.metal, 0.564, -0.493, -0.46 + 0.028 * i, 0.106, 0.007, 0.011)
   // Insulated whip foot aft of the skylight and swept VOR dipoles.
-  rod(body, m.rim, [0, 0.802, 1.27], [0, 0.855, 1.27], 0.043, 0.025, 16)
-  rod(body, m.metal, [0, 0.853, 1.27], [0, 1.439, 1.48], 0.007, 0.002, 7)
+  rod(body, m.rim, [0, 0.872, 1.27], [0, 0.915, 1.27], 0.043, 0.025, 16)
+  rod(body, m.metal, [0, 0.913, 1.27], [0, 1.499, 1.48], 0.007, 0.002, 7)
   for (const s of [-1, 1]) {
     rod(body, m.rim, [0, 0.883, 4.08], [s * 0.064, 0.883, 4.08], 0.021)
     rod(body, m.metal, [s * 0.064, 0.883, 4.08], [s * 0.56, 0.889, 4.344], 0.006, 0.0025, 7)

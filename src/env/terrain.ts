@@ -600,7 +600,7 @@ export function terrain(
                   // without planting autumn colour on pure conifer slopes.
                   float vigour = smoothstep(.17,.79,.63*rough.b+.37*broad.b+.36*(clump.a-.43)-.16*draw);
                   vec3 spruce = mix(vec3(.019,.043,.033),vec3(.098,.142,.055),vigour);
-                  vec3 gold = mix(vec3(.193,.091,.019),vec3(.345,.202,.038),vigour);
+                  vec3 gold = mix(vec3(.178,.119,.021),vec3(.318,.243,.04),vigour);
                   // Birch and aspen spread twice as wide as spruce, so they show more than their share.
                   float hardwood = 1.8*max(0.,species.x)/(1.+.8*max(0.,species.x));
                   float standBias = 2.25*(clump.a-.43)+1.15*(rough.b-.5);

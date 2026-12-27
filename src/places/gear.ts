@@ -94,7 +94,9 @@ function pallet(y: Parts, x: number, z: number, covered: boolean) {
   }
 }
 
-export function woodpile(y: Yard, x: number, z: number) {
+export function woodpile(y: Yard, x: number, z: number, far?: Yard) {
+  // One dark block inside the stack stands for it from afar.
+  far?.box(0x7d6040, x, 0.33, z, 0.62, 0.64, 1.45, f.logs)
   splitLogs(y, x, z)
   y.solid(x, z, 0.76, 0.81, 1.77)
 }

@@ -2,7 +2,9 @@ import * as T from 'three'
 import type { Street } from '../../clearings'
 import type { Flue } from '../buildings'
 import { Yard, type Pieces } from '../yard'
+import { buoy, gillnetter, skiff } from './boats'
 import { buildLot, services } from './build'
+import { wornGround } from './dressing'
 import { buildFence, buildPoles, buildWalk } from './ground'
 import { Path } from './path'
 import type { Land } from './site'
@@ -10,7 +12,9 @@ import type { Village } from './plan'
 
 /** The ground under a street, sampled on a square lattice. */
 export type Patch = { x: number; z: number; cell: number; side: number; heights: Float32Array }
-export type Order = { id: number; street: Street; patch: Patch }
+/** A boat at its mooring: its height is the water's. */
+export type Afloat = { x: number; y: number; z: number; heading: number; seed: number; kind: 'gillnetter' | 'skiff' }
+export type Order = { id: number; street: Street; patch: Patch; afloat?: Afloat[] }
 type Bare = { attributes: Record<string, { array: T.TypedArray; size: number; normalized: boolean }>; index?: Uint16Array | Uint32Array }
 type Packed = { boxes?: Pieces['boxes']; merged?: Bare }
 /** Joinery of a few neighbouring lots, drawn only near them. */
@@ -36,7 +40,7 @@ export function landOn({ x, z, cell, side, heights }: Patch): Land {
 }
 
 /** Build a street's meshes from its plan. Everything is authored about the street's centre. */
-export function raise({ id, street, patch }: Order): Raised {
+export function raise({ id, street, patch, afloat = [] }: Order): Raised {
   const land = landOn(patch), { center } = street, buffers: ArrayBuffer[] = []
   const village: Village = { ...street, road: new Path(street.road) }
   const frame = { x: center.x, y: land.ground(center.x, center.z), z: center.z, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }
@@ -66,6 +70,19 @@ export function raise({ id, street, patch }: Order): Raised {
       shell.adopt(bay, land.ground)
     }
   for (const fence of village.fences) buildFence(near(fence.posts), fence, land)
+  for (const boat of afloat) {
+    const yard = shell.stand(boat.x, boat.y - (boat.kind === 'skiff' ? 0.14 : 0.55), boat.z, boat.heading), ahead = boat.kind === 'skiff' ? 5 : 9
+    const joinery = near(village.lots.reduce((best, l) => Math.hypot(l.outline[0].x - boat.x, l.outline[0].z - boat.z) < Math.hypot(best.outline[0].x - boat.x, best.outline[0].z - boat.z) ? l : best).outline)
+    const fine = yard.stand(boat.x, yard.s.y, boat.z, boat.heading)
+    if (boat.kind === 'skiff') skiff(yard, fine, boat.seed)
+    else gillnetter(yard, fine, boat.seed)
+    shell.adopt(yard, land.ground)
+    joinery.adopt(fine, land.ground)
+    const mark = shell.stand(boat.x + ahead * Math.cos(boat.heading), boat.y, boat.z + ahead * Math.sin(boat.heading), 0)
+    buoy(mark)
+    shell.adopt(mark, land.ground)
+  }
+  wornGround(shell, village, land)
   if (village.poles.length) buildPoles(shell, near(village.poles), village.poles, services(village))
 
   const pack = (geo: T.BufferGeometry): Bare => {

@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { localPoint, random } from '../land'
-import { hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
+import { gableEnd, hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
 import { hangarBay, pendants, shopStations } from './hangar'
 import { emitShopMachine } from './machines'
 import { barrel, lid, turned } from './hardware'
 import { rack, fuelLoad, ground, splitLogs } from './gear'
 import { finish as f } from './materials'
+import type { Look } from './village/look'
 import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
 export type Flue = [number, number, number]
@@ -36,6 +37,8 @@ function gable(
   roof: number,
   tile: number = f.tin,
   straight = false,
+  siding: number = f.ply,
+  trim = cream,
 ) {
   const half = width / 2,
     over = half + 0.36,
@@ -52,20 +55,26 @@ function gable(
       pos.setY(i, pos.getY(i) - sag * (1 - t * t))
     }
     geo.computeVertexNormals()
+    // Water runs down the ribs, so they lie from ridge to eave. U climbs from the eave.
+    if (id === f.roof || id === f.shake) {
+      const { uv } = geo.attributes
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, dz > 0 ? uv.getY(i) : 1 - uv.getY(i), uv.getX(i))
+    }
     yard.shape(color, geo, x, y, z + dz, id)
   }
   for (const side of sides) {
     const end = x + (side * depth) / 2
-    const tri = new T.BufferGeometry()
-    tri.setAttribute(
-      'position',
-      new T.Float32BufferAttribute([0, 0, side * half, 0, 0, -side * half, 0, rise, 0], 3),
-    )
-    tri.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2))
-    tri.setIndex([0, 1, 2])
-    tri.computeVertexNormals()
-    yard.shape(wall, tri, end, eave, z, f.ply)
-    if (tile === f.tin) {
+    if (!bay) gableEnd(yard, end, eave, z, side, width, rise, wall, siding)
+    else {
+      const tri = new T.BufferGeometry()
+      tri.setAttribute(
+        'position',
+        new T.Float32BufferAttribute([0, 0, side * half, 0, 0, -side * half, 0, rise, 0], 3),
+      )
+      tri.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2))
+      tri.setIndex([0, 1, 2])
+      tri.computeVertexNormals()
+      yard.shape(wall, tri, end, eave, z, f.ply)
       const inside = tri.clone().setIndex([2, 1, 0])
       inside.computeVertexNormals()
       yard.shape(wall, inside, end - side * 0.05, eave, z, f.ply)
@@ -90,7 +99,7 @@ function gable(
     } else sheet(roof, y, (side * over) / 2, 0.145, slope, side * pitch, tile)
     for (const k of sides)
       yard.box(
-        cream,
+        trim,
         x + k * (depth / 2 + 0.45),
         y - 0.085,
         z + (side * over) / 2,
@@ -118,12 +127,13 @@ function eaves(
   width: number,
   roof: { pitch: number; over: number; sag: number },
   rng: () => number,
+  trim: number,
 ) {
   const { pitch, over, sag } = roof
   const edge = eave - (rise * 0.36) / (width / 2)
   if (!sag) {
     for (const side of sides)
-      shell.box(cream, x, eave - 0.18, z + side * (over + 0.066), depth + 1.02, 0.24, 0.032, f.paint)
+      shell.box(trim, x, eave - 0.18, z + side * (over + 0.066), depth + 1.02, 0.24, 0.032, f.paint)
     return
   }
   const sin = Math.sin(pitch),
@@ -176,6 +186,7 @@ function eaves(
   }
 }
 
+const surround = 0.065
 function windowFrame(
   shell: Yard,
   yard: Yard,
@@ -185,6 +196,7 @@ function windowFrame(
   width: number,
   height: number,
   side = 0,
+  trim = cream,
 ) {
   function pane(
     c: number,
@@ -196,32 +208,33 @@ function windowFrame(
     d: number,
     tile?: number,
   ) {
-    // Keep glass in the distant silhouette. Only the joinery fades out.
-    const batch = tile === f.curtain || tile === f.bayGlass ? shell : yard
+    // Glass and its painted surround make the face of a house from afar. Only the joinery fades out.
+    const batch = tile === f.curtain || tile === f.bayGlass || offset === surround ? shell : yard
     if (side) batch.box(c, x + u, y + v, z + side * offset, w, h, d, tile)
     else batch.box(c, x + offset, y + v, z + u, d, h, w, tile)
   }
   pane(black, 0.03, 0, 0, width + 0.21, height + 0.22, 0.09)
-  pane(cream, 0.065, 0, 0, width + 0.15, height + 0.14, 0.08)
+  pane(trim, surround, 0, 0, width + 0.15, height + 0.14, 0.08, f.frame)
   const tint = Math.round(180 + 62 * Math.sin(3.73 * x + 1.63 * z))
   pane((tint << 16) | 0xc4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.bayGlass : f.curtain)
   // Projecting stops, putty line and flashing catch the sky at grazing angles.
   for (const k of sides) {
     pane(0x534a3b, 0.124, k * (width / 2 - 0.008), 0, 0.018, height, 0.011)
-    pane(cream, 0.132, k * (width / 2 + 0.021), 0, 0.047, height + 0.073, 0.062, f.paint)
-    pane(cream, 0.132, 0, k * (height / 2 + 0.014), width, 0.034, 0.058)
+    pane(trim, 0.132, k * (width / 2 + 0.021), 0, 0.047, height + 0.073, 0.062, f.paint)
+    pane(trim, 0.132, 0, k * (height / 2 + 0.014), width, 0.034, 0.058)
   }
   pane(iron, 0.118, 0, height / 2 + 0.081, width + 0.24, 0.024, 0.214)
   pane(0x554937, 0.124, 0, 0, 0.072, height, 0.01)
-  pane(cream, 0.13, 0, 0, 0.045, height, 0.05)
-  pane(cream, 0.13, 0, height * 0.18, width, 0.045, 0.05)
-  pane(cream, 0.12, 0, -height / 2 - 0.06, width + 0.28, 0.075, 0.25, f.paint)
+  pane(trim, 0.13, 0, 0, 0.045, height, 0.05)
+  pane(trim, 0.13, 0, height * 0.18, width, 0.045, 0.05)
+  pane(trim, 0.12, 0, -height / 2 - 0.06, width + 0.28, 0.075, 0.25, f.paint)
   pane(0x8f8169, 0.202, 0, -height / 2 - 0.11, width + 0.22, 0.03, 0.05)
 }
 
-function door(yard: Yard, x: number, z: number, floor: number, color: number) {
+function door(shell: Yard, yard: Yard, x: number, z: number, floor: number, color: number, trim = cream) {
+  shell.box(color, x + 0.08, 1.03 + floor, z, 0.1, 2.06, 0.98, f.frame)
   yard.doors.push(localPoint(yard.s, x + 0.9, z))
-  yard.box(cream, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16)
+  yard.box(trim, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16)
   yard.box(color, x + 0.13, 1.03 + floor, z, 0.065, 2.06, 0.98, f.paint)
   yard.box(cream, x + 0.17, 1.45 + floor, z, 0.05, 0.79, 0.69)
   yard.box(0x9c876c, x + 0.17, floor + 0.154, z, 0.021, 0.25, 0.938, f.rust)
@@ -287,7 +300,9 @@ export function cabin(
   width = 9,
   kind: 'house' | 'log' | 'store' | 'clinic' | 'school' | 'church' | 'shed' = 'house',
   lit = false,
+  look: Partial<Look> = {},
 ) {
+  const trim = look.trim ?? cream, siding = look.siding ?? f.ply
   const log = kind === 'log',
     entry = kind === 'house',
     church = kind === 'church'
@@ -298,12 +313,14 @@ export function cabin(
     rise = width * (church ? 0.47 : 0.21)
   shell.box(0x49382d, x, floor - 0.1, z, depth + 0.2, 0.24, width + 0.2)
   if (log) shell.box(wall, x, (eave + floor) / 2, z, depth, eave - floor, width, f.logs)
-  else plankWalls(shell, x, z, depth, width, floor, eave - floor, wall)
+  else plankWalls(shell, x, z, depth, width, floor, eave - floor, wall, siding)
   // Clinic and church are kept trim. Elsewhere about half the roofs have settled.
   const rng = random(Math.imul(Math.round(x * 7 + z * 13 + width * 3), 2654435761))
-  const kept = kind === 'clinic' || church || (kind !== 'shed' && rng() < 0.5)
-  const sheet = gable(shell, x, z, depth, width, eave, rise, wall, roof, kind === 'shed' ? f.tar : f.roof, kept)
-  if (kind !== 'shed') eaves(shell, near, x, z, depth, eave, rise, width, sheet, rng)
+  const own = rng() < 0.5
+  const kept = look.kept ?? (kind === 'clinic' || church || (kind !== 'shed' && own))
+  const sheet = gable(shell, x, z, depth, width, eave, rise, wall, roof, look.roofing ?? (kind === 'shed' ? f.tar : f.roof), kept,
+    log ? f.ply : siding, log ? timber : trim)
+  if (kind !== 'shed') eaves(shell, near, x, z, depth, eave, rise, width, sheet, rng, log ? timber : trim)
   shell.solid(x, z, depth, eave, width)
   shell.mud(x + 0.8, z, depth + 7, width + 6)
   shell.mud(front + 1.6, z, 7, 3.8)
@@ -313,13 +330,14 @@ export function cabin(
     const end = z + side * half
     for (const k of sides) {
       shell.box(
-        log ? timber : cream,
+        log ? timber : trim,
         x + depth * 0.5 * k,
         (floor + eave) / 2,
         end,
         0.16,
         eave - floor,
         0.16,
+        log ? f.boards : f.frame,
       )
       windowFrame(
         shell,
@@ -330,6 +348,7 @@ export function cabin(
         1.33,
         church ? 2.25 : 1.14,
         side,
+        trim,
       )
       if (side === 1)
         for (let i = -1; i <= 1; i++)
@@ -375,17 +394,19 @@ export function cabin(
         z + side * width * 0.32,
         width > 10 ? 2.55 : 1.42,
         1.23,
+        0,
+        trim,
       )
     if (width > 14)
-      windowFrame(shell, near, front + (log ? 0.121 : 0), floor + 1.55, z + side * width * 0.15, 1.9, 1.23)
+      windowFrame(shell, near, front + (log ? 0.121 : 0), floor + 1.55, z + side * width * 0.15, 1.9, 1.23, 0, trim)
   }
-  if (!log && !church) {
+  if (!log && !church && (siding === f.ply || siding === f.lapOld || siding === f.battenOld)) {
     // Tacked-on sheathing below a leaking sill, cut short of the corner trim.
     const v = z + half * (Math.sin(z) > 0.1 ? -0.65 : 0.65)
     near.box(0xb19065, front + 0.032, floor + 0.427, v, 0.056, 0.74, 1.36, f.boards).rotation.x = 0.019
     for (const k of sides)
       near.box(0x745238, front + 0.067, floor + 0.46, v + 0.57 * k, 0.033, 0.82, 0.046)
-    for (let i = -Math.floor(half / 0.53); i <= Math.floor(half / 0.53); i++) {
+    if (siding !== f.lapOld) for (let i = -Math.floor(half / 0.53); i <= Math.floor(half / 0.53); i++) {
       const u = i * 0.53
       if (Math.abs(u) < half - 0.15)
         near.box(wall, front + 0.014, floor + 1.42, z + u, 0.032, 2.84, 0.044)
@@ -399,15 +420,15 @@ export function cabin(
     if (entry) near.place(front - 0.38, 0, z + half, -Math.PI / 2, p => serviceDrop(p, eave - 0.14))
   }
   if (entry) {
-    shell.box(wall, front + 0.87, floor + 1.2, z, 1.74, 2.4, 2.38, f.ply)
-    shell.box(roof, front + 0.86, floor + 2.46, z, 2.19, 0.13, 2.81, f.roof).rotation.z = -0.12
+    shell.box(wall, front + 0.87, floor + 1.2, z, 1.74, 2.4, 2.38, siding)
+    shell.box(roof, front + 0.86, floor + 2.46, z, 2.19, 0.13, 2.81, look.roofing ?? f.roof).rotation.z = -0.12
     shell.solid(front + 0.87, z, 1.74, floor + 2.51, 2.38)
-    for (const k of sides) near.box(cream, front + 1.74, floor + 1.19, z + k * 1.17, 0.13, 2.36, 0.11)
+    for (const k of sides) shell.box(trim, front + 1.74, floor + 1.19, z + k * 1.17, 0.13, 2.36, 0.11)
   }
   const step = front + (entry ? 1.74 : log ? 0.12 : 0)
   if (log && width < 15) rack(near, step + 0.06, floor + 2.29, z)
   if (entry && lit) rack(near, front + 0.063, floor + 2.99, z)
-  door(near, step, z, floor, kind === 'clinic' ? red : 0x385449)
+  door(shell, near, step, z, floor, look.door ?? (kind === 'clinic' ? red : 0x385449), trim)
   // Keep the shielded porch light beside the antler mount on log cabins.
   const lamp = log ? z + 0.929 : z
   near.box(iron, step + 0.067, floor + 2.246, lamp, 0.134, 0.145, 0.165)
@@ -429,10 +450,10 @@ export function cabin(
   if (count > 1)
     for (const k of sides)
       near.box(0x5b4637, step + 0.62, 0.245, z + k * 0.645, 1.35, 0.158, 0.098, f.boards).rotation.z = -0.45
-  if (kind === 'store' || kind === 'school' || kind === 'clinic')
+  if (look.sign !== false && (kind === 'store' || kind === 'school' || kind === 'clinic'))
     sign(shell, f[kind], front + 0.14, 3.45, z, 5.6, 0.78)
   if (church) {
-    shell.box(cream, front - 1, 6.3, z, 2.4, 4.6, 2.6, f.ply)
+    shell.box(trim, front - 1, 6.3, z, 2.4, 4.6, 2.6, siding)
     shell.rod(iron, [front - 1, 8.55, z], [front - 1, 11, z], 2.19, 0.04, 4).rotation.y = Math.PI / 4
     near.box(iron, front + 0.23, 7.71, z, 0.1, 1.24, 1.1)
     shell.box(cream, front - 1, 11.45, z, 0.155, 1.84, 0.155)
@@ -793,7 +814,7 @@ export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {
     near.box(iron, x + 3.05, 0.147, z + k * 2.55, 0.12, 0.294, 0.12, f.rust)
     shell.solid(x + 3.05, z + k * 2.55, 0.105, 2.66, 0.105)
   }
-  door(near, x + 1.9, z - 1.59, 0.03, red)
+  door(shell, near, x + 1.9, z - 1.59, 0.03, red)
   sign(shell, f.fuel, x + 3.27, 2.46, z, 4.63, 0.5)
   sign(near, f.warning, x + 2.02, 1.57, z + 1, 1.68, 0.3)
   drums(shell, near, x + 2.68, z - 0.35, 4, true)

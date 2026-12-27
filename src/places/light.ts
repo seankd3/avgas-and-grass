@@ -67,14 +67,24 @@ export function lighting(
         afterDark: dark,
         bayOrigin: { value: origin },
       })
-      if (m === material) {
-        shader.vertexShader =
-          'attribute float finishId; varying float coating;\n' +
-          shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            '#include <begin_vertex>\n coating=finishId;',
-          )
-      }
+      // Far from home a float steps by most of a centimetre. Grain is laid out from
+      // the middle of its own mesh, so it neither blurs nor swims.
+      shader.vertexShader = (m === material ? 'attribute float finishId; varying float coating;\n' : '') + 'varying vec3 laidAt, laidUp;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+ ${m === material ? 'coating=finishId;' : ''}
+ laidAt=transformed; laidUp=normal;
+ #ifdef USE_INSTANCING
+   laidAt=(instanceMatrix*vec4(transformed,1.)).xyz;
+   laidUp=mat3(instanceMatrix)*(normal/vec3(dot(instanceMatrix[0].xyz,instanceMatrix[0].xyz),dot(instanceMatrix[1].xyz,instanceMatrix[1].xyz),dot(instanceMatrix[2].xyz,instanceMatrix[2].xyz)));
+ #endif`)
+      // Depth steps by half a metre 2 km off, so a pane would flicker through the wall it hangs on.
+      // Panes, and less so their frames, come toward the eye along the line of sight.
+      if (m === material) shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+ float proud=finishId==${f.glass}. || finishId==${f.curtain}. ? 2. : finishId==${f.frame}. ? 1. : 0.;
+ if(proud>0.){
+   float away=length(mvPosition.xyz);
+   gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(1.25,away*away*.00000025)*proud/max(away,1.)),1.);
+ }`)
       shader.fragmentShader =
         declarations +
         shader.fragmentShader
@@ -83,7 +93,7 @@ export function lighting(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
 #ifdef USE_MAP
-  if(coat==${f.tin}) roughnessFactor=mix(roughnessFactor,.91,oxide);
+  if(coat==${f.tin} || coat==${f.roof}) roughnessFactor=mix(roughnessFactor,.91,oxide);
   if(coat>=${f.drum} && coat<=${f.lid}){
     roughnessFactor=clamp(roughnessFactor*(.76+.48*texture2D(wear,pos.xz*2.+pos.y).b),.2,.96);
   }
@@ -125,6 +135,13 @@ const declarations = /*glsl*/ `
 uniform sampler2D wear;
 uniform float afterDark;
 uniform vec3 bayOrigin;
+varying vec3 laidAt, laidUp;
+// Metres along and up a flat wall, or across and down a roof, whichever way the house stands.
+vec2 onSheet(vec3 p,vec3 n){
+  vec2 run=n.xz/max(.0001,length(n.xz));
+  if(length(n.xz)<.02) return p.xz;
+  return vec2(dot(p.xz,vec2(-run.y,run.x)),abs(n.y)>.35 ? dot(p.xz,run) : p.y);
+}
 #ifdef USE_MAP
   varying float coating;
 #endif
@@ -162,9 +179,16 @@ vec3 pos=sight+cameraPosition;
 vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
 #ifdef USE_MAP
   int coat=int(coating+.5);
-  float oxide=0.;
+  bool clad=coat==${f.clad};
+  if(clad) coat=${f.tin};
+  float oxide=0., mossy=0.;
+  // Rot and moss belong to the wet coast and the forest, not to the far north.
+  float mild=smoothstep(-175000.,-60000.,pos.z);
+  float farOff=length(sight);
+  bool painted=coat>=${f.lap} && coat<=${f.battenOld};
+  bool sheeted=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || clad;
   bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || coat==${f.bark};
-  bool tin=coat==${f.roof} || coat==${f.tin} || coat==${f.rust} || coat==${f.paint};
+  bool tin=coat==${f.tin} || coat==${f.rust} || coat==${f.paint} || coat==${f.frame};
   if(coat==${f.rubber}){
     vec2 st=fract(vMapUv*vec2(6.,4.));
     float tread=step(.17,st.y)*step(st.y,.428);
@@ -172,10 +196,74 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     diffuseColor.rgb*=1.-.67*tread*smoothstep(.72,.85,cleat);
     diffuseColor.rgb*=.68+.58*texture2D(wear,pos.xz*2.+pos.y).r;
   }
+  if(painted){
+    vec2 st=onSheet(laidAt,laidUp);
+    float old=coat==${f.lapOld} || coat==${f.battenOld} ? 1. : 0.;
+    bool across=coat==${f.lap} || coat==${f.lapOld};
+    float v=fract(vMapUv.y*4.);
+    vec4 grit=texture2D(wear,st*.35);
+    vec4 chips=texture2D(wear,st*1.53);
+    // Brush marks and grain at the length of an arm. They average out within a few metres.
+    vec4 fine=mix(vec4(.5),texture2D(wear,(across ? st.yx : st)*vec2(3.7,.43)+.09*chips.rb),1.-smoothstep(5.,16.,farOff));
+    float foot=1.-smoothstep(.02,.2,v), eave=smoothstep(.8,1.,v);
+    vec3 paint=diffuseColor.rgb;
+    float near=1.-smoothstep(3.,9.,farOff);
+    #ifdef USE_COLOR
+      // The atlas holds half a centimetre to a texel. Close by, cut its soft joints and nails crisp.
+      float line=diffuseColor.g/max(.004,vColor.g);
+      paint=mix(paint,vColor.rgb*mix(.09,.7,smoothstep(.2,.4,line)),near*.85);
+    #endif
+    vec4 speck=mix(vec4(.5),texture2D(wear,st*3.3+.11*chips.ag),near);
+    paint*=.93+.26*(grit.r-.5)+.5*(fine.g-.5)+.16*(chips.b-.5)+.3*(speck.b-.5);
+    // Sun chalks old paint. Rain runs below the sills and splashes mud up the lowest boards.
+    float tone=dot(paint,vec3(.3,.59,.11));
+    paint=mix(paint,mix(vec3(tone),paint,.7)*1.1+.01,old*smoothstep(.4,.72,grit.b));
+    paint*=1.-(.1+.2*old)*smoothstep(.56,.8,grit.g+.13*(chips.g-.5))*smoothstep(.1,.5,v);
+    paint=mix(paint,paint*vec3(.55,.47,.38),foot*(.3+.35*old)*smoothstep(.3,.68,grit.a));
+    paint*=1.-.14*eave;
+    // Flakes let go along the boards, first where water sits.
+    float hold=.5*chips.a+.27*fine.b+.23*grit.a+.09*foot+.07*eave+.1*(speck.b-.5);
+    float peel=smoothstep(0.,.035,hold-mix(.79,.585,old));
+    vec3 bare=vec3(.33,.295,.24)*(.55+.95*fine.g)*(.8+.4*chips.r);
+    paint*=1.-.3*smoothstep(-.035,0.,hold-mix(.79,.585,old))*(1.-peel);
+    diffuseColor.rgb=mix(paint,bare*(diffuseColor.rgb/max(.12,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)))*.25+.75),peel);
+    float algae=mild*(.35+.65*max(0.,-face.z))*foot*smoothstep(.45,.75,chips.r*.5+grit.b*.5);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.075,.092,.03),algae*(.3+.4*old));
+  }
+  if(coat==${f.roof} || coat==${f.shake}){
+    vec2 st=onSheet(laidAt,laidUp);
+    vec2 sheet=fract(vMapUv*vec2(6.,4.));
+    vec4 grit=texture2D(wear,st*.35);
+    vec4 chips=texture2D(wear,st*1.53);
+    float up=max(0.,face.y), shaded=.45+.55*smoothstep(.12,-.25,face.z);
+    if(coat==${f.shake}){
+      // Courses of split cedar, each shake its own width of light and dark.
+      vec2 at=sheet*vec2(23.,46.);
+      float course=floor(at.x);
+      at.y+=.37*course+.4*sin(course*2.7);
+      vec2 cell=fract(at);
+      float each=fract(sin(dot(vec2(course,floor(at.y)),vec2(12.9898,78.233)))*437.585);
+      vec2 width=fwidth(sheet*vec2(23.,46.));
+      float crisp=1.-smoothstep(.25,.8,max(width.x,width.y));
+      float butt=smoothstep(.02,.2,cell.x), gap=smoothstep(.0,.07,min(cell.y,1.-cell.y));
+      diffuseColor.rgb*=mix(.8,(.62+.6*each)*mix(.42,1.,butt)*mix(.5,1.,gap),crisp);
+      diffuseColor.rgb*=.8+.4*chips.g;
+      mossy=mild*shaded*smoothstep(.36,.62,.5*grit.a+.3*grit.b+.2*chips.r+.1*(1.-butt)*crisp);
+    }else{
+      diffuseColor.rgb*=.94+.24*(grit.r-.5)+.16*(chips.b-.5);
+      // Rust starts at the cut edge over the eave and under old screws.
+      float cut=1.-smoothstep(.0,.16,sheet.x);
+      oxide=up*smoothstep(.6,.78,.45*grit.g+.35*grit.a+.2*chips.b+.13*cut);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.092,.03)*(.45+chips.b),.85*oxide);
+      mossy=.75*mild*shaded*smoothstep(.6,.76,.6*grit.a+.4*chips.r+.12*cut);
+    }
+    mossy*=smoothstep(.3,.7,up);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.085,.105,.026)*(.45+1.1*chips.b),mossy);
+  }
   if(wood || tin){
-    vec2 st=abs(face.y)>.7 ? pos.xz : vec2(pos.x+pos.z,pos.y);
+    vec2 st=sheeted ? onSheet(laidAt,laidUp) : abs(face.y)>.7 ? laidAt.xz : vec2(laidAt.x+laidAt.z,laidAt.y);
     if(coat==${f.bark}) {
-      st=vec2(pos.y*2.9,pos.x+pos.z);
+      st=vec2(laidAt.y*2.9,laidAt.x+laidAt.z);
       diffuseColor.rgb*=.48+.55*(1.-abs(face.y));
     }
     vec4 grit=texture2D(wear,st*.35);
@@ -196,10 +284,17 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
       diffuseColor.rgb=mix(diffuseColor.rgb,silver,smoothstep(.52,.85,grit.g*.48+grit.a*.24+chips.b*.28)*.61);
       float moss=smoothstep(.53,.82,stain+.14*(grit.a-.5))*max(0.,-face.z);
       if(coat!=${f.bark}) moss=max(moss,.52*foot);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.066,.081,.023)*(.4+chips.b),moss*.88);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.066,.081,.023)*(.4+chips.b),moss*.88*(.25+.75*mild));
+      // Checks and raised grain, seen only from close by.
+      float close=1.-smoothstep(4.,13.,farOff);
+      if(close>0.){
+        bool level=coat==${f.logs} || coat==${f.boards} || coat==${f.porch};
+        float grain=texture2D(wear,(level ? st.yx : st)*vec2(3.9,.41)+.09*chips.rb).g;
+        diffuseColor.rgb*=1.+close*(1.15*(grain-.5)-.35*smoothstep(.62,.78,grain));
+      }
     }else{
       float corrosion=smoothstep(.61,.81,stain+.13*(chips.g-.5));
-      if(coat==${f.tin} || coat==${f.paint}){
+      if(coat==${f.tin} || coat==${f.paint} || coat==${f.frame}){
         // Decades of sun chalk the enamel in long, uneven drifts.
         float chalk=smoothstep(.34,.74,.6*grit.b+.4*grit.r)*(1.-damp);
         float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
@@ -226,7 +321,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   }
 #else
   // Grain across the butt ends, split paint and water-darkened trim.
-  vec2 st=abs(face.y)>.7 ? pos.xz : vec2(pos.x+pos.z,pos.y);
+  vec2 st=abs(face.y)>.7 ? laidAt.xz : vec2(laidAt.x+laidAt.z,laidAt.y);
   vec4 grain=texture2D(wear,st*1.1);
   diffuseColor.rgb*=.65+.49*grain.g+.24*(grain.b-.5);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.078,.047),smoothstep(.72,.87,grain.a*.54+grain.b*.46)*.62);
@@ -302,6 +397,23 @@ float night=afterDark;
     outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
     outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
+  }
+  if(coat==${f.roof} || coat==${f.tin}){
+    // Sheet metal carries the sky, most of all along the roof, and flares when the sun lies right.
+    // That flash is what gives a town away from kilometres off.
+    vec3 ray=normalize(sight), r=reflect(ray,face);
+    float clean=(1.-oxide)*(1.-mossy)*(coat==${f.tin} ? .45 : 1.);
+    float graze=pow(1.-abs(dot(ray,face)),4.);
+    outgoingLight+=skyTint*day*(.03+.27*graze)*smoothstep(-.1,.3,r.y)*clean;
+    #if NUM_DIR_LIGHTS > 0
+      vec3 beam=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
+      float aim=max(0.,dot(r,beam));
+      float open=1.;
+      #ifdef WX_CLOUD_LIGHT
+        open=wxDirect(pos);
+      #endif
+      outgoingLight+=directionalLights[0].color*open*clean*smoothstep(0.,.1,dot(face,beam))*(.3*pow(aim,70.)+.035*pow(aim,9.));
+    #endif
   }
   if(coat==${f.chrome} || coat==${f.lens}) {
     vec3 r=reflect(normalize(sight),face);

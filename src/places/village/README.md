@@ -17,6 +17,10 @@ if (plan) buildVillage(shell, near, smoke, plan, land)
 raises a street when someone comes near: it reads the ground, and `raise.ts` builds
 the meshes in a worker. `src/clearings.ts` keeps plants and rocks off the lots.
 
+## Looks
+
+`look.ts` picks paint, roof and siding from a house's seed and the climate of its place. `dressing.ts` sets out what people leave about: none of it is solid, so the walls shipped with the land stay as they are. `boats.ts` holds the boats, which `towns.ts` moors on the sea off each beach.
+
 ## Heights
 
 One height, `land.ground`, serves for everything. What is drawn and what is solid therefore always agree, including decks, steps, houses, fences and poles. None of it goes through `seat()`.

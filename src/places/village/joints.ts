@@ -4,6 +4,7 @@ import { splitLogs } from '../gear'
 import type { Point } from '../solid'
 import { iron, sides, timber, type Yard } from '../yard'
 import { footings } from './ground'
+import type { Look } from './look'
 import { mix, type Land } from './site'
 
 export type AdditionKind = 'porch' | 'lean-to' | 'shed'
@@ -51,7 +52,7 @@ export function chooseAdditions(body: Body): Addition[] {
 }
 
 /** Build an addition. Both yards stand at its joint: x runs out from the wall and y is the house sill. */
-export function buildAddition(shell: Yard, near: Yard, a: Addition, wall: number, roof: number, land: Land, at: (u: number, v: number) => Point) {
+export function buildAddition(shell: Yard, near: Yard, a: Addition, { wall, roof, siding, roofing }: Look, land: Land, at: (u: number, v: number) => Point) {
   const reach = reachOf(a), half = a.span / 2, edge = reach - 0.09
   const posts = sides.map((k): [number, number] => [edge, k * (half - 0.09)])
   footings(shell, posts, 0.14, land, at)
@@ -63,8 +64,8 @@ export function buildAddition(shell: Yard, near: Yard, a: Addition, wall: number
     const floor = 0.62
     shell.box(0x82715d, reach / 2, floor - 0.05, 0, reach, 0.1, a.span, f.porch)
     shell.solid(reach / 2, 0, reach, floor - low, a.span, low, false)
-    for (const [u, v] of posts) shell.box(timber, u, (floor + 2.6) / 2, v, 0.1, 2.6 - floor, 0.1, f.boards)
-    shell.box(roof, reach / 2, 2.67, 0, reach + 0.3, 0.07, a.span + 0.2, f.roof).rotation.z = -0.11
+    for (const [u, v] of posts) shell.box(timber, u, 1.3, v, 0.1, 2.6, 0.1, f.boards)
+    shell.box(roof, reach / 2, 2.67, 0, reach + 0.3, 0.07, a.span + 0.2, roofing).rotation.z = -0.11
     for (const h of [0.5, 0.95]) {
       near.box(timber, edge, floor + h, 0, 0.05, 0.09, a.span - 0.1)
       for (const k of sides) near.box(timber, reach / 2, floor + h, k * (half - 0.09), reach - 0.1, 0.09, 0.05)
@@ -74,10 +75,10 @@ export function buildAddition(shell: Yard, near: Yard, a: Addition, wall: number
     return
   }
   const top = 2.75, eave = a.kind === 'shed' ? 2.15 : 2.25, pitch = Math.atan2(top - eave, reach)
-  shell.box(roof, reach / 2 + 0.08, (top + eave) / 2 + 0.05, 0, (reach + 0.3) / Math.cos(pitch), 0.09, a.span + 0.3, f.roof).rotation.z = -pitch
+  shell.box(roof, reach / 2 + 0.08, (top + eave) / 2 + 0.05, 0, (reach + 0.3) / Math.cos(pitch), 0.09, a.span + 0.3, roofing).rotation.z = -pitch
   if (a.kind === 'shed') {
-    shell.box(wall, edge, eave / 2, 0, 0.08, eave, a.span, f.ply)
-    for (const k of sides) shell.box(wall, reach / 2, eave / 2, k * (half - 0.04), reach, eave, 0.08, f.ply)
+    shell.box(wall, edge, eave / 2, 0, 0.08, eave, a.span, siding)
+    for (const k of sides) shell.box(wall, reach / 2, eave / 2, k * (half - 0.04), reach, eave, 0.08, siding)
     // Skirt boards close the gap down to falling ground.
     if (low < -0.12) shell.box(0x5b4637, edge, low / 2, 0, 0.05, -low, a.span, f.boards)
     near.box(0x4c5a52, edge + 0.05, 0.98, -half * 0.3, 0.05, 1.86, 0.86, f.boards)

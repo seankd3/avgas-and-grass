@@ -101,18 +101,51 @@ export function slidingGear(p: Parts, side: number) {
   p.rod(0x938976, [0.306, 1.077, v], [0.306, 1.483, v], 0.034, 0.034, 12, f.paint)
 }
 
+function flip(geo: T.BufferGeometry) {
+  const { uv } = geo.attributes
+  for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j))
+}
+
+/** The triangle above a wall, cut into sheets as wide as those below so the boards run on up. */
+export function gableEnd(shell: Parts, x: number, y: number, z: number, side: number, width: number, rise: number, color: number, siding: number) {
+  const n = 2 * Math.max(1, Math.round(width / 5.2)), at: number[] = [], uv: number[] = [], index: number[] = []
+  const high = (t: number) => rise * (1 - Math.abs(2 * t - 1))
+  for (let i = 0; i < n; i++) {
+    const k = at.length / 3
+    for (const [t, u] of [[i / n, 0], [(i + 1) / n, 1]]) {
+      for (const h of [0, high(t)]) {
+        at.push(0, h, side * (0.5 - t) * width)
+        uv.push(i % 2 ? 1 - u : u, Math.min(1, h / 2.85))
+      }
+    }
+    if (high(i / n) > 0) index.push(k, k + 3, k + 1)
+    index.push(...high((i + 1) / n) > 0 ? [k, k + 2, k + 3] : [k, k + 2, k + 1])
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(at, 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geo.setIndex(index)
+  geo.computeVertexNormals()
+  shell.shape(color, geo, x, y, z, siding)
+}
+
 // The same plywood cell covers sixteen boards. Keep them about 16 cm
 // across on a fishing shack and on the long schoolhouse elevation alike.
 export function plankWalls(
   shell: Yard, x: number, z: number, depth: number, width: number,
-  floor: number, height: number, color: number,
+  floor: number, height: number, color: number, siding: number = f.ply,
 ) {
   const rng = random(Math.round(x * 173 + z * 31))
+  // Bare wood greys sheet by sheet. One coat of paint covers a whole wall.
+  const uneven = siding === f.ply ? 0.28 : siding === f.lapOld || siding === f.battenOld ? 0.12 : 0.04
   function wall(span: number, p: Parts) {
     const count = Math.max(1, Math.round(span / 2.6)), w = span / count
     for (let i = 0; i < count; i++) {
-      const tint = new T.Color(color).multiplyScalar(0.84 + rng() * 0.28)
-      p.box(tint.getHex(), w * (i + 0.5) - span / 2, height / 2, -0.06, w, height, 0.12, f.ply)
+      const tint = new T.Color(color).multiplyScalar(1 + (rng() - 0.57) * uneven)
+      const sheet = new T.BoxGeometry(w, height, 0.12)
+      // Turn every other sheet about, so the same knots do not march along the wall.
+      if (i % 2 && siding !== f.ply) flip(sheet)
+      p.shape(tint.getHex(), sheet, w * (i + 0.5) - span / 2, height / 2, -0.06, siding)
     }
     p.box(0x644c39, 0, 0.06, 0.006, span, 0.12, 0.047, f.boards)
   }

@@ -33,7 +33,7 @@ export type WaterHandle = {
   chunk: Pick<MergedChunk, 'arrays' | 'vertCount' | 'visible'>
   sphere: T.Sphere
 }
-type PooledWater = WaterHandle & { chunk: MergedChunk, level: number }
+type PooledWater = WaterHandle & { chunk: MergedChunk, level: number, extent: T.Box3 }
 
 /** Height of the water in a patch, where it is deepest. */
 export function waterLevel({ position, flow }: Pick<WaterPatchData, 'position' | 'flow'>) {
@@ -44,6 +44,15 @@ export function waterLevel({ position, flow }: Pick<WaterPatchData, 'position' |
     level = position[3 * i + 1]
   }
   return level
+}
+
+const corner = new T.Vector3()
+/** Where the water at that height lies. A patch may be mostly land, so its bounding sphere says little. */
+export function waterExtent({ position, flow }: Pick<WaterPatchData, 'position' | 'flow'>, level: number) {
+  const box = new T.Box3()
+  for (let i = 0; i < flow.length / 4; i++)
+    if (flow[4 * i + 3] >= 0 && flow[4 * i + 2] > 0.1 && Math.abs(position[3 * i + 1] - level) < 0.3) box.expandByPoint(corner.fromArray(position, 3 * i))
+  return box
 }
 
 export type WaterPool = {
@@ -198,10 +207,10 @@ export function glacialRiver(
   /** Level of the closest water in view that the eye stands over. */
   function findLevel() {
     let closest = Infinity, next = nearest
-    for (const { chunk, sphere, level } of pooledPatches) {
+    for (const { chunk, sphere, level, extent } of pooledPatches) {
       if (!chunk.visible || level > eye.y - 0.3 || !frustum.intersectsSphere(sphere)) continue
       // Hold on to the level in use, so two lakes do not take turns.
-      const away = Math.max(0, sphere.center.distanceTo(eye) - sphere.radius) + (Math.abs(level - nearest) < 0.05 ? 0 : 6)
+      const away = extent.distanceToPoint(eye) + (Math.abs(level - nearest) < 0.05 ? 0 : 6)
       if (away >= closest) continue
       closest = away
       next = level
@@ -267,7 +276,8 @@ export function glacialRiver(
         visible,
         splitAt,
       )
-      const handle: PooledWater = { chunk, sphere: data.sphere, level: waterLevel(data) }
+      const level = waterLevel(data)
+      const handle: PooledWater = { chunk, sphere: data.sphere, level, extent: waterExtent(data, level) }
       pooledPatches.add(handle)
       if (visible) spray.track(handle, true)
       return handle

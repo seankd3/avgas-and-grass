@@ -256,10 +256,10 @@ export function terrain(
         ${floorKind}
         if(!submerged && dist<96.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
-          mat2 turn = mat2(.8,.6,-.6,.8);
-          vec2 uv = turn*(here+scatter)*.5, shiftHere;
+          vec2 shiftHere;
           shiftShare = carpetPatch(here+scatter,shiftHere,shiftNext);
-          uv += shiftHere;
+          mat2 turn = carpetTurn(shiftHere);
+          vec2 uv = turn*(here+scatter)*.5+shiftHere;
           shiftNear = shiftHere;
           float bareBank = 1.-smoothstep(4.5,11.5,land.x+2.5*(grain.b-.5));
           float bareHigh = smoothstep(245.,285.,ground.y);

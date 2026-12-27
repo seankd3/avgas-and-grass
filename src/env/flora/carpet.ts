@@ -38,6 +38,16 @@ export const carpetLib = /* glsl */ `
     beside = carpetShift(b);
     return .5*(1.-smoothstep(0.,.13,w.x-w.y));
   }
+  // Each patch is turned its own way too, or its shapes would stand in rows. Every one of
+  // these turns takes a thousand metres to a whole number of repeats, so nothing jumps when
+  // the eye passes from one thousand to the next.
+  mat2 carpetTurn(vec2 shift){
+    float pick = floor(fract(shift.x*37.+shift.y*11.)*16.), kind = mod(pick,4.), quarter = floor(pick*.25);
+    vec2 a = kind<1. ? vec2(1.,0.) : kind<2. ? vec2(.8,.6) : kind<3. ? vec2(.6,.8) : vec2(.28,.96);
+    if(quarter>=2.) a = -a;
+    if(mod(quarter,2.)>0.) a = vec2(-a.y,a.x);
+    return mat2(a.x,a.y,-a.y,a.x);
+  }
   // A photograph 2.5 m across, laid in those patches. The place is counted from near
   // the eye. Colour and cavity, with its relief in lean.
   vec4 patchScan(vec2 at, vec2 dx, vec2 dy, float layer, vec2 shift, vec2 beside, float share, out vec2 lean){
@@ -98,7 +108,10 @@ export const floorKind = /* glsl */ `
 /** Blends in the neighbouring kind of ground, and the neighbouring patch. */
 export const turfPatch = /* glsl */ `
   if(shiftShare>.01){
-    vec4 beside = textureGrad(bed,vec3(uv-shiftHere+shiftNext,under),dx,dy);
+    mat2 turned = carpetTurn(shiftNext);
+    vec4 beside = textureGrad(bed,vec3(turned*(here+scatter)*.5+shiftNext,under),(turned*pDx)*.5,(turned*pDy)*.5);
+    // Its slopes, as the patch here would have them.
+    beside.rg = ((beside.rg-.5)*turned)*transpose(turn)+.5;
     grit = mix(grit,beside,heightSplat(shiftShare,beside.b-grit.b,1.));
   }
   if(floorShare>.01 && mineral<.5){

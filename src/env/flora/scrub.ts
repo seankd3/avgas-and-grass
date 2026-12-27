@@ -1,5 +1,6 @@
 import { bury, trodLib, trodUniforms } from '../snowCover'
 import { seat } from '../close/seat'
+import { lastSoil } from '../ecology'
 import * as T from 'three'
 import { surveyAltitude, clamp, random, stripDistance, strips } from '../../land'
 import { temporalSurface } from '../../render/post/surface'
@@ -404,7 +405,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       cached = grids()
       last.x = Infinity
     }
-    if (bare || eye.y > 960 || eye.y - surveyAltitude(eye.x, eye.z) > 300) return
+    if (bare || eye.y > lastSoil + 300 || eye.y - surveyAltitude(eye.x, eye.z) > 300) return
     group.visible = true
     material.color.setHex(tint)
     const moved = last.distanceToSquared(eye) > step * step || land !== region

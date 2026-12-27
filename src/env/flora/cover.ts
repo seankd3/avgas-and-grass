@@ -278,7 +278,7 @@ export function groundPlots(
   const fine = grid(true),
     coarse = grid(false)
   return (camera: T.Vector3) => {
-    if (camera.y >= 615) return
+    if (camera.y >= lastSoil + 60) return
     const agl = camera.y - surface(camera.x, camera.z)
     if (agl < 56) coarse(camera)
     if (agl < 26) fine(camera)

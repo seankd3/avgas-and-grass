@@ -240,8 +240,8 @@ export function glacialRiver(
         ['response', 1],
       ],
       true,
-      32768,
-      98304,
+      524288,
+      1572864,
       // River stage and waves move the surface in the shader.
       { up: 6, down: 6, out: 1 },
     )

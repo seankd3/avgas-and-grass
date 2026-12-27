@@ -45,6 +45,8 @@ function slab(attrs: readonly AttrSpec[], vertices: number, indices: number, pre
   if (index) geometry.setIndex(index.attr)
   // Nothing is drawn until a camera has chosen its parts.
   geometry.setDrawRange(0, 0)
+  // Without this three.js measures every vertex, only to sort one draw.
+  geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
   previous?.geometry.dispose()
   return {
     geometry, streams, index, vertices, indices,
@@ -170,7 +172,8 @@ export type MergedChunk = Part & {
 
 // Merged pool for variable-sized static world-space chunks (brush, water,
 // treeline). Each chunk uploads once, into the tightest free stretch. Only a
-// pool that has truly run out of room sends everything again.
+// pool that has truly run out of room sends everything again. That takes a tenth
+// of a second and more, so start a pool at the size the densest land needs.
 export function mergedGeometryPool(
   attrs: readonly AttrSpec[],
   indexed: boolean,

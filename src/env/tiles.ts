@@ -163,8 +163,8 @@ export function stream(
       ['uv', 2],
     ],
     true,
-    65536,
-    131072,
+    1572864,
+    5242880,
     { up: 1, down: 1, out: 1 },
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
@@ -198,7 +198,7 @@ export function stream(
       ['tree', 2],
     ],
     false,
-    32768,
+    131072,
     0,
     // A point stands for a whole grove, raised onto the canopy.
     { up: 48, down: 8, out: 40 },
@@ -623,6 +623,11 @@ export function stream(
           attachBrushGeometry(t, groundBatch(t.x, t.z, t.size))
           brushCommitted++
         }
+      }
+      if (t.brush && d > 440) {
+        // Left behind it would fill the pool, and packing that again stalls a frame.
+        brushPool.remove(t.brush)
+        t.brush = undefined
       }
       if (t.brush) brushPool.setVisible(t.brush, d < 295 && height < 520)
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {

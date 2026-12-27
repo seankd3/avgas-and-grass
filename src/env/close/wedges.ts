@@ -44,7 +44,9 @@ export const wedgeFloor = /* glsl */ `
         vec3 lot = wedgePlot(p);
         // Lines thinner than a pixel fade into their average.
         float grainSize = max(length(pDx),length(pDy))/${plot}.;
-        float line = 1.-smoothstep(.035,.13+grainSize,lot.y+.10*(grain.b-.5)+.05*(rough.b-.5));
+        // Its banks slump, so no edge runs clean.
+        float ragged = lot.y+.22*(grain.b-.5)+.05*(rough.b-.5)+.4*fray;
+        float line = 1.-smoothstep(.03,.12+grainSize,ragged);
         trough = line*min(1.,.16/(.05+grainSize))*(.45+.75*smoothstep(.3,.7,rough.b));
         float rim = smoothstep(.1,.2,lot.y)*(1.-smoothstep(.2,.38,lot.y))*(1.-smoothstep(.1,.4,grainSize));
         // Some plots have sunk in the middle and hold water. Others drained and went pale.
@@ -52,7 +54,8 @@ export const wedgeFloor = /* glsl */ `
         vec3 basin = mix(vec3(.150,.124,.056),vec3(.092,.096,.040),sunk);
         basin = mix(basin,vec3(.172,.148,.082),(1.-sunk)*smoothstep(.45,.2,lot.z));
         vec3 plots = mix(basin,vec3(.158,.112,.060),rim*.7);
-        plots = mix(plots,vec3(.066,.070,.030),trough);
+        // Wet sedge grows along the banks. Only the middle is bare dark peat.
+        plots = mix(plots,mix(vec3(.112,.128,.044),vec3(.062,.058,.032),smoothstep(.55,.95,line)),min(1.,1.5*trough));
         plots *= clamp(groundMod,vec3(.6),vec3(1.5))*(.88+.5*(rough.b-.5)+.3*(grain.b-.5));
         moss = mix(moss,plots,.78*wedge);
         bog *= 1.-wedge;

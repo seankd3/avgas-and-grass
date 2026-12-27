@@ -148,10 +148,27 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
       // Frost heaves turf into hummocks. Ice wears into cups.
       const turf = plants * (1 - smooth(0.25, 0.7, slope)) * (1 - stone)
       if (turf > 0.02) {
-        // Tussocks crowd together, each a cushion on its own root.
-        block(x + bend * 0.5, z - bend * 0.5, 0.92, 51, small)
-        const crowd = 0.35 + 0.65 * smooth(-0.2, 0.25, noise(x / 8, z / 7, 53))
-        start += turf * (crowd * (0.06 + 0.13 * (small.lift + 0.5)) * (1 - smooth(0.12, 0.62, small.far)) + 0.34 * noise(x / 3.7, z / 3.1, 52))
+        // Heaved ground is rough at every size: swells, then mounds, then lumps,
+        // each bent by the larger one. Wet peat fills the lows level between them.
+        const swell = noise(x / 6.3, z / 5.4, 52)
+        const u = x + 1.9 * noise(x / 2.7, z / 3.3, 53), w = z + 1.9 * noise(x / 3.1, z / 2.6, 58)
+        const mound = noise(u / 2.1, w / 1.8, 59), lump = noise(u / 0.83 + 3 * mound, w / 0.95, 60)
+        const heave = 0.3 * swell + 0.24 * mound + 0.15 * lump
+        const sunk = -0.07
+        start += turf * (heave > sunk ? heave : sunk + 0.25 * (heave - sunk))
+        // Tussocks stand in some hollows and not in others, no two of a size.
+        const crowd = smooth(0.02, 0.24, noise(x / 11, z / 9, 51))
+        if (crowd > 0) {
+          block(u * 0.6 + x * 0.4, w * 0.6 + z * 0.4, 1.05, 51, small)
+          const tall = clamp(small.lift + 0.4)
+          start += turf * crowd * 0.26 * tall * (1 - smooth(0.05, 0.3 + 0.3 * tall, small.far + 0.25 * lump))
+        }
+        // On a slope the thawed turf creeps downhill in lobes with a steep front.
+        const creep = smooth(0.1, 0.2, slope)
+        if (creep > 0) {
+          const step = h / (0.5 + 1.6 * slope) + 1.5 * noise(x / 13, z / 12, 63) + 0.5 * mound, part = step - Math.floor(step)
+          start += turf * creep * 0.22 * (part < 0.82 ? 0.5 - part / 0.82 : (part - 0.82) / 0.18 - 0.5)
+        }
       }
       const frozen = w0 * (s0.wedges ?? 0) + w1 * (s1.wedges ?? 0) + w2 * (s2.wedges ?? 0) + w3 * (s3.wedges ?? 0)
       if (frozen > 0.02) {
@@ -159,8 +176,8 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
         const q = plot * 0.55
         block(x + q * Math.sin(z * 0.021 + 1.7 * Math.sin(x * 0.0083)), z + q * Math.sin(x * 0.019 + 1.3 * Math.sin(z * 0.0097 + 2)), plot, 57, split)
         // A trough over each wedge, and the turf it has pushed up on both sides.
-        const e = split.edge
-        start += frozen * (0.2 * smooth(0.06, 0.18, e) * (1 - smooth(0.2, 0.42, e)) - 0.55 * (1 - smooth(0.015, 0.12, e)))
+        const e = split.edge + 0.07 * noise(x / 1.7, z / 1.5, 64) + 0.05 * noise(x / 0.7, z / 0.8, 65)
+        start += frozen * (0.16 * smooth(0.06, 0.18, e) * (1 - smooth(0.2, 0.42, e)) - 0.46 * (1 - smooth(0.01, 0.1, e)))
       }
       // Bare soil lies unevenly, so runoff gathers instead of sheeting.
       const earth = (1 - stone) * (1 - turf)

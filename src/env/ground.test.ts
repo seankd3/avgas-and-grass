@@ -164,8 +164,8 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
   const map = groundRelief()
   const { data, width, height, depth } = map.image
   if (!data) throw Error('Missing ground texture')
-  expect(depth).toBe(2)
-  expect(data.byteLength).toBeLessThanOrEqual(8 * 1024 * 1024)
+  expect(depth).toBe(6)
+  expect(data.byteLength).toBeLessThanOrEqual(24 * 1024 * 1024)
   expect(map.generateMipmaps).toBe(true)
   expect(map.minFilter).toBe(T.LinearMipmapLinearFilter)
   expect([map.wrapS, map.wrapT]).toEqual([T.RepeatWrapping, T.RepeatWrapping])
@@ -182,6 +182,12 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
     expect(Math.abs(dz / count)).toBeLessThan(1)
     return { relief, tint }
   })
+  // The plants hand over to a flat half grey, so they fade without a change of brightness.
+  for (let layer = 2; layer < depth; layer++) {
+    const sum = [0, 0, 0]
+    for (let i = layer * count * 4; i < (layer + 1) * count * 4; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c]
+    for (const s of sum) expect(Math.abs(s / count - 127.5)).toBeLessThan(2)
+  }
   const [litter, gravel] = layers
   expect(litter.relief).toBeGreaterThan(0)
   expect(gravel.relief).toBeGreaterThan(litter.relief)

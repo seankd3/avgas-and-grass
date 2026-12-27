@@ -8,6 +8,7 @@ import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { groundRelief } from './tundra'
+import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
 import { calving } from './alpine/calving'
 import { stack } from '../render/stack'
@@ -159,6 +160,7 @@ export function terrain(
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
+      ${carpetLib}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -182,8 +184,10 @@ export function terrain(
         float upland = smoothstep(48.,250.,ground.y);
         vec2 st = p + mix(vec2(.38,-.69),vec2(.16,-.11),upland)*ground.y;
         // Take terrain coordinate gradients before fragment-dependent branches.
-        vec2 stDx = dFdx(st), stDy = dFdy(st);
-        vec2 pDx = dFdx(p), pDy = dFdy(p);
+        // Measure steps from the eye: far from home a world coordinate is too coarse.
+        vec2 fromEye = -toEye.xz, stEye = fromEye + (st-p);
+        vec2 stDx = dFdx(stEye), stDy = dFdy(stEye);
+        vec2 pDx = dFdx(fromEye), pDy = dFdy(fromEye);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         #ifdef TERRAIN_FIELDS
           vec2 off = p-landMiddle;
@@ -230,12 +234,18 @@ export function terrain(
           grain = mix(textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9)),grain,smoothstep(550.,1850.,dist));
         }
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
+        float mineral = 0.;
+        vec2 shiftNear = vec2(0.);
         float nearGround = 0., microShade = 1., screeNear = 0.;
         vec3 screeTone = vec3(1.);
+        ${floorKind}
         if(!submerged && dist<96.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           mat2 turn = mat2(.8,.6,-.6,.8);
-          vec2 uv = turn*(p+scatter)*.5;
+          vec2 uv = turn*(here+scatter)*.5, shiftHere;
+          shiftShare = carpetPatch(here+scatter,shiftHere,shiftNext);
+          uv += shiftHere;
+          shiftNear = shiftHere;
           float bareBank = 1.-smoothstep(4.5,11.5,land.x+2.5*(grain.b-.5));
           float bareHigh = smoothstep(245.,285.,ground.y);
           float bareStrip = kind>=3. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
@@ -243,7 +253,8 @@ export function terrain(
           // Turf holds on gentle benches until the last of the soil runs out.
           float scree = bareHigh*(1.-gravel)*(1.-bareStrip)
             *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),smoothstep(560.,760.,ground.y+90.*(rough.b-.5)));
-          float mineral = max(gravel,max(bareBank,bareStrip));
+          mineral = max(max(gravel,wayGravel),max(bareBank,bareStrip));
+          float under = mineral>=.5 ? 1. : floorLayer;
           vec2 dx = (turn*pDx)*.5, dy = (turn*pDy)*.5;
           float contrast = 1.-smoothstep(42.,94.,dist);
           float reliefFade = 0.;
@@ -264,15 +275,16 @@ export function terrain(
               // Only the final colour, normal and sun tap need the elongated
               // footprint, avoiding anisotropic work at each crossing.
               float span = max(length(dx),length(dy));
-              uv = bedHit(uv,vec2(span,0.),vec2(0.,span),mineral,ray);
+              uv = bedHit(uv,vec2(span,0.),vec2(0.,span),under,ray);
             }
           }
-          grit = textureGrad(bed,vec3(uv,mineral),dx,dy);
+          grit = textureGrad(bed,vec3(uv,under),dx,dy);
+          ${turfPatch}
           float edgeRise = grit.b-.5;
           if(mineral>.01 && mineral<.99){
             // Sample both litter and gravel layers in the thin transition band
             // and height-splat so individual pebbles poke crisply through soil.
-            vec4 otherGrit = textureGrad(bed,vec3(uv,1.-step(.5,mineral)),dx,dy);
+            vec4 otherGrit = textureGrad(bed,vec3(uv,mineral>=.5 ? floorLayer : 1.),dx,dy);
             vec4 gravelGrit = mineral>=.5 ? grit : otherGrit;
             vec4 litterGrit = mineral>=.5 ? otherGrit : grit;
             edgeRise = (gravelGrit.b-litterGrit.b)*1.15;
@@ -281,7 +293,7 @@ export function terrain(
           }
           if(dist<24. && reliefFade>0. && sunDir.y>0. && sunDir.y<.55 && species.w<1.){
             // One blocker 6 mm sunward, measured against the same 9 mm slab.
-            float blocker = textureGrad(bed,vec3(uv+turn*sunDir.xz*.003,mineral),dx,dy).b;
+            float blocker = textureGrad(bed,vec3(uv+turn*sunDir.xz*.003,under),dx,dy).b;
             float shadow = smoothstep(.035,.24,blocker-grit.b-.667*sunDir.y);
             microShade -= .55*shadow*reliefFade*(1.-smoothstep(16.,24.,dist))*(1.-smoothstep(.28,.55,sunDir.y));
           }
@@ -379,16 +391,17 @@ export function terrain(
             // Warm, open benches carry crimson dwarf birch and bearberry.
             // Sedge follows level ground. Convex ribs drain to pale lichen,
             // leaving the concave spruce draws cool and dark.
+            ${quiltRead}
             float openings = 1.-smoothstep(.24,.78,land.z);
             float mosaic = .62*(broad.b-.5)+.84*(rough.b-.5)+.22*(grain.b-.5);
-            float draw = smoothstep(.42,.84,dampSlope+.48*hollowGround-.24*mosaic);
-            float heath = smoothstep(.08,.38,mosaic+.21*south+.16*upland-.18*dampSlope)*smoothstep(.78,.92,slope);
-            float sedge = smoothstep(.88,.99,slope)*smoothstep(-.19,.08,mosaic+.12*dampSlope);
-            float lichen = smoothstep(.10,.39,-worldCurv+.28*mosaic+.12*upland-.22*dampSlope)*smoothstep(.82,.94,slope);
+            float draw = smoothstep(mix(.42,.55,crisp),mix(.84,.71,crisp),fray+dampSlope+.48*hollowGround-.24*mosaic);
+            float heath = smoothstep(mix(.08,.18,crisp),mix(.38,.28,crisp),fray+mosaic+.21*south+.16*upland-.18*dampSlope)*smoothstep(.78,.92,slope);
+            float sedge = smoothstep(.88,.99,slope)*smoothstep(mix(-.19,-.10,crisp),mix(.08,-.01,crisp),fray+mosaic+.12*dampSlope);
+            float lichen = smoothstep(mix(.10,.20,crisp),mix(.39,.29,crisp),fray-worldCurv+.28*mosaic+.12*upland-.22*dampSlope)*smoothstep(.82,.94,slope);
             vec3 moss = mix(vec3(.064,.095,.037),vec3(.246,.155,.046),sedge*openings);
             moss = mix(moss,vec3(.132,.058,.031),heath*(.24+.42*openings));
             moss = mix(moss,vec3(.227,.246,.181),lichen*(.54+.46*openings));
-            moss = mix(moss,vec3(.032,.058,.035),draw);
+            moss = mix(moss,vec3(.044,.060,.024),draw);
             moss *= (.86+.27*south+.56*mosaic)*(1.-.28*hollowGround);
             surfaceRoughness -= .04*draw;
             // Stochastic hex-tiled CC0 photogrammetry gives open clearings, meadows,
@@ -403,52 +416,47 @@ export function terrain(
             float margin = kind>0. ? min(boundary,max(edge.x,edge.y)) : boundary;
             bool heathSurface = lightResponse.z>0. && margin>4.;
             if(macroVis>0.){
-              vec2 mUv = (p+drift*.5)/165.;
-              vec4 mPhoto = textureGrad(pbrAlbedo,vec3(mUv,3.),pDx/165.,pDy/165.);
-              vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
-              groundMod = mRel*(.78+.44*mPhoto.a);
-              vec2 mN;
-              if(heathSurface){
-                // Reuse the outwash normal tap for low clumps inside a
-                // cleared flight path. Keep their relief below the trees.
-                lowHeath = textureGrad(patterns,vec3(tipsUV/215.,0.),tipsDx,tipsDy);
-                mN = (lowHeath.rg-.5)*1.58;
-              }else{
-                // Remove the measured mean normal of the packed outwash layer.
-                vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
-                mN = vec2(mNormS.r-.461,.477-mNormS.g)*2.8;
+              // Magnified, the broad photograph is only a smear. Let it in further out.
+              float photoVis = smoothstep(30.,110.,dist);
+              vec4 mPhoto = vec4(.219,.147,.106,.5);
+              vec2 mN = vec2(0.);
+              if(photoVis>0. || heathSurface){
+                vec2 mUv = (p+drift*.5)/165.;
+                mPhoto = textureGrad(pbrAlbedo,vec3(mUv,3.),pDx/165.,pDy/165.);
+                vec3 mRel = clamp(mPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
+                groundMod = mix(vec3(1.),mRel*(.78+.44*mPhoto.a),photoVis);
+                if(heathSurface){
+                  // Reuse the outwash normal tap for low clumps inside a
+                  // cleared flight path. Keep their relief below the trees.
+                  lowHeath = textureGrad(patterns,vec3(tipsUV/215.,0.),tipsDx,tipsDy);
+                  mN = (lowHeath.rg-.5)*1.58;
+                }else{
+                  // Remove the measured mean normal of the packed outwash layer.
+                  vec4 mNormS = textureGrad(pbrNormal,vec3(mUv,3.),pDx/165.,pDy/165.);
+                  mN = vec2(mNormS.r-.461,.477-mNormS.g)*(2.8*photoVis);
+                }
               }
               float openGround = 1.-smoothstep(.52,.82,land.z)*smoothstep(240.,620.,dist);
-              float nearVis = (1.-smoothstep(100.,260.,dist))*openGround;
-              if(nearVis>0.){
-                vec2 gNorm = vec2(0.);
-                // Keep roots, leaves and bark at walking scale. Fade out before
-                // the 5.2 m tile mips flat so flight altitudes keep macro detail.
-                vec4 gPhoto = hexPbr(p/5.2,pDx/5.2,pDy/5.2,2.,gNorm);
-                vec3 gRel = clamp(gPhoto.rgb/vec3(.290,.248,.116),vec3(.42),vec3(1.75));
-                float dryMix = clamp(.28+.48*upland+.28*(1.-dampSlope),0.,1.);
-                if(dist<28.){
-                  // Outwash averages .61, moss .51 in the packed height strip.
-                  float outwash = mPhoto.a-.10;
-                  dryMix = heightSplat(dryMix,outwash-gPhoto.a+grit.b-.5,nearGround);
-                  groundHeight = mix(gPhoto.a,outwash,dryMix);
+              float nearVis = (1.-smoothstep(38.,92.,dist))*openGround;
+              if(dist<28.) groundHeight = mix(.5,grit.b,.7);
+              // Twigs and leaves of the wood floor at their true size, in the
+              // same patches as the relief. Open ground has plants of its own.
+              float woodFloor = nearVis*max(floorLayer==0. ? 1.-floorMix : 0.,floorNext==0. ? floorMix : 0.);
+              if(woodFloor>0.){
+                vec2 gUv = here/2.5+shiftNear, gDx = pDx/2.5, gDy = pDy/2.5;
+                vec4 gPhoto = textureGrad(pbrAlbedo,vec3(gUv,2.),gDx,gDy);
+                vec2 gNorm = photoNormal(textureGrad(pbrNormal,vec3(gUv,2.),gDx,gDy).rg,2.);
+                if(shiftShare>.01){
+                  vec2 bUv = here/2.5+shiftNext;
+                  vec4 besidePhoto = textureGrad(pbrAlbedo,vec3(bUv,2.),gDx,gDy);
+                  float splat = heightSplat(shiftShare,besidePhoto.a-gPhoto.a,1.);
+                  gPhoto = mix(gPhoto,besidePhoto,splat);
+                  gNorm = mix(gNorm,photoNormal(textureGrad(pbrNormal,vec3(bUv,2.),gDx,gDy).rg,2.),splat);
                 }
-                groundMod = mix(groundMod,mix(gRel*(.76+.48*gPhoto.a),groundMod,dryMix),nearVis);
-                mN = mix(mN,mix(gNorm,mN,dryMix*.55),nearVis);
-              }
-              float midVis = smoothstep(120.,260.,dist)*(1.-smoothstep(1600.,2800.,dist))*openGround;
-              if(midVis>0.){
-                // Mid-scale ~40 m tundra/scrub relief bridges walking moss and
-                // 165 m outwash so flight-altitude valley floors stay textured.
-                mat2 mTurn = mat2(.6,.8,-.8,.6);
-                vec2 midUv = (mTurn*p)/40.;
-                vec2 midDx = (mTurn*pDx)/40., midDy = (mTurn*pDy)/40.;
-                vec4 midPhoto = textureGrad(pbrAlbedo,vec3(midUv,3.),midDx,midDy);
-                vec4 midNormS = textureGrad(pbrNormal,vec3(midUv,3.),midDx,midDy);
-                vec3 midRel = clamp(midPhoto.rgb/vec3(.219,.147,.106),vec3(.45),vec3(1.75));
-                vec2 midN = (vec2(midNormS.r-.461,.477-midNormS.g)*2.8)*mTurn;
-                groundMod = mix(groundMod,groundMod*mix(vec3(1.),midRel*(.82+.36*midPhoto.a),.62),midVis);
-                mN += midN*(.58*midVis);
+                vec3 gRel = clamp(gPhoto.rgb/vec3(.290,.248,.116),vec3(.35),vec3(2.));
+                if(dist<28.) groundHeight = mix(groundHeight,gPhoto.a,.6*woodFloor);
+                groundMod = mix(groundMod,gRel*(.62+.76*gPhoto.a),woodFloor);
+                mN = mix(mN,gNorm,woodFloor);
               }
               // The photograph repeats every 165 m. Far off on open ground it
               // would line up in rows, so leave the broad colours to themselves.
@@ -461,7 +469,7 @@ export function terrain(
               // The warm end of the packed tint marks dry litter.
               float growth = clamp(3.*(grain.b-.32)+.5*(.5-grit.a),0.,1.);
               if(dist<28.) growth = heightSplat(growth,.5-grit.b+.5*(.5-groundHeight),nearGround);
-              vec3 carpet = mix(vec3(.036,.018,.009),vec3(.173,.207,.068),growth);
+              vec3 carpet = mix(vec3(.082,.052,.028),vec3(.150,.176,.060),growth);
               carpet += vec3(.137,.163,.226)*max(0.,.5-grit.a);
               carpet = mix(carpet,vec3(.225,.11,.032),clamp((grit.a-.6)*2.8,0.,1.));
               // Fallen needles gather under the fixed canopy. Let the
@@ -473,7 +481,9 @@ export function terrain(
               carpet = mix(carpet,duff,litter*.87);
               // Tint the scanned relief without painting over its fine contrast.
               carpet *= clamp(groundMod,vec3(.55),vec3(1.55));
-              moss = mix(moss,carpet,.58*(1.-smoothstep(45.,195.,dist)));
+              // In the open it only stained the ground in dark smudges.
+              float wooded = max(smoothstep(.05,.4,skyCover),smoothstep(.12,.42,land.z+.3*(rough.b-.5)));
+              moss = mix(moss,carpet,.58*wooded*(1.-smoothstep(45.,195.,dist)));
             }
             // Drainage separates dark peat seams from the dry, raised
             // lichen before tree colours enter the composite.
@@ -495,25 +505,8 @@ export function terrain(
               litter *= 1.+macroVis*smoothstep(55.,250.,dist)*(1.75*(lowHeath.b-.18)-.45*(lowHeath.a-.43));
               moss = mix(moss,scrub*litter,regrowth);
             }
-            // From the air the floor of a wood is blueberry, moss, dead grass and
-            // litter in clumps a metre or so across. The crown map at bush
-            // scale gives them rounded tops, shaded feet and their own relief.
-            float scrubby = smoothstep(16.,48.,dist)*(1.-smoothstep(420.,900.,dist))*(1.-wet);
-            if(scrubby>0.){
-              vec2 lean = vec2(5.,-3.)*(grain.b-.5);
-              vec4 bush = textureGrad(patterns,vec3((mat2(.6,.8,-.8,.6)*p+lean)/38.,0.),
-                (mat2(.6,.8,-.8,.6)*pDx)/38.,(mat2(.6,.8,-.8,.6)*pDy)/38.);
-              float kindOf = rough.b+.55*(grain.b-.5)+.35*(bush.a-.43);
-              vec3 leafy = mix(vec3(.052,.074,.026),vec3(.128,.118,.042),smoothstep(.40,.62,kindOf));
-              leafy = mix(leafy,vec3(.132,.058,.030),smoothstep(.60,.78,kindOf+.12*heath));
-              leafy = mix(leafy,vec3(.038,.050,.024),smoothstep(.42,.22,kindOf));
-              float tuft = smoothstep(.02,.42,bush.b);
-              vec3 floorTone = mix(vec3(.088,.068,.043),moss,.35);
-              vec3 scene = mix(floorTone,leafy*(1.15+1.9*bush.b),tuft);
-              float share = scrubby*(.46+.34*smoothstep(.1,.6,land.z))*(1.-lichen)*smoothstep(.72,.9,slope);
-              moss = mix(moss,scene*mix(vec3(1.),groundMod,.5),share);
-              groundPbrNorm += ((bush.rg-.5)*mat2(.6,.8,-.8,.6))*(1.5*share);
-            }
+            ${quiltFloor}
+            ${floorTone}
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){
@@ -614,9 +607,12 @@ export function terrain(
             if(dist<420.){
               // Thin paths follow the dry bench above the cut, disappearing in bogs.
               float path = abs(land.x-36.-41.*broad.b-5.*rough.b);
-              float trail = (1.-smoothstep(.16,.62+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
+              path += .35*(grit.b-.5)+.45*(grain.b-.5);
+              float trail = (1.-smoothstep(.20,.60+dist*.001,path))*(1.-smoothstep(120.,420.,dist));
               float pathCover = trail*(1.-bog)*smoothstep(.88,.99,slope);
-              moss = mix(moss,stones*.69,pathCover);
+              // Feet wear through to brown earth, lighter where it dries.
+              vec3 trodden = mix(vec3(.066,.043,.024),vec3(.150,.104,.058),smoothstep(.3,.7,grain.b+.5*(grit.b-.5)));
+              moss = mix(moss,trodden,.9*pathCover);
               crownWeight *= 1.-pathCover;
             }
             soil = moss;
@@ -668,8 +664,8 @@ export function terrain(
             #endif
           }
           #ifdef TERRAIN_FIELDS
-          if(dist<14000. && max(abs(off.x),abs(off.y))<21980.){
-            vec2 way = wayAt(p);
+          if(wayLine.x<900.){
+            vec2 way = wayLine;
             float off = abs(way.x)+.7*(grain.b-.5)+.5*(rough.b-.5);
             float foot = max(length(pDx),length(pDy));
             // Brush is cut back along both sides. Grass and fireweed take over.
@@ -691,6 +687,12 @@ export function terrain(
               vec3 bedTone = mix(earth,grit,road)*mix(.86,1.13,worn);
               float weeds = road*smoothstep(.38,.62,.55*grain.b+.45*grit.b)*(1.-smoothstep(.16,.48,abs(way.x+.5*(rough.b-.5))+.7*(grain.b-.5)))*(1.-smoothstep(.3,1.2,foot));
               bedTone = mix(bedTone,vec3(.092,.096,.036),.7*weeds);
+              if(dist<900.){
+                // Loose stones and packed fines, as on the runways.
+                vec4 stone = textureGrad(pbrAlbedo,vec3(p/16.,3.),pDx/16.,pDy/16.);
+                float fines = clamp(dot(stone.rgb,vec3(.3,.58,.12))/.16,.68,1.32)*(.86+.28*stone.a);
+                bedTone *= mix(1.,fines,.6*smoothstep(10.,30.,dist)*(1.-smoothstep(450.,900.,dist)));
+              }
               soil = mix(soil,bedTone,bedCover);
               groundPbrNorm *= 1.-.7*bedCover*worn;
               rock *= 1.-bedCover;

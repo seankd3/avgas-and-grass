@@ -356,12 +356,13 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     #define textureGrad(s,uv,dx,dy) sampleTap()
     #define textureLod(s,uv,lod) sampleTap()
     #define varying
+    const vec3 cameraPosition = vec3(0.);
     ${source.slice(source.indexOf('varying vec4 species'), source.indexOf('#define LAMBERT'))}
     void main(){
       uint i = gl_GlobalInvocationID.x;
       vec4 diffuseColor = vec4(1.);
       vec4 land = vec4(100.,100.,0.,0.), strip = vec4(0.), species = vec4(0.);
-      vec3 ground, up, vViewPosition;
+      vec3 ground, up, vViewPosition, toEye = vec3(0.);
       ${cases.map(([height, normal, distance, boundary], i) =>
         `if(i==${i}u){ ground=vec3(0.,${height}.,0.); up=vec3(${normal}); vViewPosition=vec3(0.,0.,${distance}.); land.y=${boundary}.; }`
       ).join('\n')}

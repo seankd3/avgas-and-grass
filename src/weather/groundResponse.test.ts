@@ -261,13 +261,15 @@ function compute(input: string, cases: number) {
 
 // The mud itself, over 400 points of noise like the ground's own for each case.
 it('makes puddles that grow and join, bogs in low ground, water in ruts and ice in frost, and leaves dry ground alone', ({ skip }) => {
-  type Ground = { soak?: number; frozen?: number; hollow?: number; sunk?: number; rain?: number; steep?: number; halo?: number }
+  type Ground = { soak?: number; frozen?: number; hollow?: number; sunk?: number; rain?: number; steep?: number; halo?: number; from?: number }
   const cases: Ground[] = [
     { soak: 0 }, { soak: .3 }, { soak: .6 }, { soak: 1 },
     { soak: 1, hollow: -.5 }, { soak: 1, hollow: .6 }, { soak: .6, hollow: .6 },
     { soak: 0, sunk: .09 }, { soak: .9, sunk: .09, hollow: -.5, halo: .25 }, { soak: .9, sunk: .02, hollow: -.5 }, { frozen: .9, sunk: .09, hollow: -.5, halo: .25 },
     { soak: .2, sunk: .04 }, { soak: .2, sunk: .04, rain: 1 }, { soak: 1, steep: .9 },
     { soak: .9, hollow: -.5 }, { soak: .9, hollow: -.5, halo: .15 }, { soak: .1, hollow: -.5, halo: .15 }, { soak: .1, hollow: -.5 },
+    // The same soaked low ground from 800 m off, looking down on it and looking across it.
+    { soak: 1, hollow: 1, from: .8 }, { soak: 1, hollow: 1, from: .1 },
   ]
   const f = (n = 0) => n.toFixed(4), outs = ['standing', 'slick', 'light', 'ice'] as const
   const input = `#version 310 es
@@ -287,15 +289,20 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
         vec4 track = vec4(0.), diffuseColor = vec4(.2);
         vec3 trackShape = vec3(0.), axis = vec3(0.,1.,0.), ground = vec3(0.,50.,0.), lying = vec3(0.);
         float slope = 1., standing = 0., slick = 0., ice = 0.;
+        float dist = 10., look = 1.;
         nearMark = 0.;
-        ${cases.map((c, i) => `if(kase==${i}u){ nearMark=${f(c.halo)}; wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; }`).join('\n')}
+        ${cases.map((c, i) => `if(kase==${i}u){ nearMark=${f(c.halo)}; wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; ${c.from ? `dist=800.; look=${f(c.from)};` : ''} }`).join('\n')}
         float wxFrozen = wxLain.w>0. ? 1. : 0.;
         vec3 wxHere = laying(lying,wxLying.zw,0.,max(wxLying.y,wxLain.w));
-        vec4 rough = vec4(.5,.5,bell(n*3u+1u),.5), grain = vec4(.5,.5,bell(n*3u+50000u),.5), grit = vec4(.5,.5,bell(n*3u+90000u),.5);
-        const float crownWeight = 0., rock = 0., snow = 0., iceCover = 0., pool = 0., wet = 0., wxDust = 0., closeHollow = 0., gravel = 0., dist = 10., kind = 0.;
+        // Far off, one point covers metres of ground and the fine noise has blurred away.
+        float fine = dist>100. ? .1 : 1., foot = dist>100. ? 1.5 : .002;
+        vec3 wxRay = vec3(0.,-look*dist,0.);
+        vec4 rough = vec4(.5,.5,mix(.5,bell(n*3u+1u),fine),.5), grain = vec4(.5,.5,mix(.5,bell(n*3u+50000u),fine),.5), grit = vec4(.5,.5,mix(.5,bell(n*3u+90000u),fine),.5);
+        vec4 broad = vec4(.5,.5,bell(n*3u+130000u),.5);
+        const float crownWeight = 0., rock = 0., snow = 0., iceCover = 0., pool = 0., wet = 0., wxDust = 0., closeHollow = 0., gravel = 0., kind = 0.;
         const vec2 edge = vec2(0.);
         const bool submerged = false;
-        vec2 p = vec2(float(n)*.31,float(n)*.17), pDx = vec2(.002,0.), pDy = vec2(0.,.002);
+        vec2 p = vec2(float(n)*.31,float(n)*.17), pDx = vec2(foot,0.), pDy = vec2(0.,foot);
         ${groundMud}
         float values[4] = float[4](standing,slick,dot(diffuseColor.rgb,vec3(1./3.)),ice);
         total += values[which];
@@ -305,7 +312,7 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
   const counts = compute(input, cases.length * outs.length)
   if (!counts) return skip('Needs Mesa, EGL/GLES development headers and cc')
   // Thousandths, averaged over the points.
-  const [dry, damp, wet, soaked, high, low, lowDamp, dryRut, wetRut, faint, icyRut, drying, raining, steep, turf, torn, firm, firmBeside] = cases.map((_, i) =>
+  const [dry, damp, wet, soaked, high, low, lowDamp, dryRut, wetRut, faint, icyRut, drying, raining, steep, turf, torn, firm, firmBeside, above, across] = cases.map((_, i) =>
     Object.fromEntries(outs.map((k, j) => [k, counts[i * outs.length + j]])) as Record<(typeof outs)[number], number>)
   expect(dry).toMatchObject({ standing: 0, slick: 0, ice: 0 })
   expect(dry.light).toBeCloseTo(200, -1)
@@ -314,7 +321,12 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
   expect(wet.standing).toBeLessThan(soaked.standing)
   expect(soaked.standing).toBeGreaterThan(50)
   expect(soaked.standing).toBeLessThan(400)
-  // From the air the low ground is dark and half under water, and the high ground pale.
+  // A soaked meadow is dark with water in it, never a lake, however low it lies or far off it is.
+  expect(low.standing).toBeLessThan(500)
+  expect(above.standing).toBeGreaterThan(20)
+  expect(above.standing).toBeLessThan(350)
+  expect(across.standing).toBeLessThan(.3 * above.standing)
+  expect(above.light).toBeLessThan(.6 * dry.light)
   expect(low.standing).toBeGreaterThan(3 * high.standing)
   expect(low.light).toBeLessThan(.4 * high.light)
   expect(lowDamp.standing).toBeLessThan(low.standing)

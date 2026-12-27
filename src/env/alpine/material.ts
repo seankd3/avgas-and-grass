@@ -100,6 +100,10 @@ export const highCountry = /* glsl */ `
     // and warm iron-oxide ribs modulated by real photogrammetry rock albedo.
     // The sea has long washed the silt from its own cliffs.
     float cutbank = (1.-upland)*(1.-smoothstep(.66,.92,slope))*smoothstep(50.,170.,land.x);
+    #ifdef TERRAIN_FIELDS
+      // A bank of silt is small. Where the whole side of a valley is steep, it is rock.
+      if(cutbank>0.) cutbank *= 1.-smoothstep(.17,.34,length(textureLod(worldRelief,reliefUV,4.).rg*2.-1.));
+    #endif
     float chute = smoothstep(.34,.66,seams+.28*blocks+.38*hollow+.34*(1.-macroPbr.a)+.20*(1.-midPbr.a));
     // Loose fans spread below the wall. Older, flatter shoulders hold
     // lichen on the tops of stable blocks, away from the active chutes.

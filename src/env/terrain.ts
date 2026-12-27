@@ -11,6 +11,8 @@ import { groundRelief } from './tundra'
 import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
 import { calving } from './alpine/calving'
+import { shoreField } from './water/shoreField'
+import { coastline, tideBands, tideline } from './water/tideline'
 import { stack } from '../render/stack'
 import { createPbrTerrain, highCountry, pbrTerrainLib, terrainLighting } from './pbrTerrain'
 import { baseline } from '../wilderness/seasons'
@@ -161,6 +163,7 @@ export function terrain(
       ${wedgeLib}
       ${mudLib}
       ${carpetLib}
+      ${tideBands}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -367,6 +370,7 @@ export function terrain(
             // Bars and outwash the rivers left lie as bare as a beach.
             shore = max(shore,region*smoothstep(.34,.62,water.a+.34*(grain.b-.5)+.2*(rough.b-.5))*smoothstep(.76,.93,slope));
           #endif
+          ${coastline}
           float glacier = land.w;
           // Soil holds on gentle benches well above the trees. Only the
           // slopes and the high ground are swept down to bare rock.
@@ -638,6 +642,9 @@ export function terrain(
                 silt *= 1.+.42*region*(water.a-.5);
               #endif
               vec3 strand = mix(silt,stones,bar)*(1.-.56*cut);
+              // The sea washes out the silt and leaves grey sand, with shingle above.
+              float shingle = smoothstep(.30,.62,bar*.55+.34*smoothstep(.3,1.5,ground.y)+.5*(rough.b-.5));
+              strand = mix(strand,mix(vec3(.158,.152,.138),vec3(.205,.204,.198),shingle)*(.72+.56*seams),coast);
               if(dist<320.){
                 // Modulate riverbank cobbles with Layer 1 photogrammetry so the
                 // dry/damp bank matches the warm pebbles below y = 0.48 m.
@@ -711,6 +718,7 @@ export function terrain(
           #endif
           float rockBase = rock;
           ${highCountry}
+          ${tideline}
           iceCover = max(iceCover,extent);
           crownWeight *= (1.-rockBase)*(1.-extent);
           glint = iceLight;
@@ -923,17 +931,18 @@ export function terrain(
         )
   }
   const tiles = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record)
-  const rocks = rockField(scene, pbr)
+  const rocks = rockField(scene, pbr), strewn = shoreField(scene, pbr)
   const fronts = calving(scene, pbr)
   material.addEventListener('dispose', fronts.dispose)
   const update = Object.assign((eye: T.Vector3) => {
     tiles(eye)
     rocks(eye)
+    strewn(eye)
     fronts(eye)
   }, {
     /** What the ground is drawn with, for whatever is heaped on it. */
     material,
-    pendingTiles: () => tiles.pendingTiles() + (rocks.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
+    pendingTiles: () => tiles.pendingTiles() + (rocks.pending() || strewn.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),
   })
   const setAov = devAov

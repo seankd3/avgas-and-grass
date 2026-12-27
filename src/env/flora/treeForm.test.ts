@@ -52,11 +52,13 @@ it('gives the two spruces and the two common hardwoods distinct silhouettes', ()
   }
   for (const id of [4, 5, 6, 7]) {
     const f = form('black', id)
-    // A narrow spire with a slight club, closing to a thin leader.
-    expect(reach(f, 0.78, 0.9)).toBeGreaterThan(0.85 * reach(f, 0.45, 0.72))
-    expect(reach(f, 0.78, 0.9)).toBeLessThan(1.15 * reach(f, 0.45, 0.72))
-    expect(reach(f, 0.91, 1)).toBeLessThan(0.6 * reach(f, 0.78, 0.9))
-    expect(reach(f, 0.96, 1)).toBeLessThan(0.3 * reach(f, 0.78, 0.9))
+    // A narrow spire that tapers all the way, with a dense top before its thin
+    // leader. As wide above as in the middle, it reads as a post from the air.
+    expect(reach(f, 0.45, 0.72)).toBeLessThan(0.85 * reach(f, 0, 0.35))
+    expect(reach(f, 0.78, 0.9)).toBeGreaterThan(0.4 * reach(f, 0.45, 0.72))
+    expect(reach(f, 0.78, 0.9)).toBeLessThan(0.85 * reach(f, 0.45, 0.72))
+    expect(reach(f, 0.91, 1)).toBeLessThan(0.95 * reach(f, 0.78, 0.9))
+    expect(reach(f, 0.96, 1)).toBeLessThan(0.55 * reach(f, 0.78, 0.9))
     // In metres: the species width ratio scales each prototype.
     expect(reach(f, 0.45, 0.72) * ratio.black).toBeLessThan(0.75 * reach(form('white', id - 4), 0.45, 0.72) * ratio.white)
   }

@@ -381,7 +381,12 @@ export function terrain(
           float glacier = land.w;
           // Soil holds on gentle benches well above the trees. Only the
           // slopes and the high ground are swept down to bare rock.
-          float turf = smoothstep(.90,.975,slope+.05*(rough.b-.5))*(1.-smoothstep(600.,800.,h));
+          float turfTop = 1.-smoothstep(600.,800.,h);
+          #ifdef TERRAIN_FIELDS
+            // The simulation knows how high plants climb here. Height alone is only a guess.
+            turfTop = mix(turfTop,1.-smoothstep(.38,.72,coverMap.b+.3*(rough.b-.5)+.2*(grain.b-.5)),region);
+          #endif
+          float turf = smoothstep(.90,.975,slope+.05*(rough.b-.5))*turfTop;
           rock = max(1.-smoothstep(.75,.93,slope+m*.12),smoothstep(230.,520.,h)*(1.-.9*turf));
           #ifdef TERRAIN_FIELDS
             float outcrop = coverMap.b*(1.-.56*water.b);

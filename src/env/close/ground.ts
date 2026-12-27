@@ -51,6 +51,7 @@ function site(x: number, z: number, grow: number, scale: number): Site {
 
 /** The land as one ring sees it: shrunk, so that its rocks grow with the ring. */
 export const ground = (scale = 1): Ground => ({
+  scale,
   height: (x, z) => altitude(x * scale, z * scale) / scale,
   site: (x, z) => site(x * scale, z * scale, 4 * scale, scale),
 })

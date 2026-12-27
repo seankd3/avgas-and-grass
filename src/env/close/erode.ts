@@ -29,6 +29,8 @@ export type Site = {
   runoff: number
 }
 export type Ground = {
+  /** How many times larger than life this ring sees the land. */
+  scale?: number
   height(x: number, z: number): number
   site(x: number, z: number): Site
 }
@@ -105,6 +107,9 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
   for (let j = 0; j < wide; j++)
     for (let i = 0; i < wide; i++) coarse[j * wide + i] = ground.height(x0 + i - 2, z0 + j - 2)
 
+  // Rock breaks alike at every size, so a wide ring may draw it larger. Frost,
+  // roots and soil only ever raise lumps of their own size.
+  const lumps = (ground.scale ?? 1) ** -0.8
   const cut = { lift: 0, edge: 0, far: 0 }, small = { ...cut }, great = { ...cut }, split = { ...cut }
   const row = new Float32Array(4)
   for (let j = 0, c = 0; j < side; j++) {
@@ -146,7 +151,7 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
         tough = clamp(0.05 + 0.3 * (1 - smooth(0, 0.25, small.edge)) - 0.12 * bed, 0.015, 0.5)
       }
       // Frost heaves turf into hummocks. Ice wears into cups.
-      const turf = plants * (1 - smooth(0.25, 0.7, slope)) * (1 - stone)
+      const turf = plants * (1 - smooth(0.25, 0.7, slope)) * (1 - stone), rise = turf * lumps
       if (turf > 0.02) {
         // Heaved ground is rough at every size: swells, then mounds, then lumps,
         // each bent by the larger one. Wet peat fills the lows level between them.
@@ -155,19 +160,19 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
         const mound = noise(u / 2.1, w / 1.8, 59), lump = noise(u / 0.83 + 3 * mound, w / 0.95, 60)
         const heave = 0.3 * swell + 0.24 * mound + 0.15 * lump
         const sunk = -0.07
-        start += turf * (heave > sunk ? heave : sunk + 0.25 * (heave - sunk))
+        start += rise * (heave > sunk ? heave : sunk + 0.25 * (heave - sunk))
         // Tussocks stand in some hollows and not in others, no two of a size.
         const crowd = smooth(0.02, 0.24, noise(x / 11, z / 9, 51))
         if (crowd > 0) {
           block(u * 0.6 + x * 0.4, w * 0.6 + z * 0.4, 1.05, 51, small)
           const tall = clamp(small.lift + 0.4)
-          start += turf * crowd * 0.26 * tall * (1 - smooth(0.05, 0.3 + 0.3 * tall, small.far + 0.25 * lump))
+          start += rise * crowd * 0.26 * tall * (1 - smooth(0.05, 0.3 + 0.3 * tall, small.far + 0.25 * lump))
         }
         // On a slope the thawed turf creeps downhill in lobes with a steep front.
         const creep = smooth(0.1, 0.2, slope)
         if (creep > 0) {
           const step = h / (0.5 + 1.6 * slope) + 1.5 * noise(x / 13, z / 12, 63) + 0.5 * mound, part = step - Math.floor(step)
-          start += turf * creep * 0.22 * (part < 0.82 ? 0.5 - part / 0.82 : (part - 0.82) / 0.18 - 0.5)
+          start += rise * creep * 0.22 * (part < 0.82 ? 0.5 - part / 0.82 : (part - 0.82) / 0.18 - 0.5)
         }
       }
       const frozen = w0 * (s0.wedges ?? 0) + w1 * (s1.wedges ?? 0) + w2 * (s2.wedges ?? 0) + w3 * (s3.wedges ?? 0)
@@ -181,7 +186,7 @@ export function erode(left: number, top: number, ground: Ground): Square | undef
       }
       // Bare soil lies unevenly, so runoff gathers instead of sheeting.
       const earth = (1 - stone) * (1 - turf)
-      if (earth > 0.02) start += earth * (0.75 * noise(x / 9, z / 8, 54) + 0.34 * noise(x / 3.4, z / 3.8, 55) + 0.13 * noise(x / 1.3, z / 1.2, 56))
+      if (earth > 0.02) start += earth * lumps * (0.75 * noise(x / 9, z / 8, 54) + 0.34 * noise(x / 3.4, z / 3.8, 55) + 0.13 * noise(x / 1.3, z / 1.2, 56))
       if (ice > 0.02) start -= ice * (0.5 * Math.abs(noise(x / 1.1, z / 1.3, 61)) + 0.7 * noise(x / 6, z / 4.6, 62))
       // Gravel arrives as low bars with a skin of cobbles.
       let cover = gravel * (0.5 + 0.5 * noise(x / 4.2, z / 3.4, 71)) + (1 - stone) * 0.4 + stone * 0.03

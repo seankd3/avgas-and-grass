@@ -326,7 +326,7 @@ function black(id: number, radius: number): Form {
       return conifer(bough(start, angle, t, length, -(y - 0.012) * (0.75 + 0.25 * form())), rng, 0.6)
     }
     if (part === 1) {
-      let length = 0.5 * (0.6 + 0.36 * form()) * (1 - 0.35 * (t - 0.1) / 0.7)
+      let length = 0.5 * (0.66 + 0.34 * form()) * (1 - 0.68 * (t - 0.08) / 0.74)
       length *= shelter(angle, t, id)
       if (form() < 0.14) length *= 0.55
       if (t < 0.45 && form() < 0.22 && snags-- > 0)
@@ -339,7 +339,7 @@ function black(id: number, radius: number): Form {
       return conifer(bough(start, angle, t, length, Math.min(0.995 - y, length * (0.1 + 0.2 * form()))), rng, 0.2)
     }
     const bell = 0.62 + 0.38 * Math.sin((Math.PI * (t - 0.77)) / 0.14)
-    const length = 0.5 * (0.52 + 0.24 * form()) * bell * shelter(angle, t, id)
+    const length = 0.5 * (0.3 + 0.16 * form()) * bell * shelter(angle, t, id)
     const cone = t > 0.82 && cones-- > 0
     return conifer(bough(start, angle, t, length, length * (-0.1 + 0.25 * form()), { cone }), rng, 0.25, 1.2)
   })

@@ -1,4 +1,4 @@
-import { blend, clamp, noise } from '../../land'
+import { blend, clamp, noise, smooth } from '../../land'
 
 // Indices in groundModels().cover. Three sprays for upright plants,
 // five for cushions, and a fan of arched blades up close.
@@ -41,6 +41,13 @@ export function localRelief(x: number, z: number, surface: (x: number, z: number
   }
 }
 
+// How closely low shrubs, lichen and sedge knit together on open ground, from
+// 0 in a wood or on stones to 1 on good tundra.
+export function heathMat(e?: { tussock: number; heath: number; permafrost: number; dwarfBirch: number; canopy: number; scree: number }) {
+  if (!e) return 0
+  return clamp(1.3 * (e.tussock + e.heath + e.dwarfBirch) + .7 * e.permafrost) * (1 - smooth(.2, .55, e.canopy)) * (1 - smooth(.15, .6, e.scree))
+}
+
 // Both rings share the same openings, independent of the plot seed.
 export function exposedLitter(patch: number, heath: number) {
   return 0.72 * patch + 0.28 * heath < 0.36
@@ -65,6 +72,7 @@ export function groundGroup(site: {
   shore?: number
   y?: number
   verge?: boolean
+  mat?: number
   habitat?: { burnAge: number; dwarfBirch: number }
 }) {
   const { x, z, inner, roll, patch, heath, shade, wet, rise, fallen, shore, y, habitat } = site
@@ -78,6 +86,13 @@ export function groundGroup(site: {
     // Active flood-scoured gravel bars near the waterline carry sparse
     // riparian grass/blades rather than forest-floor moss cushions.
     const strand = !fallen && shore !== undefined && y !== undefined && shore < 11 && y < 1.5 && shade < 0.45
+    // Tundra leaves no gaps. Lichen and moss fill in between shrubs no higher
+    // than an ankle, with the blades of sedge standing over them.
+    if (site.mat && site.mat > .35 && !strand && !fallen) {
+      if (cushion) return wet ? plant.moss : heath > .5 ? plant.reindeer : plant.lichen
+      if (blades && (wet ? roll > .68 : roll > .84)) return plant.blades
+      return patch + .3 * (light - .5) > .5 ? plant.berry : heath > .42 ? plant.dwarf : plant.grass
+    }
     if (cushion || blades) {
       if (strand) {
         if (blades && light > 0.34) return plant.blades
@@ -89,7 +104,9 @@ export function groundGroup(site: {
       if (light < (wet ? 0.61 : 0.38) || (wet && cushion)) return plant.moss
       if (blades) return plant.blades
     }
-    if (fallen || light < 0.27) return
+    if (fallen) return
+    // Blueberry and crowberry stand the shade that grass does not.
+    if (light < 0.27) return shade > .3 && heath > .3 ? plant.berry : undefined
     return plant.grass
   }
   // Trade existing coarse grass slots for flowering drifts and wet tussocks.

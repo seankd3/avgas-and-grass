@@ -9,7 +9,8 @@ import { PlantWind } from './wind'
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
   const scene = new T.Scene(), shade = new T.Texture()
   sward(scene, shade, new PlantWind())
-  expect(scene.children).toHaveLength(1)
+  // The grass, and the shrubs that carry on past it.
+  expect(scene.children).toHaveLength(2)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   expect(mesh.material.transparent).toBe(false)
   const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
@@ -69,7 +70,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   const { system } = weather(scene, shade)
   system.update(new T.PerspectiveCamera())
   sward(scene, shade, new PlantWind(system))
-  const mesh = scene.children.at(-1) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const mesh = scene.children.at(-2) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
   expect(shader.fragmentShader).toContain('float through = leafTransmission')

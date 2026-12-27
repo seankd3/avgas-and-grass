@@ -62,6 +62,8 @@ function riverBar(x: number, z: number) {
   const bare = ecology(x, z)?.scree ?? 0
   return bare > 0.35 && runoff(x, z)!.area > 300 ? smooth(0.35, 0.9, bare) : 0
 }
+// How far the crowns close overhead, from the survey where there is one.
+const crowns = (x: number, z: number) => ecology(x, z)?.canopy ?? canopy(x, z)
 const along = (x: number, z: number) => runoff(x, z)?.angle ?? 0
 
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
@@ -226,13 +228,15 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
-  for (let k = 0; k < 28 && vertexCount() < 54000; k++) {
+  // Old forest is strewn with timber, so try more often where the trees close.
+  const littered = [.25, .75].some(u => [.25, .75].some(v => crowns(left + u * size, top + v * size) > .4))
+  for (let k = 0; k < (littered ? 84 : 28) && vertexCount() < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
     if (!propSafe(x, z)) continue
     const y = altitude(x, z)
     if (y < 1.6 || y > 430) continue
-    if (propRng() < 0.58) {
+    if (propRng() < 0.58 && k < 28) {
       const r = 0.62 + propRng() * 0.78
       if (!brokenStone(sink, propRng, x, z, r)) continue
       erratics.push({ x, z, r })
@@ -245,7 +249,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const cr = 0.16 + propRng() * 0.28
         if (propSafe(u, v)) scatterStone(sink, propRng, u, v, cr, 'cobble')
       }
-    } else if (y < 360 && bank(x, z) > 6 && canopy(x, z) > 0.12) {
+    } else if (y < 360 && bank(x, z) > 6 && crowns(x, z) > 0.12) {
       const a = propRng() * Math.PI * 2
       const len = 3.2 + propRng() * 3.4
       const dx = Math.cos(a) * len
@@ -477,10 +481,10 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       const tints = [mix(mix(moss, sedge, 0.55), lichen, 0.35 * bloom), mix(peat, moss, 0.55), mix(peat, humus, 0.45), peat]
       for (let j = 0, n = 4 + Math.floor(heave() * 6); j < n; j++) {
         const a = base + j * 2.39996, dist = 0.95 * Math.sqrt(j + 0.35)
-        const rx = 0.28 + 0.3 * heave() ** 1.25, rz = rx * (0.76 + 0.22 * heave())
-        const h = Math.min(0.18, 0.085 + 0.07 * (rx - 0.28) / 0.3 + 0.025 * heave())
+        const rx = 0.26 + 0.2 * heave() ** 1.25, rz = rx * (0.76 + 0.22 * heave())
+        const h = 0.085 + 0.03 * (rx - 0.26) / 0.2 + 0.025 * heave()
         mound('hummock', x + Math.cos(a) * dist, z + Math.sin(a) * dist, heave() * Math.PI,
-          rx, rz, h, tints, value * (1.35 + 0.3 * heave()), heave)
+          rx, rz, h, tints, value * (0.92 + 0.3 * heave()), heave)
       }
     }
   }
@@ -558,7 +562,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
     const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)
-    const woods = canopy(x, z)
+    const woods = crowns(x, z)
     const boulderRoll = rng()
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
@@ -570,6 +574,8 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       dwarf = !willow && patch > 0.53
     const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
+      // Wind and frost shear the bushes of open tundra to knee height.
+      * (1 - 0.6 * (ecology(x, z)?.permafrost ?? 0) * (1 - smooth(0.1, 0.4, woods)))
     color.setHex(willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6)
     color.multiplyScalar(0.55 + rng() * 0.81)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
@@ -606,7 +612,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const y = altitude(x, z)
     if (y < 1.2 || y > 460) continue
     if (Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) > 0.85) continue
-    const woods = canopy(x, z)
+    const woods = crowns(x, z)
     const chance = woods > 0.05
       ? 0.55 + 0.35 * smooth(0.05, 0.45, woods)
       : y < 220

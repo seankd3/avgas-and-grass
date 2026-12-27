@@ -91,9 +91,9 @@ export function groveAtlas() {
               // Linear RGB, coverage weighted by the zero-filled gutters.
               // Lower shelves receive less sky light beneath the leader.
               const gain = tone * (.76 + .24 * ny / length) * (.82 + .26 * h)
-              color[p] = gain * (stem ? 29 : scrub ? 40 : leaf ? 84 + 28 * hue : 20 + 11 * hue)
-              color[p + 1] = gain * (stem ? 19 : scrub ? 36 : leaf ? 58 - 19 * hue : 34 + 6 * hue)
-              color[p + 2] = gain * (stem ? 12 : leaf ? 16 : 22 - 10 * hue)
+              color[p] = gain * (stem ? 29 : scrub ? 40 : leaf ? 92 + 28 * hue : 20 + 11 * hue)
+              color[p + 1] = gain * (stem ? 19 : scrub ? 36 : leaf ? 55 - 18 * hue : 34 + 6 * hue)
+              color[p + 2] = gain * (stem ? 12 : leaf ? 13 : 18 - 9 * hue)
               color[p + 3] = 255
               // View-space normal XY (positive Z), world height, openness.
               relief[p] = 127.5 * (1 + nx / length)

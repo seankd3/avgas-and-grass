@@ -973,7 +973,7 @@ export function terrain(
         )
   }
   const tiles = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record)
-  const rocks = rockField(scene, pbr), strewn = shoreField(scene, pbr)
+  const rocks = rockField(scene, pbr, fields), strewn = shoreField(scene, pbr)
   const fronts = calving(scene, pbr)
   material.addEventListener('dispose', fronts.dispose)
   const update = Object.assign((eye: T.Vector3) => {

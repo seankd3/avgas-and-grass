@@ -288,3 +288,19 @@ it.skipIf(!canCompile)('compiles the shader that colours each kind', () => {
   validate(shader.vertexShader, defines + 'in mat4 instanceMatrix; in vec3 instanceColor;', 'vert')
   validate(shader.fragmentShader, defines)
 })
+
+it.skipIf(!canCompile)('sinks rock into the lasting snow of the land around it, and its shadow with it', () => {
+  const white = { value: new T.DataArrayTexture(new Uint8Array(4), 1, 1, 1) }
+  const scene = new T.Scene(), land = { cover: white, middle: { value: new T.Vector2() } }
+  const field = rockField(scene, { albedo: white, normal: white }, land)
+  const mesh = scene.children[0] as T.InstancedMesh
+  for (const [material, base] of [[mesh.material, T.ShaderLib.lambert], [mesh.customDepthMaterial!, T.ShaderLib.depth]] as const) {
+    const shader = { uniforms: {} as Record<string, T.IUniform>, vertexShader: base.vertexShader, fragmentShader: base.fragmentShader }
+    ;(material as T.Material).onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms, undefined!)
+    // The land moves with the player, so both must hold the live maps.
+    expect(shader.uniforms.cover).toBe(land.cover)
+    expect(shader.uniforms.landMiddle).toBe(land.middle)
+    validate(shader.vertexShader, '#define USE_INSTANCING\n#define USE_INSTANCING_COLOR\nin mat4 instanceMatrix; in vec3 instanceColor;', 'vert')
+  }
+  field.dispose()
+})

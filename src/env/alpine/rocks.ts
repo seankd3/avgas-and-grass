@@ -112,6 +112,36 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
   return rocks
 }
 
+/** The snow and plants of the simulated land, as the ground shader reads them (fields.ts). */
+export type Cover = { cover: T.IUniform<T.DataArrayTexture>; middle: T.IUniform<T.Vector2> }
+/**
+ * Snowfields that never melt are metres deep. Most of the rock on them has gone
+ * under, and of the rest only the tops show. The ground shader takes its white
+ * from the same map.
+ */
+function drown<M extends T.Material>(material: M, land?: Cover) {
+  if (!land) return material
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey
+  material.onBeforeCompile = function (shader, renderer) {
+    before.call(this, shader, renderer)
+    shader.uniforms.cover = land.cover
+    shader.uniforms.landMiddle = land.middle
+    shader.vertexShader = 'uniform highp sampler2DArray cover; uniform vec2 landMiddle;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      vec3 stands = instanceMatrix[3].xyz;
+      float firn = smoothstep(.45,.8,textureLod(cover,vec3((stands.xz-landMiddle+22010.)/44020.,1.),0.).r);
+      if(firn>0.) {
+        float under = firn*mix(.45,1.9,fract(dot(stands.xz,vec2(.731,1.173))));
+        mvPosition += viewMatrix*vec4(0.,-under*length(instanceMatrix[0].xyz),0.,0.);
+        gl_Position = projectionMatrix*mvPosition;
+        ${material instanceof T.MeshDepthMaterial ? '' : 'rockSeat.x -= under;'}
+      }
+    `)
+  }
+  material.customProgramCacheKey = function () { return key.call(this) + '|drown' }
+  return material
+}
+
 const stoneDrop = sunkStone('length(instanceMatrix[0].xyz)')
 
 export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
@@ -231,8 +261,9 @@ function plots(radius: number, fine: boolean, inside = -1) {
 
 const capacity = { near: 420, far: 2600, scree: 5200 }
 
-export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
-  const material = rockMaterial(pbr), cast = bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
+export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>, land?: Cover) {
+  const material = drown(rockMaterial(pbr), land)
+  const cast = drown(bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop), land)
   // Every kind is cut once, before the first frame. A mesh takes up whichever
   // shape is in sight, so there are never more draws than shapes of one kind.
   const details = { near: 7, far: 2, scree: 1 }

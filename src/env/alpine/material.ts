@@ -48,7 +48,10 @@ export const highCountry = /* glsl */ `
   planes /= max(1e-4,dot(planes,vec3(1.)));
   planes = max(vec3(0.),planes-.06);
   planes /= max(1e-4,dot(planes,vec3(1.)));
-  if(rock>0. && extent<1.){
+  // Rock that lies wholly under ice is never seen, and it is the dearest thing here.
+  float iceFray = extent+.36*(seams-.5)+.42*(rough.b-.5)+.5*(grain.b-.5)+.26*(grit.b-.5);
+  float iceOver = mix(extent,smoothstep(.40,.60,iceFray-.05),1.-smoothstep(2000.,7000.,dist));
+  if(rock>0. && iceOver<.985){
     // Offset each projection with terrain-scale relief. A single
     // world-space coordinate keeps the three faces welded at ridges.
     vec3 q = ground + vec3(drift.x,43.*(broad.b-.5),drift.y);

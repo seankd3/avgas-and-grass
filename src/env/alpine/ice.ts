@@ -132,8 +132,7 @@ export const iceLib = /* glsl */ `
 /** Runs where \`extent\`, the share of glacier, is above zero. */
 export const iceGround = /* glsl */ `
     // Fields hold the ice at 20 m. Break its edge along the relief instead of fading it.
-    float frayed = extent+.36*(seams-.5)+.42*(rough.b-.5)+.5*(grain.b-.5)+.26*(grit.b-.5);
-    iceBlend = mix(iceBlend,smoothstep(.40,.60,frayed+.5*(iceBlend-extent)),(1.-smoothstep(2000.,7000.,dist)));
+    iceBlend = mix(iceBlend,smoothstep(.40,.60,iceFray+.5*(iceBlend-extent)),(1.-smoothstep(2000.,7000.,dist)));
     if(iceBlend>0.){
     vec3 sight = -toEye/max(length(toEye),.001);
     float foot = max(length(pDx),length(pDy))+.0005;

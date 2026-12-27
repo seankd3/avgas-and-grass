@@ -115,7 +115,7 @@ it.skipIf(!canCompile)
     const depth = new T.DepthTexture(800, 600)
     volume.renderSky(renderer, camera, 800, 600)
     volume.renderScene(renderer, camera, depth, 800, 600)
-    expect(draws).toHaveLength(3)
+    expect(draws).toHaveLength(5)
     const zeroLights = '#define NUM_DIR_LIGHTS 0\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 0\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
     const fullLights = `
       #define NUM_DIR_LIGHTS 1

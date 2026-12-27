@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
+import { shaderFunction } from '../../tests/shaderProbe'
 import { weather } from '../env/weather'
+import { compile, hasCompiler } from '../render/shaderTest'
 import { carriedForward, refreshOrder } from './volumetric'
 
 function setup() {
@@ -15,36 +16,42 @@ function setup() {
     render: (m: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) =>
       passes.push({ width: target!.width, height: target!.height, material: m.material, turn: m.material.uniforms.wxTurn?.value.toArray() }),
   } as unknown as T.WebGLRenderer
-  return { system, camera, sky: clouds.volumetric, passes, draw: () => clouds.volumetric.renderSky(renderer, camera, 1920, 1080) }
+  return { system, camera, renderer, sky: clouds.volumetric, passes, draw: () => clouds.volumetric.renderSky(renderer, camera, 1920, 1080) }
 }
 
-it('stays off unless asked for', () => {
-  const { sky, draw, passes } = setup()
-  expect(sky.quarter).toBe(false)
-  draw(); draw()
-  expect(passes.map(p => [p.width, p.height])).toEqual([[960, 540], [960, 540]])
-})
-
-it('marches a quarter of the rays, visits all four pixels and starts whole after a cut', () => {
-  const { system, camera, sky, draw, passes } = setup()
-  sky.quarter = true
+it('draws the sky as sharp as the land from a quarter of the rays, and forgets it all after a cut', () => {
+  const { system, camera, draw, passes } = setup()
+  const remembers = () => passes.at(-1)!.material.uniforms.wxHistoryValid.value
   draw()
-  expect(passes).toHaveLength(1)
+  expect(remembers()).toBe(0)
   for (let i = 0; i < 4; i++) draw()
-  expect(passes.slice(1).map(p => p.width)).toEqual([480, 960, 480, 960, 480, 960, 480, 960])
-  const turns = passes.filter(p => p.width === 480).map(p => p.turn!.join())
+  expect(remembers()).toBe(1)
+  expect(passes.slice(2).map(p => [p.width, p.height])).toEqual(Array(4).fill([[960, 540], [1920, 1080]]).flat())
+  const turns = passes.filter(p => p.width === 960).slice(1).map(p => p.turn!.join())
   expect(new Set(turns).size).toBe(4)
   expect(new Set(refreshOrder.map(o => o.join())).size).toBe(4)
   camera.position.x += 500
   draw()
-  expect(passes.at(-1)!.width).toBe(960)
-  expect(passes.at(-2)!.width).toBe(960)
+  expect(remembers()).toBe(0)
   draw()
+  expect(remembers()).toBe(1)
   system.set('rain', 0)
   system.update(camera)
-  const before = passes.length
   draw()
-  expect(passes).toHaveLength(before + 1)
+  expect(remembers()).toBe(0)
+})
+
+it('follows the eye from the last frame to this one', () => {
+  const { camera, draw, passes } = setup()
+  draw()
+  camera.position.x += 12
+  camera.rotation.y = 0.01
+  draw()
+  const { wxCamDelta, wxPrevFwd, wxCamFwd, wxPrevFrustum, wxFrustum } = passes.at(-1)!.material.uniforms
+  expect(wxCamDelta.value.x).toBeCloseTo(12)
+  expect(wxPrevFwd.value.x).toBeCloseTo(0)
+  expect(wxCamFwd.value.x).toBeCloseTo(-Math.sin(0.01))
+  expect(wxPrevFrustum.value.toArray()).toEqual(wxFrustum.value.toArray())
 })
 
 it('drops what it remembers when the neighbours have moved on', () => {
@@ -77,9 +84,10 @@ it('tracks a drifting wisp without a jump a viewer could catch', () => {
   expect(error).toBeLessThan(12 / 255)
 })
 
-it.skipIf(!canCompile)('compiles both passes', () => {
-  const { sky, draw, passes } = setup()
-  sky.quarter = true
-  draw(); draw()
-  for (const { material } of passes) validate(material.fragmentShader)
+it.skipIf(!hasCompiler)('compiles every cloud pass', () => {
+  const { camera, sky, renderer, draw, passes } = setup()
+  draw()
+  sky.renderScene(renderer, camera, new T.DepthTexture(1920, 1080), 1920, 1080)
+  expect(passes).toHaveLength(4)
+  for (const { material } of passes) expect(compile(material.fragmentShader, 'frag')).toBe('')
 })

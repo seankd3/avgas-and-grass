@@ -315,7 +315,6 @@ export function skyDome(
     rainMap.update(renderer, camera.position, atmosphere.time, atmosphere.conditions.rain + atmosphere.conditions.snow > 0.002,
       y - Math.max(0, altitude(x, z)))
   })
-  volumetric.quarter = new URLSearchParams(globalThis.location?.search).get('clouds') === 'quarter'
   const sky = new T.Mesh(
     new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({

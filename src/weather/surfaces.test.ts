@@ -315,13 +315,12 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   const depth = new T.DepthTexture(1280, 720)
   volume.renderSky(renderer, camera, 1280, 720)
   volume.renderScene(renderer, camera, depth, 1280, 720)
-  expect(draws).toHaveLength(2)
-  // Half-resolution cloud buffers (640x360 for 1280x720 world).
-  expect([draws[0].target!.width, draws[0].target!.height]).toEqual([640, 360])
-  expect([draws[1].target!.width, draws[1].target!.height]).toEqual([640, 360])
+  // Rays are marched at half size. The sky is put together at full size, and what stands before
+  // the land settles at half.
+  expect(draws.map(d => [d.target!.width, d.target!.height])).toEqual([[640, 360], [1280, 720], [640, 360], [640, 360]])
 
   const skyShader = draws[0].shader.fragmentShader
-  const sceneShader = draws[1].shader.fragmentShader
+  const sceneShader = draws[2].shader.fragmentShader
   // Non-periodic integer hash grain, stride band-limiting, clipped marchEnd before step/stride, and raised grazing step budget.
   expect(skyShader).toContain('0x7feb352du')
   expect(skyShader).toContain('smoothstep(140.,480.,stride)')

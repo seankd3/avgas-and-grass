@@ -98,6 +98,13 @@ export const cumulus = /* glsl */ `
     h=(h^(h>>15))*0x846ca68bu;
     return float(h^(h>>16))*(1./4294967296.);
   }
+  // The same hash less what its neighbours have in common, spread evenly over 0 to 1 again. Its
+  // error lies between pixels, where the eye and the frames after it average it away.
+  float fineGrain(vec2 pixel){
+    vec2 p=pixel+1.;
+    float edge=grain(p-vec2(1.,0.))+grain(p+vec2(1.,0.))+grain(p-vec2(0.,1.))+grain(p+vec2(0.,1.));
+    return 1./(1.+exp(-1.32*(4.*grain(p)-edge)));
+  }
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
     float marchEnd=min(end,limit);
     hitT=clamp(.5*(start+marchEnd),100.,wxReach);
@@ -108,16 +115,17 @@ export const cumulus = /* glsl */ `
     float spanLen=marchEnd-start;
     // Spend more samples on long grazing paths towards the horizon, and shorten the first ones
     // when the eye is close to the deck. A pilot in cloud has to see the cloud they are in.
-    float steps=mix(14.,36.,smoothstep(660.,6500.,spanLen));
-    float crowd=max(0.,log(spanLen/(steps*max(60.,.03*start))));
+    // Most samples meet open air, which costs two reads, so steps are cheap.
+    float steps=mix(22.,60.,smoothstep(660.,6500.,spanLen));
+    float crowd=max(0.,log(spanLen/(steps*max(36.,.018*start))));
     float bend=max(.01,crowd*(2.-.17*crowd));
     float reachOut=spanLen/(exp(bend)-1.);
-    float g=fract(grain(gl_FragCoord.xy)+wxJitter);
+    float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y,cameraPosition.z-wxDrift.y);
     float backlight=pow(mu,12.);
     float shade=wxHaze.w;
     float next=start;
-    for(int i=0;i<37;i++){
+    for(int i=0;i<61;i++){
       float nearT=next;
       if(nearT>=marchEnd) break;
       next=start+reachOut*(exp(bend*float(i+1)/steps)-1.);
@@ -126,9 +134,9 @@ export const cumulus = /* glsl */ `
       // cross many metres per step near the horizon; soften fine detail
       // when stride exceeds individual cumulus lobes.
       float lod=log2(max(1.,stride)/74.)+.85*smoothstep(140.,480.,stride);
-      float jitter=.5+mix(.38,.8,smoothstep(40.,100.,stride))*(g-.5);
+      // Range over the whole step. Any part never looked at shows as a stripe.
       float width=min(stride,marchEnd-nearT);
-      float t=nearT+jitter*width;
+      float t=nearT+g*width;
       vec3 at=eye+t*d;
       vec4 here=wxHere(at.xz+wxDrift);
       float loose=1.-wxSheetWeight(here.g);
@@ -143,8 +151,15 @@ export const cumulus = /* glsl */ `
         float core=wxTower(rank);
         float erode=mix(.50,.26,core);
         float nWeight=mix(.42,.54,core);
-        vec3 p=at/4740.+twist*vec3(.12,-.055,.08);
+        vec3 p=at/4740.+twist*vec3(.036,-.016,.024);
         vec3 q=p.zxy*3.17+vec3(.17,.39,.58);
+        // Close by, break the skin into puffs a few metres across. They are too small to fly into,
+        // so the physics leaves them out.
+        float fine=1.-smoothstep(60.,140.,stride);
+        if(fine>0. && density<.35){
+          density-=.17*fine*(1.-smoothstep(.1,.35,density))*max(0.,.68-billows(q.yzx*11.+.29,clamp(lod+1.,.4,3.)));
+          if(density<=0.) continue;
+        }
         // Probe the same two shape octaves along the light path. A thin
         // fringe facing the sun transmits a bright rim while a second lobe
         // above it keeps even a sparse edge in shade.
@@ -167,7 +182,7 @@ export const cumulus = /* glsl */ `
         // range. Dissolve those distant fragments into the actual dome.
         float horizonFade=1.-smoothstep(.45*wxReach,.97*wxReach,t);
         float opacity=1.-exp(-density*width*wxCumulusExtinction(rank)*loose*horizonFade);
-        float haze=smoothstep(2600.,22500.,t);
+        float haze=wxFarCloud(t);
         float w=trans*opacity;
         scatter+=w*mix(light,mix(horizon,wxAir,shade),haze);
         tAccum+=w*t;

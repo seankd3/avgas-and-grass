@@ -10,8 +10,8 @@ import { casterLayer, configureShadow, snapSun } from './shadows'
 export const quality = {
   low: { post: 'low', world: 768, cockpit: 1024, reflection: 320, highDetailCrowns: false },
   medium: { post: 'medium', world: 1024, cockpit: 1536, reflection: 448, highDetailCrowns: false },
-  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576, highDetailCrowns: true },
-  ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768, highDetailCrowns: true },
+  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576, highDetailCrowns: true, lines: 1080 },
+  ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768, highDetailCrowns: true, lines: 1080 },
 } as const
 export const defaultQuality = quality.medium
 
@@ -28,6 +28,8 @@ export type QualitySettings = {
   readonly world: number
   readonly cockpit: number
   readonly reflection: number
+  /** The fewest lines the world is drawn with, where the window has that many. */
+  readonly lines?: number
 }
 
 export type CloudPipeline = {
@@ -115,8 +117,9 @@ export function createPipeline(
   }
   function resize(scale: number) {
     if (!currentScale) post = createPost(renderer, tier, motion, settings.temporal, settings.fsr)
-    currentScale = scale
     renderer.getDrawingBufferSize(buffer)
+    scale = Math.max(scale, Math.min(1, (settings.lines ?? 0) / buffer.y))
+    currentScale = scale
     const width = Math.max(1, Math.round(buffer.x * scale))
     const height = Math.max(1, Math.round(buffer.y * scale))
     if (post) {

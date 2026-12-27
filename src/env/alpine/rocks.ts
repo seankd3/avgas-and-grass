@@ -56,7 +56,8 @@ function sizeOf(kind: Kind, pick: number, fall: number, hollow: number, lean: nu
 const boulder = 0.9
 /** Scree underfoot is smaller than this, everything else larger. */
 const litterSize = 0.158
-const nearPlots = 11, farPlots = 30
+// Within that many plots shapesHere() promises enough meshes for every shape in sight.
+const nearPlots = 11, farPlots = 27
 /** How far off a rock is drawn, in metres. It sinks into the ground over the last fifth. */
 export const seenTo = (size: number) => size < litterSize ? 9 + size * 75 : Math.min(24 + size * 230, (size < boulder ? nearPlots : farPlots) * cell - 8)
 

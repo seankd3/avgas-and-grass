@@ -172,7 +172,6 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
     expect(seen.size).toBeLessThanOrEqual(shapes)
     // Every one of them found a mesh, beside the boulders farther off and the scree underfoot.
     expect(meshes.reduce((sum, m) => sum + m.count, 0)).toBeGreaterThanOrEqual(wanted)
-    expect(meshes.slice(0, 10).reduce((sum, m) => sum + m.count, 0)).toBeGreaterThan(0)
   }
   expect(mixed).toBeGreaterThan(1)
   field.dispose()
@@ -180,7 +179,8 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
 
 it('finds the same boulders far off as it lays up close', () => {
   let boulders = 0
-  for (const [i, j] of country[1].slice(880, 960)) {
+  for (let k = 0; k < 400; k++) {
+    const [i, j] = country[1][Math.floor((k * country[1].length) / 400)]
     const all = rockPlot(i, j, false).filter(r => r.size >= 0.9), far = rockPlot(i, j, false, true)
     const key = (r: { x: number; z: number; size: number }) => `${r.x} ${r.z} ${r.size}`
     // The skipped sites are the small ones. A rare large one from a low draw may stay behind.

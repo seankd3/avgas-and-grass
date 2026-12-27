@@ -213,24 +213,32 @@ function crags(x: number, z: number, y: number, crag: number) {
   // Great ribs run out from the wall with gullies between them. The smaller
   // rock is roughest along their crests and scoured smooth in the gullies.
   const buttress = rib((0.96 * x - 0.28 * z + 3 * bend) / 151, (0.28 * x + 0.96 * z - 2 * bend) / 137)
-  const broken = 0.45 + 1.1 * buttress
-  let out = 34 * face * (buttress - 0.55) + crag * broken * (
-    12 * (rib((x + bend) / 39, (z - bend) / 43) - 0.55) +
-    // Anything finer comes out of the mesh as spikes. The drawn face breaks
-    // into its blocks instead (src/env/alpine/cliff.ts).
-    2.6 * (rib((u - bend) / 19, (v + bend) / 21) - 0.55))
-  if (face > 0.02) {
-    // Hard beds stand as bands of cliff with a ledge of rubble above each.
-    // They pinch out sideways and wander, so no contour runs far.
-    const thick = 39
-    const level = (y + out + fold(x, z) + 0.12 * x - 0.08 * z) / thick
-    // Thick and thin beds alternate unevenly.
-    const h = level + 0.34 * Math.sin(2.3 * level) + 0.2 * Math.sin(5.1 * level + 1.3)
-    const f = h - Math.floor(h)
-    const strong = face * smooth(0.38, 0.72, noise(x / 97 + 3.7 * Math.floor(h), z / 89))
-    out += 0.6 * thick * strong * (smooth(0.46, 0.8, f) - f)
+  const broken = crag * (0.45 + 1.1 * buttress)
+  const ribs = 34 * face * (buttress - 0.55) + broken * 12 * (rib((x + bend) / 39, (z - bend) / 43) - 0.55)
+  // Houses and game trails are fitted to the ground wherever one can walk, so
+  // a bare face alone takes the shape of its rock.
+  const bare = smooth(0.8, 1, crag)
+  let out = 0
+  if (bare < 1) {
+    const rough = ribs + broken * (
+      5 * (rib((u - bend) / 15, (v + bend) / 17) - 0.55) +
+      1.8 * (rib((0.28 * x - 0.96 * z) / 6.1, (0.96 * x + 0.28 * z) / 5.7) - 0.55))
+    out += (1 - bare) * (rough + (face > 0.02 ? beds(x, z, y + rough + 90 * noise(x / 330, z / 290) + 0.21 * x - 0.13 * z, face, 0.42, 0.86) : 0))
   }
+  // Small ribs come out of the mesh as spikes on a wall. Its blocks break it
+  // up instead (src/env/alpine/cliff.ts), and its beds lie as they are painted.
+  if (bare) out += bare * (ribs + beds(x, z, y + ribs + fold(x, z) + 0.12 * x - 0.08 * z, face, 0.46, 0.8))
   return out
+}
+// Hard beds stand as bands of cliff with a ledge of rubble above each.
+// They pinch out sideways and wander, so no contour runs far.
+function beds(x: number, z: number, height: number, face: number, foot: number, top: number) {
+  const thick = 39, level = height / thick
+  // Thick and thin beds alternate unevenly.
+  const h = level + 0.34 * Math.sin(2.3 * level) + 0.2 * Math.sin(5.1 * level + 1.3)
+  const f = h - Math.floor(h)
+  const strong = face * smooth(0.38, 0.72, noise(x / 97 + 3.7 * Math.floor(h), z / 89))
+  return 0.6 * thick * strong * (smooth(foot, top, f) - f)
 }
 
 // Falling water launches from the surveyed lip, so leave its rock exactly as surveyed.

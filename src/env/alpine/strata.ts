@@ -96,13 +96,6 @@ export const strata = /* glsl */ `
     n = (n^(n>>13))*1274126177u;
     return float(n^(n>>16))/4294967295.;
   }
-  // Three rougher throws out of one.
-  vec3 dice3(int a, int b){
-    uint n = uint(a)*374761393u+uint(b)*668265263u;
-    n = (n^(n>>13))*1274126177u;
-    n ^= n>>16;
-    return vec3(n&1023u,(n>>10)&1023u,(n>>20)&1023u)/1023.;
-  }
   // noise() of src/land.ts, throw for throw.
   float landNoise(vec2 p){
     ivec2 i = ivec2(floor(p));
@@ -117,6 +110,13 @@ export const strata = /* glsl */ `
       ivec2(0),ivec2(${rockSheet.cols - 1},${rockSheet.rows - 1}));
     vec4 packed4 = texelFetch(patterns,ivec3(c>>2,2),0)*255.+.5;
     return (int(packed4[c.y&3])>>(2*(c.x&3)))&3;
+  }
+  // Three rougher throws out of one.
+  vec3 dice3(int a, int b){
+    uint n = uint(a)*374761393u+uint(b)*668265263u;
+    n = (n^(n>>13))*1274126177u;
+    n ^= n>>16;
+    return vec3(n&1023u,(n>>10)&1023u,(n>>20)&1023u)/1023.;
   }
   // Which cell of uneven width, then how far to its lower and upper end.
   vec3 part(float x, int seed){

@@ -102,7 +102,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     // Roofs, timber and stone catch the snow on top (src/env/snowCover.ts).
     const solid: string | undefined = aircraft || noFog ? undefined : m.userData?.snowCap
     const key = (solid ? 'cap-' + solid + '-' : '') + (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
-      (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
+      (unlit ? '-sky-fill' : '') + (m.userData?.snowLoad ? '-load-' + m.userData.snowLoad : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
@@ -169,7 +169,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (m.alphaToCoverage) {
         shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
-          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x${m.userData.snowLoad ? '*' + m.userData.snowLoad : ''}));
           ${solid ? `if(${solid}) wxLoad=0.;` : ''}
           if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }

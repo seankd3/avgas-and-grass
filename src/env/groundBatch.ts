@@ -578,8 +578,11 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
       // Wind and frost shear the bushes of open tundra to knee height.
       * (1 - 0.6 * (ecology(x, z)?.permafrost ?? 0) * (1 - smooth(0.1, 0.4, woods)))
-    color.setHex(willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6)
-    color.multiplyScalar(0.55 + rng() * 0.81)
+    const value = 0.55 + rng() * 0.81
+    // Grass wears the tones of the tussocks below. Any paler, it glows beside them.
+    const dye = (kind: number) => color.setHex(kind === 1 ? value > 0.95 ? 0x8f8557 : 0x74804d
+      : willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6).multiplyScalar(value)
+    dye(tile)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
     else advance(4)
     const cluster = Math.floor(rng() * 1.83 + patch * 3.5 * riparian)
@@ -588,7 +591,9 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         v = z + rng() * 5.2 - 2.6
       const sh = h * (0.37 + rng() * 0.52)
       // Mix grass skirts and young shoots through each copse.
-      if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, j === 1 ? 1 : tile)
+      const kind = j === 1 ? 1 : tile
+      dye(kind)
+      if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, kind)
       else advance(4)
     }
   }

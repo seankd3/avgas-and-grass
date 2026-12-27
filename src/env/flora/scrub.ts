@@ -158,6 +158,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       attribute vec3 tone, sprig;
       varying vec3 onSprig;
       flat varying float leafRanks;
+      flat varying float snowHeld;
       attribute float spread;
       attribute vec2 grade, band;
       uniform sampler2D treeShade;
@@ -197,6 +198,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       onSprig=sprig;
       // A wide bush has more leaves, not larger ones.
       leafRanks=clamp(floor(2.6*root.w+.5),2.,5.);
+      // Wind that strips the ground strips what is low on it too.
+      snowHeld=snowFrame.w>0. ? snowDepth(root.xz)/snowFrame.w : 1.;
       vec3 transformed=vec3(facing*position.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=position.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
@@ -221,7 +224,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     )
     // Each flat piece is a sprig: small round leaves in pairs along a stem, or
     // one toothed leaflet of a fern. Too far off to tell, it is a plain oval.
-    shader.fragmentShader = 'varying vec3 onSprig;\nflat varying float leafRanks;\n' + transmission + shader.fragmentShader
+    shader.fragmentShader = 'varying vec3 onSprig;\nflat varying float leafRanks, snowHeld;\n' + transmission + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         if(onSprig.z>.5) {
@@ -243,7 +246,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             leaf=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*leaf*vec2(2.3,1.75)*(1.+.7*fract(own*29.1));
             // The spray narrows to its tip, a leaf at a time.
             float mid=(lot+.5)/onLeaves, spread=1.05-.85*mid*mid-.35*fract(own*41.7);
-            shape=max(own<.08 || (deep+.5)/ranks>spread ? -1. : 1.-dot(leaf,leaf),min(1.,(.035-side)*12.)*step(along,.9));
+            shape=max(own<.08 || (deep+.5)/ranks>spread ? -1. : 1.-dot(leaf,leaf),along<.9 ? min(1.,(.035-side)*12.) : -1.);
             // Too small to tell apart, leaves are only a thinner cover.
             float oval=(1.02-.8*along*along-side)*2.;
             cover=mix(1.,.8,smoothstep(.35,.9,blur));
@@ -271,6 +274,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   }
   seat(material, 'root.xyz')
   bury(material, 'root.xyz')
+  material.userData.snowLoad = 'snowHeld'
 
   const group = new T.Group()
   group.matrixAutoUpdate = group.matrixWorldAutoUpdate = false

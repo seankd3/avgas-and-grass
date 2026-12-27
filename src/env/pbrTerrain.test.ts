@@ -542,7 +542,7 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   const body = terrainSource.match(/float openings = [^]*?surfaceRoughness -= [^;]+;/)![0]
   const run = new Function('smoothstep', 'mix', 'vec3', 'upland', 'south', 'worldCurv', 'dampSlope', 'near', `
     const broad = { b: .5 }, rough = broad, grain = broad, land = { z: 0 }, slope = 1, crisp = near, fray = 0;
-    const hollowGround = Math.max(0, worldCurv);
+    const hollowGround = Math.max(0, worldCurv), min = Math.min;
     let surfaceRoughness = .94;
     ${body.replace(/\b(float|vec3)\s+/g, 'let ')}
     return [moss, surfaceRoughness];

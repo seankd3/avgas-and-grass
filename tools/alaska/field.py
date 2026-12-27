@@ -89,8 +89,17 @@ def distance(shape, cell, s):
     return np.maximum(across-s['width']/2, np.abs(along)-s['length']/2), across, along
 
 
+def _under(a, b, k):
+    """The lower of two grounds, with the edge between them worn round over k metres."""
+    near = np.maximum(0, 1-np.abs(a-b)/np.maximum(k, .01))
+    return np.minimum(a, b)-near*near*k/4
+
+
 def grade(h, cell, s):
-    """Cut and fill a level bench, and trim what stands in the approaches."""
+    """Cut and fill a level bench, and trim what stands in the approaches.
+
+    The banks steepen as they rise, so the work ends near the field and never
+    shaves a mountain beyond it."""
     n = int((s['length']/2+1900)/cell)
     r, c = int(s['z']/cell), int(s['x']/cell)
     box = np.s_[max(0, r-n):r+n, max(0, c-n):c+n]
@@ -102,11 +111,14 @@ def grade(h, cell, s):
         out = np.minimum(out, np.maximum(np.abs(x+44)-41, np.abs(z+5)-71))
     room = np.maximum(0, out-40)
     steep = .07 if s['type'] == 'base' else .55 if s['y'] > 250 else .3
-    new = np.clip(part, s['y']-steep*room, s['y']+steep*room)
+    bank = steep*room+.0015*np.maximum(0, room-60)**2
+    worn = np.minimum(30, .15*np.maximum(0, room-20))
+    new = -_under(-_under(part, s['y']+bank, worn), bank-s['y'], worn)
     end = np.abs(along)-s['length']/2
     open_end = (end > 0) & ((along > 0) | (not s['oneWay']))
-    glide = s['y']+.045*np.maximum(0, end)+.5*np.maximum(0, across-55)
-    new = np.where(open_end & (end < 1500), np.minimum(new, np.maximum(glide, s['y'])), new)
+    beside = np.maximum(0, across-55)
+    glide = s['y']+.064*np.maximum(0, end)+.0012*np.maximum(0, end-1400)**2+.5*beside+.006*beside**2
+    new = np.where(open_end, _under(new, glide, worn), new)
     h[box] = np.where(part > 0, np.maximum(new, .6), part)
 
 

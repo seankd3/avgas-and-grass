@@ -396,7 +396,9 @@ export function terrain(
             // The simulation knows how high plants climb here. Height alone is only a guess.
             turfTop = mix(turfTop,1.-smoothstep(.38,.72,coverMap.b+.3*(rough.b-.5)+.2*(grain.b-.5)),region);
           #endif
-          float turf = smoothstep(.90,.975,slope+.05*(rough.b-.5))*turfTop;
+          // Wind strips a sharp crest to broken rock, here and there and not in a line.
+          float blown = upland*smoothstep(.12,.42,-worldCurv+.5*(rough.b-.5)+.35*(grain.b-.5));
+          float turf = smoothstep(.90,.975,slope+.05*(rough.b-.5))*turfTop*(1.-.85*blown);
           rock = max(1.-smoothstep(.75,.93,slope+m*.12),smoothstep(230.,520.,h)*(1.-.9*turf));
           #ifdef TERRAIN_FIELDS
             float outcrop = coverMap.b*(1.-.56*water.b);
@@ -427,7 +429,7 @@ export function terrain(
             float draw = smoothstep(mix(.42,.55,crisp),mix(.84,.71,crisp),fray+dampSlope+.48*hollowGround-.24*mosaic);
             float heath = smoothstep(mix(.08,.18,crisp),mix(.38,.28,crisp),fray+mosaic+.21*south+.16*upland-.18*dampSlope)*smoothstep(.78,.92,slope);
             float sedge = smoothstep(.88,.99,slope)*smoothstep(mix(-.19,-.10,crisp),mix(.08,-.01,crisp),fray+mosaic+.12*dampSlope);
-            float lichen = smoothstep(mix(.10,.20,crisp),mix(.39,.29,crisp),fray-worldCurv+.28*mosaic+.12*upland-.22*dampSlope)*smoothstep(.82,.94,slope);
+            float lichen = smoothstep(mix(.10,.20,crisp),mix(.39,.29,crisp),fray+min(.26,-worldCurv)+.28*mosaic+.12*upland-.22*dampSlope)*smoothstep(.82,.94,slope);
             vec3 moss = mix(vec3(.064,.095,.037),vec3(.246,.155,.046),sedge*openings);
             moss = mix(moss,vec3(.132,.058,.031),heath*(.24+.42*openings));
             moss = mix(moss,vec3(.227,.246,.181),lichen*(.54+.46*openings));

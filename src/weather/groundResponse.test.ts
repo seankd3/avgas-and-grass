@@ -108,7 +108,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
-  barMoss = 0, wxSnow = 0, lying = 0, curvature = 0.8, slope = 1, exposure = 1 } = {}) {
+  barMoss = 0, wxSnow = 0, lying = 0, curvature = 0.8, slope = 1, exposure = 1, grain = 0.5, dist = 100 } = {}) {
   const shadeScale = exposure
   const mixedMoss = moss + (tree - moss) * canopy
   const barOut = 0.25 * (1 - barMoss) + mixedMoss * barMoss
@@ -122,7 +122,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     's', 'clamp', 'smoothstep', 'mix', 'vec3', 'dot',
     `const { max, min } = Math;
      const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
-     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
+     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}
      return { diffuse, wxDust };`,
@@ -142,7 +142,10 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       wxSun: { x: 0, y: 1, z: 0 },
       rough: { b: 0.5 },
       broad: { b: 0.5 },
-      grain: { b: 0.5 },
+      grain: { b: grain },
+      grit: { b: 0.5 },
+      cavity: 0,
+      dist,
       slope,
       snow: 0,
       land: { w: 0 },
@@ -235,6 +238,17 @@ it('loads sheltered benches gradually, scours ribs and lights the lee lip', () =
     expect(dust).toBeGreaterThanOrEqual(response({ flurry }).dust)
     previous = dust
   }
+})
+
+it('lays half a cover of snow in patches near by, and as an even tone far off', () => {
+  const thin = { rock: 1, lying: .1, slope: .65, curvature: 0 }
+  const [high, low] = [.8, .2].map(grain => compositeShader({ ...thin, grain }).wxDust)
+  expect(high).toBeGreaterThan(.9)
+  expect(low).toBeLessThan(.1)
+  const [a, b] = [.8, .2].map(grain => compositeShader({ ...thin, grain, dist: 6000 }).wxDust)
+  expect(Math.abs(a - b)).toBeLessThan(.1)
+  expect(a).toBeGreaterThan(.2)
+  expect(a).toBeLessThan(.8)
 })
 
 const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'

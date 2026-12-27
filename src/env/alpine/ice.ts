@@ -50,16 +50,17 @@ export const iceLib = /* glsl */ `
   // Crevasses open square to the pull in lens-shaped cuts, and pinch out before
   // the edge of their cell. x: metres inside the nearest cut, negative outside.
   // y: half its width. z: which side of its middle this is. across: over the cut.
-  vec3 iceSplit(vec2 p, float size, float turned, float more, out vec2 across){
+  // Cells much smaller than the bends of the ice share the flow at p, others read their own.
+  vec3 iceSplit(vec2 p, float size, float turned, float more, vec4 flow, bool together, out vec2 across){
     vec2 cell[3];
     vec3 share;
     iceCells(p/size,cell,share);
     vec3 best = vec3(-1e3,0.,1.);
     across = vec2(1.,0.);
     for(int k=0;k<3;k++){
-      if(share[k]<.12) continue;
+      if(share[k]<.16) continue;
       vec2 c = iceCentre(cell[k])*size;
-      vec4 flow = iceFlow(c,2.);
+      if(!together) flow = iceFlow(c,2.);
       vec3 h = pbrHash(cell[k]+31.*turned);
       float open = smoothstep(.50,.66,flow.w+more+.10*(h.y-.5));
       if(open<=0.) continue;
@@ -70,12 +71,14 @@ export const iceLib = /* glsl */ `
       along += size*(.014*sin(side*7./size+6.28*h.y)+.0022*sin(side*61./size+9.*h.x));
       float gap = size*mix(.10,.17,h.z), row = floor(along/gap);
       vec3 q = pbrHash(vec2(row,7.*h.x)+3.*cell[k]);
+      float off = along-(row+.5+.42*(q.x-.5))*gap, widest = .155*gap*open;
+      // Out of reach of the widest cut there could be, and of the lip along it.
+      if(abs(off)>min(widest-best.x,1.7*widest+.35)) continue;
       float reach = size*mix(.24,.62,q.y), slot = side/reach+q.z, seat = floor(slot);
       vec3 w = pbrHash(vec2(seat+.5,row)+5.*cell[k].yx+17.);
       if(w.x>.28+.62*open) continue;
       float t = 2.*(slot-seat)-1.;
-      float off = along-(row+.5+.42*(q.x-.5))*gap;
-      float wide = gap*mix(.022,.155,w.y*w.y)*open*(1.-t*t)*smoothstep(.12,.42,share[k]);
+      float wide = gap*mix(.022,.155,w.y*w.y)*open*(1.-t*t)*smoothstep(.16,.42,share[k]);
       if(wide-abs(off)>best.x){
         best = vec3(wide-abs(off),wide,off<0. ? -1. : 1.);
         across = way;
@@ -178,15 +181,15 @@ export const iceGround = /* glsl */ `
     // Ice that is not pulled anywhere near here has none, so do not look for them.
     float torn = iceFlow(p,3.).w;
     if(iceVis>.02 && dist<14000. && max(pull,torn)+.10*steep>.42){
-      cut = iceSplit(cutAt,210.,0.,.10*steep,across);
+      cut = iceSplit(cutAt,210.,0.,.10*steep,stream4,false,across);
       if(dist<5200. && pull>.52){
         // Where it is torn hardest the slabs split again the other way, into seracs.
-        vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14,across2);
+        vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14,stream4,false,across2);
         blockIce = smoothstep(.55,.75,pull);
         if(cross2.x>cut.x){ cut = cross2; across = across2; }
       }
       if(dist<700. && max(pull,torn)>.46){
-        vec3 fine = iceSplit(cutAt+40.,34.,.25,.02,across2);
+        vec3 fine = iceSplit(cutAt+40.,34.,.25,.02,iceFlow(p,2.),true,across2);
         fine.xy *= 1.-smoothstep(420.,700.,dist);
         if(fine.x>cut.x && fine.y>.05){ cut = fine; across = across2; }
       }

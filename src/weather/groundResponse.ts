@@ -26,7 +26,13 @@ export const groundDusting = /* glsl */ `
     // What has fallen stays. A few centimetres fill the hollows first, and a
     // hand's depth covers all but the steep faces and the knobs of the relief.
     float lain = smoothstep(.12,.62,10.*wxDeep+min(1.,40.*wxDeep)*.5*(shelter-.45));
-    wxDust = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-max(snow,land.w)));
+    // It falls on old snow too, but the wind keeps glacier ice clean.
+    float covered = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-land.w));
+    // Half a cover is patches, not a film: full in the cracks and hollows and
+    // gone from what stands out. Far off the patches are too small to tell apart.
+    float lodged = 1.3*(grain.b-.5)+.6*(rough.b-.5)+.8*(cavity-.25)*rock-.45*(grit.b-.5);
+    float patchy = smoothstep(.34,.66,covered+3.2*covered*(1.-covered)*lodged);
+    wxDust = mix(covered,.97*patchy,1.-smoothstep(1500.,5000.,dist));
     // It thins out towards the water's edge, where every tide takes it.
     wxDust *= 1.-smoothstep(0.,.4,wet);
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);

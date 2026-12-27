@@ -386,6 +386,9 @@ export function terrain(
           float dampSlope = clamp(1.9*drainage-.28,0.,1.);
           float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5))*smoothstep(14.,52.,ground.y+60.*smoothstep(.72,.98,glacier));
           // Fully exposed stone or solid glacier ice replaces the entire organic layer.
+          // Roots hold soil and moss on any slope the forest can climb. Only the
+          // faces too steep for it stay bare.
+          rock *= 1.-.94*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5))*smoothstep(.54,.66,slope);
           if(rock<1. && extent<1.){
             ${muskegBog}
             // Warm, open benches carry crimson dwarf birch and bearberry.
@@ -513,7 +516,6 @@ export function terrain(
               float cover = smoothstep(.04,.75,land.z+.22*(rough.b-.5));
               if(cover>0.){
                 float brush = max(0.,-species.x);
-                float forestLOD = smoothstep(1100.,2100.,dist);
                 // Smooth height fields keep the crown pattern from stretching into bands.
                 // Rotate the large stands off the crown grid, then undo the rotation
                 // on their normals. Both projections stay fixed to the world.
@@ -522,17 +524,23 @@ export function terrain(
                 vec4 clump = textureGrad(patterns,vec3(standUV/577.,0.),(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
                 // Break coarse vertex-interpolated forest edges into real stand
                 // clumps and shed canopy crisply off steep rocky ribs.
-                float rockRib = smoothstep(.62,.84,slope+.14*(clump.a-.43));
+                float rockRib = smoothstep(.52,.66,slope+.14*(clump.a-.43));
                 cover = smoothstep(.08,.68,land.z+.28*(clump.a-.43)+.18*(rough.b-.5))*rockRib;
                 moss *= 1.-cover*(.34+.42*clump.a);
-                // Real trees stand out to two kilometres. The painted ones take over
-                // as those leave, in step with the lift of the ground (distantMix.ts).
-                canopy = cover * smoothstep(1200.,2050.,dist) * (.58+.41*forestLOD);
+                // Real trees stand out to two kilometres, the small ones to one. Paint the
+                // ground under them early, so it is dark forest wherever they thin out.
+                canopy = .99*cover * smoothstep(550.,1500.,dist);
                 if(canopy>0.){
+                  // Past three kilometres single crowns blur into a flat green. The rotated
+                  // stands take over, joined farther out by the same print four times as
+                  // large. A far hillside keeps a grain of a few pixels at every range.
+                  bool remote = dist>5000.;
+                  float print = remote ? 1190. : 290.;
+                  float crisp = remote ? smoothstep(5000.,7000.,dist) : 1.-smoothstep(3200.,5000.,dist);
                   // Bend the repeat gently over whole stands. Faster warps shear
                   // round crowns into fur.
-                  vec2 crownUV = (p+vec2(17.,-11.)*(broad.b-.5))/215.;
-                  vec2 crownDx = pDx/215., crownDy = pDy/215.;
+                  vec2 crownUV = (p+vec2(17.,-11.)*(broad.b-.5))/print;
+                  vec2 crownDx = pDx/print, crownDy = pDy/print;
                   vec4 tips = heathSurface && macroVis>0. ? lowHeath : textureGrad(patterns,vec3(crownUV,0.),crownDx,crownDy);
                   float parallaxW = canopy*(1.-smoothstep(2600.,4200.,dist));
                   if(parallaxW>.01){
@@ -546,12 +554,11 @@ export function terrain(
                     // The slab lies on the slope, so a hillside seen from across the
                     // valley is looked into, not along. Else its crowns run in streaks.
                     float climb = cView.y+dot(axis.xz,cView.xz)/max(axis.y,.3);
-                    vec2 topShift = (cView.xz/max(abs(climb),.30))*(14./215.)*parallaxW;
-                    float layers = dist<1300. ? 9. : 5.;
+                    vec2 topShift = (cView.xz/max(abs(climb),.30))*(14./print)*parallaxW;
                     vec4 above = vec4(.5,.5,0.,.43);
                     float aboveH = 1.;
-                    for(float k=1.;k<=layers;k++){
-                      float h = 1.-k/(layers+.6);
+                    for(float k=1.;k<=5.;k++){
+                      float h = 1.-k/5.6;
                       vec4 hit = textureGrad(patterns,vec3(crownUV+topShift*h,0.),crownDx,crownDy);
                       if(hit.b>=h){
                         float f = clamp((hit.b-h)/max(hit.b-h+aboveH-above.b,1e-4),0.,1.);
@@ -563,35 +570,38 @@ export function terrain(
                       aboveH = h;
                     }
                   }
+                  float castShade = 0.;
+                  if(sunDir.y>.02 && dist<14000.){
+                    // One directional sun-blocker tap casts crisp shadows across crowns and pockets.
+                    float sunStep = clamp(.018/max(sunDir.y,.16),.012,.055);
+                    float sunBlock = textureGrad(patterns,vec3(crownUV+sunDir.xz*sunStep,0.),crownDx,crownDy).b;
+                    castShade = crisp*smoothstep(.06,.34,sunBlock-tips.b-.35*sunDir.y)*(1.-smoothstep(9000.,14000.,dist));
+                  }
+                  tips = mix(vec4(.5,.5,.18,.43),tips,crisp);
                   // Neighbouring tree height survives mip filtering. Low
                   // crowns inside a stand see less sky than its outer tips.
                   float shelter = .57*tips.a+.43*clump.a;
-                  float height = tips.b+.52*clump.b;
+                  float height = tips.b+mix(1.15,.52,crisp)*clump.b-.63*.18*(1.-crisp);
                   float pocket = smoothstep(.04,.67,shelter-.73*height);
                   vec2 standNormal = (clump.rg-.5)*turn;
-                  crownNormal = (tips.rg-.5)*1.66 + standNormal*1.28;
+                  crownNormal = (tips.rg-.5)*1.66 + standNormal*mix(2.3,1.28,crisp);
                   // Only attenuate the direct sun. The shaded flank follows
                   // the live azimuth, including on the rotated stand layer.
                   float facingSun = dot(standNormal+.36*crownNormal,sunDir.xz);
                   crownShade = smoothstep(.08,.78,.64*pocket+.29*shelter-facingSun-.27*sunDir.y);
-                  if(sunDir.y>.02 && dist<4800.){
-                    // One directional sun-blocker tap casts crisp shadows across crowns and pockets.
-                    float sunStep = clamp(.018/max(sunDir.y,.16),.012,.055);
-                    float sunBlock = textureGrad(patterns,vec3(crownUV+sunDir.xz*sunStep,0.),crownDx,crownDy).b;
-                    float castShade = smoothstep(.06,.34,sunBlock-tips.b-.35*sunDir.y)*(1.-smoothstep(2600.,4800.,dist));
-                    crownShade = max(crownShade,.88*castShade);
-                  }
+                  crownShade = max(crownShade,.88*castShade);
 
                   // Cool, sheltered spruce draws alternate with lighter
                   // benches. Group the surveyed hardwood share into stands
                   // without planting autumn colour on pure conifer slopes.
                   float vigour = smoothstep(.17,.79,.63*rough.b+.37*broad.b+.36*(clump.a-.43)-.16*draw);
                   vec3 spruce = mix(vec3(.019,.043,.033),vec3(.098,.142,.055),vigour);
-                  vec3 gold = mix(vec3(.193,.091,.019),vec3(.338,.224,.045),vigour);
-                  float hardwood = max(0.,species.x);
+                  vec3 gold = mix(vec3(.193,.091,.019),vec3(.345,.202,.038),vigour);
+                  // Birch and aspen spread twice as wide as spruce, so they show more than their share.
+                  float hardwood = 1.8*max(0.,species.x)/(1.+.8*max(0.,species.x));
                   float standBias = 2.25*(clump.a-.43)+1.15*(rough.b-.5);
                   float leaf = smoothstep(0.,.82,hardwood+standBias*hardwood*(1.-hardwood));
-                  vec3 tree = mix(spruce,gold,leaf*.78);
+                  vec3 tree = mix(spruce,gold,leaf*.92);
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
                   tree *= (.13+1.62*height)*(1.-.56*pocket);

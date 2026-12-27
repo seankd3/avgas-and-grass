@@ -401,11 +401,13 @@ export function streamStands(
       if (key(i, j) !== last) {
         last = key(i, j)
         next = 0
-        ready.clear()
         for (const [id, plot] of plots) {
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
-          if (dx * dx + dz * dz <= keep) continue
+          // A cell of plots leaves as one. Taking out its plots one by one would
+          // write thousands of trees anew every few seconds of flight.
+          const cx = CELL_PLOTS * cellCoord(i + dx) + 1 - i, cz = CELL_PLOTS * cellCoord(j + dz) + 1 - j
+          if (Math.max(0, Math.abs(cx) - 1) ** 2 + Math.max(0, Math.abs(cz) - 1) ** 2 <= keep) continue
           plots.delete(id)
           if (plot.count) {
             const cell = cells.get(plot.cellId)

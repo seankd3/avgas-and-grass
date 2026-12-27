@@ -170,8 +170,11 @@ export const floorTone = /* glsl */ `
     const vec3 eye = vec3(.3,.58,.12);
     float broadly = dot(moss,eye);
     // Lean toward the broad colour, all the way by the time the relief is gone.
-    vec3 kin = moss*(dot(worn,eye)/max(broadly,.02));
-    worn = mix(worn,kin,mix(.25,.9,smoothstep(8.,70.,dist)));
+    // The mats repeat every two metres, so from a height or further off they even out
+    // before the rows can show. The plan view has taken over by then.
+    float even = .85*smoothstep(9.,34.,dist);
+    vec3 kin = moss*(mix(dot(worn,eye),.112,even)/max(broadly,.02));
+    worn = mix(worn,kin,mix(.25,.95,smoothstep(8.,40.,dist)));
     moss = mix(moss,worn*clamp(mix(1.,broadly/.112,.6),.4,1.6),.88*tread);
   }
 `

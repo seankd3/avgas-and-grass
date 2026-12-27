@@ -22,7 +22,7 @@ const valley = /* glsl */ `
     // Looking down through a gap, the deck is in front of the curtain.
     // Gate its contribution by the remaining light through that deck.
     float visible=mix(1.,cloudTrans,smoothstep(0.,60.,cameraPosition.y-wxDeck.x));
-    float tau=0., light=0.;
+    float tau=0., light=0., opacity=0.;
     if(max(wxFall.z,wxSpan.w)>0.){
       float from=span.x;
       // Concentrate samples close to the observer in short visibility.
@@ -41,7 +41,10 @@ const valley = /* glsl */ `
         float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
         // The air here is already hazed for the weather here. Add what stands ahead beyond it.
         veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);
-        tau+=width*below*smoothstep(50.,360.,t)*veil;
+        float more=width*below*smoothstep(50.,360.,t)*veil;
+        // It stands behind the air between, and thick air here hides it.
+        opacity+=exp(-tau-wxHaze.x*(t-span.x))*(1.-exp(-more));
+        tau+=more;
       }
     }
     if(forwardLight>0.){
@@ -52,7 +55,7 @@ const valley = /* glsl */ `
       }
       light*=reach;
     }
-    float opacity=visible*(1.-exp(-tau));
+    opacity*=visible;
     vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxThick.z);
     float dawnShaft=1.+1.35*wxGrazing()*pow(mu,4.);
     vec3 shaftTint=mix(vec3(1.,.82,.58),vec3(1.,.74,.44),wxGrazing());

@@ -95,6 +95,20 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       float w = f.x * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c11, 0) * w; wSum += w;
     }
+    // A tip far nearer or further than all four still stands in the same air as the land about it.
+    // Take that land's cloud for as much of the way through the slab as the tip stands at.
+    if (wSum <= 1e-4) {
+      for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+        ivec2 q = clamp(cell + ivec2(x, y), ivec2(0), qMax);
+        float zq = textureLod(contact, (vec2(q) + .5) * stepQ, 0.).g;
+        if (zq >= skyCut || zq <= zBound.x + 1.) continue;
+        vec4 there = texelFetch(wxSceneCloud, q, 0);
+        float share = clamp((z - zBound.x) / (zq - zBound.x), 0., 4.), left = pow(max(there.a, 1e-4), share);
+        vec2 off = vec2(x, y) - f;
+        float w = 1. / (1. + dot(off, off));
+        sum += vec4(there.rgb * (there.a < .999 ? (1. - left) / (1. - there.a) : share), left) * w; wSum += w;
+      }
+    }
     // Thin 1-3 px peak tips whose half-res taps all miss fall back smoothly
     // to the sky cloud integral scaled by slab penetration instead of bare c.
     if (wSum <= 1e-4) {

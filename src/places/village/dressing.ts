@@ -121,6 +121,11 @@ const about: Record<Climate, string[]> = {
 }
 
 /** Everything small that stands about one house. Both yards share the house's own frame, facing +X, its sill at y = 0. */
+/** Those too large to walk through: how far each reaches from the wall, its height and its length. */
+const bulky: Record<string, [number, number, number] | undefined> = {
+  crates: [0.55, 0.78, 1.3], gas: [0.45, 1.28, 0.8], barrel: [0.64, 0.9, 0.6], pots: [0.8, 0.72, 1.65], web: [1, 0.42, 1.6], kindling: [0.8, 0.5, 1],
+}
+
 export function dressHouse(shell: Yard, near: Yard, b: Building, look: Look, climate: Climate, lot: Lot, land: Land, at: (u: number, v: number) => Point) {
   const rng = random(mix(b.seed, 77)), half = b.width / 2, back = b.depth / 2
   const homely = b.kind === 'house' || b.kind === 'log', ground = (u: number, v: number) => { const p = at(u, v); return land.ground(p.x, p.z) - b.y }
@@ -142,7 +147,9 @@ export function dressHouse(shell: Yard, near: Yard, b: Building, look: Look, cli
     const nu = Math.round(Math.cos(turn)), nv = Math.round(Math.sin(turn)), spot = rect(u + nu * 0.55, v + nv * 0.55, nu ? 0.9 : 1.8, nu ? 1.8 : 0.9)
     if (!open(spot)) continue
     const gap = b.kind === 'log' ? 0.16 : 0.07, y = near.stand(...place(at(u + nu * gap, v + nv * gap), b.y + ground(u + nu * 0.4, v + nv * 0.4)), b.heading + turn)
-    leaning[list[(first + i) % list.length]](y, rng)
+    const what = list[(first + i) % list.length], bulk = bulky[what]
+    leaning[what](y, rng)
+    if (bulk) y.solid(bulk[0] / 2, 0, ...bulk, 0, false)
     near.adopt(y, land.ground)
     taken.push(spot)
     i++

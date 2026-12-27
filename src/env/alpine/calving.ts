@@ -2,6 +2,7 @@ import * as T from 'three'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
+import { solidCells } from '../../places/solid'
 import type { Obstacle } from '../../world'
 
 // Ice that stands up from the surface: the cliff where a glacier meets the sea,
@@ -273,22 +274,12 @@ export function cliffGeometry(feet: readonly Foot[], from: number, to: number) {
 
 // ---- What it stops
 
-const cell = 32
-/** Solid ice by the squares of ground it may be met from. Only what is larger than a person counts. */
+/** Solid ice. Only what is larger than a person counts. */
 export function iceBlocks() {
-  const cells = new Map<number, Obstacle[]>(), id = (i: number, j: number) => i * 65536 + j
-  function add(o: Obstacle) {
-    // Whoever asks may reach a wing's length from the middle of the airplane.
-    const reach = o.w / 2 + 8
-    for (let i = Math.floor((o.x - reach) / cell); i <= Math.floor((o.x + reach) / cell); i++)
-      for (let j = Math.floor((o.z - reach) / cell); j <= Math.floor((o.z + reach) / cell); j++) {
-        const list = cells.get(id(i, j))
-        if (list) list.push(o)
-        else cells.set(id(i, j), [o])
-      }
-  }
+  const { add, clear, near } = solidCells()
   return {
-    clear: () => cells.clear(),
+    clear,
+    near,
     piece({ x, y, z, size, line }: Piece) {
       if (size < 1.2) return
       const floats = line !== dry, w = (floats ? 1.1 : 1.3) * size
@@ -302,8 +293,6 @@ export function iceBlocks() {
         for (const back of [5, 14, 24, 34]) add({ x: x - back * nx, y: -3, z: z - back * nz, w: 9, d: 9, h: h + 3 })
       }
     },
-    near: (p: { x: number; z: number }, test: (o: Obstacle) => boolean) =>
-      !!cells.get(id(Math.floor(p.x / cell), Math.floor(p.z / cell)))?.some(test),
   }
 }
 

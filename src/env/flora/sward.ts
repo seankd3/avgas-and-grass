@@ -1,6 +1,7 @@
 import { seat } from '../close/seat'
 import * as T from 'three'
 import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
+import { lastSoil, soilless } from '../ecology'
 import { nearSupply } from '../../places/settlements'
 import { temporalSurface } from '../../render/post/surface'
 import type { Season } from '../../wilderness/seasons'
@@ -156,8 +157,9 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
           nearSupply(cx, cz, 2) || nearPier(cx, cz, 2) ||
           stripsBy(cx, cz).some(s => stripDistance(s, cx, cz) < (s.surface === 'sand' ? 55 : 2))) continue
       const a = altitude(x, z), b = altitude(x + 2, z), c = altitude(x, z + 2), d = altitude(x + 2, z + 2)
-      if (Math.min(a,b,c,d) < .75 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
+      if (Math.min(a,b,c,d) < .75 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)
+      if (soilless(Math.max(a,b,c,d), site?.scree, 480)) continue
       const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
       const trodden = trailGap(cx, cz) < 2
       // On tundra the sedge stays ankle high and pale among the shrubs.
@@ -390,7 +392,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     if (moved) runways = strips.slice(), stale = true
     // The shrubs show from much higher up than the grass does.
     brush(eye, season.foliageTint, season.frozenLakes, moved)
-    if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
+    if (season.frozenLakes || eye.y > lastSoil + 25 || eye.y - altitude(eye.x, eye.z) > 29) return
     material.color.setHex(season.foliageTint)
     const reset = stale
     stale = false

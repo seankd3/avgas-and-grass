@@ -17,6 +17,7 @@ import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
 import { dressShore, lakeMargin } from './water/lakeMargin'
 import { ecology, inland, runoff } from '../worldsim'
+import { soilless } from './ecology'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
@@ -200,7 +201,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const d = bank(x, z)
     if (d < 0 || apron(x, z) < 4 || pads.some((s) => stripDistance(s, x, z) < 8)) continue
     const y = altitude(x, z)
-    const high = y > 575
+    const high = y > 575 && soilless(y, ecology(x, z)?.scree, 575)
     if (y < 0.08 || (high && !fall)) continue
     const shore = margin?.(x, z, d)
     if (!shore) {
@@ -448,7 +449,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   for (let k = 0; k < 44; k++) {
     const x = left + heave() * size, z = top + heave() * size, roll = heave()
     const y = altitude(x, z)
-    if (y < 2 || y > 540 || bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
+    if (y < 2 || soilless(y, ecology(x, z)?.scree, 540) || bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
     const gx = (altitude(x + 1.5, z) - altitude(x - 1.5, z)) / 3
     const gz = (altitude(x, z + 1.5) - altitude(x, z - 1.5)) / 3
     const grade = Math.hypot(gx, gz)

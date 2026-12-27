@@ -59,3 +59,23 @@ export function overlap(a: readonly Point[], b: readonly Point[]) {
     }
   return true
 }
+
+const cell = 32
+/** Solid things that come and go, by the squares of ground they may be met from. */
+export function solidCells() {
+  const cells = new Map<number, Solid[]>(), id = (i: number, j: number) => i * 65536 + j
+  return {
+    clear: () => cells.clear(),
+    add(o: Solid) {
+      // Whoever asks may reach a wing's length from the middle of the airplane.
+      for (let i = Math.floor((o.x - o.w / 2 - 8) / cell); i <= Math.floor((o.x + o.w / 2 + 8) / cell); i++)
+        for (let j = Math.floor((o.z - o.d / 2 - 8) / cell); j <= Math.floor((o.z + o.d / 2 + 8) / cell); j++) {
+          const list = cells.get(id(i, j))
+          if (list) list.push(o)
+          else cells.set(id(i, j), [o])
+        }
+    },
+    near: (p: Point, test: (o: Solid) => boolean) =>
+      !!cells.get(id(Math.floor(p.x / cell), Math.floor(p.z / cell)))?.some(test),
+  }
+}

@@ -259,11 +259,16 @@ export function terrain(
           shiftNear = shiftHere;
           float bareBank = 1.-smoothstep(4.5,11.5,land.x+2.5*(grain.b-.5));
           float bareHigh = smoothstep(245.,285.,ground.y);
+          // The simulation knows where the soil ends. Height alone is a guess.
+          float soilGone = smoothstep(560.,760.,ground.y+90.*(rough.b-.5));
+          #ifdef TERRAIN_FIELDS
+            if(bareHigh>0.) soilGone = mix(soilGone,smoothstep(.38,.72,textureLod(cover,vec3((off+22010.)/44020.,1.),0.).b+.3*(rough.b-.5)+.2*(grain.b-.5)),reliefRegion);
+          #endif
           float bareStrip = kind>=3. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
           // High ground is broken rock, not the rounded gravel of a river.
           // Turf holds on gentle benches until the last of the soil runs out.
           float scree = bareHigh*(1.-gravel)*(1.-bareStrip)
-            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),smoothstep(560.,760.,ground.y+90.*(rough.b-.5)));
+            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),bareHigh>0. ? soilGone : 0.);
           mineral = max(max(gravel,wayGravel),max(bareBank,bareStrip));
           float under = mineral>=.5 ? 1. : floorLayer;
           vec2 dx = (turn*pDx)*.5, dy = (turn*pDy)*.5;

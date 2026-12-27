@@ -91,6 +91,12 @@ describe('towns', () => {
       expect(Math.abs(ground.ground(p.x, p.z) - surveyAltitude(p.x, p.z)), `${p.x}, ${p.z}`).toBeLessThan(0.3)
     const built = structuredClone(raise(order)) as Raised
     expect(built.clusters.length).toBeGreaterThan(3)
+    // What leans on the houses is solid too, close by one and never as large.
+    expect(built.loose.length).toBeGreaterThan(10)
+    for (const o of built.loose) {
+      expect(o.h).toBeLessThan(1.4)
+      expect(Math.min(...order.street.lots.filter(l => l.building).map(l => Math.hypot(l.building!.x - o.x, l.building!.z - o.z)))).toBeLessThan(24)
+    }
     const { center } = order.street, y = surveyAltitude(center.x, center.z)
     let triangles = 0
     for (const { pieces } of [{ pieces: built.shell }, ...built.clusters]) {

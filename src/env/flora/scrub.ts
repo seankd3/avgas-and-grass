@@ -93,7 +93,7 @@ export function plantShape(kind: number, level: number) {
       }
     }
   } else if (kind === fern) {
-    const fronds = [8, 7, 5][level], pairs = [8, 2, 1][level]
+    const fronds = [8, 7, 5][level], pairs = [9, 2, 1][level]
     for (let i = 0; i < fronds; i++) {
       const a = i * 2 * Math.PI / fronds + .5 * rng(), c = Math.cos(a), s = Math.sin(a), h = .74 + .26 * rng(), far = .42 + .1 * rng()
       // A frond climbs, leans out and hangs at the tip.
@@ -241,16 +241,20 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             shape=max(own<.08 || (deep+.5)/leafRanks>spread ? -1. : 1.-dot(leaf,leaf),min(1.,(.035-side)*12.)*step(along,.9));
             // Too small to tell apart, leaves are only a thinner cover.
             float oval=(1.02-.8*along*along-side)*2.;
-            cover=mix(1.,.6,smoothstep(.35,.9,blur));
+            cover=mix(1.,.7,smoothstep(.35,.9,blur));
             shape=mix(shape,oval,smoothstep(.35,.9,blur));
             // A pale rib, and no two leaves the same.
             float near=1.-smoothstep(.15,.6,blur);
             diffuseColor.rgb*=1.+near*(.45*(own-.45)-.32*smoothstep(.55,1.,dot(leaf,leaf))+.22*(1.-smoothstep(.0,.16,abs(leaf.x))));
           } else {
             float edge=side/max(.02,1.-along);
-            shape=.66+.34*abs(sin(along*20.))-edge;
-            shape=mix(shape,1.-edge,smoothstep(.2,.6,blur));
-            diffuseColor.rgb*=1.-.28*(1.-smoothstep(.03,.14,edge));
+            // Every leaflet is cut to the rib into lobes that point to its tip.
+            float lobes=along*11.-.9*edge, part=fract(lobes), own=fract(sin(floor(lobes)*12.99+step(0.,onSprig.y)*78.2)*43758.5);
+            float tooth=sqrt(max(0.,1.-pow(2.*part-1.,2.)));
+            shape=max(.16,(.66+.34*own)*tooth)-edge;
+            float seen=1.-smoothstep(.12,.5,fwidth(lobes));
+            shape=mix(.74-edge,shape,seen);
+            diffuseColor.rgb*=1.+seen*(.34*(own-.5)+.30*(tooth-.75)-.30*(1.-smoothstep(.03,.12,edge)));
           }
           diffuseColor.a*=cover*clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
           if(diffuseColor.a<.05) discard;

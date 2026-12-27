@@ -2,7 +2,7 @@ import { wade } from '../water/lakeMargin'
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, bank, random, stripDistance, strips } from '../../land'
-import { inland } from '../../worldsim'
+import { ecology, inland } from '../../worldsim'
 import { groundBatch } from '../groundBatch'
 import { block, talus, tone, type Stone } from './talus'
 import { lake } from '../../../tests/spots'
@@ -69,7 +69,7 @@ it('sorts the fall below a wall, small pieces near it and large ones at the bott
   expect(mean(far)).toBeGreaterThan(1.2 * mean(near))
 })
 
-it('sheds rock above the brush line without brush, off the mountain strips', () => {
+it('sheds rock, and brush only where the soil holds, off the mountain strips', () => {
   for (const s of [strips[7], strips[3]]) {
     let stones = 0
     for (let i = -2; i <= 1; i++)
@@ -82,8 +82,8 @@ it('sheds rock above the brush line without brush, off the mountain strips', () 
         for (let k = 0; k < p.count; k++) {
           const px = p.getX(k), pz = p.getZ(k)
           if (strips.some((r) => stripDistance(r, px, pz) < 0)) throw Error('obstructed strip')
-          // Brush quads carry atlas coordinates. None above 575 m.
-          if (altitude(px, pz) > 600) expect(uv.getX(k)).toBeLessThanOrEqual(0)
+          // Brush quads carry atlas coordinates. High up they need soil, give or take the reach of a leaf.
+          if (altitude(px, pz) > 600 && uv.getX(k) > 0) expect(ecology(px, pz)!.scree).toBeLessThan(0.7)
         }
         stones += p.count
         expect(p.count).toBeLessThan(65536)

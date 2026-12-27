@@ -4,7 +4,7 @@ import { surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
 import { landAt, region, towns as settled } from '../worldsim'
 import { smokePlumes } from './destinations'
-import { solid, type Solid } from './solid'
+import { solid, solidCells, type Solid } from './solid'
 import { mix } from './village/site'
 import { open, patchOf, unpack, type Afloat, type Patch, type Raised } from './village/raise'
 import { dress, groundMarks } from './yard'
@@ -39,12 +39,13 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     : new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })
   let marks: T.Material | undefined
   const streets = list.map((street, id) => ({ id, street, state: 'none' as 'none' | 'asked' | 'up', root: undefined as T.Group | undefined,
-    boats: [] as Solid[], details: [] as { x: number; z: number; radius: number; group: T.Group }[], smoke: undefined as ReturnType<typeof smokePlumes> | undefined }))
+    met: [] as Solid[], details: [] as { x: number; z: number; radius: number; group: T.Group }[], smoke: undefined as ReturnType<typeof smokePlumes> | undefined }))
   type Site = (typeof streets)[number]
-  /** The hulls of the boats now in sight. */
-  const moored: Solid[] = []
-  function moor() {
-    moored.splice(0, Infinity, ...streets.flatMap(s => s.boats))
+  /** Boats, and what leans on the houses, in the streets that stand. */
+  const loose = solidCells()
+  function settle() {
+    loose.clear()
+    for (const s of streets) s.met.forEach(loose.add)
   }
   /** The street whose ground is being read, a few rows a frame. */
   let reading: { site: Site; patch: Patch; row: number } | undefined
@@ -70,6 +71,8 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false })
     site.root = root
     site.state = 'up'
+    site.met.push(...built.loose)
+    settle()
     scene.add(root)
   }
   function drop(site: Site) {
@@ -81,8 +84,8 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
         o.material.dispose()
       } else if (o instanceof T.Mesh) o.geometry.dispose()
     })
-    Object.assign(site, { root: undefined, details: [], boats: [], smoke: undefined, state: 'none' })
-    moor()
+    Object.assign(site, { root: undefined, details: [], met: [], smoke: undefined, state: 'none' })
+    settle()
   }
   if (worker) {
     worker.onmessage = ({ data }: MessageEvent<Raised>) => raised(data)
@@ -121,9 +124,9 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     if (reading.row < patch.side) return
     site.state = 'asked'
     const afloat = moorings(site.street)
-    site.boats = afloat.map(b => b.kind === 'skiff' ? solid(b.x, b.y - 0.3, b.z, 4.7, 1, 1.6, b.heading) : solid(b.x, b.y - 0.9, b.z, 9.4, 3.4, 3, b.heading))
-    moor()
+    site.met = afloat.map(b => b.kind === 'skiff' ? solid(b.x, b.y - 0.3, b.z, 4.7, 1, 1.6, b.heading) : solid(b.x, b.y - 0.9, b.z, 9.4, 3.4, 3, b.heading))
+    settle()
     worker.postMessage({ id: site.id, street: site.street, patch, afloat }, [patch.heights.buffer])
     reading = undefined
-  }, { moored })
+  }, { firm: loose.near })
 }

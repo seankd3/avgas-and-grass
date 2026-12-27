@@ -99,7 +99,7 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     const y = nw + u * dx + v * dz, grade = Math.hypot(dx, dz) / 2
     if (y < .7 || grade > .95) continue
     // Wind keeps everything low towards the last of the soil.
-    const high = smooth(330, 640, y + 60 * (noise(x / 40, z / 37) - .5))
+    const high = Math.min(smooth(330, 640, y + 60 * (noise(x / 40, z / 37) - .5)), smooth(.3, .72, e.scree + .2 * (noise(x / 40, z / 37) - .5)))
     if (own < high) continue
     const small = size * (1 - .45 * high)
     const hue = clamp(noise(x / 17 + 60, z / 15) * 1.4 - .34 + .5 * (ripe - .5) + .25 * high)

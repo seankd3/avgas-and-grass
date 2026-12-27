@@ -45,7 +45,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
   const settled = towns(scene, obstacles, places, light.system.wind)
-  obstacles.firm = (p, test) => ground.firm(p, test) || settled.moored.some(test)
+  obstacles.firm = (p, test) => ground.firm(p, test) || settled.firm(p, test)
   const grass = shoulders(scene)
   const meadow = sward(scene, trees.shadows, plantWind)
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined

@@ -29,6 +29,15 @@ const { ecology: simulated } = land as typeof land & {
 /** Rise over run past which no tree keeps its hold. Coastal forest climbs slopes of 45 degrees. */
 export const steepest = 1.12
 
+/** No plant grows higher than this anywhere on the map, in metres. */
+export const lastSoil = 1500
+/**
+ * Whether the ground is too bare for plants, as the simulation left it. The
+ * ground shader goes by the same share of scree. Where nothing was simulated,
+ * `guess` is the height at which soil gives out.
+ */
+export const soilless = (y: number, scree: number | undefined, guess: number) => scree === undefined ? y > guess : y > lastSoil || scree > 0.62
+
 export function ecology(
   x: number,
   z: number,

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { apron, bank, barren, ecology, noise, random, stripDistance, stripsBy } from '../../land'
+import { lastSoil, soilless } from '../ecology'
 import { nearSupply } from '../../places/settlements'
 import { hasFreshwater } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
@@ -159,7 +160,7 @@ export function groundPlots(
         // The first six coarse slots still get their log and river brush checks.
         if (bare && (inner || i >= 6)) continue
         const y = surface(x, z)
-        if (y < 0.6 || y > 575) continue
+        if (y < 0.6 || soilless(y, habitat?.scree, 575)) continue
         if (habitat && scale < habitat.scree) continue
         obj.rotation.set(0, angle, 0)
         let meshIdx: number
@@ -242,7 +243,7 @@ export function groundPlots(
     const limit2 = limit * limit
     return (camera: T.Vector3) => {
       // Skip 8 m plot generation entirely when flying well above ground cover.
-      if (camera.y > 575 + limit) return
+      if (camera.y > lastSoil + limit) return
       const groundHi = Math.max(
         surface(camera.x, camera.z),
         surface(camera.x + limit, camera.z),

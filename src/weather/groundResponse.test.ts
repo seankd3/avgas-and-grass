@@ -343,7 +343,7 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     [80, '0,1,0', 12, 100, 9],     // open tundra
     [600, '1,0,0', 12, 100, 11],   // cliff
     [600, '1,1,1', 12, 100, 25],   // three projections
-    [1600, '0,1,0', 12, 100, 15],  // snow over scanned scree, two reads more
+    [1600, '0,1,0', 12, 100, 16],  // snow over scanned scree, two reads more, and its own grain
     [80, '0,1,0', 100, 100, 9],    // beyond bed, one read more for the scrub
     [600, '1,0,0', 2000, 100, 6],  // beyond fine detail
   ] as const

@@ -1,8 +1,9 @@
 import { townGap } from '../clearings'
+import { flowBytes, flowLayer } from './alpine/flow'
 import { coverWidth as side, surveyWidth, towns, type Region } from '../worldsim'
 
-// 20 m texels centred on nodes. Three layers of four bytes: water, ground
-// cover, and roads.
+// 20 m texels centred on nodes. Four layers of four bytes: water, ground
+// cover, roads, and the flow of glaciers.
 const count = side * side, broad = 20
 const linear = Uint8Array.from({ length: 16 }, (_, k) => Math.round(k * k * 255 / 225))
 
@@ -52,9 +53,10 @@ export function coverBytes(land: Region) {
           hydroBytes[o] = Math.min(hydroBytes[o], dry)
         }
     }
-  const all = new Uint8Array(12 * count)
+  const all = new Uint8Array(16 * count)
   all.set(hydroBytes)
   all.set(surfaceBytes, 4 * count)
   all.set(wayBytes(land.ways!, habitat, land.water), 8 * count)
+  all.set(flowBytes(land), 4 * flowLayer * count)
   return all
 }

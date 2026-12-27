@@ -1,0 +1,321 @@
+import { flowLayer } from './flow'
+
+// The face of a glacier, from the grain underfoot to the moraines seen from the
+// next range. Everything here hangs on the way the ice flows, which flow.ts
+// works out for the land in view. Crevasses are cut into the surface along the
+// sightline, so they have walls and a depth from any side.
+export const iceLib = /* glsl */ `
+  // Stripe of rock, way of the flow (east, south) and pull, as flow.ts left them.
+  vec4 iceFlow(vec2 p, float lod){
+    #ifdef TERRAIN_FIELDS
+      vec4 f = textureLod(cover,vec3((p-landMiddle+22010.)/44020.,${flowLayer}.),lod);
+    #else
+      vec4 f = vec4(.4,.5,1.,.5);
+    #endif
+    vec2 way = f.gb*2.-1.;
+    float far = length(way);
+    return vec4(f.r,far>.05 ? way/far : vec2(0.,1.),f.a);
+  }
+  // The three cells of a triangular lattice about a place, and the share of each.
+  void iceCells(vec2 at, out vec2 cell[3], out vec3 share){
+    vec2 sk = vec2(at.x-.57735027*at.y,1.15470054*at.y), id = floor(sk), f = sk-id;
+    bool low = f.x>f.y;
+    cell[0] = id;
+    cell[1] = id+(low ? vec2(1.,0.) : vec2(0.,1.));
+    cell[2] = id+1.;
+    share = low ? vec3(1.-f.x,f.x-f.y,f.y) : vec3(1.-f.y,f.y-f.x,f.x);
+  }
+  vec2 iceCentre(vec2 cell){ return vec2(cell.x+.5*cell.y,.8660254*cell.y); }
+
+  // Noise drawn out along the flow. One direction holds for a whole cell, and
+  // neighbours melt into each other, so the grain turns with the valley.
+  vec4 iceGrain(vec2 p, vec2 dx, vec2 dy, float size, vec2 stretch){
+    vec2 cell[3];
+    vec3 share;
+    iceCells(p/size,cell,share);
+    share *= share;
+    share = trimWeights(share*share,.08);
+    vec4 sum = vec4(0.);
+    for(int k=0;k<3;k++){
+      if(share[k]<=0.) continue;
+      vec2 c = iceCentre(cell[k])*size, way = iceFlow(c,2.).yz;
+      mat2 turn = mat2(way.y,way.x,-way.x,way.y);
+      vec4 n = textureGrad(field,turn*(p-c)/stretch+pbrHash(cell[k]).xy,turn*dx/stretch,turn*dy/stretch);
+      n.rg = (n.rg-.5)*turn;
+      sum += share[k]*n;
+    }
+    return sum;
+  }
+
+  // Crevasses open square to the pull in lens-shaped cuts, and pinch out before
+  // the edge of their cell. x: metres inside the nearest cut, negative outside.
+  // y: half its width. z: which side of its middle this is. across: over the cut.
+  vec3 iceSplit(vec2 p, float size, float turned, float more, out vec2 across){
+    vec2 cell[3];
+    vec3 share;
+    iceCells(p/size,cell,share);
+    vec3 best = vec3(-1e3,0.,1.);
+    across = vec2(1.,0.);
+    for(int k=0;k<3;k++){
+      if(share[k]<.12) continue;
+      vec2 c = iceCentre(cell[k])*size;
+      vec4 flow = iceFlow(c,2.);
+      vec3 h = pbrHash(cell[k]+31.*turned);
+      float open = smoothstep(.50,.66,flow.w+more+.10*(h.y-.5));
+      if(open<=0.) continue;
+      float a = turned+.36*(h.x-.5);
+      vec2 way = mat2(cos(a),sin(a),-sin(a),cos(a))*flow.yz;
+      vec2 r = p-c;
+      float side = dot(r,vec2(-way.y,way.x)), along = dot(r,way);
+      along += size*(.014*sin(side*7./size+6.28*h.y)+.0022*sin(side*61./size+9.*h.x));
+      float gap = size*mix(.10,.17,h.z), row = floor(along/gap);
+      vec3 q = pbrHash(vec2(row,7.*h.x)+3.*cell[k]);
+      float reach = size*mix(.24,.62,q.y), slot = side/reach+q.z, seat = floor(slot);
+      vec3 w = pbrHash(vec2(seat+.5,row)+5.*cell[k].yx+17.);
+      if(w.x>.28+.62*open) continue;
+      float t = 2.*(slot-seat)-1.;
+      float off = along-(row+.5+.42*(q.x-.5))*gap;
+      float wide = gap*mix(.022,.155,w.y*w.y)*open*(1.-t*t)*smoothstep(.12,.42,share[k]);
+      if(wide-abs(off)>best.x){
+        best = vec3(wide-abs(off),wide,off<0. ? -1. : 1.);
+        across = way;
+      }
+    }
+    return best;
+  }
+  // Blue of the ice a sightline meets some way down a cut, layered by its winters.
+  vec3 iceWall(float down, float wide){
+    // Little light gets into a narrow one.
+    float ink = 1.-exp(-(down+.15)/(.12+1.7*wide));
+    float layers = .5+.5*sin(5.1*down+1.7*sin(1.9*down));
+    return mix(vec3(.27,.49,.60),vec3(.010,.062,.115),ink)*(1.-.16*layers*(1.-ink));
+  }
+
+  // Cups the sun melts into old snow and bare ice. x: height above the hollow,
+  // 0 to 1. y: near the rim between two. z: a number for each cup.
+  vec3 sunCups(vec2 p, out vec2 lean){
+    vec2 id = floor(p), f = p-id;
+    float first = 9., second = 9., name = 0.;
+    vec2 near = vec2(0.);
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+      vec2 o = vec2(i,j);
+      vec3 h = pbrHash(id+o);
+      vec2 d = o+.5+.7*(h.xy-.5)-f;
+      float r = dot(d,d);
+      if(r<first){ second = first; first = r; near = d; name = h.z; }
+      else second = min(second,r);
+    }
+    lean = -near;
+    return vec3(min(1.,first*1.6),1.-smoothstep(0.,.34,sqrt(second)-sqrt(first)),name);
+  }
+  // Relief of old snow at walking scale, from whichever sides the ground faces.
+  // xyz: slopes, w: height about its mean.
+  vec4 snowGrain(vec3 q, vec3 dx, vec3 dy, vec3 w){
+    vec4 sum = vec4(0.);
+    if(w.x>0.){ vec4 n = textureGrad(pbrNormal,vec3(q.zy,4.),dx.zy,dy.zy)-vec4(.5,.5,.65,0.); sum += w.x*vec4(0.,-n.g,n.r,n.b); }
+    if(w.y>0.){ vec4 n = textureGrad(pbrNormal,vec3(q.xz,4.),dx.xz,dy.xz)-vec4(.5,.5,.65,0.); sum += w.y*vec4(n.r,0.,-n.g,n.b); }
+    if(w.z>0.){ vec4 n = textureGrad(pbrNormal,vec3(q.xy,4.),dx.xy,dy.xy)-vec4(.5,.5,.65,0.); sum += w.z*vec4(n.r,-n.g,0.,n.b); }
+    return sum;
+  }
+  // Single crystals that turn a flat face to both sun and eye.
+  float iceSparkle(vec2 p, vec3 eye, float range){
+    // Keep them near one size on screen, in steps so that none slide.
+    float step2 = exp2(floor(log2(max(range,1.)*.0026)));
+    vec3 h = pbrHash(floor(p/step2));
+    vec3 face = normalize(vec3(h.x-.5,.55,h.y-.5));
+    vec3 mid = normalize(sunDir+eye);
+    // A lit one is worth a few times the snow around it. In shade there is next to nothing.
+    return .75*smoothstep(.990,.999,dot(face,mid))*step(.72,h.z);
+  }
+`
+
+/** Runs where \`extent\`, the share of glacier, is above zero. */
+export const iceGround = /* glsl */ `
+    // Fields hold the ice at 20 m. Break its edge along the relief instead of fading it.
+    float frayed = extent+.36*(seams-.5)+.42*(rough.b-.5)+.5*(grain.b-.5)+.26*(grit.b-.5);
+    iceBlend = mix(iceBlend,smoothstep(.40,.60,frayed+.5*(iceBlend-extent)),(1.-smoothstep(2000.,7000.,dist)));
+    if(iceBlend>0.){
+    vec3 sight = -toEye/max(length(toEye),.001);
+    float foot = max(length(pDx),length(pDy))+.0005;
+    vec4 stream4 = iceFlow(p,max(0.,log2(foot/20.)));
+    float carried = stream4.x;
+    // Keep the ground about an ice strip free of crevasses and streams.
+    float apron = kind==4. ? 1.-smoothstep(20.,110.,max(edge.x,edge.y)) : 0.;
+    // Snow outlasts the summer above this line, which comes down toward the Arctic.
+    // Old firn reaches down the shaded hollows. Sunny, bulging ice melts out first.
+    float line = clamp(1750.+.0065*p.y,420.,2300.);
+    vec4 flutes = iceGrain(p+vec2(9.,-7.)*(rough.b-.5),pDx,pDy,390.,vec2(61.,330.));
+    float ela = line+150.*(broad.b-.5)+90.*(flutes.b-.5)+44.*(rough.b-.5)+90.*south-110.*hollowGround;
+    float neve = smoothstep(ela-60.,ela+70.,ground.y+9.*(grain.b-.5));
+    #ifdef TERRAIN_FIELDS
+      neve = max(neve,smoothstep(.10,.34,coverMap.r+.16*(rough.b-.5))*region);
+      float inside = textureLod(cover,vec3(regionUV,1.),3.4).g;
+    #else
+      float inside = glacier;
+    #endif
+    float below = clamp((ela-ground.y)/800.,0.,1.);
+    float margin = 1.-smoothstep(.52,.97,inside);
+    float steep = 1.-smoothstep(.80,.95,slope);
+
+    // Rock that fell on the ice far above rides down in stripes, and melts out
+    // below the snow line. More gathers along the walls and at the snout.
+    float load = carried+.10*(flutes.b-.5)+.07*(rough.b-.5)+.045*(grain.b-.5);
+    float need = .655-.045*below-.09*margin-.07*smoothstep(.75,1.,below)*margin;
+    float debris = smoothstep(need-.012-.5*min(.06,foot*.001),need+.034+.5*min(.06,foot*.001),load);
+    debris *= smoothstep(.02,.12,below)*(1.-.9*apron)*(1.-.8*steep);
+    // Beside each stripe the ice is grey with its dust.
+    float dust = smoothstep(need-.13,need+.02,load)*smoothstep(0.,.2,below)*(1.-.6*apron);
+
+    float iceVis = (1.-apron)*(1.-debris);
+    float pull = stream4.w;
+    // Cuts of three sizes. The smaller ones only where they can be seen.
+    vec2 across = vec2(1.,0.), across2;
+    vec3 cut = vec3(-1e3,0.,1.);
+    vec2 cutAt = p+vec2(2.,-1.6)*(rough.b-.5)+vec2(.5,.7)*(grain.b-.5)*(1.-smoothstep(300.,900.,dist));
+    float blockIce = 0.;
+    // Ice that is not pulled anywhere near here has none, so do not look for them.
+    float torn = iceFlow(p,3.).w;
+    if(iceVis>.02 && dist<14000. && max(pull,torn)+.10*steep>.42){
+      cut = iceSplit(cutAt,210.,0.,.10*steep,across);
+      if(dist<5200. && pull>.52){
+        // Where it is torn hardest the slabs split again the other way, into seracs.
+        vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14,across2);
+        blockIce = smoothstep(.55,.75,pull);
+        if(cross2.x>cut.x){ cut = cross2; across = across2; }
+      }
+      if(dist<700. && max(pull,torn)>.46){
+        vec3 fine = iceSplit(cutAt+40.,34.,.25,.02,across2);
+        fine.xy *= 1.-smoothstep(420.,700.,dist);
+        if(fine.x>cut.x && fine.y>.05){ cut = fine; across = across2; }
+      }
+    }
+    // Above the snow line drifts still bridge the narrow ones here and there.
+    cut.x -= neve*1.5*cut.y*smoothstep(.50,.66,rough.b+.4*(grain.b-.5))*(1.-smoothstep(.8,3.,cut.y));
+    float grainAcross = abs(dot(pDx,across))+abs(dot(pDy,across))+.0008;
+    float crack = cut.y>0. ? smoothstep(-.7*grainAcross,.7*grainAcross,cut.x)*min(1.,2.*cut.y/grainAcross)*iceVis : 0.;
+    // Follow the sightline down to whichever wall it meets.
+    vec3 over = normalize(vec3(across.x,-dot(axis.xz,across)/max(axis.y,.2),across.y));
+    float run = dot(sight,over), offWall = run*cut.z>0. ? cut.x : 2.*cut.y-cut.x;
+    float down = max(0.,offWall)/max(abs(run),.06)*max(-dot(sight,axis),.05);
+    float deepest = 1.5+11.*cut.y;
+    float floorOf = smoothstep(.8*deepest,1.1*deepest,down);
+    // The lip above a cut is rounded and rotten, and sags toward it.
+    float lip = (cut.y>0. ? 1.-smoothstep(0.,.35+.7*cut.y,-cut.x) : 0.)*(1.-crack)*iceVis*(1.-smoothstep(.5,2.5,grainAcross))*smoothstep(.1,.5,cut.y);
+
+    // Walls and domes of ice too steep for a map from above.
+    float flatIce = smoothstep(.58,.88,slope);
+    float steepIce = (1.-smoothstep(.74,.93,slope))*(1.-apron)*(1.-debris);
+    vec3 frost = vec3(0.);
+    float iceCleft = 0., serac = 0.;
+    if(steepIce>0.){
+      vec3 iceScale = vec3(96.,130.,96.);
+      vec3 iceQ = ground/iceScale+vec3(.036,.051,.058)*(rough.b-.5);
+      vec3 iceDx = vec3(pDx.x,yDx,pDx.y)/iceScale, iceDy = vec3(pDy.x,yDy,pDy.y)/iceScale;
+      vec2 split = slabField(iceQ,iceDx,iceDy,planes,frost);
+      float fall = steepIce*(1.-.55*neve);
+      // Across-flow width misses a long footprint when looking straight
+      // up the valley. Measure both pixel axes in 12-cell slab space.
+      float span = 12.*max(length(iceDx),length(iceDy));
+      float unresolved = smoothstep(.09,.58,span);
+      float splitWeight = fall*(1.-unresolved);
+      iceCleft = (1.-smoothstep(.40,.72,split.x+.2*(rough.b-.5)+.2*(grain.b-.5)))*splitWeight;
+      serac = (split.y-.5)*fall;
+      frost *= fall;
+    }
+
+    // A stream follows the line between two loads, so it winds as the ice does.
+    float stream = 0.;
+    #ifdef TERRAIN_FIELDS
+    if(dist<3000. && slope>.9 && below>.08 && iceVis>.1 && crack<.5){
+      vec2 around = vec2(iceFlow(p+vec2(16.,0.),.6).x-iceFlow(p-vec2(16.,0.),.6).x,iceFlow(p+vec2(0.,16.),.6).x-iceFlow(p-vec2(0.,16.),.6).x)/32.;
+      float rise = length(around);
+      float wander = carried-.47+.016*(rough.b-.5)+.007*(grain.b-.5);
+      // It runs down the ice. Where the line would close into a ring there is no stream.
+      float turned = abs(dot(around,stream4.yz))/max(rise,.00001);
+      float away = abs(wander)/max(rise,.0004);
+      stream = strand(away,.35+.9*below,foot)*smoothstep(.0004,.0011,rise)*(1.-smoothstep(.22,.5,turned))*(1.-neve)*iceVis*smoothstep(.08,.25,below);
+    }
+    #endif
+
+    // Bare ice weathers to a white crust of loose crystals. Dense blue ice
+    // shows in bands along the flow, on steep faces and where it broke lately.
+    float blue = smoothstep(.40,.78,flutes.b+.30*(flutes.a-.5)+.34*steep+.22*(rough.b-.5)+.12*(grain.b-.5));
+    vec3 ice = mix(vec3(.56,.615,.645),vec3(.27,.415,.485),.82*blue);
+    ice = mix(ice,vec3(.295,.292,.280),dust*(.42+.4*grain.b));
+    ice = mix(ice,vec3(.40,.405,.395),.45*smoothstep(.35,1.,below)*(1.-.6*blue));
+    ice *= .90+.26*(rough.b-.5)+.30*(grain.b-.5)+.3*serac+.22*(flutes.b-.5);
+    vec3 firn = mix(vec3(.55,.605,.65),vec3(.60,.655,.715),smoothstep(ela-10.,ela+330.,ground.y));
+    // Each winter ends in a dirty layer, which outcrops along the slope.
+    float winters = .5+.5*sin(.21*ground.y+5.*(rough.b-.5)+3.*(flutes.b-.5));
+    firn *= .97+.22*(rough.b-.5)+.26*(flutes.b-.5)+.20*(grain.b-.5)-.10*smoothstep(.72,1.,winters)*(1.-smoothstep(ela+120.,ela+420.,ground.y));
+    ice = mix(ice,firn,neve);
+    ice = mix(ice,mix(vec3(.20,.37,.47),ice,.35+.4*neve),.72*iceCleft);
+
+    // Underfoot: cups between dirty rims, wells where dark grit has sunk in,
+    // coarse crystals, and the flash of single faces.
+    vec2 cupLean = vec2(0.);
+    vec3 crystal = vec3(0.);
+    float iceNear = 1.-smoothstep(38.,110.,dist), pit = 0.;
+    if(iceNear>0. && crack<.9){
+      vec2 lean2;
+      float clear = iceNear*(1.-debris)*(1.-.7*apron);
+      vec3 cup = sunCups((p+.35*(grain.rg-.5))/mix(.62,.95,neve),lean2);
+      float bowl = clear*(1.-smoothstep(.3,1.1,foot));
+      cupLean = lean2*.62*bowl;
+      ice *= 1.+bowl*(.17*(cup.x-.45)-.10*cup.y*(1.-.4*neve)*(.6+.8*grain.b));
+      if(dist<26. && neve<.9){
+        vec2 lean3;
+        vec3 well = sunCups(p/.11,lean3);
+        pit = step(.80-.30*grain.b,well.z)*(1.-smoothstep(.01,.03+.16*fract(17.*well.z),well.x))*(.35+.65*fract(29.*well.z))*clear*(1.-neve)*(1.-smoothstep(12.,26.,dist))*smoothstep(.02,.3,below);
+        ice = mix(ice,vec3(.045,.060,.062),.85*pit);
+      }
+      ice *= 1.+clear*(.5*(grit.b-.5)+.16*(grit.a-.5));
+      if(dist<70.){
+        vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*clear*(1.-smoothstep(35.,70.,dist));
+        crystal = g.xyz*2.6;
+        ice *= 1.+1.1*g.w;
+      }
+      if(dist<60.) ice += iceSparkle(p,-sight,dist)*max(0.,dot(axis,sunDir))*clear*(1.-pit)*(1.-smoothstep(35.,60.,dist))*step(.02,sunDir.y);
+    }
+    // A lip lets the light through before it lets go.
+    ice = mix(ice,vec3(.66,.82,.87),.34*lip);
+    vec3 wallTone = mix(iceWall(down,cut.y),vec3(.006,.030,.055),floorOf);
+    // Snow still bridges the narrow ones above the snow line.
+    ice = mix(ice,wallTone,crack);
+    ice = mix(ice,mix(vec3(.055,.25,.32),vec3(.02,.12,.17),smoothstep(.3,1.,below)),stream);
+
+    // The load itself: a hand of grit over ice, under boulders the size of cars.
+    float rubble = clamp(.5+1.5*(flutes.b-.5)+1.5*(grain.b-.5)+.95*(grit.b-.5)+.6*(rough.b-.5),0.,1.);
+    vec3 moraine = mix(vec3(.066,.068,.070),stones*.98,rubble);
+    if(debris>.02 && dist<900.){
+      // Blocks a few metres across, then the grit between them.
+      vec2 turn1 = mat2(.8,.6,-.6,.8)*p;
+      vec4 block = textureGrad(pbrAlbedo,vec3(turn1/19.,5.),mat2(.8,.6,-.6,.8)*pDx/19.,mat2(.8,.6,-.6,.8)*pDy/19.);
+      vec4 chips = textureGrad(pbrAlbedo,vec3(p/2.7,5.),pDx/2.7,pDy/2.7);
+      vec3 scan = clamp(mix(block.rgb,chips.rgb,.5*(1.-smoothstep(60.,200.,dist)))/vec3(.270,.231,.181),vec3(.25),vec3(2.4));
+      float near2 = 1.-smoothstep(350.,900.,dist);
+      moraine = mix(moraine,vec3(.200,.188,.172)*scan*(.45+.95*block.a),.85*near2);
+      rubble = mix(rubble,block.a,near2);
+    }
+    ice = mix(ice,moraine,debris*(1.-.85*neve));
+    // Meltwater keeps the last metre of ice dark and glassy.
+    float rot = 4.*iceBlend*(1.-iceBlend)*(1.-smoothstep(300.,1200.,dist));
+    ice *= 1.-.30*rot;
+    soil *= 1.-.34*smoothstep(.0,.5,iceBlend)*(1.-smoothstep(300.,1200.,dist));
+
+    cavity = mix(cavity,max(max(.45*crack,.6*iceCleft),.7*pit)+.45*debris*(1.-rubble),iceBlend);
+    soil = mix(soil,ice,iceBlend);
+    float freshBlue = clamp(.6*crack+.22*blue*steep,0.,1.);
+    float iceRoughness = mix(.72-.24*freshBlue-.36*stream-.20*rot,.86,neve);
+    surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
+    vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean;
+    facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.5+(grain.rg-.5)*1.3+(grit.rg-.5),debris);
+    // Lips roll over into the cut, and its walls face each other.
+    vec2 turnIn = across*cut.z;
+    facets = mix(facets-turnIn*.75*lip,-across*(run>0. ? .85 : -.85),crack*(1.-floorOf));
+    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*1.05+crystal*(1.-crack),iceBlend);
+    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.14*crack*(1.-floorOf)+.30*lip+.10*blue+.18*stream+.25*iceCleft);
+    snow = mix(snow,neve*(1.-debris)*(1.-crack),iceBlend);
+    }
+    rock = max(rock,extent);
+`

@@ -1,3 +1,5 @@
+import { iceGround, iceLib } from './ice'
+
 // The projections on either cliff face have vertical V. Blend height
 // gradients in world space before projecting onto the actual tangent plane.
 export const slabs = /* glsl */ `
@@ -32,6 +34,7 @@ export const slabs = /* glsl */ `
   float strand(float d, float w, float f){
     return (1.-smoothstep(w-f,w+f,d))*min(1.,w/f);
   }
+  ${iceLib}
 `
 
 export const highCountry = /* glsl */ `
@@ -259,8 +262,10 @@ export const highCountry = /* glsl */ `
       stoneRoughness -= .16*closeWall*fresh;
     }
     float crustRoughness = .72+.10*firn;
+    // How deep the snow lies, before its edge is broken along the stones.
+    float pack = snow;
 
-    vec3 crust = mix(vec3(.62,.69,.76),vec3(.88,.92,.96),firn);
+    vec3 crust = mix(vec3(.56,.62,.68),vec3(.72,.765,.815),firn);
     vec3 snowGrad = vec3(0.);
     if(snow>.02){
       // Broad firn colour over narrow wind-parallel sastrugi. Use only the
@@ -284,8 +289,44 @@ export const highCountry = /* glsl */ `
       snowGrad *= 1.+.65*max(cornice,hollow);
     }
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
+    // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
+    float crisp = 1.-smoothstep(25.,90.,dist);
+    if(crisp>0.) snow = mix(snow,smoothstep(.36,.64,snow+.9*snow*(1.-snow)*(2.4*(grain.b-.5)+2.*(.5-grit.b))),crisp);
     cavity = pocketAO*rock*(1.-snow);
     vec2 cups = (rough.rg-.5)*.18-(grain.rg-.5)*(.20-.14*firn)+(grit.rg-.5)*.06;
+    // Meltwater from a patch darkens the stones around it.
+    float seep = smoothstep(.04,.40,pack)*(1.-smoothstep(300.,1500.,dist));
+    stone *= 1.-.36*seep;
+    if(snow>.01){
+      // Old snow is grey with a summer of dust, most in the hollows where it has
+      // melted down on itself, and here and there red with algae.
+      float grime = (1.-.8*firn)*smoothstep(.34,.80,.42*rough.b+.20*broad.b+.44*grain.b+.22*hollow);
+      crust = mix(crust,crust*vec3(.70,.655,.60),.62*grime);
+      crust = mix(crust,crust*vec3(1.06,.86,.83),.5*(1.-firn)*smoothstep(.56,.74,broad.b)*smoothstep(.5,.7,rough.b));
+      // The last hand of snow at the edge is wet ice, blue grey over dark ground.
+      float rim = (1.-smoothstep(.40,.86,pack))*(1.-smoothstep(500.,2200.,dist));
+      crust *= mix(vec3(1.),vec3(.64,.70,.76),rim);
+      crustRoughness -= .22*rim;
+      float walked = 1.-smoothstep(40.,120.,dist);
+      if(walked>0.){
+        vec2 bowl;
+        float level = walked*smoothstep(.55,.8,slope);
+        vec3 cup = sunCups((ground.xz+.45*(grain.rg-.5))/mix(.54,.90,rough.b),bowl);
+        float shown = level*(1.-smoothstep(.25,.9,max(length(pDx),length(pDy))))*(1.-.6*firn);
+        cups += bowl*.66*shown;
+        // Dirt melts out on the rims. The hollows keep a blue shade.
+        crust *= 1.+shown*(.15*(cup.x-.45)-.17*cup.y*(.35+grain.b)*(1.-firn));
+        crust *= mix(vec3(1.),vec3(.90,.96,1.03),shown*(1.-cup.x));
+        if(dist<70.){
+          vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*(1.-smoothstep(35.,70.,dist));
+          snowGrad += g.xyz*3.2;
+          crust *= 1.+1.1*g.w;
+        }
+        // Coarse wet grains, and the odd stone or needle blown in.
+        crust *= 1.+walked*(.40*(grit.b-.5)-.42*smoothstep(.66,.84,grit.a)*(1.-firn));
+        if(dist<60.) crust += iceSparkle(ground.xz,normalize(toEye),dist)*max(0.,dot(axis,sunDir))*(1.-smoothstep(35.,60.,dist))*(1.-.7*rim)*step(.02,sunDir.y);
+      }
+    }
     vec3 snowNormal = vec3(cups.x,0.,cups.y) + snowGrad*(.72-.28*firn) + fracture*.22*(1.-.45*firn);
     fracture = mix(fracture,snowNormal,snow);
     stone = mix(stone,crust,snow)*(1.-.18*hollow)*(1.-.24*chute*(1.-snow));
@@ -300,147 +341,5 @@ export const highCountry = /* glsl */ `
     }
   }
   if(extent>0.){
-    // Follow the valley bend in land.ts. Bow the transverse bands
-    // upstream at the margins where the ice drags against the wall.
-    float bend = (p.y+13200.)/1950.;
-    float crossFlow = p.x-8700.-380.*sin(bend);
-    float s = crossFlow+62.*(broad.b-.5)+9.*(rough.b-.5);
-    // Only the main glacier bows around this axis. Carry the original
-    // parabola to the edge of the tongue, then mirror its curvature
-    // until the offset is constant. An unbounded parabola stretches
-    // ice in the western cirques into long parallel stripes.
-    const float marginM = 1350.;
-    float inner = min(abs(s),marginM);
-    float wing = clamp(abs(s)-marginM,0.,marginM);
-    float bow = .00034*(inner*inner+wing*(2.*marginM-wing));
-    float tangent = .00068*sign(s)*(inner-wing);
-    vec2 flow = vec2(s,p.y+bow);
-    float dsdy = -380.*cos(bend)/1950.;
-    vec2 sGrad = vec2(pDx.x+dsdy*pDx.y,pDy.x+dsdy*pDy.y);
-    vec2 flowDx = vec2(sGrad.x,pDx.y+tangent*sGrad.x);
-    vec2 flowDy = vec2(sGrad.y,pDy.y+tangent*sGrad.y);
-    vec4 flutes = textureGrad(field,flow/vec2(128.,885.),flowDx/vec2(128.,885.),flowDy/vec2(128.,885.));
-    // Only the main tongue has a known flow frame. Its moraines and bands
-    // end at its walls; any other ice keeps the zones and crevasses.
-    float trunk = (1.-smoothstep(1000.,marginM,abs(crossFlow)))*(1.-smoothstep(-7700.,-7300.,p.y));
-    // Keep the Blue Tongue landing area free of crevasses and streams.
-    vec2 fromStrip = p-vec2(8700.,-13200.);
-    vec2 onStrip = abs(vec2(fromStrip.x*.98769-fromStrip.y*.15643,fromStrip.y*.98769+fromStrip.x*.15643))-vec2(25.,270.);
-    float apron = 1.-smoothstep(20.,120.,max(onStrip.x,onStrip.y));
-    // Equilibrium line near 1300 m. Old firn reaches down the shaded
-    // hollows in tongues along the flow; sunny, convex ice melts out first.
-    float ela = 1295.+95.*(broad.b-.5)+64.*(flutes.b-.5)+28.*(rough.b-.5)+55.*south-80.*hollowGround;
-    float neve = smoothstep(ela-22.,ela+46.,ground.y);
-    float below = clamp((ela-ground.y)/950.,0.,1.);
-    float toeIce = smoothstep(-11300.,-8590.,p.y)*trunk;
-    float margin = 1.-smoothstep(.47,.92,glacier);
-    // Medial moraines leave the spurs between the tributaries, melt out
-    // below the equilibrium line, widen and crowd together as the tongue
-    // narrows toward the toe.
-    float squeeze = 1.-.52*below;
-    float wobble = 23.*sin(p.y*.0019+1.3)+9.*sin(p.y*.0071)+16.*(broad.b-.5);
-    float wide = max(1.5,(3.5+44.*below)*(.55+.9*flutes.a)+9.*(flutes.b-.5));
-    float ragged = 13.*(flutes.b-.5)+7.*(rough.b-.5);
-    // Approximate band footprint from the pre-branch world derivatives.
-    float pixel = abs(sGrad.x)+abs(sGrad.y)+.001;
-    float medial = max(strand(abs(s+305.*squeeze+wobble)+ragged,wide,pixel),
-                       strand(abs(s-255.*squeeze+.7*wobble)+ragged,.8*wide,pixel));
-    medial = max(medial,strand(abs(s-640.*squeeze-.5*wobble)+ragged,.6*wide,pixel)*smoothstep(-12600.,-11400.,p.y));
-    // Icefalls shed their debris. Lateral moraines line the walls and the
-    // last kilometre of the tongue turns grey.
-    float steep = 1.-smoothstep(.9,.975,slope);
-    medial *= trunk*smoothstep(0.,.09,below)*(1.-apron)*(1.-.6*steep);
-    float cover = .58*margin+.55*smoothstep(.7,1.05,below)+.3*toeIce;
-    float debris = smoothstep(.46,.82,cover+.5*(flutes.b-.5)+.4*(rough.b-.5))*(1.-.85*apron)*(1.-.75*steep);
-    debris = max(debris,medial);
-    // Crevasses open only where the ice is pulled apart: over steps in the
-    // bed, in the shear along the walls and around the outside of the bend.
-    // They close before the ice meets rock.
-    float shear = smoothstep(.12,.5,margin)*(1.-smoothstep(.72,1.,margin));
-    float outer = clamp(s*sin(bend)/650.,0.,1.)*trunk;
-    float tension = max(steep,max(.72*shear,.66*outer))+.3*(flutes.b-.5)+.24*(rough.b-.5);
-    float fall = smoothstep(.36,.7,tension)*smoothstep(.8,.97,extent)*(1.-apron)*(1.-debris);
-    // Give steep glacier domes 3D triplanar fracture relief without stretching
-    // planar XZ flutes diagonally down walls.
-    float flatIce = smoothstep(.58,.88,slope);
-    float steepIce = (1.-smoothstep(.74,.95,slope))*(1.-apron)*(1.-debris);
-    float iceRelief = max(fall,steepIce);
-    vec3 frost = vec3(0.);
-    vec2 split = vec2(.5);
-    float crack = 0., serac = 0., rim = 0.;
-    if(iceRelief>0.){
-      // Keep the transverse splits broad compared to the upright seracs.
-      // One world scale avoids sliding seams between projections.
-      vec3 iceScale = vec3(172.,85.,106.);
-      vec3 iceQ = vec3(flow.x,ground.y,flow.y)/iceScale + vec3(.026,.091,.058)*(rough.b-.5);
-      vec3 iceDx = vec3(flowDx.x,yDx,flowDx.y)/iceScale;
-      vec3 iceDy = vec3(flowDy.x,yDy,flowDy.y)/iceScale;
-      split = slabField(iceQ,iceDx,iceDy,planes,frost);
-      // Steep blue slot, chalky broken lip and asymmetric facets share one
-      // filtered height sample. Soften subpixel edges on oblique approaches.
-      // Melt undercuts one lip more than the other. Reuse the fine
-      // terrain grain so clean polygon boundaries break into chipped
-      // teeth, then filter back to the broad blue slot in flight.
-      float chipping = (grain.b-.5)*(.68+.64*flutes.a);
-      float opening = split.x+.18*(flutes.b-.5)*flatIce+.39*chipping;
-      // Across-flow width misses a long footprint when looking straight
-      // up the valley. Measure both pixel axes in 12-cell slab space.
-      float span = 12.*max(length(iceDx),length(iceDy));
-      float unresolved = smoothstep(.09,.58,span);
-      float soft = .065+.14*unresolved;
-      float edgeIce = .53+.09*fall;
-      float splitWeight = fall*(1.-unresolved);
-      crack = (1.-smoothstep(edgeIce-soft,edgeIce+soft,opening))*splitWeight;
-      float scarp = smoothstep(.22,.76,.5+.91*frost.y+.46*frost.z+.66*chipping);
-      rim = (1.-smoothstep(.015,.10+soft,abs(opening-edgeIce-.11)))*splitWeight*scarp;
-      serac = (split.y-.5)*fall;
-      // Pull the gradient back through the curved flow projection.
-      frost *= vec3(.59,1.,1.);
-      frost.x += tangent*frost.z;
-      frost.z += dsdy*frost.x;
-    }
-    // Supraglacial streams run only on bare ice.
-    float rill = abs(s-136.-51.*sin(p.y*.0041)-14.*sin(p.y*.016)-11.*(flutes.b-.5));
-    float stream = strand(rill,1.3,pixel)*smoothstep(-14900.,-12500.,p.y)*(1.-neve)*(1.-apron)*(1.-debris);
-    // Dirt bands arch downstream and crowd together around each bend.
-    float phase = (flow.y*1.18-487.*sin(2.*bend))/138.;
-    float bands = smoothstep(.2,.9,.5+.5*sin(6.2832*phase+3.*(flutes.b-.5)))
-                * trunk*(1.-neve)*(.35+.65*sin(bend)*sin(bend))*smoothstep(0.,.15,below);
-    // Weathered white crust on clean ice, dense blue ice where it is steep
-    // and freshly broken, grey cryoconite toward the toe.
-    float blue = smoothstep(.3,.85,flutes.b*flatIce+.38*(1.-flatIce)*(1.-split.x)+.42*steep+.25*fall+.28*(rough.b-.5));
-    vec3 ice = mix(vec3(.44,.495,.53),vec3(.29,.395,.45),blue);
-    ice = mix(ice,vec3(.33,.335,.33),.6*smoothstep(.3,1.,below)*(1.-.5*blue));
-    ice *= (.94+.2*(rough.b-.5)+.35*serac)*(1.-.14*bands);
-    vec3 firn = mix(vec3(.6,.665,.72),vec3(.8,.85,.895),smoothstep(ela+40.,ela+420.,ground.y));
-    firn *= .95+.12*(rough.b-.5)+.06*(flutes.b-.5)*flatIce;
-    ice = mix(ice,firn,neve);
-    // Triplanar fracture and weathered firn facets on steep glacier walls.
-    float iceCleft = (1.-smoothstep(.36,.78,split.x+.15*(rough.b-.5)))*steepIce;
-    ice = mix(ice,mix(vec3(.22,.32,.40),vec3(.58,.65,.70),smoothstep(.25,.75,split.y)),.38*steepIce*(1.-.42*neve));
-    ice *= 1.-.30*iceCleft*(1.-.35*neve);
-    // Rotting ice scatters light around a fresh break. Keep clear
-    // meltwater and the protected landing surface free of this crust.
-    float crust = fall*(1.-crack)*smoothstep(.39,.77,grain.b+.38*serac+.21*(flutes.b-.5)*flatIce);
-    ice = mix(ice,vec3(.64,.77,.81),.29*crust);
-    ice = mix(ice,vec3(.72,.86,.92),.62*rim);
-    ice = mix(ice,mix(vec3(.073,.32,.45),vec3(.012,.071,.128),crack),crack*(1.-.28*neve));
-    ice = mix(ice,vec3(.02,.085,.105),stream);
-    float rubble = clamp(.5+1.8*(flutes.b-.5)*flatIce+1.4*(grain.b-.5)+.65*(grit.b-.5),0.,1.);
-    vec3 moraine = mix(vec3(.053,.06,.066),stones*1.14,rubble);
-    ice = mix(ice,moraine,debris*(1.-.85*neve));
-    cavity = mix(cavity,max(.69*crack,.44*iceCleft)+.51*debris*(1.-rubble),iceBlend);
-    soil = mix(soil,ice,iceBlend);
-    // Weathered ablation crust stays matte-to-satin; keep low specular
-    // roughness only on meltwater streams and fresh blue crevasse walls.
-    float freshBlue = clamp(.55*crack+.25*blue*fall,0.,1.);
-    float iceRoughness = mix(.70-.22*freshBlue-.34*stream+.12*crust*(1.-stream),.86,neve);
-    surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.9,debris),iceBlend);
-    vec2 facets = ((flutes.rg-.5)*(.18*flatIce)+(grain.rg-.5)*.34+(rough.rg-.5)*.24)*(1.-.38*neve);
-    facets = mix(facets*(1.-stream),(flutes.rg-.5)*(.86*flatIce)+(grain.rg-.5)*1.2+(grit.rg-.5),debris);
-    fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*(1.24*fall+.64*rim+1.08*steepIce*(1.-.42*neve)),iceBlend);
-    iceLight = iceBlend*(1.-debris)*(1.-.75*neve)*(.06+.48*crack+.16*blue*fall+.24*stream);
-    snow = mix(snow,neve*(1.-debris),iceBlend);
-    rock = max(rock,extent);
-  }
+${iceGround}  }
 `

@@ -261,10 +261,15 @@ export const highCountry = alpine.replace(alpineCompositeAnchor, `
     float farSplat = 1.-smoothstep(4500.,11000.,dist);
     float rockFade = mix(.85*farSplat, 1., nearGround);
     float rockBias = mix(.35*(rough.b - .5) - .28*crownWeight, -(groundHeight - .5), nearGround);
+    // Turf shows between stones, but never in holes through the snow on top of them.
+    float whole = smoothstep(.36,.64,rock+.3*(grain.b-.5));
     rock = heightSplat(rock, stoneRise + rockBias, rockFade);
+    rock = mix(rock, whole, nearGround*smoothstep(.1,.5,snow));
     rockBase = rock;
-    float snowFade = mix(.92*farSplat, 1., nearGround);
-    snow = heightSplat(snow, .22*hollow - stoneRise, snowFade);
+    // Close to, thin snow lies over the grain of a rock and only loose stones break it.
+    float snowFade = mix(.92*farSplat, mix(.3,1.,screeNear), nearGround);
+    // Only loose stones are large enough to stand out of it one by one.
+    snow = heightSplat(snow, .22*hollow - geoRise - mix(.1,.55,screeNear)*(grit.b - .5)*nearGround, snowFade);
     if(dist<28.){
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }

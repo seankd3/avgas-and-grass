@@ -363,8 +363,9 @@ export const highCountry = /* glsl */ `
     }
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
     // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
+    // On bare rock and turf it melts back in smooth bays.
     float crisp = 1.-smoothstep(25.,90.,dist);
-    if(crisp>0.) snow = mix(snow,smoothstep(.36,.64,snow+.9*snow*(1.-snow)*(2.4*(grain.b-.5)+2.*(.5-grit.b))),crisp);
+    if(crisp>0.) snow = mix(snow,smoothstep(.36,.64,snow+.9*snow*(1.-snow)*(2.4*(grain.b-.5)+mix(.35,2.,screeNear)*(.5-grit.b))),crisp);
     cavity = pocketAO*rock*(1.-snow);
     vec2 cups = (rough.rg-.5)*.18-(grain.rg-.5)*(.20-.14*firn)+(grit.rg-.5)*.06;
     // Meltwater from a patch darkens the stones around it.

@@ -152,41 +152,22 @@ const history = /* glsl */ `
     return movePx<.05 ? textureLod(wxPrevCloud,uv,0.) : wxHistorySample(uv,.5*wxSkyTexel,1.-.5*wxSkyTexel);
   }
 `
-const skyFrag = /* glsl */ `
-  ${skyView}
-  ${skyRay}
-  ${history}
-  void main(){
-    bool hitSlab;
-    float hitT;
-    vec4 curr=wxSkyRay(vUv,hitSlab,hitT);
-    if(hitSlab && wxHistoryValid>.5){
-      vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
-      vec3 last=wxLastSeen(d,hitT);
-      if(last.z>.5){
-        float movePx=length((last.xy-vUv)/wxSkyTexel);
-        vec4 prev=wxRemember(last.xy,movePx);
-        float motionBoost=smoothstep(.25,3.,movePx)*.18;
-        float shock=smoothstep(.35,1.2,length(curr-prev))*.25;
-        float alpha=clamp(wxHistoryBlend+motionBoost+shock,wxHistoryBlend,.55);
-        curr=mix(prev,curr,alpha);
-      }
-    }
-    gl_FragColor=curr;
-  }
-`
-
-// Quarter refresh, off unless asked for with ?clouds=quarter. One pixel of every 2 by 2 block is
-// marched each frame, in an order that jumps across the block, and the rest are carried forward.
+// The sky is as sharp as the land. One pixel of every 2 by 2 block is marched each frame, in an
+// order that jumps across the block, and the rest are carried forward from where they last stood.
 export const refreshOrder = [[0, 0], [1, 1], [1, 0], [0, 1]] as const
+// How far off the cloud stood that a ray met, or -1 where none was looked for, and the land
+// behind it, in metres.
+const where = 'layout(location=1) out highp vec4 wxWhere;'
 const sparseFrag = /* glsl */ `
   ${skyView}
   ${skyRay}
   uniform vec2 wxTurn;
+  ${where}
   void main(){
     bool hitSlab;
     float hitT;
     gl_FragColor=wxSkyRay((2.*floor(gl_FragCoord.xy)+wxTurn+.5)*wxSkyTexel,hitSlab,hitT);
+    wxWhere=vec4(hitT,0.,0.,1.);
   }
 `
 export const carriedForward = /* glsl */ `
@@ -201,19 +182,17 @@ const rebuildFrag = /* glsl */ `
   ${skyView}
   ${history}
   ${carriedForward}
-  uniform sampler2D wxSparse;
+  uniform sampler2D wxSparse, wxSparseAt;
   uniform vec2 wxTurn;
   void main(){
     ivec2 px=ivec2(gl_FragCoord.xy), block=px/2, size=textureSize(wxSparse,0);
     vec4 fresh=texelFetch(wxSparse,min(block,size-1),0);
     bool marched=px==2*block+ivec2(wxTurn);
     vec4 around=textureLod(wxSparse,(.5*(vec2(px)-wxTurn)+.5)/vec2(size),0.);
-    vec3 ray=wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd;
-    vec3 d=normalize(ray);
-    vec2 span, kinds;
-    wxDeckSpan(d,span,kinds);
-    vec3 last=wxLastSeen(d,clamp(mix(span.x,span.y,.25),100.,wxReach));
-    if(last.z<.5){
+    vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
+    vec3 last=wxLastSeen(d,texelFetch(wxSparseAt,min(block,size-1),0).r);
+    // A cut or a jump in the light has nothing to carry forward.
+    if(wxHistoryValid<.5 || last.z<.5){
       gl_FragColor=marched ? fresh : around;
       return;
     }
@@ -224,10 +203,13 @@ const rebuildFrag = /* glsl */ `
       hi=max(hi,near);
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
+    float moving=smoothstep(.25,3.,movePx);
+    // In a still view nothing can trail, and a thin edge may slip between all nine rays at once.
+    lo-=.25*(1.-moving);
+    hi+=.25*(1.-moving);
     vec4 old=wxRemember(last.xy,movePx);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
-    float moving=smoothstep(.25,3.,movePx);
-    gl_FragColor=marched ? mix(old,fresh,max(wxHistoryBlend,.34)+.2*moving) : mix(old,around,.05+.15*moving);
+    gl_FragColor=marched ? mix(old,fresh,wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
   }
 `
 
@@ -245,8 +227,10 @@ const sceneFrag = /* glsl */ `
   #define cameraPosition wxCamPos
   ${air}
   ${valley}
+  ${where}
   void main(){
     float z=distanceAt(vUv);
+    wxWhere=vec4(-1.,z,0.,1.);
     if(z>=clipPlanes.y*.97 || z<=wxMinBound){
       gl_FragColor=vec4(0.,0.,0.,1.);
       return;
@@ -287,6 +271,7 @@ const sceneFrag = /* glsl */ `
     vec2 deck;
     float path, hitT;
     vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
+    wxWhere.r=min(hitT,limit);
     vec2 lowFull;
     float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);
     vec3 haze0=haze, hazeFull=haze;
@@ -303,6 +288,49 @@ const sceneFrag = /* glsl */ `
   }
 `
 
+// Cloud in front of the land, settled over a few frames like the sky's own, so a deck that crosses
+// a mountain shows no grain. Only what stood before the same piece of land is carried forward.
+const settleFrag = /* glsl */ `
+  // WX_VOL_PASS
+  uniform vec3 wxCamRight, wxCamUp, wxCamFwd;
+  uniform vec4 wxFrustum;
+  uniform vec2 wxSkyTexel;
+  varying vec2 vUv;
+  ${history}
+  ${carriedForward}
+  uniform sampler2D wxFresh, wxFreshAt, wxPrevAt;
+  ${where}
+  void main(){
+    ivec2 px=ivec2(gl_FragCoord.xy), end=textureSize(wxFresh,0)-1;
+    vec4 fresh=texelFetch(wxFresh,px,0);
+    vec2 at=texelFetch(wxFreshAt,px,0).rg;
+    wxWhere=vec4(at,0.,1.);
+    gl_FragColor=fresh;
+    if(wxHistoryValid<.5 || at.x<0.) return;
+    vec3 ray=wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd;
+    vec3 last=wxLastSeen(normalize(ray),at.x);
+    if(last.z<.5) return;
+    // The land seen through that place last frame has to be the land seen now.
+    float land=dot(ray*at.y+wxCamDelta,wxPrevFwd);
+    float was=texelFetch(wxPrevAt,ivec2(last.xy/wxSkyTexel),0).g;
+    if(abs(was-land)>.06*land+12.) return;
+    vec4 lo=fresh, hi=fresh;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+      ivec2 q=clamp(px+ivec2(x,y),ivec2(0),end);
+      if(abs(texelFetch(wxFreshAt,q,0).g-at.y)>.12*at.y+12.) continue;
+      vec4 near=texelFetch(wxFresh,q,0);
+      lo=min(lo,near);
+      hi=max(hi,near);
+    }
+    float movePx=length((last.xy-vUv)/wxSkyTexel), moving=smoothstep(.25,3.,movePx);
+    lo-=.25*(1.-moving);
+    hi+=.25*(1.-moving);
+    vec4 old=wxRemember(last.xy,movePx);
+    old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
+    gl_FragColor=mix(old,fresh,.07+.23*moving);
+  }
+`
+
 export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, disabled = false, source = () => uniforms.wxSun.value as T.Vector3,
   before?: (renderer: T.WebGLRenderer, camera: T.Camera) => void) {
   const skyOpts: T.RenderTargetOptions = {
@@ -312,17 +340,19 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     minFilter: T.LinearFilter,
     magFilter: T.LinearFilter,
   }
-  const sceneOpts: T.RenderTargetOptions = {
-    format: T.RGBAFormat,
-    type: T.HalfFloatType,
-    depthBuffer: false,
-    minFilter: T.LinearFilter,
-    magFilter: T.LinearFilter,
+  // The colour of the cloud, and beside it where it stands.
+  const placed = () => {
+    const target = new T.WebGLRenderTarget(1, 1, { ...skyOpts, count: 2 }), at = target.textures[1]
+    at.format = T.RGFormat
+    at.type = T.FloatType
+    at.minFilter = at.magFilter = T.NearestFilter
+    return target
   }
-  const sparse = new T.WebGLRenderTarget(1, 1, skyOpts), phase = new T.Vector2()
+  const sparse = placed(), phase = new T.Vector2()
   let skyRead = new T.WebGLRenderTarget(1, 1, skyOpts)
   let skyWrite = new T.WebGLRenderTarget(1, 1, skyOpts)
-  const sceneTarget = new T.WebGLRenderTarget(1, 1, sceneOpts)
+  const sceneFresh = placed()
+  let sceneRead = placed(), sceneWrite = placed(), sceneFrame = -1
   uniforms.wxSkyCloud.value = skyRead.texture
 
   const camPos = new T.Vector3()
@@ -330,7 +360,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   const frustum = new T.Vector4()
   const prevPos = new T.Vector3()
   const prevRight = new T.Vector3(), prevUp = new T.Vector3(), prevFwd = new T.Vector3()
-  const prevFrustum = new T.Vector4()
+  const prevFrustum = new T.Vector4(), skyFrustum = new T.Vector4()
   const camDelta = new T.Vector3()
   const prevDrift = new T.Vector2(), driftDelta = new T.Vector2()
   const skyTexel = new T.Vector2(), slabRel = new T.Vector2(), sceneJitter = new T.Vector2()
@@ -341,6 +371,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   const shadow = cloudShadow(uniforms, quad)
   const ridges = landShade(uniforms, quad, source)
   const compositeSlab = new T.Vector2()
+  const halfTexel = new T.Vector2()
   const skyUniforms: Record<string, T.IUniform> = {
     ...uniforms,
     wxCamPos: { value: camPos },
@@ -357,18 +388,28 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     wxSkyTexel: { value: skyTexel },
     wxSlabRel: { value: slabRel },
     wxHistoryValid: { value: 0 },
-    wxHistoryBlend: { value: 0.16 },
+    wxHistoryBlend: { value: 0.12 },
     wxPrevCloud: { value: skyRead.texture },
     wxSparse: { value: sparse.texture },
+    wxSparseAt: { value: sparse.textures[1] },
     wxTurn: { value: phase },
   }
   const skyPass = (fragmentShader: string) => new T.ShaderMaterial({
     vertexShader: fullscreen, fragmentShader, uniforms: skyUniforms, depthTest: false, depthWrite: false, toneMapped: false,
   })
-  const skyMat = skyPass(skyFrag)
-  // Built on first use, so the ordinary sky never pays to compile them.
-  let sparseMat: T.ShaderMaterial | undefined, rebuildMat: T.ShaderMaterial | undefined
-  let quarter = false
+  const sparseMat = skyPass(sparseFrag), rebuildMat = skyPass(rebuildFrag)
+  const settleMat = new T.ShaderMaterial({
+    vertexShader: fullscreen, fragmentShader: settleFrag, depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: {
+      ...skyUniforms,
+      wxSkyTexel: { value: halfTexel },
+      wxHistoryValid: { value: 0 },
+      wxPrevCloud: { value: null as T.Texture | null },
+      wxPrevAt: { value: null as T.Texture | null },
+      wxFresh: { value: sceneFresh.texture },
+      wxFreshAt: { value: sceneFresh.textures[1] },
+    },
+  })
 
   const sceneDepthUniform = { value: null as T.DepthTexture | null }
   const sceneMat = new T.ShaderMaterial({
@@ -398,16 +439,17 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
 
   function ensureSize(worldW: number, worldH: number) {
-    const w = Math.max(1, Math.ceil(worldW / 2))
-    const h = Math.max(1, Math.ceil(worldH / 2))
+    const w = Math.max(1, worldW), h = Math.max(1, worldH)
+    const halfW = Math.ceil(w / 2), halfH = Math.ceil(h / 2)
     if (w === qW && h === qH) return
     qW = w
     qH = h
     skyRead.setSize(w, h)
     skyWrite.setSize(w, h)
-    sparse.setSize(Math.ceil(w / 2), Math.ceil(h / 2))
-    sceneTarget.setSize(w, h)
+    for (const target of [sparse, sceneFresh, sceneRead, sceneWrite]) target.setSize(halfW, halfH)
     skyTexel.set(1 / w, 1 / h)
+    halfTexel.set(1 / halfW, 1 / halfH)
+    sceneFrame = -1
     hasHistory = false
   }
 
@@ -444,7 +486,13 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   function renderSky(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, worldW: number, worldH: number) {
     if (disabled) return
     ensureSize(worldW, worldH)
+    prevPos.copy(camPos)
+    prevRight.copy(camRight)
+    prevUp.copy(camUp)
+    prevFwd.copy(camFwd)
+    prevFrustum.copy(skyFrustum)
     loadCamera(camera)
+    skyFrustum.copy(frustum)
     const deck = uniforms.wxDeck.value as T.Vector4
     const drift = uniforms.wxDrift.value as T.Vector2
     const snow = uniforms.wxSnow.value as number
@@ -462,27 +510,26 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       camDelta.subVectors(camPos, prevPos)
       driftDelta.subVectors(drift, prevDrift)
       const turn = 1 - Math.max(0, camFwd.dot(prevFwd))
-      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(0.16, 0.42, T.MathUtils.smoothstep(turn, 0.0005, 0.008))
+      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(0.12, 0.42, T.MathUtils.smoothstep(turn, 0.0005, 0.008))
     } else {
-      skyUniforms.wxHistoryBlend.value = 0.16
+      skyUniforms.wxHistoryBlend.value = 0.12
     }
     skyUniforms.wxHistoryValid.value = valid ? 1 : 0
     skyUniforms.wxPrevCloud.value = skyRead.texture
 
     frame = (frame + 1) & 1023
-    uniforms.wxJitter.value = (frame * 0.61803398875) % 1
+    // Each pixel is marched every fourth frame. Step the offset once a round, so that its own
+    // samples fill the gaps between them evenly.
+    uniforms.wxJitter.value = ((frame >> 2) * 0.61803398875) % 1
     const prevTarget = renderer.getRenderTarget()
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
-      // A cut or a jump in the light has nothing to carry forward, so march that frame whole.
-      if (quarter && valid) {
-        phase.fromArray(refreshOrder[frame & 3])
-        quad.material = sparseMat ??= skyPass(sparseFrag)
-        renderer.setRenderTarget(sparse)
-        quad.render(renderer)
-        quad.material = rebuildMat ??= skyPass(rebuildFrag)
-      } else quad.material = skyMat
+      phase.fromArray(refreshOrder[frame & 3])
+      quad.material = sparseMat
+      renderer.setRenderTarget(sparse)
+      quad.render(renderer)
+      quad.material = rebuildMat
       renderer.setRenderTarget(skyWrite)
       quad.render(renderer)
     } finally {
@@ -494,11 +541,6 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     skyRead = skyWrite
     skyWrite = tmp
 
-    prevPos.copy(camPos)
-    prevRight.copy(camRight)
-    prevUp.copy(camUp)
-    prevFwd.copy(camFwd)
-    prevFrustum.copy(frustum)
     prevDrift.copy(drift)
     prevBase = deck.x
     prevCover = deck.z
@@ -529,18 +571,30 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     loadCamera(camera, jitter)
     sceneJitter.set(jitter?.x ?? 0, jitter?.y ?? 0)
     sceneDepthUniform.value = depthTexture
-    uniforms.wxJitter.value = 0
+    uniforms.wxJitter.value = (frame * 0.61803398875) % 1
+    const { uniforms: settle } = settleMat
+    settle.wxHistoryValid.value = skyUniforms.wxHistoryValid.value && ((sceneFrame + 1) & 1023) === frame ? 1 : 0
+    settle.wxPrevCloud.value = sceneRead.texture
+    settle.wxPrevAt.value = sceneRead.textures[1]
     const prevTarget = renderer.getRenderTarget()
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
       quad.material = sceneMat
-      renderer.setRenderTarget(sceneTarget)
+      renderer.setRenderTarget(sceneFresh)
+      quad.render(renderer)
+      quad.material = settleMat
+      renderer.setRenderTarget(sceneWrite)
       quad.render(renderer)
     } finally {
       renderer.autoClear = prevClear
       renderer.setRenderTarget(prevTarget)
+      uniforms.wxJitter.value = 0
     }
+    const swap = sceneRead
+    sceneRead = sceneWrite
+    sceneWrite = swap
+    sceneFrame = frame
     return true
   }
 
@@ -553,7 +607,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   function dispose() {
     shadow.dispose()
     ridges.dispose()
-    for (const r of [skyRead, skyWrite, sparse, sceneTarget, skyMat, sparseMat, rebuildMat, sceneMat, quad]) r?.dispose()
+    for (const r of [skyRead, skyWrite, sparse, sceneFresh, sceneRead, sceneWrite, sparseMat, rebuildMat, sceneMat, settleMat, quad]) r.dispose()
   }
 
   return {
@@ -563,13 +617,10 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       ridges.render(renderer)
     },
     renderSky,
-    /** March a quarter of the sky each frame and carry the rest forward. */
-    get quarter() { return quarter },
-    set quarter(on: boolean) { quarter = on },
     renderScene,
     resetFlags,
     dispose,
-    get sceneTexture() { return sceneTarget.texture },
+    get sceneTexture() { return sceneRead.texture },
     // Above a snowy deck a far opaque sky ray can still have a clear
     // foreground ridge. Only collapse depth while immersed in the cloud.
     get whiteout() {

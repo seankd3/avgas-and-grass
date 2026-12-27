@@ -70,7 +70,7 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const solid = blend(0.42, 0.54, tower), erode = blend(0.5, 0.26, tower)
   if (body < -(solid + erode + 0.13) * 0.46) return 0
   const twist = cloudGrain((x + y * 0.63) / 1350, (z - y * 0.47) / 1350) - 0.5
-  const px = x / 4740 + 0.12 * twist, py = y / 4740 - 0.055 * twist, pz = z / 4740 + 0.08 * twist
+  const px = x / 4740 + 0.036 * twist, py = y / 4740 - 0.016 * twist, pz = z / 4740 + 0.024 * twist
   const qx = pz * 3.17 + 0.17, qy = px * 3.17 + 0.39, qz = py * 3.17 + 0.58
   let density = body + solid * (billowAt(px, py, pz) - 0.54) + erode * (billowAt(qx, qy, qz) - 0.54)
   if (density < -0.0598) return 0
@@ -106,7 +106,7 @@ export function cloudExtinction(c: CloudDeck, x: number, y: number, z: number, d
   const u = x - driftX, v = z - driftZ, rank = cloudRank(u, v)
   let extinction = 0
   if (w < 1)
-    extinction += (1 - w) * cumulus(u, height, v, clamp(height / c.depth), rank, c.cover) * blend(0.03, 0.047, smooth(0.72, 0.96, rank))
+    extinction += (1 - w) * cumulus(u, height, v, clamp(height / c.depth), rank, c.cover) * blend(0.055, 0.08, smooth(0.72, 0.96, rank))
   if (w > 0) extinction += w * sheet(u, height, v, c.depth, rim, rank, c.cover) * blend(0.011, 0.034, c.mist * c.mist)
   return extinction
 }
@@ -145,9 +145,10 @@ export const cloudField = /* glsl */ `
     // Shear the lobe boundaries with a band-limited field in metres. Oblique slices through it
     // avoid vertical streaks at a cloud edge.
     twist=wxGrain((x+y*.63)/1350.,(z-y*.47)/1350.,max(0.,lod+1.))-.5;
-    float px=x/4740.+.12*twist;
-    float py=y/4740.-.055*twist;
-    float pz=z/4740.+.08*twist;
+    // Only a little: the field is flat, and a strong shear combs the cloud along its slant.
+    float px=x/4740.+.036*twist;
+    float py=y/4740.-.016*twist;
+    float pz=z/4740.+.024*twist;
     float density=body+solid*(wxBillow(px,py,pz,max(0.,lod-1.35))-.54);
     if(density < -(erode+.13)*.46) return 0.;
     float qx=pz*3.17+.17;
@@ -163,7 +164,7 @@ export const cloudField = /* glsl */ `
     if(shell>0.) density-=.21*shell*max(0.,.62-wxBillow(qx*1.83+.41,qz*1.83+.13,qy*1.83+.77,clamp(lod+.6,0.,4.)));
     return max(0.,density*smoothstep(0.,mix(.11,.035,tower),h)*(1.-smoothstep(mix(.58,.8,tower),1.,h)));
   }
-  float wxCumulusExtinction(float rank){ return mix(.03,.047,wxTower(rank)); }
+  float wxCumulusExtinction(float rank){ return mix(.055,.08,wxTower(rank)); }
 
   float wxSheet(float x,float y,float z,float depth,float rim,float rank,float cover,float lod,out float puff,out float curl){
     puff=0.;

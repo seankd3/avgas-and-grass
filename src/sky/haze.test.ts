@@ -133,7 +133,7 @@ it('turns distant ridges into the sky behind them in every direction, without a 
   // A rising ray gathers the whole sky by the time it leaves the air.
   for (const slope of [0.02, 0.1, 0.5]) for (const y of [20, 1500, -300]) for (const ch of channels) {
     const far = shaderHaze(source.replace(/float wxDrawnLand\(float limit\)\{[^}]*\}/, 'float wxDrawnLand(float limit){\n    return 1.;\n  }'))
-    expect(far({ y, limit: 60000 / slope, slope, backdrop: 0.8, surface: 0, ch }).color).toBeCloseTo(0.8, 6)
+    expect(far({ y, limit: 160000 / slope, slope, backdrop: 0.8, surface: 0, ch }).color).toBeCloseTo(0.8, 6)
   }
 })
 
@@ -145,8 +145,16 @@ it('never lets sunset terrain outshine the sky behind it', () => {
   expect(haze({ y: 810, limit: 4000, slope: 0, backdrop: 0.2, surface: 1, ch: 0 }).color).toBeGreaterThan(0.5)
 })
 
+it('leaves a town its contrast at five kilometres and a ridge its tone at forty', () => {
+  for (const ch of channels) expect(haze({ y: 300, limit: 5000, slope: -0.05, backdrop: 1, surface: 1, ch }).air).toBeGreaterThan(0.8)
+  // A lit slope and a shaded one stay apart, and nearer ridges stay darker than farther ones.
+  const seen = (limit: number, surface: number) => haze({ y: 800, limit, slope: 0, backdrop: 0.5, surface, ch: 0 }).color
+  expect(seen(40000, 0.3) - seen(40000, 0.05)).toBeGreaterThan(0.08)
+  expect(seen(20000, 0.05)).toBeLessThan(seen(40000, 0.05) * 0.75)
+})
+
 it('lights the air from the grey field under a deck', () => {
-  const v = { y: 100, limit: 9000, slope: 0, backdrop: 2, surface: 0, light: 0.3, ch: 1 }
+  const v = { y: 100, limit: 30000, slope: 0, backdrop: 2, surface: 0, light: 0.3, ch: 1 }
   expect(haze({ ...v, overcast: 1 }).color).toBeLessThan(0.3)
   expect(haze({ ...v, overcast: 0 }).color).toBeGreaterThan(0.5)
 })
@@ -182,7 +190,7 @@ it('stays close to a full march through the same air', () => {
       return sum
     }
     const whole = march(reach)
-    for (const metres of [2000, 6000, 15000]) {
+    for (const metres of [4000, 12000, 30000]) {
       const part = march((metres * airShrink) / 1000)
       for (const ch of channels) {
         const seen = haze({ y: 1, limit: metres, slope: y, backdrop: whole[ch], surface: 0, ch })

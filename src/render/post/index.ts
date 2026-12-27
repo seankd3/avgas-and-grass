@@ -6,7 +6,7 @@ import { fullscreen } from '../upscale'
 import { bloom } from './bloom'
 import { temporal } from './temporal'
 import { cameraImage } from './camera'
-import { easu, rcas, SHARPNESS } from './fsr'
+import { easu, NATIVE_SHARPNESS, rcas, SHARPNESS } from './fsr'
 import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
@@ -133,6 +133,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       const larger = native.x > width || native.y > height
       if (larger) enlarged.setSize(native.x, native.y)
       sharpen!.uniforms.frame.value = (larger ? enlarged : composed).texture
+      sharpen!.uniforms.sharpness.value = larger ? SHARPNESS : NATIVE_SHARPNESS
     }
     finish.uniforms.aspect.value = width / height
     finish.uniforms.sharpness.value = .28 + .18 * T.MathUtils.clamp(2 * (1 - scale), 0, 1)

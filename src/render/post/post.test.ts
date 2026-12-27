@@ -8,7 +8,7 @@ import { velocity } from './velocity'
 import { deckRecovery } from './index'
 import { compile, hasCompiler } from '../shaderTest'
 
-function setup(hdr = true, temporal = false, fsr = false) {
+function setup(hdr = true, temporal = false, fsr = false, lines?: number) {
   const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
@@ -30,7 +30,7 @@ function setup(hdr = true, temporal = false, fsr = false) {
       draws.push({ target: bound, shader: object instanceof T.Mesh ? object.material : undefined })
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal, fsr })
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal, fsr, lines })
   pipeline.resize(1)
   return { pipeline, draws, camera, renderer, projections, sun }
 }
@@ -238,6 +238,19 @@ it('recovers daytime shade below a rain deck without lifting night or clear air'
   system.set('clear', 0)
   system.update(camera)
   expect(deckRecovery(sky, 2)).toBe(0)
+})
+
+it('keeps the lines a full HD window has, and gives way only on larger ones', () => {
+  const world = (lines?: number) => {
+    const { pipeline } = setup(true, false, true, lines)
+    pipeline.resize(0.5)
+    const { height } = pipeline.worldInfo()
+    pipeline.dispose()
+    return height
+  }
+  expect(world()).toBe(541)
+  expect(world(1080)).toBe(1080)
+  expect(world(720)).toBe(720)
 })
 
 it('finishes once at world size, enlarges and sharpens, and skips the enlarging at full size', () => {

@@ -7,9 +7,9 @@ import { limbs as branch, sample, taper, treeForm, type Point } from './flora/tr
 export const species = {
   white: { start: 0, count: 4, width: 0.32 },
   black: { start: 4, count: 4, width: 0.21 },
-  birch: { start: 8, count: 2, width: 0.61 },
-  aspen: { start: 10, count: 1, width: 0.44 },
-  poplar: { start: 11, count: 1, width: 0.51 },
+  birch: { start: 8, count: 2, width: 0.44 },
+  aspen: { start: 10, count: 1, width: 0.36 },
+  poplar: { start: 11, count: 1, width: 0.4 },
   alder: { start: 12, count: 1, width: 1.3 },
   willow: { start: 13, count: 1, width: 1.12 },
   snag: { start: 14, count: 2, width: 0.21 },
@@ -191,11 +191,15 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
   const branchRatio = spruce || pale ? ratio : 1
   // Aspen bark is the grey of weathered paper, birch nearly white.
   const bole = new T.Color(dead ? 0xb8c3cf : kind === 'aspen' ? 0xc2c4b6 : pale ? 0xfff9ef : 0xc9bfb2)
+  // Balsam poplar bark is grey and deeply furrowed.
+  if (kind === 'poplar') bole.setRGB(0.95, 1.12, 1.22)
   // The dark footing blends up into the pale stem over the ring between them.
+  // The young top of a spruce is clad in needles of its own.
+  const leader = new T.Color(0.42, 0.66, 0.3)
   const ring = (i: number, dark: number) =>
     i < dark ? bark
       : i === dark && dark ? bark.clone().lerp(bole, 0.45)
-        : spruce && i > 2 ? bole.clone().multiplyScalar(i > 3 ? 0.55 : 0.78) : bole
+        : spruce && i > 3 ? (i > 4 ? leader : bole.clone().multiplyScalar(0.7)) : bole
   for (const { points, radii, sides, dark } of limbs)
     for (let i = 1; i < points.length; i++)
       tree.stem(
@@ -273,7 +277,7 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
       const spine = along.map((f) => start.clone().lerp(end, f)
         .addScaledVector(across, length * 0.09 * roll * Math.sin(Math.PI * f))
         .add(new V(0, (-sag * Math.sin(Math.PI * f) + span * 0.05 * f * f) * ratio, 0)))
-      const breadth = Math.max(length * (0.4 + 0.3 * t * t), 0.02 + 0.06 * (1 - t))
+      const breadth = Math.max(length * (0.4 + 0.3 * t * t), 0.02 + 0.06 * (1 - t)) * (sparse ? 1.2 : 1)
       const pitch = 0.42 + 0.42 * (1 - t) * slump
       const shelf = shelves() < 0.35 + 0.55 * t ? 1.12 : 0.9
       for (const side of [-1, 1]) {
@@ -286,9 +290,17 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
         const slope = normal.clone().addScaledVector(across, side * 0.62).normalize()
         for (let i = 0; i < 2; i++) {
           const inner = color.clone().multiplyScalar(i ? 1.42 * shelf : 0.86)
-          const [v0, v1] = side < 0 ? [low, 0.5] : [0.5, high]
+          // Each slope runs on past the wood. Seen along one of them, the other
+          // still ends in shoots and not in a ruled line.
+          const past = 0.6
+          const [v0, v1] = side < 0 ? [low, 0.5 + past * (0.5 - low)] : [0.5 - past * (high - 0.5), high]
           const u: [number, number] = [0.004 + 0.985 * along[i], 0.004 + 0.985 * along[i + 1]]
-          const ridge = [spine[i], spine[i + 1]], edge = [eave[i], eave[i + 1]]
+          const edge = [eave[i], eave[i + 1]]
+          const ridge = [spine[i], spine[i + 1]].map((p, j) => {
+            const over = p.clone().addScaledVector(edge[j].clone().sub(p), -past)
+            over.y = Math.min(over.y, 1.008)
+            return over
+          })
           tree.quad(
             side < 0 ? [edge[0], edge[1], ridge[1], ridge[0]] : [ridge[0], ridge[1], edge[1], edge[0]],
             side < 0 ? [slope, slope, normal, normal] : [normal, normal, slope, slope],
@@ -338,17 +350,19 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
     const { limb, twigs } = branch(bough, kind as 'birch', ratio, radius, wood)
     const place = ([x, y, z]: Point) => new V(x, y * ratio, z)
     // Tips end in a point. The taper leaves them a fortieth of the base.
+    // White paper covers the limbs. The young wood beyond them is brown.
+    const young = kind === 'birch' ? bark.clone().multiply(new T.Color(0.5, 0.4, 0.36)) : bark
     for (const { points, radius: r } of [limb, ...twigs])
       for (let i = 1; i < points.length; i++) {
         const last = i === points.length - 1
         tree.stem(place(points[i - 1]), place(points[i]), taper(r, (i - 1) / (points.length - 1)),
-          last ? 0 : taper(r, i / (points.length - 1)), bark, last ? 3 : 4, skin, branchRatio)
+          last ? 0 : taper(r, i / (points.length - 1)), points === limb.points && i === 1 ? bark : young, last ? 3 : 4, skin, branchRatio)
       }
     // Many short shoots hang on the outer limb and its side branches, each at
     // its own angle. A crown is a cloud of these with sky between them.
     const hosts = [limb, ...twigs]
-    const count = Math.round((shrub ? 5 : 9) * foliage)
-    const size = shrub ? 0.355 : Math.max(0.122, Math.min(0.232, length * 0.58))
+    const count = Math.round((shrub ? 5 : 11) * foliage)
+    const size = shrub ? 0.355 : Math.max(0.15, Math.min(0.23, length * 0.62))
     for (let k = 0; k < count; k++) {
       const host = hosts[k % hosts.length], own = Math.ceil((count - k % hosts.length) / hosts.length)
       // Side branches leaf from near their tips, the limb from further in.

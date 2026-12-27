@@ -189,6 +189,10 @@ function enamel(m: Finishes) {
   paint.normalScale = new T.Vector2(1, 1)
   paint.roughness = 0.42
   paint.clearcoatRoughness = 0.1
+  // From the seat the top sheet is seen almost edge-on, where a full gloss
+  // coat mirrors the bright horizon and bleaches the yellow to cream.
+  paint.specularIntensity = 0.25
+  paint.clearcoat = 0.3
   paint.shadowSide = T.BackSide
   return paint
 }

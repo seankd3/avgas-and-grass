@@ -206,7 +206,7 @@ export const fold = (x: number, z: number) => 34 * noise(x / 430, z / 390) + 7 *
 // survey can hold. `crag` runs from 0 on easy ground to 1 on a face. Turn each
 // octave off the last so the lattice of the noise never lines up.
 const rib = (u: number, v: number) => 1 - Math.abs(2 * noise(u, v) - 1)
-function crags(x: number, z: number, y: number, crag: number) {
+function crags(x: number, z: number, y: number, crag: number, data: Region) {
   const bend = 9 * (noise(x / 47, z / 53) - 0.5)
   const u = 0.8 * x + 0.6 * z, v = 0.8 * z - 0.6 * x
   const face = crag * crag
@@ -216,8 +216,12 @@ function crags(x: number, z: number, y: number, crag: number) {
   const broken = crag * (0.45 + 1.1 * buttress)
   const ribs = 34 * face * (buttress - 0.55) + broken * 12 * (rib((x + bend) / 39, (z - bend) / 43) - 0.55)
   // Houses and game trails are fitted to the ground wherever one can walk, so
-  // a bare face alone takes the shape of its rock.
-  const bare = smooth(0.8, 1, crag)
+  // only a face past 45 degrees takes the shape of its rock.
+  let bare = smooth(0.8, 1, crag)
+  if (bare) {
+    const h = (u: number, v: number) => elevation(data, x + u, z + v, 0)
+    bare *= smooth(1, 1.35, Math.hypot(h(10, 0) - h(-10, 0), h(0, 10) - h(0, -10)) / 20)
+  }
   let out = 0
   if (bare < 1) {
     const rough = ribs + broken * (
@@ -260,7 +264,7 @@ function surveyed(x: number, z: number, data: Region) {
   if (!depth) {
     const rock = ruggedness(data, x, z)
     y += (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h)) * (1 - ice(x, z)) + rock.rise
-    if (rock.crag) y += crags(x, z, h, rock.crag * (1 - ice(x, z))) * clearOfFalls(x, z)
+    if (rock.crag) y += crags(x, z, h, rock.crag * (1 - ice(x, z)), data) * clearOfFalls(x, z)
   }
   // The beach slopes evenly out of the sea into whatever ground lies behind.
   return Math.max(0.05, blend(Math.min(d * 0.16, Math.max(h, 0.05)), y, smooth(8, 40, d)))

@@ -2,14 +2,15 @@ import { seat } from '../close/seat'
 import * as T from 'three'
 import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
 import { nearSupply } from '../../places/settlements'
-import { plotCache } from '../../render/plots'
 import { temporalSurface } from '../../render/post/surface'
 import type { Season } from '../../wilderness/seasons'
-import { freshwaterKind } from '../../worldsim'
+import { freshwaterKind, region } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
 import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
-import { exposedLitter } from './groundGroups'
+import { exposedLitter, heathMat } from './groundGroups'
+import { landPlots } from './plots'
+import { scrub } from './scrub'
 import { transmission } from './transmission'
 import { plantMotion, type PlantWind } from './wind'
 import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
@@ -155,10 +156,12 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
           nearSupply(cx, cz, 2) || nearPier(cx, cz, 2) ||
           stripsBy(cx, cz).some(s => stripDistance(s, cx, cz) < (s.surface === 'sand' ? 55 : 2))) continue
       const a = altitude(x, z), b = altitude(x + 2, z), c = altitude(x, z + 2), d = altitude(x + 2, z + 2)
-      if (Math.min(a,b,c,d) < 1.3 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
+      if (Math.min(a,b,c,d) < .75 || Math.max(a,b,c,d) > 480 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)
       const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
       const trodden = trailGap(cx, cz) < 2
+      // On tundra the sedge stays ankle high and pale among the shrubs.
+      const mat = heathMat(site)
       for (let k = 0; k < columns * rows; k++) {
         // Jitter a candidate in each slot, then thin the whole stand
         // with the same dappled light and litter gaps as the taller cover.
@@ -170,7 +173,7 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
         const px = x + 2*u, pz = z + 2*v
         const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
         const light = noise(px / 1.7, pz / 1.7 + 16)
-        const density = growth * (.48 + .45 * smooth(.12, .64, .68 * light + .32 * patch))
+        const density = growth * (1 - .3 * mat) * (.48 + .45 * smooth(.12, .64, .68 * light + .32 * patch))
         // None on a game trail, and little that is whole beside it.
         const left = trodden ? smooth(0, .55, trailGap(px, pz)) : 1
         if (rng() > density * left * (exposedLitter(patch, heath) ? .6 : 1)) continue
@@ -179,10 +182,10 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
         // Low cover still has long, fine leaves in the gaps between
         // tussocks. Avoid reducing their height and count in equal measure.
         // Broad drifts of taller seed grass rise through low litter.
-        const h = (.88 + .24 * group.vigour) * (coarse
+        const h = (.88 + .24 * group.vigour) * (1 - .42 * mat) * (coarse
           ? (.23 + .15 * rng()) * (.72 + .54 * light + .24 * patch)
           : (.19 + .17 * rng()) * (.86 + .32 * density))
-        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, .6 * heath + .22 * group.tint + .18 * rng(), dx * .5, dz * .5,
+        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, Math.min(1, .6 * heath + .22 * mat + .22 * group.tint + .18 * rng()), dx * .5, dz * .5,
           group.leanX, group.leanZ)
       }
     }
@@ -349,11 +352,11 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
     mesh.renderOrder = 2
     const build = (x: number, z: number) => plot(x, z, spec)
-    let plots = plotCache(radius, build, spec.budget)
+    let plots = landPlots(pitch, radius, build, spec.budget)
     // Include one half diagonal for movement between buffer refreshes.
     const visible2 = (spec.reach + step * Math.SQRT1_2) ** 2
     function populate(cx: number, cz: number, reset: boolean) {
-      if (reset) plots = plotCache(radius, build, spec.budget)
+      if (reset) plots = landPlots(pitch, radius, build, spec.budget)
       let n = 0
       const buffer = instances.array
       const complete = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
@@ -377,17 +380,23 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   fine.mesh.add(field.mesh, rest.mesh)
   fine.mesh.visible = false
   scene.add(fine.mesh)
+  const brush = scrub(scene, shade, wind)
   let runways = strips.slice()
-  let lastX = NaN, lastZ = NaN, settled = true
+  let lastX = NaN, lastZ = NaN, settled = true, stale = false, land = region
   return (eye: T.Vector3, season: Season) => {
     fine.mesh.visible = false
+    // A pilot can stake or move a grass strip without leaving this plot.
+    const moved = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])
+    if (moved) runways = strips.slice(), stale = true
+    // The shrubs show from much higher up than the grass does.
+    brush(eye, season.foliageTint, season.frozenLakes, moved)
     if (season.frozenLakes || eye.y > 505 || eye.y - altitude(eye.x, eye.z) > 29) return
     material.color.setHex(season.foliageTint)
-    // A pilot can stake or move a grass strip without leaving this plot.
-    const reset = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])
-    if (reset) runways = strips.slice()
+    const reset = stale
+    stale = false
     const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
-    if (reset || i !== lastX || j !== lastZ) {
+    if (reset || i !== lastX || j !== lastZ || land !== region) {
+      land = region
       lastX = i
       lastZ = j
       const cx = (i + .5) * step, cz = (j + .5) * step

@@ -185,15 +185,39 @@ export const fragmentShader = /* glsl */ `
   // The last draining film picks up a broad, broken reflection between
   // exposed stones. Keep the relief in the glints as the bank dries out.
   vec4 wetGravel(vec3 view, float dist, float depthPixel, vec4 reach, vec2 dx, vec2 dy){
-    float wash = swash(reach.b,length(wind)*1.94384,smoothstep(.28,1.9,length(channel.xy)*discharge),frozen);
+    float wash = swash(reach.b,length(wind)*1.94384,0.,frozen);
     float height = world.y-stage;
     float wet = beachWetness(height,depthPixel,reach.b,wash);
     float coverage = wet*beachCoverage(height,dist);
     if(coverage<=0.) return vec4(0.);
-    vec3 relief;
-    float tone;
-    vec3 stone = gravel(world.xz,dx,dy,vec4(sun,1.),relief,tone);
-    return vec4(coatStone(stone,relief,view,wet),coverage);
+    // On a beach the shingle of the bed carries on up the bank.
+    float ledge = smoothstep(.25,.75,channel.x);
+    vec3 shingle = vec3(0.);
+    if(ledge<1.){
+      vec3 relief;
+      float tone;
+      vec3 stone = gravel(world.xz,dx,dy,vec4(sun,1.),relief,tone);
+      stone = mix(stone,dot(stone,vec3(.3,.5,.2))*vec3(.98,1.,.98),.45);
+      shingle = coatStone(stone,relief,view,wet);
+      if(ledge<=0.) return vec4(shingle,coverage);
+    }
+    // Bare rock shows through. The film only darkens it and takes the light
+    // of the sky, broken by the last ripples.
+    vec4 ripple = textureGrad(waves,world.xz*.61,dx*.61,dy*.61);
+    vec3 normal = normalize(vec3(.7*(ripple.r-.5),1.,.7*(ripple.g-.5)));
+    // It drains off the high points first and lingers in the dips.
+    vec4 grit = textureGrad(field,world.xz*.43,dx*.43,dy*.43);
+    float film = wet*wet*(1.-smoothstep(.0,.5,frozen))*(.25+.75*smoothstep(.40,.62,grit.b+.5*(grit.a-.5)));
+    float glancing = clamp(dot(normal,view),0.,1.);
+    float gloss = film*(.02+.24*pow(1.-glancing,5.));
+    float alignment = clamp(dot(reflect(-view,normal),sun),0.,1.);
+    float shine = pow(alignment,92.)*beam*smoothstep(0.,.12,sun.y)*smoothstep(0.,.2,glancing);
+    vec3 light = vec3(.28,.36,.45)+shine*vec3(2.6,2.25,1.8);
+    float veil = 1.-(1.-.34*wet)*(1.-gloss);
+    float share = coverage/max(.001,wet)*veil;
+    float cover = mix(coverage,share,ledge);
+    vec3 both = mix(shingle*coverage,light*gloss/max(.001,veil)*share,ledge);
+    return vec4(both/max(.001,cover),cover);
   }
 
   float exposedStone(float depth, float slope, float tone, float wash, float dist){
@@ -474,7 +498,12 @@ export const fragmentShader = /* glsl */ `
     // The channel darkens where the current has scoured it deep.
     riverBody *= mix(1.,.66,smoothstep(1.1,3.4,depth));
     vec3 body = mix(pool,riverBody,load)*veil;
+    // Salt water lies at sea level. Its bed is grey shingle, and some swell
+    // always works at its edge, more on open coasts than in a sheltered arm.
+    float salt = (1.-lake)*(1.-river)*(1.-influence)*(1.-smoothstep(.1,.6,abs(world.y-heave-stage)));
     float wash = depth<.65 ? swash(reach.b,knots,river*fast,frozen) : 0.;
+    if(salt>0. && depth<.65)
+      wash = max(wash,salt*(.34+.36*open)*(1.-smoothstep(0.,.5,frozen))*(.58+.42*sin(.95*time+14.*reach.b+9.*shoal.b)));
     float exposed = 0.;
     vec3 cobble = vec3(0.);
     // Light that gets back out through the surface.
@@ -511,6 +540,13 @@ export const fragmentShader = /* glsl */ `
         vec3 nearBed = mix(stone*.74,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
                      * mix(1., caustic, 1. - .55*settle);
         bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
+      }
+      if(salt>0.){
+        bottom = mix(bottom,dot(bottom,vec3(.3,.5,.2))*vec3(.90,.95,.94),.6*salt);
+        // Weed on the rocks and eelgrass on the sand darken the shallows in patches.
+        float weed = smoothstep(.45,.60,.45*shoal.b+.25*reach.g+.30*swell.b)*smoothstep(.08,.5,depth)*(1.-smoothstep(3.5,6.5,depth));
+        bottom = mix(bottom,vec3(.026,.030,.012)*(.6+.8*swell.b),.72*weed*salt);
+        cobble = mix(cobble,dot(cobble,vec3(.3,.5,.2))*vec3(.93,1.,1.02),.75*salt);
       }
       float emerge = leaving*smoothstep(.008,.024,bedLight);
       body += bottom * vec3(1.02,1.015,.955) * transmission * emerge;
@@ -555,7 +591,7 @@ export const fragmentShader = /* glsl */ `
     float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
     float bubbles = 0.;
-    if(dist<320. && (river>0. || blown>0. || caps>0. || bank>0.)){
+    if(dist<320. && (river>0. || blown>0. || caps>0. || bank>0. || (salt>0. && depth<1.2))){
       vec2 driftUV = (velocity+.05*wind)*(.87/.31);
       vec3 grain = drift(frothMap,p*.87+.06*tilt,pDx*.87,pDy*.87,driftUV,time*.31+reach.b*.48).rgb;
       bubbles = dot(grain,vec3(.42,.27,.16))*(1.-smoothstep(150.,320.,dist));
@@ -570,6 +606,18 @@ export const fragmentShader = /* glsl */ `
     float fringe = smoothstep(.035,.18,abs(stream))*(1.-smoothstep(.18,.34,abs(stream)));
     air += fringe*trail*river*fast*(.18*shear+.32*riffle)*(1.-smoothstep(140.,470.,dist));
     air += bank*smoothstep(-.14-far,.19+far,broken+bubbles+.35*(shoal.b-.5));
+    if(salt>0. && depth<1.2 && frozen<.5){
+      // Small waves run in, break along a ragged line and leave lace behind
+      // that slides back down. Each stretch of shore keeps its own time.
+      float beat = .14*time+1.7*reach.b+2.6*shoal.b;
+      vec2 run = fract(vec2(beat,beat+.5));
+      vec2 at = mix(vec2(.36),vec2(.015),run)+.10*(swell.b-.5);
+      vec2 crestline = 1.-smoothstep(vec2(.0),vec2(.028+.5*depthPixel)+.035*run,abs(depth-at));
+      crestline *= smoothstep(vec2(0.),vec2(.25),run)*(1.-smoothstep(vec2(.82),vec2(1.),run))*min(1.,.05/max(.05,.5*depthPixel));
+      float left = 1.-smoothstep(.0,.16+.5*depthPixel,depth);
+      float ragged = smoothstep(-.10-far,.24+far,broken+1.1*bubbles+.6*(shoal.r-.5));
+      air += salt*(.32+.68*open)*ragged*(1.25*(crestline.x+crestline.y)+.42*left);
+    }
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving
     // water frame, fading them into streaks between successive breaks.

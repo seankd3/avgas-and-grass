@@ -2,6 +2,7 @@ import * as T from 'three'
 import { lowStage, seasons } from '../../wilderness/seasons'
 import { freshwaterKind, region, runoff } from '../../worldsim'
 import { wetLineAbove, wetLineBelow } from './wetLine'
+import { cragginess } from './tideline'
 import { cells, row } from '../patch'
 import { clamp, smooth } from '../../land'
 import { hasRaisedFreshwater, raisedFreshwaterDepth, wetSteps } from './shoreline'
@@ -129,7 +130,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       position.push(x, beach ? y : 0, z)
       response.push(0)
       lane.push(0, beach ? 0 : -1)
-      flow.push(0, 0, -y, beach ? -1 : 0)
+      // The wet line has no current. It carries how rocky the shore is instead.
+      flow.push(beach ? cragginess(x, z) : 0, 0, -y, beach ? -1 : 0)
     }
     return index
   }

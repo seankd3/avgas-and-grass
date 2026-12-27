@@ -209,11 +209,12 @@ export function terrain(
             float wNy = sqrt(max(.01,1.-dot(wNxz,wNxz)));
             vec3 wAxis = normalize(vec3(wNxz.x,wNy,wNxz.y));
             // A distant mesh draws a cliff wider than it is, over ground the map
-            // calls level. There the drawn face is right, or its rock would smear.
+            // calls level. There the slope of the mesh is right, or its rock would
+            // smear. Take it smooth: triangle by triangle, single ones stand out.
             vec3 face = cross(vec3(pDy.x,yDy,pDy.y),vec3(pDx.x,yDx,pDx.y));
-            face = normalize(face*sign(face.y+1e-9)+vec3(0.,1e-9,0.));
+            float faceY = abs(face.y)/max(length(face),1e-9);
             // The skirts that close gaps between tiles drop straight down. They are no cliffs.
-            wAxis = normalize(mix(wAxis,face,smoothstep(.10,.32,wAxis.y-face.y)*smoothstep(.015,.05,face.y)*smoothstep(900.,1900.,dist)));
+            wAxis = normalize(mix(wAxis,axis,smoothstep(.10,.32,wAxis.y-axis.y)*smoothstep(.015,.05,faceY)*smoothstep(900.,1900.,dist)));
             float flatStrip = kind>.5 ? (1.-smoothstep(-2.,18.,max(edge.x,edge.y))) : 0.;
             float reliefBlend = reliefRegion*smoothstep(180.,640.,dist)*(1.-flatStrip);
             axis = normalize(mix(axis,wAxis,reliefBlend));

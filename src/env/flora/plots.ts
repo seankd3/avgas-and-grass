@@ -10,14 +10,14 @@ export function landPlots<T>(size: number, radius: number, build: (x: number, z:
   const lay = (i: number, j: number) =>
     ({ i, j, value: build(i, j), without: landAt((i + .5) * size, (j + .5) * size) ? undefined : region })
   const plots = plotCache(radius, lay, budget)
-  return (x: number, z: number, visit: (value: T) => void) => {
+  return (x: number, z: number, visit: (value: T, i: number, j: number) => void) => {
     let left = budget, whole = true
     const complete = plots(x, z, plot => {
       if (plot.without && plot.without !== region) {
         if (left-- > 0) Object.assign(plot, lay(plot.i, plot.j))
         else whole = false
       }
-      visit(plot.value)
+      visit(plot.value, plot.i, plot.j)
     })
     return complete && whole
   }

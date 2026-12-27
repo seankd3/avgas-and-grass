@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, barren, ecology, stripDistance, strips } from '../../land'
-import { choose, plantShape, scrub, shapes } from './scrub'
+import { plantShape, scrub } from './scrub'
+import { choose, shapes } from './scrubPlots'
 import { PlantWind } from './wind'
 
 it('builds closed-form plants that keep their size from one model to the next', () => {

@@ -1,38 +1,23 @@
 import { bury, trodLib, trodUniforms } from '../snowCover'
 import { seat } from '../close/seat'
 import * as T from 'three'
-import { surveyAltitude, apron, bank, barren, clamp, ecology, noise, random, smooth, stripDistance, stripsBy } from '../../land'
-import { nearSupply } from '../../places/settlements'
+import { surveyAltitude, clamp, random, stripDistance, strips } from '../../land'
 import { temporalSurface } from '../../render/post/surface'
-import { freshwaterKind, region, wayGap } from '../../worldsim'
-import { trailGap } from '../../wildlife/trails'
-import { nearPier } from '../alpine/footprint'
+import { discharge, enlist } from '../../roam'
+import { region, workerName } from '../../worldsim'
+import { lanes } from '../lanes'
 import { shadeSpan } from '../shade'
 import { landPlots } from './plots'
+import { club, fern, layers, mat, plot, shapes, shrub, stride, tussock, type Plot } from './scrubPlots'
 import { transmission } from './transmission'
 import { plantMotion, type PlantWind } from './wind'
 
 // The mat between ankle and waist: dwarf shrubs, tussocks, ferns and devil's
 // club. Modelled leaves carry it from underfoot to where it is only a colour.
-export const shapes = ['shrub', 'tussock', 'fern', 'club', 'mat'] as const
-const [shrub, tussock, fern, club, mat] = [0, 1, 2, 3, 4]
-
-// Every layer reaches further with fewer plants. Each thins out plant by plant
-// as the ones that stay `spread`, so the cover never ends in a ring. Far ones
-// stand for a whole patch and `blend` towards the colour of the soil.
-const layers = [
-  { reach: 42, pitch: 8, each: 136, budget: 3, size: .8, spread: 1.2, blend: 0 },
-  { reach: 130, pitch: 16, each: 110, budget: 2, size: 1, spread: 1.7, blend: .15 },
-  { reach: 320, pitch: 32, each: 92, budget: 3, size: 1.2, spread: 2.6, blend: .35 },
-]
 // A plant is drawn whole, then plainer, then as a few large leaves.
 const bands: [number, number][] = [[0, 13], [13, 46], [46, 400]]
-const stride = 15
 
 type P = [number, number, number]
-type Tone = readonly [number, number, number]
-const mix = (a: Tone, b: Tone, t: number): Tone => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-
 // Unit plants, one metre across and one high, standing at the origin.
 export function plantShape(kind: number, level: number) {
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [], sprigs: number[] = []
@@ -160,97 +145,6 @@ export function plantShape(kind: number, level: number) {
     }
   }
   return { positions, normals, colors, indices, sprigs }
-}
-
-type Habitat = NonNullable<ReturnType<typeof ecology>>
-/**
- * Which plant takes a spot, or none. `patch` picks between neighbours that like
- * the same ground, so each kind stands in drifts.
- */
-export function choose(e: Habitat, x: number, z: number, roll: number) {
-  const woods = smooth(.16, .5, e.canopy), open = 1 - .85 * woods
-  const cold = smooth(.1, .6, e.permafrost), damp = clamp(Math.max(e.moisture, e.wetness))
-  const broad = noise(x / 23 + 5, z / 19 - 8), near = noise(x / 5.3 - 3, z / 4.7 + 21), other = noise(x / 11 + 40, z / 13)
-  const drift = (n: number) => .12 + 1.5 * smooth(.32, .68, n)
-  const weights = [
-    // Dwarf birch and its company on open ground.
-    open * (.3 + 1.2 * e.dwarfBirch + .5 * e.heath) * drift(.6 * broad + .4 * near),
-    // Blueberry, crowberry and labrador tea go nearly everywhere.
-    (.34 + .5 * e.heath + .22 * woods) * drift(.5 * (1 - broad) + .5 * other),
-    open * (.1 + 1.1 * e.tussock + .55 * smooth(.35, .8, damp)) * drift(.5 * (1 - other) + .5 * near),
-    // Willow and alder scrub along the drains.
-    .7 * open * clamp(e.willow + e.alder) * drift(.7 * other + .3 * near),
-    1.15 * woods * (1 - cold) * smooth(.12, .5, damp) * drift(.5 * other + .5 * near),
-    .8 * woods * (1 - cold) * smooth(.3, .68, damp) * drift(.65 * (1 - broad) + .35 * near),
-  ]
-  const total = weights.reduce((a, b) => a + b)
-  // Close to a full stand on good soil, and scattered on stones.
-  const cover = clamp(1.8 * total) * (1 - .92 * smooth(.12, .7, e.scree))
-  let pick = roll / Math.max(cover, 1e-6)
-  if (pick >= 1) return
-  pick *= total
-  return weights.findIndex(w => (pick -= w) < 0)
-}
-
-const lichen: Tone = [.158, .146, .078]
-// The mean colours of the ground in terrain.ts.
-const openSoil: Tone = [.098, .092, .041], woodSoil: Tone = [.062, .066, .028]
-const palette: readonly (readonly [Tone, Tone])[] = [
-  [[.128, .132, .045], [.192, .096, .040]],
-  [[.082, .108, .042], [.148, .080, .042]],
-  [[.160, .165, .056], [.262, .190, .078]],
-  [[.108, .138, .052], [.200, .172, .048]],
-  [[.084, .154, .043], [.170, .164, .050]],
-  [[.090, .156, .045], [.205, .188, .054]],
-]
-// Width and height at least, and how much more a vigorous plant has.
-const build: readonly (readonly [number, number, number, number])[] = [
-  [.6, .55, .2, .3], [.85, .75, .11, .13], [.42, .36, .26, .24], [.9, .8, .55, .7], [.75, .65, .38, .4], [.8, .7, .6, .65],
-]
-const shapeOf = [shrub, mat, tussock, shrub, fern, club]
-
-function plot(i: number, j: number, { pitch, each, size, reach, spread, blend }: typeof layers[number]) {
-  const data: number[] = [], rng = random(Math.imul(i, 73259) ^ Math.imul(j, 28181) ^ Math.imul(reach, 6151))
-  const left = i * pitch, top = j * pitch
-  const pads = stripsBy(left, top).filter(s => stripDistance(s, left + pitch / 2, top + pitch / 2) < 60 + pitch)
-  // The survey of soils is far coarser than this.
-  const cells = new Map<number, ReturnType<typeof ecology>>()
-  function soil(x: number, z: number) {
-    const u = Math.floor(x / 8), v = Math.floor(z / 8), key = (u - Math.floor(left / 8)) * 64 + v - Math.floor(top / 8)
-    if (!cells.has(key)) cells.set(key, ecology(8 * u + 4, 8 * v + 4))
-    return cells.get(key)
-  }
-  for (let k = 0; k < each; k++) {
-    const x = left + rng() * pitch, z = top + rng() * pitch
-    const roll = rng(), vigour = rng(), own = rng(), turn = rng() * Math.PI * 2, ripe = rng()
-    if (apron(x, z) < 4 || barren(x, z)) continue
-    const e = soil(x, z)
-    if (!e) continue
-    const kind = choose(e, x, z, roll)
-    if (kind === undefined || kind < 0) continue
-    const [w0, w1, h0, h1] = build[kind], tall = h0 + h1 > 1
-    if (bank(x, z) < (tall ? 7 : 5) || freshwaterKind(x, z) || trailGap(x, z) < .4 + .5 * size * (w0 + w1) * (1 + .6 * spread) || wayGap(x, z) < 1.2 ||
-        nearSupply(x, z, 1.5) || nearPier(x, z, 1.5) ||
-        pads.some(s => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : tall ? 30 : 9))) continue
-    // Stand on the same two triangles as the 2 m ground.
-    const a = 2 * Math.floor(x / 2), b = 2 * Math.floor(z / 2), u = (x - a) / 2, v = (z - b) / 2
-    const nw = surveyAltitude(a, b), se = surveyAltitude(a + 2, b + 2), cross = u > v ? surveyAltitude(a + 2, b) : surveyAltitude(a, b + 2)
-    const dx = u > v ? cross - nw : se - cross, dz = se - nw - dx
-    const y = nw + u * dx + v * dz, grade = Math.hypot(dx, dz) / 2
-    if (y < .7 || grade > .95) continue
-    // Wind keeps everything low towards the last of the soil.
-    const high = smooth(330, 640, y + 60 * (noise(x / 40, z / 37) - .5))
-    if (own < high) continue
-    const small = size * (1 - .45 * high)
-    const hue = clamp(noise(x / 17 + 60, z / 15) * 1.4 - .34 + .5 * (ripe - .5) + .25 * high)
-    const [green, turned] = palette[kind]
-    // Reindeer lichen lies pale among the berries where it is cold and dry.
-    const pale = kind === 1 && e.permafrost * (1 - e.wetness) > 1.35 - ripe
-    const tone = mix(pale ? lichen : mix(green, turned, hue), mix(openSoil, woodSoil, smooth(.2, .6, e.canopy)), blend), light = .84 + .34 * vigour
-    data.push(x, y, z, small * (w0 + w1 * vigour), small * (h0 + h1 * vigour * (.6 + .4 * ripe)), turn, own, reach,
-      dx / 2, dz / 2, tone[0] * light, tone[1] * light, tone[2] * light, shapeOf[kind], spread)
-  }
-  return new Float32Array(data)
 }
 
 export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
@@ -391,15 +285,99 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return { g, mesh, array, data: house(g, array), near: band[0] * .86 / 1.1, far: band[1] * 1.16 / .9, n: 0 }
   }))
   scene.add(group)
-  const grids = () => layers.map(l => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => plot(i, j, l), l.budget))
+  // Plots are laid out away from the page, which only copies them. Until one
+  // comes back it stands empty.
+  let worker = typeof Worker === 'undefined' ? undefined :
+    enlist(new Worker(new URL('./scrub.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
+  type Order = { plot: Plot; i: number; j: number; layer: number }
+  const jobs = worker && lanes<Order>(worker, 6)
+  const orders = new Set<Order>()
+  let fresh = false, waited = 0
+  const lay = (i: number, j: number, layer: number) => {
+    if (!worker) return plot(i, j, layers[layer])
+    const empty: Plot = { plants: new Float32Array(), ends: new Uint32Array(shapes.length + 1), low: 0, high: 0 }
+    orders.add({ plot: empty, i, j, layer })
+    return empty
+  }
+  if (worker) {
+    worker.onmessage = ({ data }: MessageEvent<Plot & { id: number; failed?: boolean }>) => {
+      const order = jobs!.settle(data)
+      if (!order) return
+      const { i, j, layer } = order, { pitch } = layers[layer]
+      // The worker does not know of strips the pilot has staked.
+      const staked = strips.some(s => s.staked && stripDistance(s, (i + .5) * pitch, (j + .5) * pitch) < 60 + pitch)
+      const { plants, ends, low, high } = staked ? plot(i, j, layers[layer]) : data
+      Object.assign(order.plot, { plants, ends, low, high })
+      fresh = true
+    }
+    worker.onerror = () => {
+      discharge(worker)?.terminate()
+      worker = undefined
+      orders.clear()
+      cached = grids()
+      last.x = Infinity
+    }
+    material.addEventListener('dispose', () => discharge(worker)?.terminate())
+  }
+  function dispatch() {
+    for (const order of orders) {
+      const { i, j, layer } = order, { pitch, reach } = layers[layer]
+      // Passed by since it was asked for.
+      const gone = Math.max(Math.abs((i + .5) * pitch - last.x), Math.abs((j + .5) * pitch - last.z)) > reach + 2 * pitch
+      if (!gone && !jobs!.send(order, { i, j, layer })) return
+      orders.delete(order)
+    }
+  }
+  const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => lay(i, j, k), worker ? Infinity : l.budget))
   let cached = grids(), settled = false, land = region
   const last = new T.Vector3(Infinity, 0, 0)
-  // Room for the walk to the next refresh.
-  const step = 3
+  // Room for the walk to the next refresh. From the air it can be longer: nothing there is close enough to tell.
+  let step = 3
+
+  function room(b: typeof batches[number][number], more: number) {
+    if (b.n + more <= b.array.length) return
+    let size = 2 * b.array.length
+    while (size < b.n + more) size *= 2
+    const grown = new Float32Array(size)
+    grown.set(b.array.subarray(0, b.n))
+    b.array = grown
+  }
+  /** Hand the plants of one plot to every model that may have to draw them. */
+  function take({ plants, ends, low, high }: Plot, left: number, top: number, pitch: number, reach: number) {
+    if (!plants.length) return
+    const x = Math.max(left - last.x, last.x - left - pitch, 0), y = Math.max(low - last.y, last.y - high, 0), z = Math.max(top - last.z, last.z - top - pitch, 0)
+    const near = Math.sqrt(x * x + y * y + z * z) - step
+    if (near > reach) return
+    const far = Math.hypot(Math.max(last.x - left, left + pitch - last.x), Math.max(last.y - low, high - last.y), Math.max(last.z - top, top + pitch - last.z)) + step
+    // Plants with less in them than this have all thinned out here.
+    const least = (near / reach - .45) / .55
+    for (let kind = 0; kind + 1 < ends.length; kind++) {
+      const from = ends[kind] * stride
+      let to = ends[kind + 1] * stride
+      while (to > from && plants[to - stride + 6] < least) to -= stride
+      if (to === from) continue
+      for (const row of batches) {
+        const b = row[kind]
+        if (far < b.near || near > b.far) continue
+        room(b, to - from)
+        if (near >= b.near && far <= b.far) {
+          b.array.set(plants.subarray(from, to), b.n)
+          b.n += to - from
+          continue
+        }
+        for (let at = from; at < to; at += stride) {
+          const range = Math.hypot(plants[at] - last.x, plants[at + 1] - last.y, plants[at + 2] - last.z)
+          if (range + step < b.near || range - step > b.far) continue
+          for (let c = 0; c < stride; c++) b.array[b.n++] = plants[at + c]
+        }
+      }
+    }
+  }
 
   return (eye: T.Vector3, tint: number, bare: boolean, reset: boolean) => {
     group.visible = false
     if (reset) {
+      orders.clear()
       cached = grids()
       last.x = Infinity
     }
@@ -408,34 +386,27 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     material.color.setHex(tint)
     const moved = last.distanceToSquared(eye) > step * step || land !== region
     land = region
-    if (!moved && settled) return
-    if (moved) last.copy(eye)
+    if (worker) dispatch()
+    // Gather a few plots that have come back before taking them in.
+    const arrived = fresh && (!jobs!.size || ++waited > 6)
+    if (!moved && settled && !arrived) return
+    fresh = false
+    waited = 0
     const above = eye.y - surveyAltitude(eye.x, eye.z)
+    if (moved) {
+      last.copy(eye)
+      step = clamp(.12 * above, 3, 20)
+    }
     for (const row of batches) for (const b of row) b.n = 0
     settled = true
     cached.forEach((plots, k) => {
       const { pitch, reach } = layers[k]
       // From the air the short layers would only be planted to be thrown away.
       if (above > reach) return
-      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), data => {
-        for (let at = 0; at < data.length; at += stride) {
-          const dx = data[at] - last.x, dy = data[at + 1] - last.y, dz = data[at + 2] - last.z
-          const range = Math.sqrt(dx * dx + dy * dy + dz * dz)
-          if (range > reach * (.45 + .55 * data[at + 6]) + step) continue
-          for (const row of batches) {
-            const b = row[data[at + 13]]
-            if (range + step < b.near || range - step > b.far) continue
-            if (b.n === b.array.length) {
-              const more = new Float32Array(2 * b.n)
-              more.set(b.array)
-              b.array = more
-            }
-            for (let c = 0; c < stride; c++) b.array[b.n++] = data[at + c]
-          }
-        }
-      })
+      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => take(plot, i * pitch, j * pitch, pitch, reach))
       settled &&= complete
     })
+    if (worker) dispatch()
     for (const row of batches) for (const b of row) {
       b.g.instanceCount = b.n / stride
       b.mesh.visible = b.n > 0

@@ -114,7 +114,8 @@ export const groundMud = /* glsl */ `
     float dip = 1.*(.5-grain.b)+2.*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
     float line = mix(.62,.2,soaked), blur = .012+.1*max(length(pDx),length(pDy));
     float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip);
-    float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked);
+    // From the air only the bogs are dark, so the firm ground between them shows. The rims are a thing to see up close.
+    float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked)*mix(1.,.25+.5*wxHere.y,smoothstep(40.,140.,dist));
 
     // Low ground that is soaked through is a bog: black peat with water between
     // the tussocks. This is what a pilot looks for from the air.

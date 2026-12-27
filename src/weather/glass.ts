@@ -216,8 +216,8 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           float reachUp=roof ? .1 : side ? mix(1.,.5,smoothstep(0.,.9,pane.y)) : mix(.55,.28,pane.y);
           float load=mud*reachUp;
           vec4 spot=texture2D(grain,st*2.3+.37), fleck=texture2D(grain,st*7.9+.11);
-          float splat=smoothstep(.79-.2*load,.82-.2*load,.72*spot.b+.28*fleck.b);
-          splat=max(splat,smoothstep(.86-.24*load,.9-.24*load,fleck.b+.2*(spot.a-.5)));
+          float splat=smoothstep(.77-.3*load,.81-.3*load,.72*spot.b+.28*fleck.b);
+          splat=max(splat,smoothstep(.83-.32*load,.87-.32*load,fleck.b+.2*(spot.a-.5)));
           splat*=smoothstep(0.,.05,load);
           // Thick in the middle of a spot, a thin brown stain round it.
           float stain=.3*load*smoothstep(.45,.75,spot.b);

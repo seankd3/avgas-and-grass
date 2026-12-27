@@ -99,8 +99,9 @@ export const tideline = /* glsl */ `
       tilt += 1.1*photoNormal(lumps.rg,0.);
       if(dist<220.){
         float close = 1.-smoothstep(90.,220.,dist);
-        vec2 chipped;
-        vec4 chip = hexPbr(p/2.3,pDx/2.3,pDy/2.3,6.,chipped);
+        vec2 chipped, laid, next;
+        float seam = carpetPatch(nearEye,laid,next);
+        vec4 chip = patchScan(nearEye,pDx,pDy,6.,laid,next,seam,chipped);
         luma *= mix(1.,clamp(dot(chip.rgb,vec3(.3,.58,.12))/.159,.35,1.9),close);
         speck = mix(speck,clamp(.5+2.4*(chip.a-.57)+.5*(speck-.5),0.,1.),close);
         tilt += 1.5*chipped*close;

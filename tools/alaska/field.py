@@ -110,14 +110,20 @@ def grade(h, cell, s):
         x, z = np.indices(part.shape)[1]*cell-local['x'], np.indices(part.shape)[0]*cell-local['z']-190
         out = np.minimum(out, np.maximum(np.abs(x+44)-41, np.abs(z+5)-71))
     room = np.maximum(0, out-40)
+    # No hillside is cut to one slope. Its foot wanders and its spurs stand forward.
+    rng = np.random.default_rng([int(s['x']), int(s['z'])])
+    rough = [nd.gaussian_filter(rng.standard_normal(part.shape, 'f4'), size/cell) for size in (110, 38)]
+    wander, spurs = (a/a.std() for a in rough)
+    steeper = np.exp(np.clip(.5*wander+.3*spurs, -1, 1.1))
     steep = .07 if s['type'] == 'base' else .55 if s['y'] > 250 else .3
-    bank = steep*room+.0015*np.maximum(0, room-60)**2
+    far = np.maximum(0, room-60)
+    bank = steep*room+((steeper-1)*.6*steep*far if s['type'] != 'base' else 0)+.0015*far**2
     worn = np.minimum(30, .15*np.maximum(0, room-20))
     new = -_under(-_under(part, s['y']+bank, worn), bank-s['y'], worn)
     end = np.abs(along)-s['length']/2
     open_end = (end > 0) & ((along > 0) | (not s['oneWay']))
-    beside = np.maximum(0, across-55)
-    glide = s['y']+.064*np.maximum(0, end)+.0012*np.maximum(0, end-1400)**2+.5*beside+.006*beside**2
+    beside = np.maximum(0, across-55-45*np.clip(.5-.6*wander, 0, 1.4))
+    glide = s['y']+.064*np.maximum(0, end)+.0012*np.maximum(0, end-1400)**2+steeper*(.5*beside+.006*beside**2)
     new = np.where(open_end, _under(new, glide, worn), new)
     h[box] = np.where(part > 0, np.maximum(new, .6), part)
 

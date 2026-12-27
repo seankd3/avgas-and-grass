@@ -198,7 +198,11 @@ export function terrain(
         vec2 pDx = dFdx(fromEye), pDy = dFdy(fromEye);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
         // Rock is cut in space, so it needs the height the ground is drawn at.
-        vec3 drawn = ground+vec3(0.,risen,0.), drawnDx = dFdx(drawn), drawnDy = dFdy(drawn);
+        vec3 drawn = ground+vec3(0.,risen,0.);
+        vec3 drawnDx = vec3(pDx.x,dFdx(drawn.y),pDx.y), drawnDy = vec3(pDy.x,dFdy(drawn.y),pDy.y);
+        // The same place counted from a thousand metres near the eye, for patterns finer than a hand.
+        vec2 nearEye = mod(cameraPosition.xz,1000.)-toEye.xz;
+        vec3 drawnHere = vec3(nearEye.x,drawn.y,nearEye.y);
         #ifdef TERRAIN_FIELDS
           vec2 off = p-landMiddle;
           vec2 reliefUV = (off+22005.)/44010.;
@@ -264,7 +268,8 @@ export function terrain(
           #ifdef TERRAIN_FIELDS
             soilGone = mix(soilGone,smoothstep(.38,.72,textureLod(cover,vec3((off+22010.)/44020.,1.),0.).b+.3*(rough.b-.5)+.2*(grain.b-.5)),reliefRegion);
             // In the north frost breaks up the ground far below the mountains.
-            bareHigh = max(bareHigh,soilGone*reliefRegion);
+            // Bars of river gravel are bare too, but round and washed.
+            bareHigh = max(bareHigh,soilGone*reliefRegion*(1.-smoothstep(.5,.8,textureLod(cover,vec3((off+22010.)/44020.,0.),0.).a)));
           #endif
           float bareStrip = kind>=3. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
           // High ground is broken rock, not the rounded gravel of a river.
@@ -324,7 +329,7 @@ export function terrain(
             vec4 fall = vec4(.5);
             if(holds>.01){
               vec2 loose;
-              vec4 scan = hexPbr((p+scatter)/2.6,pDx/2.6,pDy/2.6,5.,loose);
+              vec4 scan = patchScan(here+scatter,pDx,pDy,5.,shiftHere,shiftNext,shiftShare,loose);
               screeNear = scree*contrast*holds;
               screeTone = clamp(scan.rgb/vec3(.270,.231,.181),vec3(.3),vec3(2.3));
               fall = mix(fall,vec4(.5+.46*loose,clamp(.5+.8*(scan.a-.5725),0.,1.),.5),holds);
@@ -402,8 +407,8 @@ export function terrain(
           rock = max(1.-smoothstep(.75,.93,slope+m*.12),smoothstep(230.,520.,h)*(1.-.9*turf));
           #ifdef TERRAIN_FIELDS
             float outcrop = coverMap.b*(1.-.56*water.b);
-            rubble = region*smoothstep(.4,.8,coverMap.b+.25*(rough.b-.5))*smoothstep(.86,.96,slope);
-            rock = max(rock,region*max(outcrop,coverMap.r)*upland);
+            rubble = region*smoothstep(.4,.8,coverMap.b+.25*(rough.b-.5))*smoothstep(.86,.96,slope)*(1.-smoothstep(.5,.8,water.a));
+            rock = max(rock,max(region*max(outcrop,coverMap.r)*upland,rubble));
             glacier = max(glacier,region*coverMap.g);
           #endif
           // Retain the riverbank bars. Above the valley use the warped

@@ -38,6 +38,23 @@ export const carpetLib = /* glsl */ `
     beside = carpetShift(b);
     return .5*(1.-smoothstep(0.,.13,w.x-w.y));
   }
+  // A photograph 2.5 m across, laid in those patches. The place is counted from near
+  // the eye. Colour and cavity, with its relief in lean.
+  vec4 patchScan(vec2 at, vec2 dx, vec2 dy, float layer, vec2 shift, vec2 beside, float share, out vec2 lean){
+    vec2 uv = at/2.5+shift;
+    dx /= 2.5;
+    dy /= 2.5;
+    vec4 scan = textureGrad(pbrAlbedo,vec3(uv,layer),dx,dy);
+    lean = photoNormal(textureGrad(pbrNormal,vec3(uv,layer),dx,dy).rg,layer);
+    if(share>.01){
+      uv += beside-shift;
+      vec4 other = textureGrad(pbrAlbedo,vec3(uv,layer),dx,dy);
+      float lap = heightSplat(share,other.a-scan.a,1.);
+      scan = mix(scan,other,lap);
+      lean = mix(lean,photoNormal(textureGrad(pbrNormal,vec3(uv,layer),dx,dy).rg,layer),lap);
+    }
+    return scan;
+  }
   // Three tones along the tint of a layer.
   vec3 carpetRamp(vec3 a, vec3 b, vec3 c, float t){
     return t<.5 ? mix(a,b,2.*t) : mix(b,c,2.*t-1.);

@@ -247,53 +247,6 @@ export const pbrTerrainLib = /* glsl */ `
     q += dot(q, q.yzx + 33.33);
     return fract((q.xxy + q.yzz) * q.zyx);
   }
-
-  void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
-              inout vec4 alb, inout vec2 normXY){
-    if(w <= 0.) return;
-    vec3 h = pbrHash(cell);
-    float ang = h.z * 6.2831853;
-    float c = cos(ang), s = sin(ang);
-    mat2 rot = mat2(c, s, -s, c);
-    vec2 ruv = rot * uv + h.xy;
-    vec2 rdx = rot * dx;
-    vec2 rdy = rot * dy;
-    vec4 a = textureGrad(pbrAlbedo, vec3(ruv, layer), rdx, rdy);
-    vec4 n = textureGrad(pbrNormal, vec3(ruv, layer), rdx, rdy);
-    // nor_gl has +R right (+u) and +G up-image (-v when flipY=false).
-    vec2 tn = photoNormal(n.rg,layer);
-    normXY += w * (tn * rot);
-    alb += w * a;
-  }
-
-  // Samples albedo (rgb) + cavity (a) and tangent normal (normXY) on a 2D plane
-  // with seamless stochastic hex-tiling.
-  vec4 hexPbr(vec2 uv, vec2 dx, vec2 dy, float layer, out vec2 normXY){
-    // Skew into triangular/hexagonal lattice (Burley / Mikkelsen).
-    vec2 sk = mat2(1., 0., -.57735027, 1.15470054) * (uv * 1.7320508);
-    vec2 id = floor(sk);
-    vec2 f = fract(sk);
-    vec3 bw = vec3(0.);
-    vec2 v1, v2, v3;
-    if(f.x > f.y){
-      v1 = id; v2 = id + vec2(1., 0.); v3 = id + vec2(1., 1.);
-      bw = vec3(1. - f.x, f.x - f.y, f.y);
-    }else{
-      v1 = id; v2 = id + vec2(0., 1.); v3 = id + vec2(1., 1.);
-      bw = vec3(1. - f.y, f.y - f.x, f.x);
-    }
-    // Sharpen weights (pow6) so ~65% of pixels skip the weakest hex tap cleanly.
-    bw = max(bw, vec3(0.));
-    bw *= bw;
-    bw = bw * bw * bw;
-    bw = trimWeights(bw,.025);
-    vec4 alb = vec4(0.);
-    normXY = vec2(0.);
-    hexTap(uv, dx, dy, v1, layer, bw.x, alb, normXY);
-    hexTap(uv, dx, dy, v2, layer, bw.y, alb, normXY);
-    hexTap(uv, dx, dy, v3, layer, bw.z, alb, normXY);
-    return alb;
-  }
 `
 
 // The alpine chunk owns the triplanar samples. Resolve both masks there,

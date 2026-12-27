@@ -115,6 +115,12 @@ export const highCountry = /* glsl */ `
       blockSize *= .25;
     }
 
+    // Joints show where the rock stands bare and steep. Laid over a gentle slope,
+    // their straight edges would cut snow and stones into squares.
+    if(slope>.80+.07*(rough.b-.5)+.04*(grain.b-.5)){
+      piece = great = vec3(0.);
+      blockTone = bedTone = 0.;
+    }
     // A photograph of a cliff gives the grain. Each block shows another part of
     // it. Before its repeat could show, a larger print takes over, shifted
     // from one great block to the next, and that one runs out in its turn.
@@ -125,7 +131,7 @@ export const highCountry = /* glsl */ `
     float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(.45,1.5,foot);
     if(larger<1.){
       vec3 print;
-      midPbr = mix(midPbr,cliffPhoto(drawn/9.3+7.*piece,drawnDx/9.3,drawnDy/9.3,rockPlanes,print),1.-larger);
+      midPbr = mix(midPbr,cliffPhoto(drawnHere/10.+7.*piece,drawnDx/10.,drawnDy/10.,rockPlanes,print),1.-larger);
       midGrad += .55*(1.-larger)*print;
     }
     if(larger*grained>0.){
@@ -138,8 +144,8 @@ export const highCountry = /* glsl */ `
     vec2 finePbr = vec2(.67,.159);
     float nearRock = 1.-smoothstep(.018,.06,foot);
     if(nearRock>0.){
-      vec3 fineScale = vec3(2.9);
-      vec3 fineQ = drawn/fineScale+3.*piece.yzx;
+      vec3 fineScale = vec3(2.5);
+      vec3 fineQ = drawnHere/fineScale+3.*piece.yzx;
       vec2 fp = triDetailPbr(fineQ,drawnDx/fineScale,drawnDy/fineScale,rockPlanes,fineGrad);
       finePbr = mix(finePbr,fp,nearRock);
       fineGrad *= .5*nearRock;
@@ -312,8 +318,8 @@ export const highCountry = /* glsl */ `
     float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
     closeWall *= 1.-smoothstep(.006,.02,foot);
     if(closeWall>0.){
-      vec3 scale = vec3(.93);
-      vec3 chips = drawn/scale+5.*piece;
+      vec3 scale = vec3(1.);
+      vec3 chips = drawnHere/scale+5.*piece;
       chips.y += .21*chips.x+.13*chips.z;
       vec3 dx = drawnDx/scale, dy = drawnDy/scale;
       dx.y += .21*dx.x+.13*dx.z;

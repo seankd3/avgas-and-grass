@@ -217,8 +217,8 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(highCountry).toContain('facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
   expect(cliff.match(/triDetailPbr\(/g)).toHaveLength(1)
   expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
-  // Only the scree underfoot takes a stochastic sample.
-  expect((fragment + highCountry).split('hexPbr(')).toHaveLength(2)
+  // Far from home a world coordinate steps by centimetres, which would show in anything this fine.
+  expect(highCountry).not.toMatch(/\bdrawn\/(fineScale|scale|\d)/)
   // Neighbouring ground and patches are read only where they meet.
   expect(turfPatch.match(/textureGrad\(/g)).toHaveLength(2)
   expect(turfPatch.match(/Share>\.01/g)).toHaveLength(2)

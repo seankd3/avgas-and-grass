@@ -262,7 +262,9 @@ export function terrain(
           // The simulation knows where the soil ends. Height alone is a guess.
           float soilGone = smoothstep(560.,760.,ground.y+90.*(rough.b-.5));
           #ifdef TERRAIN_FIELDS
-            if(bareHigh>0.) soilGone = mix(soilGone,smoothstep(.38,.72,textureLod(cover,vec3((off+22010.)/44020.,1.),0.).b+.3*(rough.b-.5)+.2*(grain.b-.5)),reliefRegion);
+            soilGone = mix(soilGone,smoothstep(.38,.72,textureLod(cover,vec3((off+22010.)/44020.,1.),0.).b+.3*(rough.b-.5)+.2*(grain.b-.5)),reliefRegion);
+            // In the north frost breaks up the ground far below the mountains.
+            bareHigh = max(bareHigh,soilGone*reliefRegion);
           #endif
           float bareStrip = kind>=3. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
           // High ground is broken rock, not the rounded gravel of a river.
@@ -385,6 +387,8 @@ export function terrain(
           #endif
           ${coastline}
           float glacier = land.w;
+          // Level ground that frost has broken into a sheet of loose stones.
+          float rubble = 0.;
           // Soil holds on gentle benches well above the trees. Only the
           // slopes and the high ground are swept down to bare rock.
           float turfTop = 1.-smoothstep(600.,800.,h);
@@ -396,6 +400,7 @@ export function terrain(
           rock = max(1.-smoothstep(.75,.93,slope+m*.12),smoothstep(230.,520.,h)*(1.-.9*turf));
           #ifdef TERRAIN_FIELDS
             float outcrop = coverMap.b*(1.-.56*water.b);
+            rubble = region*smoothstep(.4,.8,coverMap.b+.25*(rough.b-.5))*smoothstep(.86,.96,slope);
             rock = max(rock,region*max(outcrop,coverMap.r)*upland);
             glacier = max(glacier,region*coverMap.g);
           #endif

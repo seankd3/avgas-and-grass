@@ -20,6 +20,8 @@ export type Rock = {
 
 const cell = 16
 const from = 230 // metres above the sea, where scree takes over from forest
+// The simulation may leave bare stones lower down, on cold plains.
+const lowest = 12
 
 // How far down a rockfall a place lies: 0 under the wall, 1 at the toe and
 // beyond, 0.5 where nothing falls from above.
@@ -68,7 +70,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
   const span = fine ? 8 : cell
   const left = i * span, top = j * span
   const mid = altitude(left + span / 2, top + span / 2)
-  if (mid < from - 30) return []
+  if (mid < lowest) return []
+  if (mid < from - 30 && !((ecology(left + span / 2, top + span / 2)?.scree ?? 0) > 0.12)) return []
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ (fine ? 5309 : 77))
   const rocks: Rock[] = []
   // Neighbouring plots share the corners.
@@ -83,12 +86,16 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
     if (boulders && pick < 0.7) continue
     const y = altitude(x, z)
-    if (y < from) continue
-    const scree = ecology(x, z)?.scree ?? smooth(420, 700, y)
+    if (y < lowest) continue
+    const known = ecology(x, z)?.scree
+    if (y < from && !(known! > 0.12)) continue
+    const scree = known ?? smooth(420, 700, y)
     const drift = noise(x / 27 + 5, z / 31 - 9) * 0.65 + noise(x / 8, z / 9) * 0.35
     // Most sites fail on cover alone. Leave them before sampling the slope.
     const broken = smooth(0.12, 0.7, scree)
-    if (roll > 2.06 * broken * smooth(0.36, 0.62, drift + 0.25) || barren(x, z)) continue
+    // Stones lie in drifts, but where frost has shattered everything they lie all over.
+    const shattered = smooth(0.6, 0.95, scree)
+    if (roll > 2.06 * broken * Math.max(shattered, smooth(0.36, 0.62, drift + 0.25)) || barren(x, z)) continue
     const dx = (altitude(x + 3, z) - altitude(x - 3, z)) / 6, dz = (altitude(x, z + 3) - altitude(x, z - 3)) / 6
     const slope = Math.hypot(dx, dz)
     // Rock gathers in chutes and at the foot of walls, clings to broken
@@ -97,7 +104,9 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const above = (altitude(x + ux, z + uz) - y) / Math.max(1, Math.hypot(ux, uz))
     const hollow = smooth(0.02, 0.35, above - slope)
     const holds = smooth(0.1, 0.42, slope) * (1 - smooth(0.95, 1.5, slope))
-    const cover = clamp((0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
+    // Frost heaves a whole sheet of stones out of level ground.
+    const frost = 0.45 * shattered * (1 - smooth(0.2, 0.5, slope))
+    const cover = clamp(frost + (0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
     if (roll > cover) continue
     const kind = rockKind(x, z)
     const size = fine ? 0.05 + 0.105 * pick * pick

@@ -167,7 +167,8 @@ export const highCountry = /* glsl */ `
     // lichen on the tops of stable blocks, away from the active chutes.
     float apronSlope = slope+.055*(rough.b-.5);
     float fan = (1.-cliff)*(1.-smoothstep(.83,.965,apronSlope))*(.26+.74*chute)*(1.-cutbank);
-    float bench = smoothstep(.82,.96,apronSlope)*(1.-dampSlope)*(1.-cutbank);
+    fan = max(fan,.62*rubble);
+    float bench = smoothstep(.82,.96,apronSlope)*(1.-dampSlope)*(1.-cutbank)*(1.-.7*rubble);
     float oxide = clamp(.14+.44*south+.58*(broad.b-.5)+.62*(midPbr.a-.55)+.36*blocks-.26*dampSlope,0.,1.);
 
     float wallRock = smoothstep(.08,.78,cliff+.35*cutbank+.35*(1.-slope));
@@ -203,7 +204,7 @@ export const highCountry = /* glsl */ `
 
     // Subalpine slopes and talus shoulders blend in the real aerial mossy-rock photo.
     // Keep planar macroPbr off steep rock faces so triplanar midPbr and joints stay crisp.
-    float subalpine = (1.-smoothstep(420.,880.,h))*(1.-cliff*.82)*(1.-cutbank);
+    float subalpine = (1.-smoothstep(420.,880.,h))*(1.-cliff*.82)*(1.-cutbank)*(1.-.85*rubble);
     vec3 subRock = macroPbr.rgb * (.82+.36*south) * mix(vec3(.92,.96,.90),vec3(1.18,.88,.72),clamp(.45+.5*(broad.b-.5)-.45*dampSlope,0.,1.));
     stone = mix(stone,subRock,subalpine*.68*smoothstep(.74,.92,slope));
     float alderDraw = subalpine*smoothstep(.28,.76,dampSlope+.42*hollow+.32*(1.-macroPbr.a));

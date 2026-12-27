@@ -616,7 +616,9 @@ export const fragmentShader = /* glsl */ `
       crestline *= smoothstep(vec2(0.),vec2(.25),run)*(1.-smoothstep(vec2(.82),vec2(1.),run))*min(1.,.05/max(.05,.5*depthPixel));
       float left = 1.-smoothstep(.0,.16+.5*depthPixel,depth);
       float ragged = smoothstep(-.10-far,.24+far,broken+1.1*bubbles+.6*(shoal.r-.5));
-      air += salt*(.32+.68*open)*ragged*(1.25*(crestline.x+crestline.y)+.42*left);
+      // It breaks on the points and dies away in the coves between them.
+      float reachIn = smoothstep(.40,.62,.6*reach.b+.4*shoal.g)*mix(1.,.45,smoothstep(80.,500.,dist));
+      air += salt*(.32+.68*open)*reachIn*ragged*(1.25*(crestline.x+crestline.y)+.42*left);
     }
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving

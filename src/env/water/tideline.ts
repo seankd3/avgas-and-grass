@@ -23,21 +23,29 @@ export const tideBands = /* glsl */ `
     q += dot(q,q.yzx+33.33);
     return fract((q.x+q.y)*q.z);
   }
-  // Barnacles crowd in patches a hand wide, each a pale cone with a dark mouth.
+  float shellNoise(vec2 u){
+    vec2 a = floor(u), b = fract(u);
+    b = b*b*(3.-2.*b);
+    return mix(mix(shellHash(a),shellHash(a+vec2(1.,0.)),b.x),mix(shellHash(a+vec2(0.,1.)),shellHash(a+1.),b.x),b.y);
+  }
+  // One scatter of cones. Rows slip past each other, sites stand empty and
+  // sizes differ, or the eye would find the grid.
+  float cones(vec2 v){
+    float row = floor(v.y);
+    v.x += 7.3*shellHash(vec2(row,3.));
+    vec2 c = floor(v);
+    float size = shellHash(c+13.);
+    float r = length(fract(v)-.5-(.5-.36*size)*(vec2(shellHash(c),shellHash(c+71.))-.5))/(.16+.30*size);
+    return step(.34,shellHash(c+29.))*(1.-smoothstep(.72,1.,r))*smoothstep(.04,.36,r)*(.55+.45*shellHash(c+47.));
+  }
+  // Barnacles crowd in ragged patches, each a pale cone with a dark mouth.
   // 0 where the rock is bare. px is the size of a pixel in metres.
   float shells(vec2 p, float px){
-    vec2 u = p*4.3, a = floor(u), b = fract(u);
-    b = b*b*(3.-2.*b);
-    float crowd = mix(mix(shellHash(a),shellHash(a+vec2(1.,0.)),b.x),mix(shellHash(a+vec2(0.,1.)),shellHash(a+1.),b.x),b.y);
-    float sharp = 1.-smoothstep(.006,.022,px);
-    float one = .5;
-    if(sharp>0.){
-      vec2 v = p*34., c = floor(v);
-      float r = length(fract(v)-.5-.36*(vec2(shellHash(c),shellHash(c+71.))-.5));
-      float cone = (1.-smoothstep(.26,.44,r))*smoothstep(.02,.13,r)*(.6+.4*shellHash(c+13.));
-      one = mix(.5,cone,sharp);
-    }
-    return smoothstep(.30,.62,crowd)*(.25+.95*one);
+    mat2 turn = mat2(.8,.6,-.6,.8);
+    float crowd = .50*shellNoise(p*2.7)+.30*shellNoise(turn*p*7.9)+.20*shellNoise(p*21.);
+    float sharp = 1.-smoothstep(.004,.016,px), one = .46;
+    if(sharp>0.) one = mix(one,max(cones(p*31.),max(.9*cones(turn*p*43.+5.7),.8*cones(p.yx*57.+9.1))),sharp);
+    return smoothstep(.36,.68,crowd)*(.18+.82*one);
   }
   // speck is a fine pattern from 0 to 1 that breaks the belts into tufts and crusts.
   vec3 tideTone(vec3 rock, vec4 band, float speck){

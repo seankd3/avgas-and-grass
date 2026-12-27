@@ -89,6 +89,9 @@ type Tile = {
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
 }
+// The ground costs the most to shade, so whatever grows on it (2) is drawn
+// first and hides its share. Water (3) looks into the finished ground.
+const landOrder = 2.1
 // High ranges stand clear of the haze from much farther than the foothills.
 export const horizon = 60000
 const reachRoots = Math.ceil(horizon / root)
@@ -143,7 +146,7 @@ export function stream(
       const cz = (bz + 0.5) * span
       const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, landReach)
       pool.mesh.receiveShadow = true
-      pool.mesh.renderOrder = 1
+      pool.mesh.renderOrder = landOrder
       pool.mesh.layers.enable(reflectLayer)
       scene.add(pool.mesh)
       bucket = { pool, cx, cz }
@@ -751,11 +754,11 @@ export function stream(
         dirtyTerrainBuckets.clear()
       }
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
-      // Band renderOrder inside [1.0, 1.95] by distance so near valleys write depth before far ridges.
+      // Bands by distance, so near valleys write depth before far ridges.
       for (const { pool, cx, cz } of terrainBuckets.values()) {
         if (!pool.mesh.visible) continue
         const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
-        pool.mesh.renderOrder = 1 + band * 0.05
+        pool.mesh.renderOrder = landOrder + band * 0.04
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)

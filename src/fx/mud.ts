@@ -74,14 +74,16 @@ export const mudLib = /* glsl */ `
     float under=smoothstep(.35,-.7,n.y);
     float low=smoothstep(.12,-.42,at.y);
     float splash=wxMud.y*fan*max(low*(.35+.65*under),.62*under);
-    // The tread carries its own mud round with it.
-    vec2 st=tyre>.5 ? tread : vec2(at.x+.61*at.y,at.z-.47*at.y);
-    vec4 big=texture2D(wxField,st*.83), small=texture2D(wxField,st*3.1);
-    float blot=.62*big.b+.38*small.b;
+    // The tread carries its own mud round with it. On the airplane it lands in drops, dragged out aft.
+    vec2 st=tyre>.5 ? tread*.83 : vec2(at.x+.61*at.y,.42*at.z-.2*at.y)*2.6;
+    vec4 big=texture2D(wxField,st), small=texture2D(wxField,st*3.7);
+    float blot=.45*big.b+.55*small.b;
     float load=max(wxMud.x*max(tyre,.85*leg),splash);
-    float cover=smoothstep(.74-.5*load,.8-.42*load,blot)*smoothstep(0.,.06,load);
+    float cover=smoothstep(.74-.42*load,.84-.34*load,blot)*smoothstep(0.,.06,load);
     // Specks fly further than clods.
-    cover=max(cover,smoothstep(.8-.17*load,.83-.17*load,small.b+.25*(big.a-.5))*smoothstep(.02,.2,load));
+    cover=max(cover,smoothstep(.76-.2*load,.8-.2*load,small.b+.25*(small.a-.5))*smoothstep(.02,.2,load));
+    // A thin brown film dries between them, so nothing in the way of the spray stays clean.
+    cover=max(cover,.62*smoothstep(.05,.8,load)*(.55+.9*blot));
     return vec2(cover,blot);
   }
 `

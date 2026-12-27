@@ -11,9 +11,8 @@ import { pool } from './particles'
 const count = 150
 const white = new T.Color(0.95, 0.975, 1)
 
-/** How much powder the propeller can lift from the ground under it, 0 to 1. Wet and packed snow stay put. */
-export const powdery = (fresh: number, packed: number, temp: number) =>
-  smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp)) * (1 - 0.7 * clamp(packed))
+/** How much powder the propeller can lift from the ground around it, 0 to 1. Wet snow stays put. */
+export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp))
 
 /**
  * The white cloud a propeller blows out of loose snow. It rolls back past the tail. Standing at high
@@ -86,9 +85,10 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
     const height = root.position.y - (p.ground ? p.clearance : 0)
     let force = 0
     if (thrust > 0.05 && weather.lying.x > 0.008 && (p.ground || p.agl < 4)) {
-      const { fresh, packed } = p.ground ? p.going[0] : { fresh: weather.lying.x, packed: 0 }
+      // The blast reaches metres around, far past the spot a standing wheel has packed for itself.
+      const fresh = p.ground ? p.going[0].fresh : weather.lying.x
       const temp = weather.conditions.temp - 0.0065 * Math.max(0, root.position.y)
-      force = powdery(fresh, packed, temp) * loosened(weather.lain) * thrust ** 1.5 * (p.ground ? 1 : 1 - smooth(1.4, 4, p.agl))
+      force = powdery(fresh, temp) * loosened(weather.lain) * thrust ** 1.5 * (p.ground ? 1 : 1 - smooth(1.4, 4, p.agl))
     }
     // It takes a few seconds of standing still for the blast to stir up everything around.
     const fed = force * (1 - smooth(1.5, 7, p.groundSpeed)) * smooth(0.35, 0.8, thrust)
@@ -101,7 +101,7 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
         const around = rng() < 0.7 * cloud.hang, side = rng() * 2 - 1, back = rng()
         if (around) {
           // Rolls up off the ground ahead and to the sides, and hangs.
-          at.copy(root.position).addScaledVector(aft, -3.6 + 4.2 * back).addScaledVector(right, side * 3.4)
+          at.copy(root.position).addScaledVector(aft, -6.5 + 7 * back).addScaledVector(right, side * 3.4)
           at.y = ground + 0.3
           puffs.add(at, time - rng() * dt, right.x * side * 1.6 - aft.x * 1.3 * (1 - back), 1 + 2 * rng(), right.z * side * 1.6 - aft.z * 1.3 * (1 - back),
             2.6 + 1.7 * rng(), white, 0.42 + 0.32 * cloud.hang, 0.6, 1.9 + 1.5 * rng(), 0, ground)

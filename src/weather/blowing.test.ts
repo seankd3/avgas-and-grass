@@ -143,11 +143,12 @@ describe('the soft layers', () => {
 })
 
 describe('propeller powder', () => {
-  it('comes only from deep, dry, loose snow', () => {
-    expect(powdery(0, 0, -10)).toBe(0)
-    expect(powdery(0.2, 0, 3)).toBe(0)
-    expect(powdery(0.2, 0, -10)).toBe(1)
-    expect(powdery(0.2, 1, -10)).toBeLessThan(0.4)
+  it('comes only from deep, dry snow', () => {
+    expect(powdery(0, -10)).toBe(0)
+    expect(powdery(0.2, 3)).toBe(0)
+    expect(powdery(0.2, -10)).toBe(1)
+    // A kept strip holds about 5 cm, and that is still plenty.
+    expect(powdery(0.05, -10)).toBeGreaterThan(0.8)
   })
 })
 

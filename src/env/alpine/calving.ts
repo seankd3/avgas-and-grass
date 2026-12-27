@@ -136,14 +136,14 @@ export function seracs(i: number, j: number) {
   const torn = smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5))
   if (torn < 0.05) return pieces
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ 60413), down = Math.atan2(-uz, -ux)
-  for (let k = 0; k < 22; k++) {
+  for (let k = 0; k < 16; k++) {
     const x = x0 + rng() * plotSize, z = z0 + rng() * plotSize, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
     if (stay > torn || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
-    const size = 0.8 + 2.7 * pick * pick, tall = size * (0.9 + 0.8 * tint)
+    const size = 0.9 + 3.4 * pick * pick, tall = size * (0.45 + 0.7 * tint)
     // Sunk far enough that the slope shows no gap under the low side.
-    const y = surveyAltitude(x, z) - size * slope * 0.7 + 0.12 * tall
+    const y = surveyAltitude(x, z) - size * slope * 0.8 + 0.05 * tall
     pieces.push({ x, y, z, size, shape: floating + Math.floor(cut * (shapes - floating)), line: dry, tint, blue: -1 - smooth(-150, 250, y - firnLine(z)),
-      matrix: matrix(x, y, z, size * 1.5, tall * 1.5, size * (1.1 + 0.5 * lean), yaw * 6.2832, 0.02 + 0.2 * lean * lean, down) })
+      matrix: matrix(x, y, z, size * (1.5 + 1.1 * cut), tall * 1.5, size * (1 + 0.5 * lean), Math.atan2(-ux, uz) + 1.2 * (yaw - 0.5), 0.02 + 0.42 * lean * lean, down) })
   }
   return pieces
 }
@@ -319,7 +319,7 @@ function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
       float mottled = broadIce.w-.65+.6*(fineIce.w-.65);
       // Tops weather to white crust. Walls keep the blue of dense ice, deepest
       // where a slab has just come away, with a dirty layer for every few winters.
-      float dense = clamp(steepness*(.16+.72*iceLook.y)+.55*iceLook.x-1.5*mottled,0.,1.)*(1.-.72*iceSnow);
+      float dense = clamp(steepness*(.16+.72*iceLook.y)+.55*iceLook.x-1.5*mottled,0.,1.)*(1.-.3*iceSnow);
       vec3 tone = mix(vec3(.74,.80,.845),vec3(.30,.505,.60),dense);
       float bed = iceAt.y*1.15+1.7*sin(iceAt.x*.11+iceAt.z*.09)+2.*mottled;
       float bedPixel = fwidth(bed);

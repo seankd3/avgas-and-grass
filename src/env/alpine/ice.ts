@@ -85,9 +85,10 @@ export const iceLib = /* glsl */ `
   }
   // Blue of the ice a sightline meets some way down a cut, layered by its winters.
   vec3 iceWall(float down, float wide){
-    float ink = 1.-exp(-down/(1.1+3.1*wide));
+    // Little light gets into a narrow one.
+    float ink = 1.-exp(-(down+.15)/(.12+1.7*wide));
     float layers = .5+.5*sin(5.1*down+1.7*sin(1.9*down));
-    return mix(vec3(.47,.69,.77),vec3(.010,.062,.115),ink)*(1.-.16*layers*(1.-ink));
+    return mix(vec3(.27,.49,.60),vec3(.010,.062,.115),ink)*(1.-.16*layers*(1.-ink));
   }
 
   // Cups the sun melts into old snow and bare ice. x: height above the hollow,
@@ -172,7 +173,9 @@ export const iceGround = /* glsl */ `
     vec3 cut = vec3(-1e3,0.,1.);
     vec2 cutAt = p+vec2(2.,-1.6)*(rough.b-.5)+vec2(.5,.7)*(grain.b-.5)*(1.-smoothstep(300.,900.,dist));
     float blockIce = 0.;
-    if(iceVis>.02 && dist<14000.){
+    // Ice that is not pulled anywhere near here has none, so do not look for them.
+    float torn = iceFlow(p,3.).w;
+    if(iceVis>.02 && dist<14000. && max(pull,torn)+.10*steep>.42){
       cut = iceSplit(cutAt,210.,0.,.10*steep,across);
       if(dist<5200. && pull>.52){
         // Where it is torn hardest the slabs split again the other way, into seracs.
@@ -180,7 +183,7 @@ export const iceGround = /* glsl */ `
         blockIce = smoothstep(.55,.75,pull);
         if(cross2.x>cut.x){ cut = cross2; across = across2; }
       }
-      if(dist<700.){
+      if(dist<700. && max(pull,torn)>.46){
         vec3 fine = iceSplit(cutAt+40.,34.,.25,.02,across2);
         fine.xy *= 1.-smoothstep(420.,700.,dist);
         if(fine.x>cut.x && fine.y>.05){ cut = fine; across = across2; }
@@ -241,7 +244,7 @@ export const iceGround = /* glsl */ `
     ice = mix(ice,vec3(.295,.292,.280),dust*(.42+.4*grain.b));
     ice = mix(ice,vec3(.40,.405,.395),.45*smoothstep(.35,1.,below)*(1.-.6*blue));
     ice *= .90+.26*(rough.b-.5)+.30*(grain.b-.5)+.3*serac+.22*(flutes.b-.5);
-    vec3 firn = mix(vec3(.655,.71,.755),vec3(.70,.755,.815),smoothstep(ela-10.,ela+330.,ground.y));
+    vec3 firn = mix(vec3(.55,.605,.65),vec3(.60,.655,.715),smoothstep(ela-10.,ela+330.,ground.y));
     // Each winter ends in a dirty layer, which outcrops along the slope.
     float winters = .5+.5*sin(.21*ground.y+5.*(rough.b-.5)+3.*(flutes.b-.5));
     firn *= .97+.22*(rough.b-.5)+.26*(flutes.b-.5)+.20*(grain.b-.5)-.10*smoothstep(.72,1.,winters)*(1.-smoothstep(ela+120.,ela+420.,ground.y));
@@ -269,8 +272,8 @@ export const iceGround = /* glsl */ `
       ice *= 1.+clear*(.5*(grit.b-.5)+.16*(grit.a-.5));
       if(dist<70.){
         vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*clear*(1.-smoothstep(35.,70.,dist));
-        crystal = g.xyz*1.5;
-        ice *= 1.+.75*g.w;
+        crystal = g.xyz*2.6;
+        ice *= 1.+1.1*g.w;
       }
       if(dist<60.) ice += iceSparkle(p,-sight,dist)*max(0.,dot(axis,sunDir))*clear*(1.-pit)*(1.-smoothstep(35.,60.,dist))*step(.02,sunDir.y);
     }
@@ -311,7 +314,7 @@ export const iceGround = /* glsl */ `
     vec2 turnIn = across*cut.z;
     facets = mix(facets-turnIn*.75*lip,-across*(run>0. ? .85 : -.85),crack*(1.-floorOf));
     fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*1.05+crystal*(1.-crack),iceBlend);
-    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.55*crack*(1.-floorOf)+.30*lip+.10*blue+.18*stream+.25*iceCleft);
+    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.14*crack*(1.-floorOf)+.30*lip+.10*blue+.18*stream+.25*iceCleft);
     snow = mix(snow,neve*(1.-debris)*(1.-crack),iceBlend);
     }
     rock = max(rock,extent);

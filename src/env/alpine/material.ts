@@ -265,7 +265,7 @@ export const highCountry = /* glsl */ `
     // How deep the snow lies, before its edge is broken along the stones.
     float pack = snow;
 
-    vec3 crust = mix(vec3(.62,.69,.76),vec3(.88,.92,.96),firn);
+    vec3 crust = mix(vec3(.56,.62,.68),vec3(.72,.765,.815),firn);
     vec3 snowGrad = vec3(0.);
     if(snow>.02){
       // Broad firn colour over narrow wind-parallel sastrugi. Use only the
@@ -289,6 +289,9 @@ export const highCountry = /* glsl */ `
       snowGrad *= 1.+.65*max(cornice,hollow);
     }
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
+    // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
+    float crisp = 1.-smoothstep(25.,90.,dist);
+    if(crisp>0.) snow = mix(snow,smoothstep(.36,.64,snow+.9*snow*(1.-snow)*(2.4*(grain.b-.5)+2.*(.5-grit.b))),crisp);
     cavity = pocketAO*rock*(1.-snow);
     vec2 cups = (rough.rg-.5)*.18-(grain.rg-.5)*(.20-.14*firn)+(grit.rg-.5)*.06;
     // Meltwater from a patch darkens the stones around it.
@@ -316,8 +319,8 @@ export const highCountry = /* glsl */ `
         crust *= mix(vec3(1.),vec3(.90,.96,1.03),shown*(1.-cup.x));
         if(dist<70.){
           vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*(1.-smoothstep(35.,70.,dist));
-          snowGrad += g.xyz*2.;
-          crust *= 1.+.75*g.w;
+          snowGrad += g.xyz*3.2;
+          crust *= 1.+1.1*g.w;
         }
         // Coarse wet grains, and the odd stone or needle blown in.
         crust *= 1.+walked*(.40*(grit.b-.5)-.42*smoothstep(.66,.84,grit.a)*(1.-firn));

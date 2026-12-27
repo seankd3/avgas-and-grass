@@ -18,6 +18,7 @@ import { batchMovingParts } from './airframe/batch'
 import { anchors } from './airframe/lights'
 import { gear } from './airframe/gear'
 import { floats } from './airframe/floats'
+import { skis } from './airframe/skis'
 import { damageView } from './airframe/damage'
 
 export function aircraft(scene: T.Scene) {
@@ -35,6 +36,7 @@ export function aircraft(scene: T.Scene) {
   const prop = engine(body, root, m)
   const tires = gear(body, root, m, tail.rudder)
   const hulls = floats(root, m)
+  const planks = skis(root, m)
   const cockpitControls = new CockpitControls()
   const lining = group(body)
   const beforeInterior = root.children.length
@@ -76,6 +78,7 @@ export function aircraft(scene: T.Scene) {
     }
     tires(p, cockpit)
     hulls(p)
+    planks(p)
     wreckage.update(p, dt)
     if (cockpit || !posedInterior) {
       instruments(p, motion, systems)

@@ -45,6 +45,8 @@ const source = { vertexShader: '', fragmentShader: '', uniforms: {} } as unknown
 fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
   ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
+  // Unmarked ground, until a test drives over it.
+  trackMask: 0, trackCut: 1, trackRing: [[-16, -16, 1 / 32, 0], [-64, -64, 1 / 128, 0]], textureLod: () => [.2, 0, 0, .26],
 }
 const grass = glsl(source.vertexShader, tuft)
 function load(g: T.BufferGeometry, i: number) {
@@ -63,7 +65,7 @@ function shoots(g: T.BufferGeometry, air: unknown) {
     if (t === 0) out.push([])
     last = t
     load(g, i)
-    out.at(-1)!.push(grass.shoot(air).c[0].slice(0, 3))
+    out.at(-1)!.push(grass.shoot(air, grass.shootLaid()).c[0].slice(0, 3))
   }
   return out
 }
@@ -128,13 +130,31 @@ it('bends grass over from a fixed root without stretching it', () => {
   }
 })
 
+it('lays grass that a wheel has passed over flat on the ground at its full length', () => {
+  const air = setup(breeze).run(2), up = shoots(fine.geometry, air)
+  const ring = (tuft.trackRing as V[])[0]
+  ring[3] = 1
+  // A track half a metre wide, running north and south.
+  tuft.textureLod = (_: unknown, [x]: V) => Math.abs(x * 32 - 16) < .8 ? [.2, 0, 0, .26] : [0, 0, 0, 0]
+  const down = shoots(fine.geometry, air)
+  const height = (lines: V[][]) => lines.reduce((s, line) => s + line.at(-1)![1], 0) / lines.length
+  expect(height(down)).toBeLessThan(.3 * height(up))
+  down.forEach((line, i) => {
+    expect(line.at(-1)![1]).toBeGreaterThan(-.02)
+    expect(reach(line) / reach(up[i])).toBeGreaterThan(.85)
+    expect(reach(line) / reach(up[i])).toBeLessThan(1.15)
+  })
+  ring[3] = 0
+  expect(shoots(fine.geometry, air)).toEqual(up)
+})
+
 it('lays tall grass flatter, shows its pale side and lets each blade answer in its own time', () => {
   const air = setup(gale).run(2)
   const tip = fine.geometry.getAttribute('section').array.findIndex((t, i) => i % 4 === 3 && t === 1) >> 2
   load(fine.geometry, tip)
   const pale = (height: number, at = air) => {
     tuft.root = [0, 0, 0, height]
-    return grass.shoot(at).c[0][3]
+    return grass.shoot(at, grass.shootLaid()).c[0][3]
   }
   expect(pale(.45)).toBeGreaterThan(pale(.2))
   expect(pale(.34)).toBeGreaterThan(3 * pale(.34, setup({ ...breeze, wx: 2, gust: .3 }).run(2)))
@@ -166,7 +186,7 @@ it('never jumps as the wind veers, or as its clock starts again', () => {
     air.conditions.wx = 15 * Math.cos(a)
     air.conditions.wz = 15 * Math.sin(a)
     const now = run(1 / 60)
-    const blade = grass.shoot(now).c[0].slice(0, 3) as V, tree = top(now, 8, 14)
+    const blade = grass.shoot(now, grass.shootLaid()).c[0].slice(0, 3) as V, tree = top(now, 8, 14)
     if (last) {
       expect(away(blade, last[0])).toBeLessThan(.05)
       expect(away(tree, last[1])).toBeLessThan(.12)
@@ -311,7 +331,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     const body = expand(shader.vertexShader).replace(/\bNUM_\w+\b/g, '0')
     // Motion vectors ask for last frame's place at the end of main.
     const main = kind === 'grass'
-      ? body.replace(/}\s*$/, 'vec4 old=vec4(transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz,1.); gl_Position+=old*1e-9; }') : body
+      ? body.replace(/}\s*$/, 'vec4 old=vec4(transformed+shoot(plantAirBefore,laid)[0].xyz-pose[0].xyz,1.); gl_Position+=old*1e-9; }') : body
     const input = `#version 300 es
       precision highp float; precision highp int;
       #define varying out

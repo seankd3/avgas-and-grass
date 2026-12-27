@@ -59,7 +59,7 @@ export function fallenTrees(scene: T.Scene, broken: BrokenList, ground: (x: numb
   const drawn = new Map<BrokenStem, Drawn>()
   const falling = new Map<BrokenStem, Toppling>()
   const pairs = new Map<string, [T.BufferGeometry, T.BufferGeometry]>()
-  const wood = new T.MeshLambertMaterial({ map: look?.map, vertexColors: true, alphaTest: 0.21, side: T.DoubleSide })
+  const wood = new T.MeshLambertMaterial({ map: look?.map, vertexColors: true, alphaTest: 0.21, side: T.DoubleSide, userData: { snowCap: 'true' } })
   const torn = new T.MeshLambertMaterial({ color: 0xc9a46c, side: T.DoubleSide })
   const splinter = splinters()
   const axis = new T.Vector3()

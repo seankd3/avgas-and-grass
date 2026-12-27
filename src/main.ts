@@ -12,6 +12,7 @@ import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, str
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
+import { Drifts } from './sim/drifts'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
 import { createTapes, type TapeFrame } from './cockpit/tape'
@@ -26,7 +27,7 @@ import { sides } from './places/solid'
 import { fires } from './fx/flame'
 import { blaze } from './player/blaze'
 import { createWildlife, type Env as WildlifeEnv } from './wildlife'
-import { collisions, standing } from './collision'
+import { Against, collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
 import { trails, trailsReady } from './wildlife/trails'
 import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
@@ -58,6 +59,8 @@ import { presets, type Preset, type Regional } from './weather/atmosphere'
 import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
 import { thunder } from './weather/thunder'
+import { creaky, quiet, softAudio, softSound } from './weather/softAudio'
+import { muddyBoots, soil } from './fx/mud'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
 import { saveKey } from './career/save'
@@ -145,7 +148,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
-const tracks = createTracks(renderer, world.season, trails)
+const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), { scene, soil: world.soil })
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -193,6 +196,8 @@ if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast 
 // What people on foot walk on and around, once there is a world to collide with.
 let footing: Footing | undefined
 const wayOn = { x: 0, z: 0 }
+/** Standing on the land or on lake ice. */
+const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -204,12 +209,13 @@ const career = createCareer(scene, {
     return {
       ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
       baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
-      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z), temperatureC: temp - 0.0065 * Math.max(0, p.y),
-      power: faults.power * faults.thrust, grounded: faults.seized,
+      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z, false), temperatureC: temp - 0.0065 * Math.max(0, p.y),
+      skis: p.skis, power: faults.power * faults.thrust, grounded: faults.seized,
     }
   },
   strips,
   altitude,
+  going: (x, z, reach) => tracks.at(x, z, true, reach),
   obstacles: world.obstacles,
   storage: localStorage,
   // A wreck or a mauling is not somewhere to come back to.
@@ -423,11 +429,20 @@ const onFoot = await walkAround({
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
   floats: () => career.model().state.upgrades.includes('floats'),
+  skis: () => career.model().state.upgrades.includes('skis'),
   moved: () => aircraftModel.place(p),
-  tread: (feet, kg) => Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15 ? tracks.walk(feet.x, feet.z, kg) : undefined,
-  footfall: (feet, facing, kg, speed) => {
+  snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
+  ground: tracks,
+  tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
+  footfall: (feet, facing, kg, speed, shod) => {
     // Not on a floor, a porch or a wing.
-    if (Math.abs(feet.y - altitude(feet.x, feet.z)) < 0.15) tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+    const water = contact(feet.x, feet.z, world.season())
+    const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
+    if (onGround(feet)) {
+      if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
+      else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+      muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg, shod).depth, wading)
+    } else if (wading) muddyBoots(world.weather, { soak: 0, fresh: 0 }, 0, wading)
   },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
@@ -539,6 +554,8 @@ shelters.fixed = [
 ]
 shelters.built = field.roofs
 const peal = thunder(world.weather.lightning)
+// Blowing snow, and what the wheels are rolling through.
+const softBeds = softAudio(), softLevels = quiet()
 const chest = new T.Vector3()
 // The roof over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
@@ -782,6 +799,7 @@ function home() {
   world.weather.resetAircraft()
   career.resetFlight()
   p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
+  p.skis &&= career.model().state.upgrades.includes('skis')
   p.reset()
   aircraftModel.place(p)
   dog.reset()
@@ -948,6 +966,7 @@ function help() {
       ['Use what the dot is on', w('KeyE'), wx('a')],
       ['Jump / crouch', w('Space', 'KeyC'), wx('lb', 'b')],
       ['Aim / fire', 'Right / left mouse', wx('lt', 'rt')],
+      ['Dig, lay a board or push (empty hands)', 'Left mouse', wx('rt')],
       ['Reload or pour / drop', w('KeyR', 'KeyQ'), wx('x', 'down')],
       ['Switch what you hold', w('Digit1') + ', ' + w('Digit2') + ', ' + w('Digit3'), wx('y')],
       ['On foot: field workshop', w('KeyO'), 'Menu → Field workshop'],
@@ -1341,12 +1360,14 @@ function tick() {
   p.weather.ice = world.weather.icing
   p.surfaceWetness = Math.max(world.weather.wetness, tracks.soak())
   p.weather.waves = swell
+  p.weather.minutes = career.time().minutes
   const afoot = mode === 'walk'
   if (afoot) {
     onFoot.step(step)
     // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
-    if (!systems.rpm && p.asleep) return
-    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true })
+    const shove = onFoot.shove(step)
+    if (!systems.rpm && p.asleep && !shove) return
+    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true, ...(shove && { shove }) })
     return
   }
   // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
@@ -1402,13 +1423,14 @@ function fly(input: Controls) {
   // round the wing that caught; while it stays pressed against it, it stays where it was.
   // (A world carried over a live code swap may have been built before `struck` existed.)
   const root = aircraftModel.root
-  const struck =
+  const strike = () =>
     typeof collision.struck === 'function'
       ? collision.struck(root.position, root.quaternion)
       : collision.hits(root.position, root.quaternion)
         ? 'cabin'
         : undefined
-  if (struck) {
+  const struck = strike(), pressing = against.pressing
+  if (against.stops(!!struck) && struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
     const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
@@ -1421,8 +1443,8 @@ function fly(input: Controls) {
     p.rollRate *= 1 - lost
     p.pitchRate *= 1 - lost
     aircraftModel.place(p)
-    pressing = kept === undefined
-  } else pressing = false
+    against.settle(kept === undefined, () => !!strike())
+  }
   // Into a moose or a caribou: it is thrown, and the airplane pays for it.
   const met = wildlife.ram(root, p, p.mass)
   if (met) {
@@ -1431,12 +1453,13 @@ function fly(input: Controls) {
     if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
   }
   tracks.wheels(p, root)
+  soil(world.weather, p, p.speed, step)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
 const edgeOfMap = 'Beyond the map'
 let parkedInside = false // out of the wind, on foot, with the airplane in the hangar or a shelter
-let pressing = false // against a tree or building since the last step
+const against = new Against() // a tree or building it touches
 const blackout =
   document.getElementById('blackout') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'blackout' })
@@ -2190,6 +2213,8 @@ function frame(now: number) {
         : shelters.at(camera.position)
   const overheadCover = !roof ? 'open' : roof.kind === 'hangar' ? 'hangar' : 'shelter'
   Object.assign(audioState, ambience(world.weather, world.season(), camera.position, overheadCover, heard))
+  softSound(world.weather, p, heard.altitudeAgl, overheadCover, mode === 'flight' && cockpit, softLevels)
+  softBeds.update(freeze || sound.muted ? undefined : sound.bus('environment'), softLevels)
   peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
@@ -2252,7 +2277,9 @@ function frame(now: number) {
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
     { eye: camera.position, sun: world.weather.clock.sun.y })
   tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
-  world.weather.lying.set(tracks.exposure.fresh, tracks.soak())
+  const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
+  world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)
+  world.weather.lain.set(crust, damp, glaze, tracks.exposure.frozen ? tracks.held() : 0)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
@@ -2585,6 +2612,7 @@ if (live && import.meta.hot) {
     perfTelemetry.dispose()
     nav.root.removeFromParent()
     effects.dispose()
+    softBeds.dispose()
     damageSound.dispose()
     surroundings?.dispose()
     dog.dispose()

@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { ecology, hardwoods } from './ecology'
 import { cliffFace, cliffTile } from './alpine/cliff'
-import { altitude, apron, bank, ice, stripsBy } from '../land'
+import { altitude, apron, bank, ice, stripsBy, type Strip } from '../land'
+import { height, lieAt, lieOf, pitch, type Lie } from '../sim/lie'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
 // The duplicated outer ring hangs below the next LOD to hide the T-junctions.
@@ -29,6 +30,30 @@ rim.forEach((a, i) => {
   indices.set([a, b, start + j, a, start + j, start + i], (cells * cells + i) * 6)
 })
 
+/** Which plants stand at a point and how near it lies to water, a yard and ice, for the ground's material. */
+export function dress(u: number, v: number, y: number, nx: number, ny: number, nz: number, biome: Float32Array, trees: Float32Array, at: number) {
+  biome[at] = bank(u, v)
+  biome[at + 1] = Math.min(100, apron(u, v))
+  if (y > 2.4 && y < 600) {
+    const c = ecology(u, v, y, biome[at], Math.max(Math.abs(nx), Math.abs(nz)) / ny, nz)
+    biome[at + 2] = c.canopy
+    // Signed mix in the existing grove channel. Negative is low river brush.
+    const brush = c.willow + c.alder
+    trees[at] = hardwoods(c) * (1 - brush) - brush
+    trees[at + 1] = c.burn
+    trees[at + 3] = c.clearing ?? 0
+  }
+  biome[at + 3] = ice(u, v)
+}
+const kinds = { gravel: 1, grass: 2, sand: 3, ice: 4, rock: 5 }
+/** Where a point lies on an airfield, for the ground's material. */
+export function pave(u: number, v: number, s: Strip, field: Float32Array, at: number) {
+  field[at] = (u - s.x) * s.cos + (v - s.z) * s.sin
+  field[at + 1] = (v - s.z) * s.cos - (u - s.x) * s.sin
+  field[at + 2] = s.width / 2
+  field[at + 3] = s.length / 2 + 1000 * kinds[s.surface]
+}
+
 export function patch(x: number, z: number, size: number) {
   const spacing = size / cells
   const position = new Float32Array(3 * count),
@@ -36,11 +61,15 @@ export function patch(x: number, z: number, size: number) {
   const biome = new Float32Array(4 * count),
     field = new Float32Array(4 * count)
   const trees = new Float32Array(4 * count)
+  // How the land here sorts snow and water, a quarter of it in a short, and whether the mesh is fine enough to follow a rut.
+  const lies = new Int16Array(4 * count), lie: Lie = [0, 0, 0]
   const pad = row + 2,
     heights = new Float32Array(pad * pad)
   for (let j = 0; j < pad; j++)
     for (let i = 0; i < pad; i++)
-      heights[j * pad + i] = altitude(x + (i - 1) * spacing, z + (j - 1) * spacing)
+      // At the pitch of the lie the two want the same points, so they are worked out once.
+      heights[j * pad + i] = spacing === pitch ? height(x / pitch + i - 1, z / pitch + j - 1)
+        : altitude(x + (i - 1) * spacing, z + (j - 1) * spacing)
 
   // Steep rock stands out from the height field. Keep the halo, so shared
   // edges get the same normal from both sides.
@@ -74,7 +103,6 @@ export function patch(x: number, z: number, size: number) {
       const halfZ = Math.abs(s.sin) * (s.width / 2) + Math.abs(s.cos) * (s.length / 2) + 80
       return Math.abs(x + size / 2 - s.x) < size / 2 + halfX && Math.abs(z + size / 2 - s.z) < size / 2 + halfZ
     })
-  const surface = s && { gravel: 1, grass: 2, sand: 3, ice: 4, rock: 5 }[s.surface]
   const n = new T.Vector3()
   for (let j = 0; j < row; j++)
     for (let i = 0; i < row; i++) {
@@ -104,35 +132,18 @@ export function patch(x: number, z: number, size: number) {
         n.set(by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax).normalize()
       }
       n.toArray(normal, index * 3)
-      biome[4 * index] = bank(u, v)
-      biome[4 * index + 1] = Math.min(100, apron(u, v))
-      if (y > 2.4 && y < 600) {
-        const c = ecology(
-          u,
-          v,
-          y,
-          biome[4 * index],
-          Math.max(Math.abs(nx), Math.abs(nz)) / ny,
-          nz,
-        )
-        biome[4 * index + 2] = c.canopy
-        // Signed mix in the existing grove channel. Negative is low river brush.
-        const brush = c.willow + c.alder
-        trees[index * 4] = hardwoods(c) * (1 - brush) - brush
-        trees[index * 4 + 1] = c.burn
-        trees[index * 4 + 3] = c.clearing ?? 0
-      }
+      dress(u, v, y, nx, ny, nz, biome, trees, 4 * index)
       // Signed concavity in rise/run units. The one-sample halo also
       // supplies the neighbours for vertices shared by adjacent patches.
       trees[index * 4 + 2] =
         (heights[k - 1] + heights[k + 1] + heights[k - pad] + heights[k + pad] - 4 * y) / spacing
-      biome[4 * index + 3] = ice(u, v)
-      if (s && surface) {
-        field[4 * index] = (u - s.x) * s.cos + (v - s.z) * s.sin
-        field[4 * index + 1] = (v - s.z) * s.cos - (u - s.x) * s.sin
-        field[4 * index + 2] = s.width / 2
-        field[4 * index + 3] = s.length / 2 + 1000 * surface
+      // From 16 m up, the tile's own slopes are the very ones that lieAt would look for.
+      if (y > 0) {
+        const here = spacing >= 16 ? lieOf(u, v, -nx / ny, -nz / ny, trees[index * 4 + 2]) : lieAt(u, v, lie)
+        for (let c = 0; c < 3; c++) lies[4 * index + c] = Math.round(32767 * Math.max(-1, Math.min(1, here[c] / 4)))
       }
+      lies[4 * index + 3] = spacing < 0.13 ? 32767 : 0
+      if (s) pave(u, v, s, field, 4 * index)
     }
   rim.forEach((index, i) => {
     const k = row * row + i
@@ -142,6 +153,7 @@ export function patch(x: number, z: number, size: number) {
       [biome, 4],
       [field, 4],
       [trees, 4],
+      [lies, 4],
     ] as const)
       a.copyWithin(width * k, width * index, width * (index + 1))
     position[k * 3 + 1] -= spacing * 2.5
@@ -151,6 +163,7 @@ export function patch(x: number, z: number, size: number) {
   g.setAttribute('normal', new T.BufferAttribute(normal, 3))
   g.setAttribute('biome', new T.BufferAttribute(biome, 4))
   g.setAttribute('grove', new T.BufferAttribute(trees, 4))
+  g.setAttribute('lie', new T.BufferAttribute(lies, 4, true))
   g.setAttribute('airfield', new T.BufferAttribute(field, 4))
   g.setIndex(new T.BufferAttribute(indices, 1))
   return g

@@ -1,4 +1,5 @@
 import { seat } from './close/seat'
+import { bury, sunkSolid, trodLib, trodUniforms } from './snowCover'
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
@@ -392,7 +393,16 @@ const brushPose = /* glsl */ `
   vec3 plantPose(mat4 air) {
     // Fallen timber lies still.
     if(flex<-1.) return vec3(0.);
-    return brushMotion(air,instanceMatrix[3].xyz,mat3(instanceMatrix)*position,position.y,brushOwn());
+    vec3 root=instanceMatrix[3].xyz;
+    vec3 move=brushMotion(air,root,mat3(instanceMatrix)*position,position.y,brushOwn());
+    // A wheel over any part of it breaks the whole plant down along the track.
+    float pressed=trodNear(root.xz,min(.35,.35*length(instanceMatrix[0].xyz)));
+    if(pressed>0.) {
+      float turn=6.2832*brushOwn(), tall=max(0.,position.y)*instanceMatrix[1].y;
+      vec2 way=trodWay(root.xz,vec2(cos(turn),sin(turn)));
+      move=mix(move,tall*vec3(.8*way.x,-.88,.8*way.y),pressed);
+    }
+    return move;
   }
   vec3 plantedBefore() { return (instanceMatrix*vec4(position,1.)).xyz+plantPose(plantAirBefore); }
 `
@@ -431,10 +441,10 @@ export function branchMaterial(
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, wind.uniforms)
     shader.uniforms.leafRelief = { value: detail.relief ?? null }
-    if (shade) shader.uniforms.treeShade = { value: shade }
+    if (shade) Object.assign(shader.uniforms, trodUniforms, { treeShade: { value: shade } })
     const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
     shader.vertexShader =
-      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + plantMotion + (ground ? brushPose : treePose) +
+      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + plantMotion + (ground ? trodLib + brushPose : treePose) +
       shader.vertexShader.replace(
         '#include <beginnormal_vertex>',
         ground ? '#include <beginnormal_vertex>' : `
@@ -479,12 +489,13 @@ export function branchMaterial(
       float variation = brushOwn();
       bool fallen = flex < -1.;
       float heightLight = fallen ? .87 : .22+.83*max(0.,position.y);
-      leaf *= .68+.32*shade;
+      // Negative marks timber, for the snow that lies on it.
+      leaf = fallen ? -1. : leaf*(.68+.32*shade);
       vColor.rgb *= mix(vec3(.82,.87,.96),vec3(1.34,1.09,.88),variation)
         * (fallen ? .8+.2*shade : .62+.38*shade)*heightLight;
       // Three applies the instance matrix. Undo it for a move in metres.
       transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir);
-      if (fade >= 1.) {
+      if (fade >= 1. || (!fallen && snowDepth(root.xz) > 1.1*instanceMatrix[1].y)) {
         gl_Position = vec4(2.,2.,2.,1.);
         return;
       }
@@ -626,7 +637,10 @@ export function branchMaterial(
           ),
         )
   }
-  return seat(mat, 'instanceMatrix[3].xyz')
+  seat(mat, 'instanceMatrix[3].xyz')
+  if (!ground) return mat
+  mat.userData.snowCap = 'leaf<0.'
+  return bury(mat, 'instanceMatrix[3]', `flex<-1. ? ${sunkSolid()} : depth`)
 }
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new PlantWind(), highDetail = false, renderer?: T.WebGLRenderer) {

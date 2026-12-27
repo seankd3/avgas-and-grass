@@ -1,8 +1,9 @@
-import { Vector2, Vector3, Vector4, type IUniform } from 'three'
+import { Vector3, Vector4, type IUniform } from 'three'
 import { altitude, bank, blend, clamp, noise, smooth } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
 import { Lightning } from './lightning'
 import { Shelters } from './shelter'
+import type { SoftLayers } from './soft'
 
 // Metres MSL, °C at sea level, wind components in world m/s. Precipitation,
 // convection and coverage are fractions. Visibility is the 2% contrast range.
@@ -175,14 +176,23 @@ export class Atmosphere {
   icingRate = 0
   wetness = 0
   slush = 0
-  /** Snow lying on the ground, m, and how soaked the soil is, 0 to 1 (src/fx/tracks/exposure.ts). */
-  readonly lying = new Vector2()
+  /** Snow lying on the ground, m, how soaked the soil is, and which way the snow has blown (src/fx/tracks/exposure.ts). */
+  readonly lying = new Vector4()
+  /** How crusted, wet and glazed that snow is, and how soaked the soil was when it froze, each 0 to 1. */
+  readonly lain = new Vector4()
   film = 0
   condensation = 0
+  /** Mud on the wheels and gear legs, on the belly and under the wings, on the windows and on the pilot's boots, 0 to 1 (src/fx/mud.ts). */
+  mudWheels = 0
+  mudBody = 0
+  mudGlass = 0
+  mudBoots = 0
   speed = 0
   readonly wind = new Vector3()
   readonly shelters = new Shelters()
   readonly lightning = new Lightning()
+  /** Where snow in the air is drawn, once there is a picture to draw it over. */
+  layers?: SoftLayers
   /** The map of surfaces that falling rain lands on, once there is a sky to rain from. */
   landing: Record<string, IUniform> = { wxRainMap: { value: null }, wxRainFrame: { value: new Vector4(0, 0, 0, 0) } }
 
@@ -276,8 +286,8 @@ export class Atmosphere {
 
   // The gusts' place in time and what the airframe has picked up, so neither jumps on a reload.
   carry() {
-    const { time, advectionX, advectionZ, icing, wetness, slush, film, condensation } = this
-    return { time, advectionX, advectionZ, icing, wetness, slush, film, condensation }
+    const { time, advectionX, advectionZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots } = this
+    return { time, advectionX, advectionZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots }
   }
   resume(carried: Partial<ReturnType<Atmosphere['carry']>>) {
     for (const k of Object.keys(this.carry()) as (keyof ReturnType<Atmosphere['carry']>)[])
@@ -287,6 +297,7 @@ export class Atmosphere {
   resetAircraft() {
     this.slip = this.aircraftAir.rain = 0
     this.icing = this.icingRate = this.slush = this.film = this.condensation = 0
+    this.mudWheels = this.mudBody = this.mudGlass = this.mudBoots = 0
   }
 
   // Sample a continuous, advecting field. Turbulent energy decays away

@@ -1,6 +1,7 @@
 import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
+import { contact as waterContact } from './wilderness/water'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { roam, roaming, settle } from './roam'
@@ -27,6 +28,10 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
+  light.system.bare = (x, z, ground) => {
+    const { top, bed, ice } = waterContact(x, z, current, ground)
+    return !ice && top > bed
+  }
   const plantWind = new PlantWind(light.system)
   const trees = forest(scene, obstacles, surveyAltitude, plantWind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
@@ -76,6 +81,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     clouds: light.clouds,
     plantWind,
     prototypes: trees.prototypes,
+    soil: ground.material,
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,

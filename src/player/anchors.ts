@@ -61,6 +61,9 @@ export const anchors = {
       [0.12, -0.27, 1.32],
     ] as Point[],
     long: [0, -0.24, 1.55] as Point,
+    // Slung in straps under the hat shelf, above the things on the floor: the boards (each on its
+    // own once they are parted), the snowshoes and the shovel.
+    slung: { planks: [[0, 0.12, 1.65], [0, 0.18, 1.65]], snowshoes: [[0, 0.24, 1.5]], shovel: [[0, 0.32, 1.6]] } as Record<'planks' | 'snowshoes' | 'shovel', Point[]>,
   },
   // Main wheels, for swapping tires on foot.
   wheels,

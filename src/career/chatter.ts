@@ -5,8 +5,9 @@ import type { Observation, Observe } from '../weather/fronts'
 import { callsign, shortCall, type SpeakerId } from './cast'
 import { clockText, dark, daylight, hour, number } from './clock'
 import type { Work } from './economy'
+import { advice, words, type Ground } from './ground'
 import type { Memory } from './model'
-import type { Place } from './places'
+import { directions, toward, type Place } from './places'
 import { recall } from './recall'
 import { int, pick, type Rng } from './rng'
 import type { From } from './scenarios'
@@ -51,7 +52,6 @@ const flier = (r: Rng, among: readonly Pilot[] = ['pilotA', 'pilotB', 'pilotC'])
   return { speaker, call: `${pick(r, fleet[speaker])} ${tail(r)}` }
 }
 const spell = (n: number | string) => String(n).split('').map((d) => digit[Number(d)].toLowerCase()).join(' ')
-export const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
 
 // Weather a station can't read (NaN, Infinity) is said as the fallback, never as words for NaN.
 const finite = (v: number | undefined, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
@@ -92,13 +92,12 @@ export interface Sky {
 export function skyAt(p: Place, w: Observation): Sky {
   const wx = finite(w.windX, 0), wz = finite(w.windZ, 0)
   const ms = Math.hypot(wx, wz)
-  const deg = ((Math.atan2(-wx, wz) * 180) / Math.PI + 360) % 360
   const across = Math.abs(wx * Math.cos(p.heading) + wz * Math.sin(p.heading)) // the strip runs along (-sin, cos)
   return {
     windKt: ms * 1.944,
     gustKt: (ms + Math.max(0, finite(w.gusts, 0))) * 1.944,
     crossKt: finite(across, 0) * 1.944,
-    from: directions[Math.round(deg / 45) % 8],
+    from: toward(-wx, -wz),
     visibilityM: Math.max(0, finite(w.visibilityM, 9999)),
     ceilingFt: Math.max(0, finite(w.ceilingM, 3000)) * 3.281,
     temperatureC: finite(w.temperatureC, 10),
@@ -131,9 +130,12 @@ interface Say {
   text: string
   parts: string[]
 }
-function say(strings: TemplateStringsArray, ...blanks: (string | number)[]): Say {
-  const pieces = strings.flatMap((s, i) => (i < blanks.length ? [s, String(blanks[i])] : [s]))
-  return { text: pieces.join(''), parts: pieces.map((s) => s.trim()).filter((s) => /[a-z0-9]/i.test(s)) }
+function say(strings: TemplateStringsArray, ...blanks: (string | number | Say)[]): Say {
+  const pieces = strings.flatMap((s, i) => {
+    const blank = blanks[i]
+    return blank === undefined ? [{ text: s, parts: [s] }] : [{ text: s, parts: [s] }, typeof blank === 'object' ? blank : { text: String(blank), parts: [String(blank)] }]
+  })
+  return { text: pieces.map((p) => p.text).join(''), parts: pieces.flatMap((p) => p.parts).map((s) => s.trim()).filter((s) => /[a-z0-9]/i.test(s)) }
 }
 type Point = { x: number; z: number }
 interface Line {
@@ -148,6 +150,14 @@ interface Topic {
   weight: number
   lines: () => Record<string, Line | undefined | false>
 }
+
+/** The state of a strip and what to do about it. */
+function lies(g: Ground): Say {
+  const state = g.end ? say`${words[g.state]} on the ${g.end} end.` : say`${words[g.state]}.`, tip = advice(g)
+  return tip ? say`${state} ${tip}` : state
+}
+/** What Flight Service adds to a strip's weather when its surface calls for some care. */
+export const groundReport = (p: Place, g: Ground) => (advice(g) ? say`Pilot report, ${p.name}. ${lies(g)}` : undefined)
 
 // The squawk sheet's line, as Hank says it on the radio.
 const hankOn: Record<Work, string> = {
@@ -166,10 +176,12 @@ const hankOn: Record<Work, string> = {
 }
 
 // `squawk` is the squawk sheet (economy.squawks), or just whether it has anything on it.
+// `ground` tells the state of a strip, and `bound` is the one the player's work goes to next.
 // `recent` is the keys of the last few calls, newest last: the next call is another kind of
 // call than the last, and doesn't repeat any line in `recent` while it has another to say.
 export function chatter(r: Rng, places: readonly Place[], minutes: number, observe: Observe, memory: readonly Memory[],
-  squawk: boolean | readonly Work[], heard: ReadonlySet<string> = new Set(), recent: readonly string[] = []): Chatter {
+  squawk: boolean | readonly Work[], heard: ReadonlySet<string> = new Set(), recent: readonly string[] = [],
+  ground?: (p: Place) => Ground | undefined, bound?: Place): Chatter {
   const base = places.find((p) => p.home) ?? places[0]
   if (!base) return { speaker: 'marge', text: `${shortCall}, base. Just a radio check. You're loud and clear here.`, from: 'base', key: 'marge:check' }
   const others = places.filter((p) => !p.home)
@@ -234,7 +246,6 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
         const post = posts.length ? pick(r, posts) : undefined
         const pilot = flier(r)
         return {
-          soft: { speaker: 'pilotA', say: "Spruce Creek traffic, if anybody's headed to the Bench, Lloyd says the strip's soft on the north end.", from: near(any, 0, 600) },
           bluff: { speaker: 'pilotC', say: 'Watch it around the bluff, got some moderate chop down low.', from: near(any, 0, 600) },
           moose: { speaker: 'pilotA', say: "There's a cow and calf moose on the strip at " + any.name + '. Go around if you see them.', from: near(any, 0, 600) },
           bear: bar && { speaker: 'pilotC', say: say`Bear on the bar at ${bar.name}. Sow and two cubs, right at the far end.`, from: near(bar) },
@@ -343,6 +354,25 @@ export function chatter(r: Rng, places: readonly Place[], minutes: number, obser
         under: s.ceilingFt >= 300 && s.ceilingFt < 1500 ? { speaker: 'pilotB', say: say`Got in under it at ${p}. Ceiling's maybe ${feet(s.ceilingFt)} feet. I wouldn't call it VFR.`, from: near(scud) } : undefined,
         pirep: { speaker: 'fss', say: say`Pilot report, ${p}. Ceiling ${feet(s.ceilingFt)}, visibility ${miles(s.visibilityM)} in ${what}. VFR flight not recommended.`, from: 'sky' },
         relay: { speaker: 'marge', say: say`${shortCall}, base. Somebody just turned around at ${p}. Says it's down on the ${on}. Your call, hon.`, from: 'base' },
+      }),
+    })
+  }
+  // The snow and mud, first on the strip the player is headed for. An easy strip is news only there.
+  const strip = [bound, any].find((p) => {
+    const g = p && ground?.(p)
+    return g && (p === bound || (g.state !== 'firm' && g.state !== 'dusted'))
+  })
+  const state = strip && ground?.(strip)
+  if (strip && state) {
+    const { speaker, call } = flier(r), p = strip.name, how = lies(state)
+    topics.push({
+      topic: 'ground',
+      weight: advice(state) ? (strip === bound ? 4 : 2) : 0.7,
+      lines: () => ({
+        landed: { speaker, say: say`${p} traffic, ${call}, on the ground at ${p}. ${how}`, from: near(strip) },
+        relay: strip === base
+          ? { speaker: 'marge', say: say`${shortCall}, base. Here's the strip at home. ${how}`, from: 'base' }
+          : { speaker: 'marge', say: say`${shortCall}, base. Somebody was just into ${p}. ${how}`, from: 'base' },
       }),
     })
   }

@@ -1,12 +1,28 @@
 import * as T from 'three'
 import { altitude, apron, localPoint, noise, outposts, random, smooth, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
+import { buryShader, tipSnow, trodLib, trodUniforms } from './snowCover'
+
+/** Metres that a full channel of a tip's offset from its foot holds. */
+const tall = .8
 
 function uprightGrass(shader: T.WebGLProgramParametersWithUniforms) {
-  shader.vertexShader = shader.vertexShader.replace(
+  Object.assign(shader.uniforms, trodUniforms)
+  shader.vertexShader = trodLib + 'attribute vec3 tip;\n' + shader.vertexShader.replace(
     '#include <beginnormal_vertex>',
     'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
-  )
+  ).replace('#include <project_vertex>', `
+    if(tip.y>0.) {
+      vec3 rise = ${tall}*tip, foot = position-rise;
+      float pressed = trodFlat(trodAt(foot.xz));
+      if(pressed>0.) {
+        vec2 way = trodWay(foot.xz,normalize(rise.xz+vec2(.0001,0.)));
+        transformed = mix(transformed,foot+vec3(way.x,0.,way.y)*length(rise)+vec3(0.,.05,0.),pressed);
+      }
+      ${tipSnow('1.', 'position.xz')}
+    }
+    #include <project_vertex>`)
+  buryShader(shader, 'position')
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <normal_fragment_maps>',
     `#include <normal_fragment_maps>
@@ -51,15 +67,18 @@ export function shoulders(scene: T.Scene) {
       scene.add(mesh)
       meshes.push(mesh)
       let positions: T.BufferAttribute | undefined,
-        hues: T.BufferAttribute | undefined
+        hues: T.BufferAttribute | undefined,
+        tips: T.BufferAttribute | undefined
       let i = 0,
         k = 0
       return (p: T.Vector3) => {
         mesh.visible = !buried && center.distanceToSquared(p) < 740 ** 2
         if (!mesh.visible || i === count) return
-        if (!positions || !hues) {
+        if (!positions || !hues || !tips) {
           positions = new T.BufferAttribute(new Float32Array(floats), 3)
           hues = new T.BufferAttribute(new Float32Array(floats), 3)
+          tips = new T.BufferAttribute(new Int8Array(floats / 3 * 4), 4, true)
+          blades.setAttribute('tip', tips)
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }
@@ -91,14 +110,15 @@ export function shoulders(scene: T.Scene) {
             positions.setXYZ(k, rx - s * breadth, y, rz + c * breadth)
             positions.setXYZ(k + 1, rx + s * breadth, y, rz - c * breadth)
             positions.setXYZ(k + 2, rx + c * lean + .12 * length, y + length, rz + s * lean)
+            tips.setXYZ(k + 2, (c * lean + .12 * length) / tall, length / tall, s * lean / tall)
             hues.setXYZ(k++, tint.r * .33, tint.g * .36, tint.b * .31)
             hues.setXYZ(k++, tint.r * .54, tint.g * .6, tint.b * .57)
             hues.setXYZ(k++, tint.r * 1.24, tint.g * 1.19, tint.b * 1.13)
           }
         }
         blades.setDrawRange(0, k)
-        for (const a of [positions, hues]) {
-          a.addUpdateRange(start * 3, (k - start) * 3)
+        for (const a of [positions, hues, tips]) {
+          a.addUpdateRange(start * a.itemSize, (k - start) * a.itemSize)
           a.needsUpdate = true
         }
       }

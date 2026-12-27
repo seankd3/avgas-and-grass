@@ -122,5 +122,8 @@ export function beside(p: Place, side: number, along: number) {
   const across = p.width / 2 + side
   return { x: p.x + across * c - along * s, z: p.z + across * s + along * c }
 }
+export const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
+/** The eight-point direction of a heading over the ground. North is -z. */
+export const toward = (dx: number, dz: number) => directions[Math.round((Math.atan2(dx, -dz) / Math.PI) * 4 + 8) % 8]
 export const usable = (p: Place) => p.surface !== 'water'
 export const distance = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)

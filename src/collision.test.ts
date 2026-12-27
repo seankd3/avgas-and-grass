@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { standing } from './collision'
+import { Against, collisions, standing } from './collision'
 import { solid } from './places/solid'
 import type { Obstacles } from './world'
 import { walkMap } from './wildlife/paths'
@@ -87,4 +87,22 @@ it('meets an angled building at its walls, not at the corners of its bounds', ()
   // Straight through the long walls, and through the gable ends.
   expect(s.open(at(6, -6, 1), at(-6, 6, 1))).toBe(0)
   expect(s.open(at(9, 9, 1), at(-9, -9, 1))).toBe(0)
+})
+
+it('stops the airplane at a wall, and lets it drive out of one it was put down in', async () => {
+  const c = await collisions([{ x: 0, y: 0, z: 0, w: 1, d: 1, h: 6 }]), level = new T.Quaternion()
+  // Half a metre a step toward or away from the wall, put back whenever it is stopped.
+  const drive = (from: number, by: number) => {
+    const against = new Against(), touches = (z: number) => !!c.struck(new T.Vector3(0, 1.5, z), level)
+    let z = from
+    for (let i = 0; i < 40; i++) {
+      const was = z
+      z += by
+      if (against.stops(touches(z))) { z = was; against.settle(true, () => touches(z)) }
+    }
+    return z
+  }
+  expect(drive(10, -0.5)).toBeGreaterThan(2)
+  expect(drive(10, -0.5)).toBeLessThan(4)
+  expect(drive(0, 0.5)).toBeGreaterThan(15)
 })

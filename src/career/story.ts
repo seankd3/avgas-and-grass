@@ -8,6 +8,7 @@
 // right if the map changes: {village} is Tamarack, {mine} Copper Jack, and so on.
 import type { CustomerId, SpeakerId } from './cast'
 import { at, day as dayOf, hour } from './clock'
+import type { Upgrade } from './economy'
 import { slug, usable, type Place, type PlaceType } from './places'
 import type { CargoSpec } from './missions'
 import { between, type Rng } from './rng'
@@ -680,6 +681,7 @@ export interface Scene {
   need?: Need
   say?: Line[] // lines default to the speaker's radio; 'person' is someone standing beside you
   set?: string[]
+  gives?: Upgrade // Hank hands it over for nothing
   note?: string // a card pinned on the office corkboard
   pay?: [number, string] // into the ledger
   weather?: { cue: 'storm' | 'freeze'; inMinutes: number }
@@ -878,6 +880,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit'], none: ['season-one'], after: ['winter-outfit', 600], hours: [9, 18], money: [5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: 'First National: account in good standing. Note renewed through spring.',
     say: [
       ['marge', "{call}. Mr. Pruitt called. The account's in the black. They'll carry us through the winter. Hon, we made it."],
@@ -889,6 +892,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit', 'royce-down:saved'], none: ['season-one'], after: ['winter-outfit', 600], hours: [9, 18], money: [-1e9, 5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: 'Note co-signed by R. Tulley, Tulley Air. "Don\'t make me regret it."',
     say: [
       ['marge', "{call}. The account came up short. Mr. Pruitt called."],
@@ -901,6 +905,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit'], none: ['season-one', 'royce-down:saved'], after: ['winter-outfit', 600], hours: [9, 18], money: [-1e9, 5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: "Hank's boat and shop tools put up against the note. Don't argue with him. M.",
     say: [
       ['marge', "{call}. The account came up short. Hank put his boat and his shop tools up against the note. Don't argue with him. He already signed."],

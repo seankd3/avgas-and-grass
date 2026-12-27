@@ -99,9 +99,9 @@ export const fits = (stowed: readonly Stowed[], next: Stowed) => !layout([...sto
 
 // The pilot's own kit in the baggage bay, for the weight and balance. Freight is weighed by the
 // career's load sheet, so it is left out here and counted once.
-export function kitAboard(items: Iterable<{ kind: Kind; place: Place; fuel: number }>, fuelKgPerL: number) {
+export function kitAboard(items: Iterable<{ kind: Kind; place: Place; fuel: number; boards?: number }>, fuelKgPerL: number) {
   const out: { name: string; kg: number }[] = []
   for (const it of items)
-    if (it.place === 'cargo' && it.kind !== 'freight') out.push({ name: it.kind, kg: catalog[it.kind].mass + it.fuel * fuelKgPerL })
+    if (it.place === 'cargo' && it.kind !== 'freight') out.push({ name: it.kind, kg: catalog[it.kind].mass * (it.boards ?? 1) + it.fuel * fuelKgPerL })
   return out
 }

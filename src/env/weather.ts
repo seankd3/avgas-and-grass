@@ -3,6 +3,7 @@ import type { Station } from '../weather/fronts'
 import { Atmosphere, presets } from '../weather/atmosphere'
 import { weatherAudio } from '../weather/audio'
 import { windshield } from '../weather/glass'
+import { blowingSnow, type Bare } from '../weather/blowing'
 import { precipitation } from '../weather/precipitation'
 import { SkyClock } from '../sky/clock'
 import { skyDome } from '../weather/sky'
@@ -77,19 +78,25 @@ export function weather(scene: T.Scene, field: T.Texture) {
     incident: dome.incident,
     visibility: presets.clear.range,
     stripWind: undefined as ((station: Station) => { x: number; z: number }) | undefined,
+    /** Open water, where no snow can lie or blow. */
+    bare: undefined as Bare | undefined,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioNode) {
       system.visibility = dome.update(camera)
       drops(camera)
+      drift(camera, system.bare)
       glass(cockpit)
       sound.update(cockpit ? audio : undefined)
     },
   })
   const drops = precipitation(scene, system)
+  system.layers = drops.layers
+  const drift = blowingSnow(drops.layers, system, field)
   const glass = windshield(field, system, dome.incident)
   const sound = weatherAudio(system)
   // main disposes scene materials when live play replaces this world.
   dome.sky.material.addEventListener('dispose', () => {
     glass.dispose()
+    drift.dispose()
     sound.dispose()
     field.dispose()
     sun.shadow.dispose()
@@ -105,8 +112,8 @@ export function weather(scene: T.Scene, field: T.Texture) {
   // simulation separately from per-view rendering and audio.
   const clouds = {
     volumetric: dome.volumetric,
-    setDeferredPrecip: drops.setDeferred,
-    renderDeferredPrecip: drops.renderDeferred,
+    setDeferredPrecip: drops.layers.setDeferred,
+    renderDeferredPrecip: drops.layers.renderDeferred,
   }
   return Object.assign(light, { system, clouds })
 }

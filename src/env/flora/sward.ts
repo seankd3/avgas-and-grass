@@ -12,6 +12,7 @@ import { shadeSpan } from '../shade'
 import { exposedLitter } from './groundGroups'
 import { transmission } from './transmission'
 import { plantMotion, type PlantWind } from './wind'
+import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
 
 // The short, continuous layer underneath the taller sedges. Each instance
 // scatters a handful of shoots across the local terrain triangle.
@@ -190,11 +191,11 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
 
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
-  temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore)[0].xyz-pose[0].xyz' })
+  temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore,laid)[0].xyz-pose[0].xyz' })
   material.onBeforeRender = wind.measure
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms)
-    shader.vertexShader = plantMotion + /* glsl */ `
+    Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms, trodUniforms)
+    shader.vertexShader = plantMotion + trodLib + /* glsl */ `
       attribute vec4 root, section;
       attribute float horizon;
       varying float ridge;
@@ -227,7 +228,16 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       }
       // Where the centre line of a shoot is, and how pale it shows; its face;
       // and the way it grows.
-      mat4 shoot(mat4 air) {
+      // How a track lays this shoot: the way it falls, how far it is pressed, and the rut under it.
+      // The same for this frame and the last, so the marks are read once for both.
+      vec4 shootLaid() {
+        mat2 turn=shootTurn();
+        vec2 lateral=turn*section.xy, spot=root.xz+root.w*(turn*blade.xy);
+        float pressed=trodFlat(trodAt(spot));
+        if(pressed<=0.) return vec4(0.);
+        return vec4(trodWay(spot,vec2(lateral.y,-lateral.x)),pressed,trenchLift(spot,distance(cameraPosition,root.xyz)));
+      }
+      mat4 shoot(mat4 air, vec4 laid) {
         mat2 turn=shootTurn();
         vec2 lateral=turn*section.xy, ahead=vec2(lateral.y,-lateral.x), foot=turn*blade.xy;
         vec3 plane=normal;
@@ -253,6 +263,14 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         // A gale lays it nearly along the slope, wherever it leant before.
         float room=max(.2,1.3-atan(dot(grade,way))-habit.y*dot(ahead,way));
         vec2 over=way*(room*push)+lean*(1.-load);
+        // Wheels and boots lay each shoot over at its foot, along the track
+        // and a little its own way.
+        float pressed=laid.z;
+        if(pressed>0.) {
+          vec2 lay=laid.xy;
+          lay=normalize(lay+.7*(own-.5)*vec2(-lay.y,lay.x));
+          over=mix(over,lay*max(.2,1.5-atan(dot(grade,lay))-habit.y*dot(ahead,lay)),pressed);
+        }
         float angle=length(over);
         if(angle>.0001) {
           // Most shoots arch already. More curl than this would stretch them.
@@ -262,12 +280,21 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           plane=plantBend(plane,over,angle-bow+2.*curl,0.);
           tangent=plantBend(tangent,over,angle-bow+2.*curl,0.);
         }
+        // Curled tips come to rest on the ground, down in the rut if there is one.
+        if(pressed>0.) r.y=mix(r.y,max(r.y,dot(grade,r.xz)+${sunk + .04}*min(1.,3.*section.w)),pressed);
         vec3 at=root.xyz+root.w*(vec3(foot.x,dot(grade,foot)-${sunk},foot.y)+r);
+        at.y+=laid.w;
         return mat4(vec4(at,load*section.w),vec4(plane,0.),vec4(tangent,0.),vec4(0.));
       }
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', `
+      // No shoot is twice as tall as its tuft is wide. Buried ones cost no more than this.
+      if(snowDepth(root.xz)>2.*root.w) {
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+      }
       vec2 lateral=shootTurn()*section.xy;
-      mat4 pose=shoot(plantAir);
+      vec4 laid=shootLaid();
+      mat4 pose=shoot(plantAir,laid);
       vec3 across=vec3(lateral.x,0.,lateral.y);
       // Project the cross section perpendicular to the stalk. Its narrow
       // fold still has thickness when seen edge-on. Leave the spine fixed.
@@ -289,6 +316,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       // occlusion of skylight without suppressing the solar beam twice.
       // The wind turns up the paler backs of the leaves.
       vColor.rgb*=leaf*(.72+.28*light)*mix(vec3(1.),vec3(1.34,1.3,1.5),pose[0].w);
+      ${tipSnow('section.w*section.w', 'root.xz')}
     `)
     // Use the attenuated beam inside the Lambert light loop so clouds
     // and cast shadows dim both reflected and transmitted sunlight.
@@ -305,7 +333,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
       `)
   }
-  seat(material, 'root.xyz')
+  bury(seat(material, 'root.xyz'), 'root')
   function layer(spec: typeof close) {
     const geometry = blades(spec)
     const radius = Math.ceil(spec.reach / pitch)

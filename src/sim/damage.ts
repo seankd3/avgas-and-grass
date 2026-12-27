@@ -12,7 +12,7 @@
 // Forces and positions use the flight model's body axes: forward, up, right (m, N).
 import { clamp, smooth } from '../land'
 import { overload } from './floats'
-import { propeller as disc, wingtips, type Strut, type Wheels } from './gear'
+import { propeller as disc, wingtips, type Fitted, type Strut } from './gear'
 
 type V3 = [number, number, number]
 
@@ -115,8 +115,9 @@ export const points: Record<Point, Hard> = hard
 // set so a tundra tyre skims at 50 kt and digs in at 15 (bush pilots skim rivers at near flying
 // speed; slow, the airplane noses over).
 export const waterDensity = 1000
-const pressure = { Tundra: 6, Standard: 24 } satisfies Record<Wheels, number>
-export const planingSpeed = (w: Wheels) => (9 * Math.sqrt(pressure[w])) / 1.94384 // m/s
+// Skis carry the airplane at about 1 psi, so they skim early.
+const pressure = { Tundra: 6, Standard: 24, Skis: 1 } satisfies Record<Fitted, number>
+export const planingSpeed = (w: Fitted) => (9 * Math.sqrt(pressure[w])) / 1.94384 // m/s
 
 // The force of water on one immersed shape, world axes with up y: lift along up, drag against the
 // motion along the surface, buoyancy and the slam of falling onto it. `depth` how far the shape's
@@ -238,7 +239,7 @@ export const legPivot = { out: 0.347, up: -0.36 }
 // The strut each wheel stands on, with its damage: a bent or folded leg moves the axle up and out
 // and stops carrying load; a snapped bungee leaves the leg soft; a flat tyre runs on its rim.
 // Returns the same object while undamaged, so the gear's own numbers are untouched.
-export function strut(s: Strut, i: number, d: State): Strut {
+export function strut(s: Strut, i: number, d: State, tyred = true): Strut {
   if (i === 2) {
     const t = d.parts.tailwheel
     if (t < 0.05) return s
@@ -247,7 +248,7 @@ export function strut(s: Strut, i: number, d: State): Strut {
   const side = i ? 'Right' : 'Left'
   const fold = folding(d, i as 0 | 1)
   const bungee = d.parts[`bungee${side}`]
-  const tyre = d.parts[`tyre${side}`]
+  const tyre = tyred ? d.parts[`tyre${side}`] : 0 // on skis the tyres wait in the shop
   if (fold === 0 && bungee < 0.02 && tyre < 0.05) return s
   const flat = smooth(0.4, 0.8, tyre)
   const soft = (1 - 0.75 * bungee) * (1 - 0.85 * fold)
@@ -267,10 +268,10 @@ export function strut(s: Strut, i: number, d: State): Strut {
   }
 }
 // Rolling drag of each wheel against a sound one: a flat tyre or a bent leg scrubs.
-export function rolling(d: State, wheel: number) {
+export function rolling(d: State, wheel: number, tyred = true) {
   if (wheel === 2) return 1 + 4 * smooth(0.4, 0.9, d.parts.tailwheel)
   const side = wheel ? 'Right' : 'Left'
-  return 1 + 5 * smooth(0.4, 0.8, d.parts[`tyre${side}`]) + 3 * folding(d, wheel as 0 | 1)
+  return 1 + (tyred ? 5 * smooth(0.4, 0.8, d.parts[`tyre${side}`]) : 0) + 3 * folding(d, wheel as 0 | 1)
 }
 
 // Corrections to the air model's loads for the damage (body axes forward, up, right; moments
@@ -560,7 +561,7 @@ function propeller(s: State, t: Tracker, c: Contact, stopped: boolean) {
 
 // A main or tail wheel meets the ground or the water: the leg takes the sink rate at the moment of
 // touch (m/s), the tyre the side load as it slides. `sink` is the gear's rated touchdown sink rate.
-export function touch(s: State, t: Tracker, wheel: number, rate: number, sink: number, at: V3) {
+export function touch(s: State, t: Tracker, wheel: number, rate: number, sink: number, at: V3, tyred = true) {
   const before = { ...s.parts }
   if (wheel === 2) {
     // The tail spring is rated with the mains: a tail slammed down harder than them breaks it.
@@ -569,7 +570,7 @@ export function touch(s: State, t: Tracker, wheel: number, rate: number, sink: n
     const side = wheel ? 'Right' : 'Left'
     hurt(s, `bungee${side}`, Math.max(0, rate - 0.8 * sink) / (0.5 * sink))
     hurt(s, `leg${side}`, Math.max(0, rate - 1.05 * sink) / (0.6 * sink))
-    hurt(s, `tyre${side}`, Math.max(0, rate - 1.3 * sink) / sink)
+    if (tyred) hurt(s, `tyre${side}`, Math.max(0, rate - 1.3 * sink) / sink)
     // The fuselage takes the rest through the gear's fittings.
     hurt(s, 'frame', Math.max(0, rate - 1.4 * sink) / (3 * sink))
   }

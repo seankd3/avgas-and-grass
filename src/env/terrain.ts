@@ -18,7 +18,9 @@ import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import type { pourer } from '../render/pour'
-import { trackGround, trackLib, trackUniforms } from '../fx/tracks/shader'
+import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
+import { layingLib } from '../sim/lie'
+import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
@@ -84,10 +86,10 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
+      'varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
     shader.vertexShader =
-      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove; attribute vec4 biome, airfield;\n' +
-      varyings + closeLib + closeLift +
+      '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
+      varyings + closeLib + closeLift + trenchLib +
       canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -113,6 +115,8 @@ export function terrain(
         transformed.y += canopyLift(range,biome.z,grove.x);
         // The mesh follows the ground simulated nearby.
         transformed.y += closeLift(position.xz,range);
+        if(lie.w>.5) transformed.y += trenchLift(position.xz,range);
+        lying = 4.*lie.xyz;
         ground = position;
         up = normal;
         land = biome;
@@ -120,7 +124,7 @@ export function terrain(
       `,
       )
     shader.fragmentShader =
-      varyings + closeLib +
+      varyings + closeLib + layingLib +
       `
       uniform sampler2D field, shadows;
       uniform highp sampler2DArray patterns;
@@ -153,6 +157,7 @@ export function terrain(
       ${slabs}
       ${trackLib}
       ${wedgeLib}
+      ${mudLib}
     ` +
       shader.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', terrainLighting)
@@ -786,10 +791,14 @@ export function terrain(
           `
         axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
         ${trackGround}
+        float standing = 0., slick = 0., ice = 0.;
+        #ifdef WX_CLOUD_LIGHT
+          ${groundMud}
+        #endif
         float groundShare = (1.-crownWeight)*(1.-pool);
         float moisture = wet;
         #ifdef WX_CLOUD_LIGHT
-          moisture = max(moisture,wxHaze.z*(1.-max(iceCover,snow))*(1.-wxDust));
+          moisture = max(moisture,max(wxHaze.z,wxSoaked)*(1.-max(iceCover,snow))*(1.-wxDust));
         #endif
         // Keep the broad, filtered rain response in flight. Up close on loose
         // ground, water pools in cavities while raised aggregate keeps its native
@@ -814,6 +823,10 @@ export function terrain(
           puddle *= nearLoose;
           diffuseColor.rgb *= 1.-.12*puddle;
         }
+        // Wet mud shines, and open water or ice shines more. Far off, waves roughen it.
+        perceptual = mix(perceptual,min(perceptual,.33),slick);
+        perceptual = mix(perceptual,.07+.2*ice+.1*smoothstep(60.,600.,dist),standing);
+        puddle = max(puddle,standing*(1.-.3*ice));
         float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;
         vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland + groundPbrNorm*mix(.82*(1.-canopy*.72),.65,gravel);
         // Compaction softens metre-scale relief while keeping aggregate and ruts crisp past 15 m.
@@ -859,7 +872,7 @@ export function terrain(
         vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.y);
-        reflectedLight.indirectSpecular *= skyAO*skyView;
+        reflectedLight.indirectSpecular *= skyAO*skyView*(1.-standing);
         if(glint>0.){
           float back = max(0.,dot(normalize(ground-cameraPosition),sunDir));
           reflectedLight.indirectDiffuse += glint*irradiance*vec3(.018,.098,.142)
@@ -872,6 +885,9 @@ export function terrain(
           '#include <opaque_fragment>',
           `
         outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+        #ifdef WX_CLOUD_LIGHT
+          ${mudSky}
+        #endif
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
@@ -899,6 +915,8 @@ export function terrain(
     tiles(eye)
     rocks(eye)
   }, {
+    /** What the ground is drawn with, for whatever is heaped on it. */
+    material,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),
   })

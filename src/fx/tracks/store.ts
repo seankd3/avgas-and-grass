@@ -1,6 +1,6 @@
 import { clamp } from '../../land'
-import type { Exposure } from './exposure'
-import { deepest, faintest, surfaces, type Ground } from '../../sim/soft'
+import { kinds, type Exposure } from './exposure'
+import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../../sim/soft'
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
@@ -24,14 +24,16 @@ export type Mark = {
   wear: number
 }
 export type Press = { width: number; depth: number; ground: Ground }
-export type Saved = { v: 1; minutes: number; fresh: number; soak?: number; marks: string }
+export type Saved = { v: 1 | 2; minutes: number; fresh: number; soak?: number; kinds?: number[]; marks: string }
 
 export const cell = 64
 export const capacity = 16384, cellCapacity = 768
 /** A straight run is one mark up to this length. */
 export const longest = 4
 const bytes = 12
-const field = 0.1, widest = 0.8, stretch = 4.5, buried = 0.6
+const field = 0.4, widest = 1.2, stretch = 4.5, buried = 0.6
+/** Saves from before deep snow kept shallower and narrower marks. */
+const before = { field: 0.1, widest: 0.8 }
 
 type Node = { t: number; x: number; y: number; z: number }
 /** A contact is kept only once it is both later and further on than the last. Equal is not enough. */
@@ -55,7 +57,7 @@ export class Store {
   /** What the weather has left of a mark, m. */
   remaining(m: Mark) {
     const e = this.exposure
-    if (m.ground === 'snow' || m.ground === 'dusting') return Math.max(0, m.depth - (e.fill - m.fill))
+    if (inSnow(m.ground)) return Math.max(0, m.depth - (e.fill - m.fill))
     return Math.max(0, this.worn(m) - this.covered(m))
   }
   private worn(m: Mark) {
@@ -151,6 +153,25 @@ export class Store {
     s.width = s.depth = s.samples = 0
   }
 
+  private readonly close: Mark[] = []
+  /**
+   * Marks that may reach a point, in a list that the next call writes over. Asked for three wheels at every
+   * step, so it is a plain walk through the cells, and leaves out the many marks that are nowhere near.
+   */
+  near(x: number, z: number): readonly Mark[] {
+    const { close } = this, reach = longest + 1
+    close.length = 0
+    for (let i = Math.floor((x - reach) / cell); i <= Math.floor((x + reach) / cell); i++)
+      for (let j = Math.floor((z - reach) / cell); j <= Math.floor((z + reach) / cell); j++) {
+        const list = this.cells.get(i * 65536 + j)
+        if (list) for (let k = 0; k < list.length; k++) {
+          const m = list[k], dx = x - m.x, dz = z - m.z
+          if (dx < reach && dx > -reach && dz < reach && dz > -reach) close.push(m)
+        }
+      }
+    return close
+  }
+
   /** Marks that may reach into a square, in metres. */
   *within(x0: number, z0: number, x1: number, z1: number) {
     const reach = longest + 1
@@ -161,19 +182,33 @@ export class Store {
       }
   }
 
-  /** How deep the snow is already packed at a point, m. */
-  packed(x: number, z: number) {
-    let depth = 0
-    for (const m of this.within(x, z, x, z)) {
-      if (m.ground !== 'snow' && m.ground !== 'dusting') continue
-      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading)
-      const u = dx * sin + dz * cos
+  /**
+   * How deep the snow is already packed at a point, and how deep an old rut in the soil is, m. Also the
+   * way the sides of that rut slope down there.
+   */
+  under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }, slack = 0.05) {
+    out.packed = out.rut = out.wallX = out.wallZ = 0
+    for (const m of this.near(x, z)) {
+      const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
-      if (u < 0 || u > m.length || Math.abs(dx * cos - dz * sin) > m.width / 2 + 0.05) continue
-      depth = Math.max(depth, this.remaining(m))
+      const v = dx * cos - dz * sin, half = m.width / 2 + slack
+      if (u < 0 || u > m.length || Math.abs(v) > half) continue
+      const deep = this.remaining(m)
+      if (inSnow(m.ground)) {
+        out.packed = Math.max(out.packed, deep)
+        continue
+      }
+      // Soil keeps the round shape of the tyre, so a wheel beside the middle stands part way up the side.
+      const here = deep * (1 - (v / half) ** 2)
+      if (here <= out.rut) continue
+      out.rut = here
+      const slope = -2 * deep * v / half ** 2
+      out.wallX = slope * cos
+      out.wallZ = -slope * sin
     }
-    return depth
+    return out
   }
+  packed = (x: number, z: number) => this.under(x, z).packed
 
   clear() {
     this.cells.clear()
@@ -188,7 +223,7 @@ export class Store {
     const groups: [number, number, Mark[]][] = []
     let size = 0
     for (const list of this.cells.values()) {
-      const kept = list.filter(m => (m.ground === 'snow' || m.ground === 'dusting' ? this.remaining(m) : this.worn(m)) >= faintest)
+      const kept = list.filter(m => (inSnow(m.ground) ? this.remaining(m) : this.worn(m)) >= faintest)
       if (!kept.length) continue
       groups.push([Math.floor(list[0].x / cell), Math.floor(list[0].z / cell), kept])
       size += 6 + bytes * kept.length
@@ -201,7 +236,7 @@ export class Store {
       data.setUint16(o + 4, list.length)
       o += 6
       for (const m of list) {
-        const snowy = m.ground === 'snow' || m.ground === 'dusting'
+        const snowy = inSnow(m.ground)
         const turn = m.heading / (2 * Math.PI)
         data.setUint16(o, Math.round(clamp(m.x / cell - i) * 65535))
         data.setUint16(o + 2, Math.round(clamp(m.z / cell - j) * 65535))
@@ -216,7 +251,7 @@ export class Store {
     }
     let text = ''
     for (let k = 0; k < size; k += 8192) text += String.fromCharCode(...new Uint8Array(data.buffer, k, Math.min(8192, size - k)))
-    return { v: 1, minutes: this.exposure.minutes, fresh: this.exposure.fresh, soak: this.exposure.soak, marks: btoa(text) }
+    return { v: 2, minutes: this.exposure.minutes, fresh: this.exposure.fresh, soak: this.exposure.soak, kinds: kinds.map(k => this.exposure[k]), marks: btoa(text) }
   }
 
   /** Put saved marks back. Anything unreadable leaves clean ground. */
@@ -225,8 +260,9 @@ export class Store {
     const e = this.exposure
     e.minutes = NaN
     e.fresh = e.soak = 0
+    for (const k of kinds) e[k] = 0
     const s = saved as Partial<Saved> | null | undefined
-    if (s?.v !== 1 || typeof s.marks !== 'string' || !Number.isFinite(s.minutes)) return false
+    if ((s?.v !== 1 && s?.v !== 2) || typeof s.marks !== 'string' || !Number.isFinite(s.minutes)) return false
     let text: string
     try {
       text = atob(s.marks)
@@ -236,6 +272,8 @@ export class Store {
     e.minutes = s.minutes!
     e.fresh = Number.isFinite(s.fresh) ? Math.min(buried, Math.max(0, s.fresh!)) : 0
     e.soak = Number.isFinite(s.soak) ? clamp(s.soak!) : 0
+    kinds.forEach((k, i) => { e[k] = Number.isFinite(s.kinds?.[i]) ? Math.max(-1, Math.min(1, s.kinds![i])) : 0 })
+    const scale = s.v === 1 ? before : { field, widest }
     const data = new DataView(Uint8Array.from(text, c => c.charCodeAt(0)).buffer)
     for (let o = 0; o + 6 <= data.byteLength;) {
       const i = data.getInt16(o), j = data.getInt16(o + 2), n = data.getUint16(o + 4)
@@ -249,8 +287,8 @@ export class Store {
           z: (j + Math.min(65534, data.getUint16(o + 2)) / 65535) * cell,
           heading: data.getUint16(o + 4) / 65535 * 2 * Math.PI,
           length: data.getUint8(o + 6) / 255 * stretch,
-          width: data.getUint8(o + 7) / 255 * widest,
-          depth: Math.min(deepest, data.getUint16(o + 8) / 65535 * field),
+          width: data.getUint8(o + 7) / 255 * scale.widest,
+          depth: Math.min(deepest, data.getUint16(o + 8) / 65535 * scale.field),
           ground, shape, order: this.order++,
           snow: e.snow - data.getUint8(o + 11) / 255 * buried, fill: e.fill, wear: e.wear,
         })

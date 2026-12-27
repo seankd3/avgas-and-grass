@@ -5,9 +5,11 @@ import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { afterAll, describe, expect, it } from 'vitest'
 import { plotSize, streamStands } from './env/stands'
-import { altitude, barren, detail, strips, surveyAltitude } from './land'
+import { altitude, barren, detail, outposts, strips, surveyAltitude } from './land'
+import { lieAt } from './sim/lie'
+import { ploughed } from './sim/drifts'
 import { landMoved, squaresAbout, strayed } from './roam'
-import { ecology, homeRegion, inland, moveRegion, region, runoff, squareSize } from './worldsim'
+import { canopyAt, ecology, homeRegion, inland, moveRegion, region, runoff, squareSize } from './worldsim'
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
 afterAll(() => moveRegion(read, 0, 0))
@@ -57,5 +59,18 @@ describe('the land that follows the player', () => {
     stands.update(camera)
     expect(stands.stems(i, j)!.length).toBeGreaterThan(1000)
     cards.dispose()
+  })
+
+  it('lays the snow by the real ground and woods of far places', async () => {
+    const x = -49700, z = -85500
+    await moveRegion(read, 0, 0)
+    const guessed = lieAt(x, z)
+    await moveRegion(read, ...squaresAbout(x, z))
+    const lie = lieAt(x, z)
+    expect(lie).not.toEqual(guessed)
+    const reach = 16, climb = (altitude(x + reach, z) - altitude(x - reach, z)) / (2 * reach)
+    expect(Math.abs(lie[0] - climb)).toBeLessThan(0.05)
+    for (let k = 0; k < 40; k++) expect(canopyAt(x + 90 * k, z)).toBeCloseTo(ecology(x + 90 * k, z)!.canopy, 6)
+    for (const s of outposts) expect(ploughed(s.x, s.z), s.name).toBe(true)
   })
 })

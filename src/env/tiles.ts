@@ -11,6 +11,8 @@ import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChu
 import { ridgesOf } from './ridges'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
+import { bury } from './snowCover'
+import { brushDrop } from './understory'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
 import {
   applyRaisedStitch,
@@ -23,6 +25,7 @@ import {
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
 import { lanes } from './lanes'
+import { trenches } from '../fx/tracks/shader'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -35,6 +38,7 @@ const terrainAttrs = [
   ['biome', 4],
   ['grove', 4],
   ['airfield', 4],
+  ['lie', 4, true],
 ] as const
 
 type TerrainPool = ReturnType<typeof fixedTilePool>
@@ -102,6 +106,15 @@ function lostRelief(grove: Float32Array, step: number) {
 }
 // The ground nearby is simulated at 25 cm, and the mesh follows it down.
 const closeUp = (d: number, height: number) => Math.max(d, height) < 48
+// A square with a deep track in it is cut down to 6 cm, so wheels and boots stand in real holes.
+const trod = new Set<number>()
+const squareId = (x: number, z: number, size: number) => ((Math.floor(x / size) + 0x10000) * 0x20000 + Math.floor(z / size) + 0x10000) * 64 + size
+const trodden = ({ x, z, size }: Tile) => trod.size > 0 && size <= 32 && trod.has(squareId(x, z, size))
+/** Names every square, 2 to 32 m, that holds a deep track, so a tile need not look through them all. */
+function tread() {
+  trod.clear()
+  for (const [x, z] of trenches.cells) for (let size = 2; size <= 32; size *= 2) trod.add(squareId(x, z, size))
+}
 // A face past 45 degrees over a few samples earns another level up close.
 function steepRock(normal: Float32Array) {
   let steep = 0
@@ -153,8 +166,10 @@ export function stream(
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
   // Solids share the brush draw. Clip the foliage planes together in
   // light space and never alpha-test a log against the leaf atlas.
-  const solids = new T.MeshDepthMaterial()
-  solids.onBeforeCompile = shader => {
+  const solids = bury(new T.MeshDepthMaterial(), 'transformed', brushDrop)
+  const sink = solids.onBeforeCompile
+  solids.onBeforeCompile = (shader, renderer) => {
+    sink.call(solids, shader, renderer)
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       if(uv.x>0.) gl_Position = vec4(2.,2.,2.,1.);
@@ -400,6 +415,7 @@ export function stream(
         biome: syncTile.getAttribute('biome').array as Float32Array,
         grove: syncTile.getAttribute('grove').array as Float32Array,
         airfield: syncTile.getAttribute('airfield').array as Float32Array,
+        lie: syncTile.getAttribute('lie').array as Float32Array,
       }
       const baseIndices = syncTile.getIndex()!.array as Uint16Array
       localIndices =
@@ -566,10 +582,12 @@ export function stream(
   // every frame when orbiting close to a boundary.
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
-  let pendingTiles = 0, pendingGroves = 0, low = false
+  let pendingTiles = 0, pendingGroves = 0, low = false, cut = -1
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
-    if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36)) return
+    if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) return
+    if (cut !== trenches.version) tread()
+    cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
@@ -615,9 +633,10 @@ export function stream(
       const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
       t.above = parentRange
       const refine = (t.shoreline && refineShore(t.size, d, height, !!t.children)) ||
+        trodden(t) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= (closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        t.size <= (trodden(t) ? 1 : closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)

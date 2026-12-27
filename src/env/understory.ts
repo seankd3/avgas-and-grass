@@ -1,8 +1,12 @@
 import { seat } from './close/seat'
+import { bury, sunkSolid, sunkStone, trodLib, trodUniforms } from './snowCover'
 import * as T from 'three'
 import { cardTransmission, transmission } from './flora/transmission'
 import { rockDetailLib, type PbrTerrain } from './pbrTerrain'
 import { shadeSpan } from './shade'
+
+/** How far each piece of the batch goes down into the snow, for its shadow too. Nonpositive U is solid, and near -1 stone by its span. */
+export const brushDrop = `uv.x>0. ? depth : uv.x<-.5 && uv.x>-1.5 ? ${sunkStone('abs(uv.y)')} : ${sunkSolid()}`
 
 // Low brush, snag debris and rocks share one static batch per 128 m plot.
 // The parent remains resident as the finer ground under it subdivides.
@@ -15,10 +19,10 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
   })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.pbrNormal = relief
-    shader.uniforms.treeShade = { value: shadows }
+    Object.assign(shader.uniforms, trodUniforms, { treeShade: { value: shadows } })
     shader.vertexShader =
-      'uniform sampler2D treeShade; uniform vec3 wxSun; varying float coverFade; varying vec3 wPos; varying vec3 vNrm;\n' +
-      cardTransmission + transmission +
+      'uniform sampler2D treeShade; uniform vec3 wxSun; varying float coverFade, standShade; varying vec3 wPos; varying vec3 vNrm;\n' +
+      cardTransmission + transmission + trodLib +
       shader.vertexShader.replace(
         '#include <color_vertex>',
         `
@@ -31,7 +35,8 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
         // These unlit clusters have no live shadow receiver. Use the
         // overhead sky fraction in a cloudy gap and the cast beam in sun.
         float shade = mix(light.g,light.r,wxSolar);
-        vColor.rgb *= .32+.68*shade;
+        standShade = .32+.68*shade;
+        vColor.rgb *= standShade;
         // Nonpositive U marks opaque surfaces. Only the raised
         // ends of the sprays catch the low sun.
         leafGlow = vec3(0.);
@@ -56,9 +61,21 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
           leafGlow = vec3(.89,.68,.31)*through*light.r;
         }
       `,
-      )
+      ).replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        // The tip of a spray holds its height in the X of its normal.
+        if(uv.x>0. && uv.y>.25) {
+          float pressed = trodNear(position.xz,.3);
+          if(pressed>0.) {
+            vec2 way = trodWay(position.xz,vec2(1.,0.));
+            transformed += pressed*normal.x*vec3(.6*way.x,-.88,.6*way.y);
+          }
+        }
+      `)
     shader.fragmentShader = cardTransmission + rockDetailLib +
-      `varying float coverFade; varying vec3 wPos; varying vec3 vNrm;
+      `varying float coverFade, standShade; varying vec3 wPos; varying vec3 vNrm;
+      vec3 solidFace = vec3(0.,1.,0.);
+      float solidLight = .81;
       float rockGrain(vec3 p){
         vec3 i = floor(p), f = fract(p);
         f = f * f * (3. - 2. * f);
@@ -189,7 +206,9 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
             float solar = .42+.21*face.y+.69*max(0.,dot(face,wxSun));
             float light = mix(sky,solar,clamp(wxSolar,0.,1.));
             grain *= light*(1.-.22*film);
+            solidLight = light;
           }
+          solidFace = face;
           diffuseColor.rgb *= mix(1.,grain,coverFade);
           // Dielectric wet-film sky Fresnel reflection + sun specular glint.
           if(wetFilm > .01 && coverFade > .01){
@@ -210,7 +229,16 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
         diffuseColor.a *= coverFade;
         if(diffuseColor.a < .07) discard;
       `,
-      )
+      ).replace('#include <color_fragment>', `
+        #include <color_fragment>
+        if((wxLying.x>0. || wxSnow>0.) && vMapUv.x<=0.) {
+          vec4 cap = wxCap(wPos,solidFace.y);
+          // The weather pass has just shaded the wood and stone by this cloud.
+          float lit = solidLight*standShade*mix(.45,1.,mix(cloud,1.,wxDeck.w));
+          diffuseColor.rgb = mix(diffuseColor.rgb,cap.rgb*lit,cap.a);
+        }
+      `)
   }
-  return seat(mat, 'transformed')
+  mat.userData.snowCap = 'vMapUv.x<=0.'
+  return bury(seat(mat, 'transformed'), 'transformed', brushDrop)
 }

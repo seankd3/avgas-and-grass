@@ -13,6 +13,7 @@ import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
 import { waterLight } from './water/sierraOptics'
 import { seaWaves } from './water/seaWaves'
+import { lakeSnow } from './water/lakeSnow'
 import { crestSpray } from './water/spray'
 import { waterWind } from './water/wind'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -113,6 +114,8 @@ export function glacialRiver(
   material.uniforms.time = { value: 0 }
   material.uniforms.stageM = { value: 0 }
   material.uniforms.freeze = { value: false }
+  const snow = lakeSnow(material)
+  let showSnow: (() => void) | undefined
   const solids = solidScene(), solidReach = { value: 0 }
   const solidMap: T.IUniform<T.Texture | null> = { value: null }, solidClip = { value: new T.Matrix4() }
   Object.assign(material.uniforms, { solids: solidMap, solidClip, solidReach })
@@ -120,6 +123,8 @@ export function glacialRiver(
     material.uniforms.stageM.value = next.riverStageM
     material.uniforms.freeze.value = next.frozenLakes
     swell.season(next)
+    snow.uniforms.snowline.value = next.snowlineShiftM
+    showSnow?.()
   }
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
@@ -138,6 +143,7 @@ export function glacialRiver(
     spectrum?.dispose()
     swell.dispose()
     solids.dispose()
+    snow.dispose()
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
@@ -210,6 +216,12 @@ export function glacialRiver(
     mesh.visible = false
     mesh.onBeforeRender = lookUnder
     scene.add(mesh)
+    // The snow on frozen lakes is drawn from the same buffers, straight after the ice.
+    const drifts = new T.Mesh(pool.geometry, snow)
+    drifts.renderOrder = 3.1
+    drifts.frustumCulled = drifts.matrixAutoUpdate = drifts.matrixWorldAutoUpdate = drifts.visible = false
+    scene.add(drifts)
+    showSnow = () => { drifts.visible = material.uniforms.freeze.value && mesh.visible }
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)
       const chunk = pool.add(
@@ -255,10 +267,13 @@ export function glacialRiver(
     }
     function flush() {
       pool.flush(mesh)
+      pool.flush(drifts)
+      showSnow!()
     }
     function disposePool() {
       spray.clear()
       pooledPatches.clear()
+      drifts.removeFromParent()
       pool.dispose(mesh)
     }
     poolDisposer = disposePool

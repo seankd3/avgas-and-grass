@@ -176,6 +176,7 @@ export class Plot {
     this.s.flags['seen:' + scene.id] = this.now
     for (const line of scene.say ?? []) this.speak(line)
     for (const f of scene.set ?? []) this.set(f)
+    if (scene.gives) this.c.own(scene.gives)
     if (scene.note)
       this.c.state.memory.push({ at: this.now, scenario: scene.id, saved: true, text: this.fill(scene.note), place: this.c.base.id, kind: 'story' })
     if (scene.pay) this.c.pay(scene.pay[0], scene.pay[1])

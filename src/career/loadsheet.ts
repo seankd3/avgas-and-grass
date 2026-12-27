@@ -1,7 +1,10 @@
 // Weight and balance for N72AK, a PA-18-150 Super Cub on 29" tundra tires.
 // Arms are metres aft of the wing leading edge datum, like the type certificate's inches.
+import type { Ground } from './ground'
 import type { Place, Surface } from './places'
 import { tires } from '../sim/gear'
+import { compile } from '../sim/parts/compile'
+import { glide } from '../sim/skis'
 import { wallow, type Going } from '../sim/soft'
 
 export type Station = 'rear' | 'baggage' | 'pod'
@@ -139,12 +142,19 @@ export const usefulPayload = (fuelL: number, kit: Equipment) =>
 const surfaceDrag: Record<Surface, number> = {
   paved: 1, gravel: 1.1, dirt: 1.12, grass: 1.18, tundra: 1.35, sand: 1.55, rock: 1.25, ice: 1.08, snow: 1.3, water: 9,
 }
-// Snow and mud eat into what the propeller has left to accelerate with, about 0.4 of the weight at gross.
-const spare = 0.4
-function bog(grossKg: number, going?: Going) {
-  const load = (grossKg * 9.81) / 2
-  return going ? 1 / (1 - wallow(load, tires.Tundra, { kind: 'gravel', compaction: 0.9 }, going).drag / load / spare) : 1
+// Snow and mud eat into what the propeller has left to accelerate with: its pull standing still, N, less
+// the rolling. The wings soon lift the wheels out of a little, but what takes nearly all of the pull never
+// lets go. Fitted to the airplane itself (tools/going.mjs).
+const pull = 3250
+function bog(grossKg: number, { going, skis, temperatureC }: Pick<Conditions, 'going' | 'skis' | 'temperatureC'>) {
+  if (!going) return 1
+  const weight = grossKg * 9.81, load = weight / 2, on = { kind: 'gravel', compaction: 0.9, moisture: 0 } as const, spare = pull / weight - tires.Tundra.roll
+  // A ski is held back by what it slides on, all the way until it lifts. On bare gravel that may be never: ten times the run says so.
+  if (skis) return 1 / Math.max(0.1, 1 - (wallow(load, planks, on, going).drag / load + glide(on, going, temperatureC, 9).drag - tires.Tundra.roll) / 0.4)
+  const held = Math.min(1, wallow(load, tires.Tundra, on, going).drag / load / spare)
+  return 1 / (1 - Math.min(0.88, 0.55 * held + 0.45 * held ** 10))
 }
+const [planks] = compile('Skis').gear.contacts
 export interface Conditions {
   surface: Surface
   elevationM: number
@@ -152,6 +162,7 @@ export interface Conditions {
   headwindMs: number
   wetness?: number
   going?: Going // the snow and mud the wheels stand in
+  skis?: boolean // on skis, not wheels
   engine: number // 0..1 health
 }
 // Ground roll in metres, scaled from the Super Cub's ~61 m at gross on a calm sea-level day.
@@ -168,7 +179,7 @@ export function takeoffRoll(grossKg: number, c: Conditions, kit: Equipment) {
     (1 + 0.18 * Math.max(0, Math.min(1, c.wetness ?? 0))) *
     (1 + 0.12 * Math.max(0, densityAltFt) / 1000) *
     wind *
-    bog(grossKg, c.going) *
+    bog(grossKg, c) *
     (kit.vgs ? 0.88 : 1) /
     power
   )
@@ -182,7 +193,7 @@ export function maxTakeoffKg(stripM: number, c: Conditions, kit: Equipment) {
 
 // Use the runway end facing the nose. Weather vectors point downwind.
 export function departure(strip: Place, heading: number, grossKg: number, kit: Equipment,
-  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going }) {
+  air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going; skis?: boolean }) {
   const direction = Math.cos(heading - strip.heading) >= 0 ? 1 : -1
   const headwindMs = direction * (air.wz * Math.cos(strip.heading) - air.wx * Math.sin(strip.heading))
   const roll = takeoffRoll(grossKg, { ...air, surface: strip.surface, elevationM: strip.y, headwindMs }, kit)
@@ -197,5 +208,6 @@ export interface LiveLoad {
   baggageKg: number
   companionKg?: number
   roll?: ReturnType<typeof departure>
+  ground?: Ground // the state of the strip under this load
   grounded?: boolean
 }

@@ -4,6 +4,7 @@ import { freshwaterKind, region, runoff } from '../../worldsim'
 import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cells, row } from '../patch'
 import { clamp, smooth } from '../../land'
+import { deepWater, inletAt } from '../../sim/ice'
 import { hasRaisedFreshwater, raisedFreshwaterDepth, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
@@ -146,7 +147,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const speed = sample?.stream ? Math.min(3, 0.025 * Math.sqrt(sample.area)) : 0
     const angle = sample?.angle ?? 0
     position.push(x, positions[i * 3 + 1] + depth, z)
-    response.push(kind === 'lake' ? -1 : kind === 'stream' ? 1 : 0)
+    // Lakes run from -1, and down to -2 where a creek keeps the winter ice weak.
+    response.push(kind === 'lake' ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind === 'stream' ? 1 : 0)
     waterFlow(i, x, z, kind === 'stream' ? 1001 : 1000, Math.cos(angle) * speed, Math.sin(angle) * speed, depth, speed ? .35 : 0)
     return index
   }

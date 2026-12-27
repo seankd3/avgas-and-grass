@@ -113,9 +113,15 @@ export const groundMud = /* glsl */ `
     float made = kind>.5 ? 1.-smoothstep(-1.5,2.,max(edge.x,edge.y)) : 0.;
     // Water finds the dips of the same relief that is already drawn. As the soil
     // dries the line it stands at falls, so puddles shrink and part.
-    float dip = .7*(.5-grain.b)+1.4*(.5-rough.b)+1.2*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel-.22*made;
-    float line = mix(.62,.2,soaked), blur = .012+.1*max(length(pDx),length(pDy));
-    float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip);
+    // Low ground only ever brings the water to just under the middle of that relief, however long
+    // it rains, so tussocks and firm patches always stand clear and a wet meadow is never a lake.
+    float line = mix(.62,.2,soaked), blur = .012+.1*min(2.5,max(length(pDx),length(pDy)));
+    float dip = .7*(.5-grain.b)+1.4*(.5-rough.b)+min(1.2*(wxHere.y-.4),line-mix(.2,.05,soaked))+.2*(.5-grit.b)+.4*closeHollow-.05*gravel-.22*made;
+    // Far off the dips blur into one share of water, broken only by the broad swells. Across a
+    // meadow the grass hides that water. It shows to someone looking down on it.
+    float far = smoothstep(60.,260.,dist);
+    float seenWater = mix(1.,smoothstep(.02,.6,-wxRay.y/max(dist,.001))*smoothstep(.62,.40,broad.b),far);
+    float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip)*seenWater;
     // From the air only the bogs are dark, so the firm ground between them shows. The rims are a thing to see up close.
     float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked)*mix(1.,.25+.5*wxHere.y,smoothstep(40.,140.,dist));
 

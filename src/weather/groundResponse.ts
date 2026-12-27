@@ -109,9 +109,11 @@ export const groundMud = /* glsl */ `
     float soaked = wxHere.z, thawed = 1.-wxFrozen;
     float open = (1.-crownWeight)*(1.-rock)*(1.-max(snow,iceCover))*(1.-pool)*(1.-wet)*(1.-smoothstep(200.,420.,ground.y)*.7);
     float clear = open*(1.-wxDust), level = smoothstep(.985,.998,slope);
+    // A strip that people made is crowned and packed, so it drains while the ground beside it drowns.
+    float made = kind>.5 ? 1.-smoothstep(-1.5,2.,max(edge.x,edge.y)) : 0.;
     // Water finds the dips of the same relief that is already drawn. As the soil
     // dries the line it stands at falls, so puddles shrink and part.
-    float dip = 1.*(.5-grain.b)+2.*(.5-rough.b)+.5*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel;
+    float dip = .7*(.5-grain.b)+1.4*(.5-rough.b)+1.2*(wxHere.y-.4)+.2*(.5-grit.b)+.4*closeHollow-.05*gravel-.22*made;
     float line = mix(.62,.2,soaked), blur = .012+.1*max(length(pDx),length(pDy));
     float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip);
     // From the air only the bogs are dark, so the firm ground between them shows. The rims are a thing to see up close.
@@ -119,7 +121,7 @@ export const groundMud = /* glsl */ `
 
     // Low ground that is soaked through is a bog: black peat with water between
     // the tussocks. This is what a pilot looks for from the air.
-    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*gravel)*smoothstep(.36,.68,soaked*soaked*wxHere.y);
+    float mire = clear*smoothstep(.985,.995,slope)*(1.-.85*max(gravel,made))*smoothstep(.36,.68,soaked*soaked*wxHere.y);
     float tussock = smoothstep(line+.02,line-.34,dip+.16*(.5-grit.a));
     vec3 peat = mix(vec3(.021,.017,.012),vec3(.050,.037,.020),clamp(grit.b+.6*(grain.a-.5),0.,1.));
     diffuseColor.rgb = mix(diffuseColor.rgb,mix(peat,diffuseColor.rgb*vec3(.80,.74,.58),.85*tussock),.9*mire);

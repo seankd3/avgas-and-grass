@@ -292,7 +292,8 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
         float wxFrozen = wxLain.w>0. ? 1. : 0.;
         vec3 wxHere = laying(lying,wxLying.zw,0.,max(wxLying.y,wxLain.w));
         vec4 rough = vec4(.5,.5,bell(n*3u+1u),.5), grain = vec4(.5,.5,bell(n*3u+50000u),.5), grit = vec4(.5,.5,bell(n*3u+90000u),.5);
-        const float crownWeight = 0., rock = 0., snow = 0., iceCover = 0., pool = 0., wet = 0., wxDust = 0., closeHollow = 0., gravel = 0., dist = 10.;
+        const float crownWeight = 0., rock = 0., snow = 0., iceCover = 0., pool = 0., wet = 0., wxDust = 0., closeHollow = 0., gravel = 0., dist = 10., kind = 0.;
+        const vec2 edge = vec2(0.);
         const bool submerged = false;
         vec2 p = vec2(float(n)*.31,float(n)*.17), pDx = vec2(.002,0.), pDy = vec2(0.,.002);
         ${groundMud}

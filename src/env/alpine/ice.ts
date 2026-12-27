@@ -93,13 +93,16 @@ export const iceLib = /* glsl */ `
 
   // Cups the sun melts into old snow and bare ice. x: height above the hollow,
   // 0 to 1. y: near the rim between two. z: a number for each cup.
-  vec3 sunCups(vec2 p, out vec2 lean){
+  // size metres apart. The place is counted from near the eye, and a thousand metres hold a whole number.
+  vec3 sunCups(vec2 at, float size, out vec2 lean){
+    vec2 p = at/size;
+    float round = floor(1000./size+.5);
     vec2 id = floor(p), f = p-id;
     float first = 9., second = 9., name = 0.;
     vec2 near = vec2(0.);
     for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
       vec2 o = vec2(i,j);
-      vec3 h = pbrHash(id+o);
+      vec3 h = pbrHash(mod(id+o,round));
       vec2 d = o+.5+.7*(h.xy-.5)-f;
       float r = dot(d,d);
       if(r<first){ second = first; first = r; near = d; name = h.z; }
@@ -261,19 +264,19 @@ export const iceGround = /* glsl */ `
     if(iceNear>0. && crack<.9){
       vec2 lean2;
       float clear = iceNear*(1.-debris)*(1.-.7*apron);
-      vec3 cup = sunCups((p+.35*(grain.rg-.5))/mix(.62,.95,neve),lean2);
+      vec3 cup = sunCups(nearEye+.35*(grain.rg-.5),.8,lean2);
       float bowl = clear*(1.-smoothstep(.3,1.1,foot));
       cupLean = lean2*.62*bowl;
       ice *= 1.+bowl*(.17*(cup.x-.45)-.10*cup.y*(1.-.4*neve)*(.6+.8*grain.b));
       if(dist<26. && neve<.9){
         vec2 lean3;
-        vec3 well = sunCups(p/.11,lean3);
+        vec3 well = sunCups(nearEye,.1,lean3);
         pit = step(.80-.30*grain.b,well.z)*(1.-smoothstep(.01,.03+.16*fract(17.*well.z),well.x))*(.35+.65*fract(29.*well.z))*clear*(1.-neve)*(1.-smoothstep(12.,26.,dist))*smoothstep(.02,.3,below);
         ice = mix(ice,vec3(.045,.060,.062),.85*pit);
       }
       ice *= 1.+clear*(.5*(grit.b-.5)+.16*(grit.a-.5));
       if(dist<70.){
-        vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*clear*(1.-smoothstep(35.,70.,dist));
+        vec4 g = snowGrain(drawnHere/2.,drawnDx/2.,drawnDy/2.,planes)*clear*(1.-smoothstep(35.,70.,dist));
         crystal = g.xyz*2.6;
         ice *= 1.+1.1*g.w;
       }
@@ -293,7 +296,7 @@ export const iceGround = /* glsl */ `
       // Blocks a few metres across, then the grit between them.
       vec2 turn1 = mat2(.8,.6,-.6,.8)*p;
       vec4 block = textureGrad(pbrAlbedo,vec3(turn1/19.,5.),mat2(.8,.6,-.6,.8)*pDx/19.,mat2(.8,.6,-.6,.8)*pDy/19.);
-      vec4 chips = textureGrad(pbrAlbedo,vec3(p/2.7,5.),pDx/2.7,pDy/2.7);
+      vec4 chips = textureGrad(pbrAlbedo,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5);
       vec3 scan = clamp(mix(block.rgb,chips.rgb,.5*(1.-smoothstep(60.,200.,dist)))/vec3(.270,.231,.181),vec3(.25),vec3(2.4));
       float near2 = 1.-smoothstep(350.,900.,dist);
       moraine = mix(moraine,vec3(.200,.188,.172)*scan*(.45+.95*block.a),.85*near2);

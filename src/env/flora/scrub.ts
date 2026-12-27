@@ -14,7 +14,7 @@ import { plantMotion, type PlantWind } from './wind'
 
 // The mat between ankle and waist: dwarf shrubs, tussocks, ferns and devil's
 // club. Modelled leaves carry it from underfoot to where it is only a colour.
-// A plant is drawn whole, then plainer, then as a few large leaves.
+// A plant is drawn whole, then plainer, then as a few large sprigs.
 const bands: [number, number][] = [[0, 13], [13, 46], [46, 400]]
 
 type P = [number, number, number]
@@ -54,12 +54,10 @@ export function plantShape(kind: number, level: number) {
         const L = long * (.75 + .5 * rng()), w = L * [.4, .42, .48][level], light = (.42 + .8 * h * t / .95) * own, dry = rng() ** 4
         const point = (f: number, side: number): P =>
           [foot[0] + L * f * d[0] + w * side * sx, foot[1] + (L * f * d[1] + w * side * sy) / squat, foot[2] + L * f * d[2] + w * side * sz]
-        if (level < 2) {
-          const [p, q] = [-1, 1].map(side => vertex(point(0, side), light * .72, dry, [0, side, 1]))
-          const [l, r] = [-1, 1].map(side => vertex(point(1, side), light * 1.22, dry, [1, side, 1]))
-          face(p, l, q)
-          face(q, l, r)
-        } else face(vertex(point(-.3, -1), light * .72), vertex(point(.1, 1), light * .85), vertex(point(1, 0), light * 1.25, dry))
+        const [p, q] = [-1, 1].map(side => vertex(point(level === 2 ? -.2 : 0, side), light * .72, dry, [0, side, 1]))
+        const [l, r] = [-1, 1].map(side => vertex(point(1, side), light * 1.22, dry, [1, side, 1]))
+        face(p, l, q)
+        face(q, l, r)
       }
     }
   } else if (kind === mat) {
@@ -71,7 +69,7 @@ export function plantShape(kind: number, level: number) {
       const b = rng() * Math.PI * 2, c = Math.cos(b), s = Math.sin(b), L = long * (.7 + .6 * rng()), w = L * [.3, .38, .4][level]
       const x = Math.cos(a) * out, z = Math.sin(a) * out, light = .45 + .7 * h, dry = rng() ** 4
       const ends = [0, 1].flatMap(t => [-1, 1].map(side => vertex([x + c * L * t - s * w * side, h - (t ? 0 : .4) + .07 * side, z + s * L * t + c * w * side],
-        light * (t ? 1.2 : .7), dry, level < 2 ? [t, side, 1] : [0, 0, 0])))
+        light * (t ? 1.2 : .7), dry, [t, side, 1])))
       face(ends[0], ends[2], ends[1])
       face(ends[1], ends[2], ends[3])
     }
@@ -228,20 +226,27 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         #include <color_fragment>
         if(onSprig.z>.5) {
           float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
-          float onLeaves=6.*leafRanks, blur=max(fwidth(onSprig.x)*onLeaves,.5*leafRanks*fwidth(onSprig.y));
+          float ranks=leafRanks, onLeaves=6.*ranks, blur=max(fwidth(onSprig.x)*onLeaves,.5*ranks*fwidth(onSprig.y));
+          // Further off a sprig shows fewer and larger leaves, each still a few pixels wide.
+          float fewer=exp2(ceil(max(0.,log2(max(blur,.001)/.32))));
+          if(fewer>1. && onSprig.z<1.5) {
+            ranks=max(1.,floor(leafRanks/fewer+.5));
+            onLeaves=max(2.,6.*leafRanks/fewer);
+            blur=max(fwidth(onSprig.x)*onLeaves,.5*ranks*fwidth(onSprig.y));
+          }
           if(onSprig.z<1.5) {
             // Leaves lie two deep and more on either side of the stem, each rank half a leaf on.
-            float deep=min(leafRanks-1.,floor(side*leafRanks)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
+            float deep=min(ranks-1.,floor(side*ranks)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
             float own=fract(sin(lot*12.99+step(0.,onSprig.y)*78.2+deep*37.7)*43758.5), roll=.7*(own-.5);
-            vec2 leaf=vec2(row-lot-.5,side*leafRanks-deep-.5)+vec2(.5*(fract(own*7.3)-.5),.5*(fract(own*13.7)-.5));
+            vec2 leaf=vec2(row-lot-.5,side*ranks-deep-.5)+vec2(.5*(fract(own*7.3)-.5),.5*(fract(own*13.7)-.5));
             float tilt=1.5*roll+.5*(onSprig.y>0. ? 1. : -1.);
             leaf=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*leaf*vec2(2.3,1.75)*(1.+.7*fract(own*29.1));
             // The spray narrows to its tip, a leaf at a time.
             float mid=(lot+.5)/onLeaves, spread=1.05-.85*mid*mid-.35*fract(own*41.7);
-            shape=max(own<.08 || (deep+.5)/leafRanks>spread ? -1. : 1.-dot(leaf,leaf),min(1.,(.035-side)*12.)*step(along,.9));
+            shape=max(own<.08 || (deep+.5)/ranks>spread ? -1. : 1.-dot(leaf,leaf),min(1.,(.035-side)*12.)*step(along,.9));
             // Too small to tell apart, leaves are only a thinner cover.
             float oval=(1.02-.8*along*along-side)*2.;
-            cover=mix(1.,.7,smoothstep(.35,.9,blur));
+            cover=mix(1.,.8,smoothstep(.35,.9,blur));
             shape=mix(shape,oval,smoothstep(.35,.9,blur));
             // A pale rib, and no two leaves the same.
             float near=1.-smoothstep(.15,.6,blur);

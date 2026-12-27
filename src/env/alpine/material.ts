@@ -384,14 +384,14 @@ export const highCountry = /* glsl */ `
       if(walked>0.){
         vec2 bowl;
         float level = walked*smoothstep(.55,.8,slope);
-        vec3 cup = sunCups((ground.xz+.45*(grain.rg-.5))/mix(.54,.90,rough.b),bowl);
+        vec3 cup = sunCups(nearEye+.45*(grain.rg-.5),.8,bowl);
         float shown = level*(1.-smoothstep(.25,.9,max(length(pDx),length(pDy))))*(1.-.6*firn);
         cups += bowl*.66*shown;
         // Dirt melts out on the rims. The hollows keep a blue shade.
         crust *= 1.+shown*(.15*(cup.x-.45)-.17*cup.y*(.35+grain.b)*(1.-firn));
         crust *= mix(vec3(1.),vec3(.90,.96,1.03),shown*(1.-cup.x));
         if(dist<70.){
-          vec4 g = snowGrain(ground/1.9,vec3(pDx.x,yDx,pDx.y)/1.9,vec3(pDy.x,yDy,pDy.y)/1.9,planes)*(1.-smoothstep(35.,70.,dist));
+          vec4 g = snowGrain(drawnHere/2.,drawnDx/2.,drawnDy/2.,planes)*(1.-smoothstep(35.,70.,dist));
           snowGrad += g.xyz*3.2;
           crust *= 1.+1.1*g.w;
         }

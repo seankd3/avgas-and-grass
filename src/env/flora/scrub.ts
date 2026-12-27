@@ -159,6 +159,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       attribute vec4 root, form;
       attribute vec3 tone, sprig;
       varying vec3 onSprig;
+      flat varying float leafRanks;
       attribute float spread;
       attribute vec2 grade, band;
       uniform sampler2D treeShade;
@@ -196,6 +197,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       objectNormal.xz-=.6*grade;
     `).replace('#include <begin_vertex>', `
       onSprig=sprig;
+      // A wide bush has more leaves, not larger ones.
+      leafRanks=clamp(floor(2.6*root.w+.5),2.,5.);
       vec3 transformed=vec3(facing*position.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=position.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
@@ -220,21 +223,26 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     )
     // Each flat piece is a sprig: small round leaves in pairs along a stem, or
     // one toothed leaflet of a fern. Too far off to tell, it is a plain oval.
-    shader.fragmentShader = 'varying vec3 onSprig;\nconst float onLeaves=12.;\n' + transmission + shader.fragmentShader
+    shader.fragmentShader = 'varying vec3 onSprig;\nflat varying float leafRanks;\n' + transmission + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         if(onSprig.z>.5) {
-          float along=onSprig.x, side=abs(onSprig.y), shape;
-          float blur=max(fwidth(onSprig.x)*onLeaves,fwidth(onSprig.y));
+          float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
+          float onLeaves=6.*leafRanks, blur=max(fwidth(onSprig.x)*onLeaves,.5*leafRanks*fwidth(onSprig.y));
           if(onSprig.z<1.5) {
-            // Two leaves deep on either side of the stem, each set of two half a leaf on.
-            float deep=min(1.,floor(side*2.)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
+            // Leaves lie two deep and more on either side of the stem, each rank half a leaf on.
+            float deep=min(leafRanks-1.,floor(side*leafRanks)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
             float own=fract(sin(lot*12.99+step(0.,onSprig.y)*78.2+deep*37.7)*43758.5), roll=.7*(own-.5);
-            vec2 leaf=vec2(row-lot-.5,side*2.-deep-.5)+vec2(.12*(fract(own*7.3)-.5),.16*(fract(own*13.7)-.5));
-            leaf=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*leaf*vec2(2.25,2.05)*(1.+.35*fract(own*29.1));
-            shape=max(own<.1 ? -1. : 1.-dot(leaf,leaf),min(1.,(.05-side)*9.)*step(along,.92));
-            float oval=1.-dot(vec2(along*2.-1.,side),vec2(along*2.-1.,side));
-            shape=mix(shape,oval-.18,smoothstep(.35,.9,blur));
+            vec2 leaf=vec2(row-lot-.5,side*leafRanks-deep-.5)+vec2(.5*(fract(own*7.3)-.5),.5*(fract(own*13.7)-.5));
+            float tilt=1.5*roll+.5*(onSprig.y>0. ? 1. : -1.);
+            leaf=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*leaf*vec2(2.3,1.75)*(1.+.7*fract(own*29.1));
+            // The spray narrows to its tip, a leaf at a time.
+            float mid=(lot+.5)/onLeaves, spread=1.05-.85*mid*mid-.35*fract(own*41.7);
+            shape=max(own<.08 || (deep+.5)/leafRanks>spread ? -1. : 1.-dot(leaf,leaf),min(1.,(.035-side)*12.)*step(along,.9));
+            // Too small to tell apart, leaves are only a thinner cover.
+            float oval=(1.02-.8*along*along-side)*2.;
+            cover=mix(1.,.6,smoothstep(.35,.9,blur));
+            shape=mix(shape,oval,smoothstep(.35,.9,blur));
             // A pale rib, and no two leaves the same.
             float near=1.-smoothstep(.15,.6,blur);
             diffuseColor.rgb*=1.+near*(.45*(own-.45)-.32*smoothstep(.55,1.,dot(leaf,leaf))+.22*(1.-smoothstep(.0,.16,abs(leaf.x))));
@@ -244,7 +252,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             shape=mix(shape,1.-edge,smoothstep(.2,.6,blur));
             diffuseColor.rgb*=1.-.28*(1.-smoothstep(.03,.14,edge));
           }
-          diffuseColor.a*=clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
+          diffuseColor.a*=cover*clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
           if(diffuseColor.a<.05) discard;
         }
       `)

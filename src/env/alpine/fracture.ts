@@ -3,8 +3,10 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { clamp, noise, random, smooth, surveyAltitude } from '../../land'
 import { granite, layered, metamorphic, rockKind, rockKindsNear, type Rock } from './bedrock'
 import { standsOut } from './cliff'
+import { cleavage, looks } from './strata'
 import { clearFootprint, dryVertex } from './footprint'
 import type { Sink } from './stone'
+export { cleavage, looks } from './strata'
 
 /** Shapes cut for each kind of rock. */
 export const shapes = 5
@@ -14,19 +16,6 @@ export const shapes = 5
  * the five, so the ground in sight never needs more than one set.
  */
 export const shapesHere = (x: number, z: number) => Math.floor(shapes / rockKindsNear(x, z))
-
-/**
- * How each kind looks: its colour against plain grey granite, the streaks it
- * shows to the metre, and how far its pieces come to rest from lying flat.
- */
-export const looks: Record<Rock, { tone: readonly [number, number, number]; streaks: number; tumble: number }> = {
-  0: { tone: [0.98, 0.88, 0.76], streaks: 4.5, tumble: 0.16 },
-  1: { tone: [1.12, 1.09, 1.06], streaks: 0, tumble: 0.5 },
-  2: { tone: [0.7, 0.78, 0.77], streaks: 13, tumble: 0.3 },
-  3: { tone: [0.4, 0.375, 0.375], streaks: 0, tumble: 0.4 },
-}
-/** Metamorphic rock splits along this plane, and its streaks run in it. */
-export const cleavage = new T.Vector3(0.12, 0.8, 0.59).normalize()
 
 type Cut = { n: T.Vector3; d: number }
 /** Planes that bound a piece, how sharp their edges are, how worn its faces, and the ledges of its beds. */
@@ -264,7 +253,9 @@ export function rest(
     low = Math.min(low, surveyAltitude(x + foot.x, z + foot.z) - foot.y)
   }
   const y = low - Math.min(0.03, 0.1 * size)
-  // Too broken a place for it to settle: most of it would vanish.
+  // Too broken a place for it to settle: it would stand on its tips, or most
+  // of it would vanish.
+  if (y - ground > 0.88 * size) return
   if (y + top * size * squat - ground < 0.45 * height * size * squat) return
   return { matrix: new T.Matrix4().compose(new T.Vector3(x, y, z), turn, scale), turn: turn.clone(), ground }
 }

@@ -7,7 +7,7 @@ import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
 import { brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
-import { rockField, rockMaterial, rockPlot, runout, type Rock } from './rocks'
+import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
 
@@ -118,7 +118,8 @@ it('rests large rocks of every kind on the ground as drawn, without daylight or 
       const p = cuts[shape].getAttribute('position'), low = new Array(16).fill(Infinity)
       let crown = -Infinity
       for (let i = 0; i < p.count; i++) {
-        const side = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / Math.PI + 1) * 7.9999)
+        // Sides as rest() counts them, or a foot between two would count for the wrong one.
+        const side = Math.min(15, Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (2 * Math.PI) + 0.5) * 16))
         point.fromBufferAttribute(p, i).applyMatrix4(lie.matrix)
         const gap = point.y - drawn(point.x, point.z)
         low[side] = Math.min(low[side], gap)
@@ -163,18 +164,32 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
     for (let a = -12; a <= 12; a++) for (let b = -12; b <= 12; b++) if (a * a + b * b <= 11.5 ** 2)
       for (const r of rockPlot(i + a, j + b, false)) {
         expect(r.shape).toBeLessThan(shapesHere(r.x, r.z))
-        if (Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z) > 24 + r.size * 230) continue
+        if (Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z) >= seenTo(r.size)) continue
         wanted++
         shown.add(r.kind)
         seen.add(`${r.kind}:${r.shape}`)
       }
     if (shown.size > 1) mixed++
     expect(seen.size).toBeLessThanOrEqual(shapes)
-    // Every one of them found a mesh.
-    expect(meshes.slice(0, 10).reduce((sum, m) => sum + m.count, 0)).toBe(wanted)
+    // Every one of them found a mesh, beside the boulders farther off and the scree underfoot.
+    expect(meshes.reduce((sum, m) => sum + m.count, 0)).toBeGreaterThanOrEqual(wanted)
   }
   expect(mixed).toBeGreaterThan(1)
   field.dispose()
+})
+
+it('finds the same boulders far off as it lays up close', () => {
+  let boulders = 0
+  for (let k = 0; k < 400; k++) {
+    const [i, j] = country[1][Math.floor((k * country[1].length) / 400)]
+    const all = rockPlot(i, j, false).filter(r => r.size >= 0.9), far = rockPlot(i, j, false, true)
+    const key = (r: { x: number; z: number; size: number }) => `${r.x} ${r.z} ${r.size}`
+    // The skipped sites are the small ones. A rare large one from a low draw may stay behind.
+    expect(all.map(key)).toEqual(expect.arrayContaining(far.map(key)))
+    expect(far.length).toBeGreaterThanOrEqual(all.length - 1)
+    boulders += far.length
+  }
+  expect(boulders).toBeGreaterThan(5)
 })
 
 it('cuts closed rocks with outward faces and unit normals', () => {

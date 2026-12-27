@@ -7,6 +7,7 @@ import { understory } from './understory'
 import { jointMap } from './alpine/joints'
 import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
+import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
 import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
@@ -54,8 +55,8 @@ export function terrain(
   // shadow plumbing. Both render equations are replaced with terrainLighting.
   const material = new T.MeshLambertMaterial()
   const bed = groundRelief()
-  // The crowns of the canopy, then the joints of the rock.
-  const patterns = stack([crownAtlas(), jointMap()])
+  // The crowns of the canopy, the cracks of the ice, then which rock lies where.
+  const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
   const ridges = ridgeMap()
   const pbr = createPbrTerrain(fullDetail)
   const fields = providers['./fields.ts']?.createTerrainFields(pour)
@@ -91,7 +92,7 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip;\n'
+      'varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
       varyings + closeLib + closeLift + trenchLib +
@@ -119,7 +120,8 @@ export function terrain(
         #endif
         transformed.y += canopyLift(range,biome.z,grove.x);
         // The mesh follows the ground simulated nearby.
-        transformed.y += closeLift(position.xz,range);
+        risen = closeLift(position.xz,range);
+        transformed.y += risen;
         if(lie.w>.5) transformed.y += trenchLift(position.xz,range);
         lying = 4.*lie.xyz;
         ground = position;
@@ -161,6 +163,7 @@ export function terrain(
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
+      ${strata}
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
@@ -194,6 +197,8 @@ export function terrain(
         vec2 stDx = dFdx(stEye), stDy = dFdy(stEye);
         vec2 pDx = dFdx(fromEye), pDy = dFdy(fromEye);
         float yDx = dFdx(ground.y), yDy = dFdy(ground.y);
+        // Rock is cut in space, so it needs the height the ground is drawn at.
+        vec3 drawn = ground+vec3(0.,risen,0.), drawnDx = dFdx(drawn), drawnDy = dFdy(drawn);
         #ifdef TERRAIN_FIELDS
           vec2 off = p-landMiddle;
           vec2 reliefUV = (off+22005.)/44010.;

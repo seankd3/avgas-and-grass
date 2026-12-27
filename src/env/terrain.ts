@@ -513,7 +513,7 @@ export function terrain(
               float tufts = .86*(rough.b-.5)+.48*(grain.b-.5)+.56*(broad.b-.5);
               float regrowth = smoothstep(4.,clamp(43.+68.*tufts,18.,72.),margin);
               regrowth *= smoothstep(0.,.43,lightResponse.z)*(1.-wet)*(1.-bog);
-              vec3 scrub = mix(vec3(.017,.036,.026),vec3(.058,.087,.036),
+              vec3 scrub = mix(vec3(.046,.060,.028),vec3(.112,.116,.046),
                                smoothstep(-.13,.35,tufts-.13*draw+.29*macroVis*(lowHeath.a-.43)));
               float litter = clamp(.47+3.*moss.g+.29*grain.a,.54,1.4);
               litter *= 1.+macroVis*smoothstep(55.,250.,dist)*(1.75*(lowHeath.b-.18)-.45*(lowHeath.a-.43));

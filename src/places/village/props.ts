@@ -2,6 +2,7 @@ import * as T from 'three'
 import { random } from '../../land'
 import { cabin, drums, type Flue } from '../buildings'
 import { fishingNet, woodpile } from '../gear'
+import { skiff } from './boats'
 import { finish as f } from '../materials'
 import type { Point } from '../solid'
 import { runabout } from '../vehicles'
@@ -23,12 +24,14 @@ export const props: Record<PropKind, Emit> = {
       shell.box(timber, x, 1.2, z, 0.11, 2.4, 0.11, f.boards)
       shell.solid(x, z, 0.12, 2.4, 0.12, 0, false)
     }
-    for (const k of sides) shell.box(iron, k * 0.62, 2.58, 0, 1.36, 0.05, 4.7, f.tin).rotation.z = -k * 0.3
+    for (const k of sides) shell.box(0x8c9391, k * 0.62, 2.58, 0, 1.36, 0.05, 4.7, f.roof).rotation.z = -k * 0.3
     for (const x of [-0.75, 0, 0.75]) {
       near.rod(0x8a7355, [x, 1.9, -2.2], [x, 1.9, 2.2], 0.035, 0.03, 6)
       for (let i = 0; i < 17; i++) if (rng() < 0.8) {
         const z = -1.85 + i * 0.23
-        near.box(rng() < 0.6 ? 0xb85836 : 0x8f3d28, x, 1.63, z, 0.15, 0.52, 0.025).rotation.y = rng() - 0.5
+        const long = 0.4 + rng() * 0.2, turn = (rng() - 0.5) * 0.9, meat = [0xb4553a, 0xa3452e, 0x8a3a28, 0xbd6a48][Math.floor(rng() * 4)]
+        // Two sides joined at the tail, hung over the pole.
+        for (const k of sides) near.box(meat, x + k * 0.045, 1.9 - long / 2, z, 0.022, long, 0.1).rotation.set(0, turn, k * 0.07)
       }
     }
   },
@@ -71,37 +74,29 @@ export const props: Record<PropKind, Emit> = {
   },
   shed(shell, near, seed, land, at) {
     footings(shell, grid(1.45, 1.8), 0.2, land, at)
-    cabin(shell, near, [], -0.4, 0, [0x8d8266, 0x7b7f7a, 0x98644c][seed % 3], 0x4d4238, 3.2, 4.2, 'shed')
+    cabin(shell, near, [], -0.4, 0, [0xa8987a, 0x8f9a97, 0xa85a40, 0x6f8f86][seed % 4], 0xaab0ae, 3.2, 4.2, 'shed', false, { roofing: seed % 5 ? f.roof : f.tar, kept: false })
   },
   // Stove oil on a stand, tall enough to feed by gravity.
-  tank(shell, near, _seed, land, at) {
+  tank(shell, near, seed, land, at) {
     const legs = grid(0.35, 0.6)
     footings(shell, legs, 0.09, land, at)
     for (const [x, z] of legs) near.box(timber, x, 0.6, z, 0.09, 1.2, 0.09, f.boards)
-    shell.rod(red, [0, 1.55, -0.85], [0, 1.55, 0.85], 0.4, 0.4, 14, f.rust)
+    shell.rod([red, 0xd9d6cb, 0x4b8068, 0xb7bcba][seed % 4], [0, 1.55, -0.85], [0, 1.55, 0.85], 0.4, 0.4, 14, seed % 3 ? f.paint : f.rust)
     shell.solid(0, 0, 0.85, 1.95, 1.75)
     near.rod(iron, [0, 1.9, 0.4], [0, 2.1, 0.4], 0.04)
     near.rod(iron, [0, 1.17, -0.7], [0, 0.95, -0.7], 0.025)
   },
-  wood: (_shell, near) => woodpile(near, 0, 0),
+  wood: (shell, near) => woodpile(near, 0, 0, shell),
   drums: (shell, near) => drums(shell, near, 0, -0.72, 3),
-  snowmachine: (_shell, near, seed) => runabout(near, -0.28, 0, true, seed % 6 === 0),
-  fourwheeler: (_shell, near) => runabout(near, 0, 0, false),
-  net: (_shell, near) => fishingNet(near, 0, 0),
-  // An aluminium river skiff hauled out bow first.
+  snowmachine: (shell, near, seed) => runabout(near, -0.28, 0, true, seed % 6 === 0, shell, [0xb3392a, 0xe0b23a, 0x2f6fa8, 0x3a3d3f][seed % 4]),
+  fourwheeler: (shell, near, seed) => runabout(near, 0, 0, false, false, shell, [0x506539, 0xb3392a, 0x2f5f8f][seed % 3]),
+  net(shell, near) {
+    for (const k of sides) shell.box(timber, 0, 1.09, 1.85 * k, 0.1, 2.16, 0.1)
+    fishingNet(near, 0, 0)
+  },
+  // A river skiff hauled out bow first.
   skiff(shell, near, seed) {
-    const paint = [0x9aa3a4, 0x5b7a6a, 0x8a9499][seed % 3]
-    shell.box(paint, 0, 0.17, 0, 4.7, 0.09, 1.3, f.tin)
-    for (const k of sides) {
-      shell.box(paint, -0.35, 0.45, k * 0.76, 4.3, 0.62, 0.05, f.tin).rotation.x = k * 0.2
-      shell.box(paint, 2.33, 0.5, k * 0.4, 1.25, 0.6, 0.05, f.tin).rotation.y = k * 0.68
-      near.box(iron, -0.35, 0.77, k * 0.83, 4.35, 0.05, 0.08)
-    }
-    shell.box(paint, -2.48, 0.44, 0, 0.06, 0.58, 1.5, f.tin)
-    for (const x of [-1.5, -0.1, 1.2]) near.box(timber, x, 0.52, 0, 0.32, 0.05, 1.5, f.boards)
-    near.box(black, -2.68, 0.98, 0, 0.42, 0.5, 0.36, f.paint)
-    near.box(iron, -2.66, 0.45, 0, 0.12, 0.75, 0.16)
-    near.box(cream, -2.62, 1.02, 0, 0.32, 0.07, 0.37)
+    skiff(shell, near, seed)
     shell.solid(0, 0, 5.1, 0.8, 1.7)
   },
 }

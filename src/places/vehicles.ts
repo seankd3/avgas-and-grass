@@ -394,16 +394,17 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   shell.solid(x, z + 0.257, 1.9, 0.672, 1.52, 1.17)
 }
 
-export function runabout(y: Yard, x: number, z: number, snow: boolean, broken = false) {
-  y.box(iron, x, 0.43, z, 1.87, 0.35, 0.77)
+/** `far` takes the parts that make its shape from a distance. */
+export function runabout(y: Yard, x: number, z: number, snow: boolean, broken = false, far = y, paint = snow ? red : 0x506539) {
+  far.box(iron, x, 0.43, z, 1.87, 0.35, 0.77)
   if (broken) {
     y.box(0x923628, x + 1.07, 0.992, z, 0.97, 0.228, 0.882, f.rust).rotation.z = 1.03
     y.box(iron, x + 0.44, 0.646, z, 0.49, 0.376, 0.59, f.rust)
     for (let j = -2; j < 3; j++) y.box(black, x + 0.416 + j * 0.077, 0.763, z, 0.032, 0.24, 0.641)
     y.box(black, x - 0.15, 0.06, z + 0.87, 1.59, 0.091, 0.16).rotation.y = 0.22
     y.solid(x - 0.15, z + 0.87, 1.6, 0.12, 0.49)
-  } else y.box(snow ? red : 0x506539, x + 0.55, 0.68, z, 1.07, 0.47, 0.85, f.paint).rotation.z = -0.24
-  y.box(black, x - 0.38, 0.692, z, 1.26, 0.199, 0.54)
+  } else far.box(paint, x + 0.55, 0.68, z, 1.07, 0.47, 0.85, f.paint).rotation.z = -0.24
+  far.box(black, x - 0.38, 0.692, z, 1.26, 0.199, 0.54)
   if (!broken) y.box(cream, x + 1.078, 0.656, z, 0.045, 0.156, 0.356)
   y.box(iron, x - 0.794, 0.849, z, 0.679, 0.063, 0.932)
   for (let i = -2; i <= 2; i++) y.box(black, x - 0.784 + i * 0.115, 0.913, z, 0.029, 0.068, 0.916)

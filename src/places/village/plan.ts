@@ -13,8 +13,6 @@ export type Building = Point & {
   heading: number
   depth: number
   width: number
-  wall: number
-  roof: number
   lit: boolean
   seed: number
   additions: Addition[]
@@ -50,13 +48,6 @@ const landmarks: { kind: HouseKind | 'tanks'; people: number; depth: number; wid
   { kind: 'school', people: 55, depth: 10, width: 23 },
   { kind: 'clinic', people: 75, depth: 7, width: 12 },
 ]
-const paints = [0xa97054, 0x809088, 0xb9935e, 0x9a5242, 0x797f89, 0x8d8266, 0x6f8576]
-const roofs = [0x424d51, 0x47685a, 0x924531, 0x8c9090]
-const dress: Partial<Record<HouseKind, [number, number]>> = {
-  store: [0xc69d72, 0x41484a], school: [0xc68a43, 0x55666d], church: [0xece1c7, 0x485953],
-  clinic: [0xd8d1b6, 0x695246], shed: [0x8a8f8b, 0x55585a],
-}
-
 const verge = 4.8 // from the middle of the road to the front of a lot
 const walkWidth = 2.4
 const buffer = 3
@@ -269,8 +260,7 @@ export function planVillage(site: Site, land: Land = earth): Village | undefined
   const raise = (kind: HouseKind, s: number, side: number, back: number, depth: number, width: number, outline: Point[], lit: boolean): Building | undefined => {
     const at = road.beside(s, side * (verge + back + stepsOf(kind) + depth / 2)), own = mix(seed, Math.round(s * 8) * 2 + (side > 0 ? 1 : 0))
     const swing = kind === 'house' || kind === 'log' ? (rng() - 0.5) * 0.26 : 0
-    const [wall, roof] = dress[kind] ?? [kind === 'log' ? 0x997655 : paints[own % paints.length], roofs[(own >>> 8) % roofs.length]]
-    const b: Building = { ...at, kind, heading: face(s, side, at.x, at.z) + swing, y: 0, depth, width, wall, roof, lit, seed: own, additions: [], door: at }
+    const b: Building = { ...at, kind, heading: face(s, side, at.x, at.z) + swing, y: 0, depth, width, lit, seed: own, additions: [], door: at }
     const fits = () => {
       const parts = footprint(b), tall = kind === 'church' ? 13 : 7
       return parts.every(p => within(outline, p) && firm(p, land, site, tall)) && !(b.additions.length > 1 && overlap(parts[2], parts[3]))

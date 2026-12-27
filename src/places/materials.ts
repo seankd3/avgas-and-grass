@@ -40,9 +40,23 @@ export const finish = {
   rubber: 34,
   bayGlass: 35,
   porch: 36,
+  // Painted walls, fresh and long neglected, then split cedar for roofs.
+  lap: 37,
+  lapOld: 38,
+  batten: 39,
+  battenOld: 40,
+  shake: 41,
+  // Painted boards that stand a little off a wall: window surrounds, corners and doors.
+  frame: 42,
+  // Corrugated tin on a wall that may face any way.
+  clad: 43,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
-  if (id === finish.porch) id = finish.boards
+  if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
+  if (id === finish.batten || id === finish.battenOld) id = finish.ply
+  if (id === finish.shake) id = finish.plain
+  if (id === finish.frame) id = finish.paint
+  if (id === finish.clad) id = finish.tin
   if (id === finish.bayGlass) id = finish.glass
   if (id === finish.rubber) id = finish.plain
   if (id >= finish.drum) {

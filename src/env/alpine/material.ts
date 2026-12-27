@@ -217,6 +217,27 @@ export const highCountry = /* glsl */ `
     stone = mix(stone,bluffSoil*(.76+.42*finePbr.x),cutbank*(.84-.70*scarp));
     vec3 scree = vec3(.236,.213,.182)*(.74+.46*rough.b)*mix(1.,photoRock,.54)*mix(vec3(1.),rockTone(country),.8);
     stone = mix(stone,scree,fan);
+    // Level stony ground creeps downhill each thaw and piles up in low steps along
+    // the slope. Old stones grow dark lichen, and plants keep to the damp lines
+    // and to the lee under each step.
+    if(rubble>.01){
+      float across = max(1e-4,sqrt(max(0.,1.-slope*slope))/max(slope,.1));
+      #ifdef TERRAIN_FIELDS
+        // The lie of the whole hillside, not of each bump on it.
+        across = length(textureLod(worldRelief,reliefUV,3.).rg*2.-1.);
+      #endif
+      float tall = ground.y+across*(34.*landNoise(ground.xz/71.)+13.*landNoise(ground.zx/23.));
+      // Steps lie 25 to 50 m apart on any slope, so their height follows it.
+      float octave = log2(max(.02,across*25.)), high = exp2(floor(octave)), pixel = max(abs(yDx),abs(yDy));
+      vec2 steps = high*vec2(1.,2.), cut = fract(tall/steps);
+      vec2 front = smoothstep(vec2(.0),vec2(.07),cut)*(1.-smoothstep(vec2(.10),vec2(.45),cut))*(1.-smoothstep(vec2(.12),vec2(.4),pixel/steps));
+      float lobe = mix(front.x,front.y,smoothstep(.3,.7,fract(octave)))*smoothstep(.03,.08,across)*smoothstep(.36,.56,landNoise(ground.xz/190.+7.));
+      float lichened = smoothstep(.46,.62,.6*rough.b+.4*broad.r+.18*(grain.b-.5));
+      float damp = smoothstep(.36,.62,drainage+.5*hollow+.22*(grain.b-.5)-.1*lichened);
+      vec3 cloth = mix(vec3(.060,.082,.026),vec3(.176,.088,.032),smoothstep(.35,.65,rough.r+.3*(grain.b-.5)))*(.7+.6*midPbr.a);
+      stone *= mix(vec3(1.),mix(vec3(1.22,1.16,1.06),vec3(.46,.49,.47),lichened),rubble);
+      stone = mix(stone,cloth,rubble*clamp(.9*damp+.75*lobe,0.,.92));
+    }
     stone = mix(stone,vec3(.194,.207,.152)*macroLum,bench*ledge*.82);
 
     // Cavity AO from both photogrammetry crevices and terrain concavities.

@@ -336,6 +336,8 @@ export function terrain(
         }
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0.;
+        // Level ground that frost has broken into a sheet of loose stones.
+        float rubble = 0.;
         float surfaceRoughness = .94;
         float cavity = 0.;
         float skyCover = 0., beamVisibility = 1.;
@@ -387,8 +389,6 @@ export function terrain(
           #endif
           ${coastline}
           float glacier = land.w;
-          // Level ground that frost has broken into a sheet of loose stones.
-          float rubble = 0.;
           // Soil holds on gentle benches well above the trees. Only the
           // slopes and the high ground are swept down to bare rock.
           float turfTop = 1.-smoothstep(600.,800.,h);
@@ -841,8 +841,8 @@ export function terrain(
         }
         if(closeSeen>0.){
           float held = (1.-gravel)*(1.-.8*max(snow,iceCover));
-          float rubble = held*smoothstep(.35,.95,closeAt.z)*(1.-.7*crownWeight);
-          soil = mix(soil,mix(vec3(.168,.146,.118),vec3(.33,.29,.235),rough.b)*(.8+.4*grain.a),.45*rubble);
+          float fallen = held*smoothstep(.35,.95,closeAt.z)*(1.-.7*crownWeight)*(1.-.9*rubble);
+          soil = mix(soil,mix(vec3(.168,.146,.118),vec3(.33,.29,.235),rough.b)*(.8+.4*grain.a),.45*fallen);
           // Rills and joints lie in their own shade and keep the damp.
           detail *= 1.-held*(.62*smoothstep(.02,.34,closeHollow)-.16*smoothstep(.03,.3,-closeHollow));
         }

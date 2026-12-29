@@ -1,7 +1,7 @@
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { grizzly } from './bear'
 import { stature, type Mammal } from './behavior'
-import { Coat, type Point } from './coat'
+import { Coat, type Palm, type Point } from './coat'
 import { proportions, quadruped } from './rig'
 
 // Use the actual coat stations and marking functions at one ring per station.
@@ -27,13 +27,16 @@ class Outline extends Coat {
   }
 
   override sweep(path: Point[], radii: number[], color: number, ridges = 0, gloss = 0, flatAxis?: Point) {
-    if (Math.max(...radii) < 0.02) return
+    if (Math.max(...radii) < (flatAxis ? 0.06 : 0.02)) return
     // Preserve the full horn curl, broad palms and brow shovel. A single
     // taper keeps each tine's root and tip without the intermediate bends.
     const palm = flatAxis && path.length > 3
     const steps = ridges ? 8 : palm || path.length !== 4 ? path.length - 1 : 1
     super.sweep(path, radii, color, 0, gloss, flatAxis, palm ? 6 : 3, steps)
   }
+
+  // One face each way between the notches and the points keeps the spread.
+  override palm(palm: Palm) { super.palm(palm, 2, [0.03, 1]) }
 
   override tine() {} // Whiskers, teeth and the smallest shovel points.
 }
@@ -42,8 +45,8 @@ class Outline extends Coat {
 // or haunch, the hock bends back and the toes project beyond the ankle.
 function leg(s: Mammal, front: boolean) {
   const leg = new Coat()
-  const fur = { bear: 0x513627, moose: 0x4c392e, sheep: 0xe7decd, caribou: 0x644737, fox: 0xa74b20 }[s]
-  const sock = s === 'fox' ? 0x211918 : s === 'moose' ? 0x30231e : 0xded5c2
+  const fur = { bear: 0x513627, moose: 0x4c392e, sheep: 0xe7decd, caribou: 0x5a4636, fox: 0xa74b20 }[s]
+  const sock = s === 'fox' ? 0x211918 : s === 'moose' ? 0x85735f : 0xded5c2
   const foot = s === 'fox' ? sock : 0x302820
   const rings: Parameters<Coat['loft']>[0] = s === 'bear'
     ? [

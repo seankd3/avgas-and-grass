@@ -6,6 +6,12 @@ export type Point = [number, number, number]
 type Ring = [number, number, number, number, number]
 const v = (p: Point) => new T.Vector3(...p)
 
+/** A cupped antler plate. Each rim entry is an angle in degrees, how deep the web reaches there and how far its point does. */
+export type Palm = {
+  from: Point; out: Point; face: Point; cup: number; thick: number
+  rim: [number, number, number][]; base: number; blade: number; tip: number
+}
+
 // Bake all the surfaces and guard hairs on one moving part into a single draw.
 export class Coat {
   private positions: number[] = []
@@ -108,6 +114,48 @@ export class Coat {
         if (i < steps) this.indices.push(u, w, u + sides, w, w + sides, u + sides)
       }
     }
+  }
+  palm({ from, out, face, cup, thick, rim, base, blade, tip }: Palm, across = 4, along = [0.03, 0.3, 0.6, 0.84, 1]) {
+    const origin = v(from), up = v(face).normalize(), away = v(out).addScaledVector(up, -v(out).dot(up)).normalize()
+    // Points keep to the rear of the head on both sides.
+    const side = new T.Vector3().crossVectors(up, away)
+    if (from[0] < 0) side.negate()
+    const place = (angle: number, r: number, lift: number) => origin.clone()
+      .addScaledVector(away, r * Math.cos(angle)).addScaledVector(side, r * Math.sin(angle)).addScaledVector(up, cup * r * r + lift)
+    const columns: { angle: number; web: number; reach: number }[] = []
+    rim.forEach(([angle, web, reach], i) => {
+      const next = rim[i + 1]
+      for (let k = 0; k < (next ? across : 1); k++) {
+        const u = k / across, w = next ? next[1] : web
+        const deep = web + (w - web) * u, far = reach + (next ? next[2] - reach : 0) * u
+        // From one point down into the notch and up to the next.
+        const notch = (0.5 + 0.5 * Math.cos(2 * Math.PI * u)) ** 2.4
+        columns.push({ angle: (angle + (next ? next[0] - angle : 0) * u) * Math.PI / 180, web: deep, reach: deep + (far - deep) * notch })
+      }
+    })
+    const points: T.Vector3[] = [], colors: T.Color[] = [], index: number[] = []
+    const root = new T.Color(base), plate = new T.Color(blade), end = new T.Color(tip)
+    for (const face of [1, -1]) columns.forEach(({ angle, web, reach }) => along.forEach((f, j) => {
+      const r = f * reach, beyond = Math.max(0, (r - web) / Math.max(1e-6, reach - web))
+      // Both faces meet along the rim, and a point stays round for most of its length.
+      const half = j === along.length - 1 ? 0 : thick * (1 - 0.55 * smooth(0, 0.6, f)) * Math.sqrt(1 - beyond * 0.7)
+      points.push(place(angle, r, face * half))
+      const ridge = 0.93 + 0.14 * noise(angle * 9, r * 7)
+      colors.push(root.clone().lerp(plate, smooth(0.05, 0.5, f)).lerp(end, smooth(0.3, 1.2, beyond)).multiplyScalar(face > 0 ? ridge : 0.86 * ridge))
+    }))
+    const rows = along.length, count = columns.length, turned = from[0] < 0 ? -1 : 1
+    const quad = (a: number, b: number, c: number, d: number, flip: boolean) =>
+      index.push(...(flip ? [a, c, b, b, c, d] : [a, b, c, b, d, c]))
+    for (const sheet of [0, 1]) for (let i = 0; i < count - 1; i++) for (let j = 0; j < rows - 1; j++) {
+      const a = (sheet * count + i) * rows + j
+      quad(a, a + 1, a + rows, a + rows + 1, (sheet === 1) !== (turned < 0))
+    }
+    const g = new T.BufferGeometry().setFromPoints(points)
+    g.setIndex(index)
+    g.computeVertexNormals()
+    const start = this.positions.length / 3, n = new T.Vector3()
+    points.forEach((p, i) => this.vertex(p, n.fromBufferAttribute(g.attributes.normal, i), colors[i], 0.3))
+    for (const i of index) this.indices.push(start + i)
   }
   // Facing +Z. Vertical sections advance down a limb instead of along the spine.
   loft(

@@ -23,12 +23,6 @@ const columns = 512, turn = columns / (2 * Math.PI)
 const nearest = 384, farthest = 24000
 /** Cliff faces lean at most 8 m off the grid. This also covers the bulge of an arc. */
 const lean = 12
-/**
- * One march serves every eye this near to where it was made, m, so a moving airplane marches every
- * few frames. Moving the eye by some step is moving the land and the box by the opposite one, so
- * both are taken this much larger.
- */
-const slack = 4
 /** Land under opaque water is not drawn, so it hides nothing but is no hole. */
 export const drowned = -1e6
 
@@ -54,9 +48,7 @@ export function ridgeHorizon() {
   // Steepest blocked line per direction, for everything up to each radius.
   const blocked = new Float32Array(columns * steps)
   const marched = new Uint32Array(columns)
-  // The eye now, and the spot the marches were made from.
-  let ex = NaN, ey = NaN, ez = NaN, usable = false
-  let epoch = 1, x = NaN, y = NaN, z = NaN
+  let epoch = 1, x = NaN, y = NaN, z = NaN, usable = false
   let clearAt: (x: number, y: number, z: number) => boolean = () => false
 
   function each(tx: number, tz: number, size: number, write: (at: number, u: number, v: number) => void) {
@@ -64,7 +56,7 @@ export function ridgeHorizon() {
     const i = Math.floor(tx / cell), j = Math.floor(tz / cell)
     for (let b = 0; b < span; b++) for (let a = 0; a < span; a++)
       write(((j + b) & wrap) * side + ((i + a) & wrap), (i + a) * cell, (j + b) * cell)
-    ex = x = NaN
+    x = NaN
   }
   /** Lowest point of a tile's mesh over the square at u, v. */
   function lowest(positions: Float32Array, tx: number, tz: number, size: number, u: number, v: number) {
@@ -82,15 +74,15 @@ export function ridgeHorizon() {
     let top = -Infinity, k = 0
     for (; k < steps; k++) {
       const r = radii[k]
-      const i0 = Math.floor((x + r * loX - lean - slack) / cell), i1 = Math.floor((x + r * hiX + lean + slack) / cell)
-      const j0 = Math.floor((z + r * loZ - lean - slack) / cell), j1 = Math.floor((z + r * hiZ + lean + slack) / cell)
+      const i0 = Math.floor((x + r * loX - lean) / cell), i1 = Math.floor((x + r * hiX + lean) / cell)
+      const j0 = Math.floor((z + r * loZ - lean) / cell), j1 = Math.floor((z + r * hiZ + lean) / cell)
       let low = Infinity
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const floor = floors[(j & wrap) * side + (i & wrap)]
         if (floor < low) low = floor
       }
       if (low === -Infinity) break
-      const over = low - y - slack, slope = over / (over > 0 ? r + slack : r - slack)
+      const slope = (low - y) / r
       if (slope > top) top = slope
       blocked[c * steps + k] = top
     }
@@ -99,17 +91,12 @@ export function ridgeHorizon() {
   function look(camera: T.Camera) {
     if (!(camera as T.PerspectiveCamera).isPerspectiveCamera) return false
     const e = camera.matrixWorld.elements
-    if (e[12] !== ex || e[13] !== ey || e[14] !== ez) {
-      ex = e[12]
-      ey = e[13]
-      ez = e[14]
-      usable = clearAt(ex, ey, ez)
-      if (usable && !(Math.hypot(ex - x, ey - y, ez - z) <= slack)) {
-        x = ex
-        y = ey
-        z = ez
-        epoch++
-      }
+    if (e[12] !== x || e[13] !== y || e[14] !== z) {
+      x = e[12]
+      y = e[13]
+      z = e[14]
+      epoch++
+      usable = clearAt(x, y, z)
     }
     return usable
   }
@@ -117,7 +104,7 @@ export function ridgeHorizon() {
     /** Tells whether a point is clear above the drawn land. */
     set clear(test: typeof clearAt) {
       clearAt = test
-      ex = x = NaN
+      x = NaN
     },
     /** This tile's mesh is now the land here. While it blends, so is its parent's. */
     show(tx: number, tz: number, size: number, own: Float32Array | null, parent?: { x: number; z: number; size: number; positions: Float32Array }) {
@@ -133,14 +120,13 @@ export function ridgeHorizon() {
     look,
     /** After `look`: whether everything in the box is out of sight. `up` allows for motion and height added while drawing. */
     hides(box: Box, up = 0, out = 0) {
-      const wide = out + slack
-      const x0 = box.x0 - wide - x, x1 = box.x1 + wide - x, z0 = box.z0 - wide - z, z1 = box.z1 + wide - z
+      const x0 = box.x0 - out - x, x1 = box.x1 + out - x, z0 = box.z0 - out - z, z1 = box.z1 + out - z
       const nx = Math.max(x0, -x1, 0), nz = Math.max(z0, -z1, 0)
       const near = Math.sqrt(nx * nx + nz * nz)
       if (near < nearest) return false
       const step = stepWithin[Math.min(stepWithin.length - 1, Math.floor(near / stride))]
       if (step < 0) return false
-      const rise = box.y1 + up + slack - y
+      const rise = box.y1 + up - y
       const slope = rise > 0 ? rise / near : rise / Math.hypot(Math.max(-x0, x1), Math.max(-z0, z1))
       // The box subtends less than half a turn: find its two outermost corners.
       let ax = x0, az = z0, bx = x0, bz = z0

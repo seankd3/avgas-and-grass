@@ -82,10 +82,12 @@ export const highCountry = /* glsl */ `
     vec3 face = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
     vec3 inRock = drawn*grid, faceInRock = face*grid;
     inRock.z += 34.*landNoise(ground.xz/vec2(430.,390.))+7.*landNoise(ground.xz/vec2(137.,121.));
-    inRock += wander(inRock);
+    // Soil and frost hide the joints of level ground, and working them out is dear.
+    float jointed = 1.-smoothstep(.86,.94,slope);
+    if(jointed>0.) inRock += wander(inRock);
     float foot = .5*(length(drawnDx)+length(drawnDy));
     // No joint runs dead straight. Chips have come off along every edge.
-    float chipped = 1.-smoothstep(.08,.26,foot);
+    float chipped = jointed>0. ? 1.-smoothstep(.08,.26,foot) : 0.;
     if(chipped>0.){
       vec2 chip = vec2(landNoise(inRock.xy*1.1+inRock.z*.6),landNoise(inRock.yx*1.3-inRock.z*.8))-.5
         +.35*(landNoise(inRock.xy*4.9+inRock.z*3.7)-.5);
@@ -96,8 +98,8 @@ export const highCountry = /* glsl */ `
     float cleft = 0., ledgeShelf = 0., bedSeam = 0., blockTone = 0., bedTone = 0., vein = 0., garden = 0.;
     vec3 blockSize = block*54.8;
     float broken = 1.;
-    for(int k=0;k<4;k++){
-      float seen = 1.-smoothstep(.09,.3,foot/min(blockSize.x,min(blockSize.y,blockSize.z)));
+    for(int k=0;k<4 && jointed>0.;k++){
+      float seen = jointed-jointed*smoothstep(.09,.3,foot/min(blockSize.x,min(blockSize.y,blockSize.z)));
       if(seen<=0.) break;
       Cut cut = cutRock(inRock,faceInRock,blockSize,habit.x,habit.y,40*k,foot);
       // Great joints open only here and there on a mountain. Close to, the

@@ -44,7 +44,7 @@ const layers = [fine, ...fine.children as typeof fine[]]
 const source = { vertexShader: '', fragmentShader: '', uniforms: {} } as unknown as T.WebGLProgramParametersWithUniforms
 fine.material.onBeforeCompile(source, {} as T.WebGLRenderer)
 const tuft: Record<string, unknown> = {
-  ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: 39,
+  ...view, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5], grade: [0, 0], lean: [0, 0], horizon: [39, 0],
   // Unmarked ground, until a test drives over it.
   trackMask: 0, trackCut: 1, trackRing: [[-16, -16, 1 / 32, 0], [-64, -64, 1 / 128, 0]], textureLod: () => [.2, 0, 0, .26],
 }
@@ -108,7 +108,7 @@ it('carries a gust downwind at the speed of the wind, and back when the wind tur
 it('bends grass over from a fixed root without stretching it', () => {
   for (const { geometry } of layers) {
     const rest = shoots(geometry, setup(calm).now())
-    expect(rest).toHaveLength(geometry === fine.geometry ? 12 : 6)
+    expect(rest).toHaveLength(geometry.getAttribute('position').count > 30 ? 12 : 6)
     let last = 0, dip = 0
     for (const force of [breeze, gale]) {
       const { run } = setup(force)
@@ -292,7 +292,7 @@ it('blows grass flat behind a running propeller only', () => {
 it('keeps thinning grass above three quarters of a pixel and evenly bright', () => {
   const g = layers[1].geometry, position = g.getAttribute('position')
   tuft.plantLines = 400
-  tuft.horizon = 1000
+  tuft.horizon = [1000, 0]
   tuft.root = [0, 0, 0, .3]
   let thinned = 0
   for (const range of [18, 24, 30, 37, 44]) {
@@ -318,7 +318,7 @@ it('keeps thinning grass above three quarters of a pixel and evenly bright', () 
     if (drawn < .8 * n) thinned++
   }
   expect(thinned).toBeGreaterThan(1)
-  Object.assign(tuft, { plantLines: 1080, horizon: 39, cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5] })
+  Object.assign(tuft, { plantLines: 1080, horizon: [39, 0], cameraPosition: [3, 1.7, 0], root: [0, 0, 0, .34], turnTint: [1.1, .5] })
 })
 
 const expand = (s: string): string => s.replace(/#include <(\w+)>/g, (_, k: keyof typeof T.ShaderChunk) => expand(T.ShaderChunk[k]))

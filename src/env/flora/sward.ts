@@ -1,6 +1,6 @@
 import { seat } from '../close/seat'
 import * as T from 'three'
-import { surveyAltitude as altitude, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
+import { surveyAltitude as altitude, approach, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
 import { lastSoil, soilless } from '../ecology'
 import { nearSupply } from '../../places/settlements'
 import { temporalSurface } from '../../render/post/surface'
@@ -9,7 +9,7 @@ import { freshwaterKind, region } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
 import { nearPier } from '../alpine/footprint'
 import { shadeSpan } from '../shade'
-import { exposedLitter, heathMat } from './groundGroups'
+import { bluejoint, exposedLitter, heathMat } from './groundGroups'
 import { landPlots } from './plots'
 import { scrub } from './scrub'
 import { transmission } from './transmission'
@@ -23,13 +23,21 @@ const pitch = 4, step = pitch / 2, stride = 10
 const sunk = .09
 // Keep the sparse layer underfoot too. Its plants never have to appear,
 // move or change shape as the detailed shoots thin out on a walk.
-const close = { reach: 9.3, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
-const meadow = { reach: 21.5, columns: 6, rows: 4, coarse: true, broad: 2.18, budget: Infinity }
+type Layer = { reach: number; inner: number; columns: number; rows: number; coarse: boolean; broad: number; budget: number; tall?: boolean }
+const close: Layer = { reach: 9.3, inner: 0, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
+const meadow: Layer = { reach: 21.5, inner: 0, columns: 6, rows: 4, coarse: true, broad: 2.18, budget: Infinity }
 // Loose, wider tufts carry the meadow to the trees, so it never ends in a
 // ring around the pilot. Fill it over a few frames after a descent.
-const beyond = { reach: 46, columns: 3, rows: 3, coarse: true, broad: 4.1, budget: 20 }
+const beyond: Layer = { reach: 46, inner: 13, columns: 3, rows: 3, coarse: true, broad: 4.1, budget: 20 }
+// Bluejoint stands over all of that, thick enough to hide the ground, and is
+// seen from much farther off. Its leaves are no wider for being so tall.
+const stands: Layer[] = [
+  { reach: 11, inner: 0, columns: 8, rows: 6, coarse: false, broad: .45, budget: Infinity, tall: true },
+  { reach: 36, inner: 0, columns: 5, rows: 4, coarse: true, broad: .95, budget: 30, tall: true },
+  { reach: 92, inner: 27, columns: 2, rows: 2, coarse: true, broad: 2.9, budget: 24, tall: true },
+]
 
-function blades({ coarse, reach, broad }: typeof close) {
+function blades({ coarse, reach, inner, broad }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = [], blade: number[] = [], habit: number[] = []
   const shoots = coarse ? 6 : 12
@@ -118,7 +126,7 @@ function blades({ coarse, reach, broad }: typeof close) {
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3))
   g.setAttribute('section', new T.Float32BufferAttribute(sections, 4))
   g.setAttribute('habit', new T.Float32BufferAttribute(habit, 2))
-  g.setAttribute('horizon', new T.Float32BufferAttribute(new Float32Array(positions.length / 3).fill(reach), 1))
+  g.setAttribute('horizon', new T.Float32BufferAttribute(Float32Array.from({ length: positions.length / 3 * 2 }, (_, i) => i % 2 ? inner : reach), 2))
   g.setIndex(indices)
   return g
 }
@@ -147,9 +155,9 @@ export function clump(x: number, z: number) {
 
 // Match the two triangles in each 2 m terrain cell. Sample only the four
 // corners, even in a dense stand. No altitude queries per blade.
-function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof close) {
+function plot(i: number, j: number, { coarse, columns, rows, broad, tall }: Layer) {
   const data: number[] = []
-  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (broad > 3 ? 27103 : coarse ? 5839 : 919))
+  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (tall ? 60013 * columns : broad > 3 ? 27103 : coarse ? 5839 : 919))
   for (let x = i * pitch; x < (i + 1) * pitch; x += 2)
     for (let z = j * pitch; z < (j + 1) * pitch; z += 2) {
       const cx = x + 1, cz = z + 1
@@ -160,7 +168,27 @@ function plot(i: number, j: number, { coarse, columns, rows, broad }: typeof clo
       if (Math.min(a,b,c,d) < .75 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
       const site = ecology(cx, cz)
       if (soilless(Math.max(a,b,c,d), site?.scree, 480)) continue
-      const growth = (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
+      const lush = bluejoint(site, approach(cx, cz))
+      if (tall) {
+        // Mown beside a field, and trodden down along a trail.
+        const room = Math.min(smooth(8, 26, Math.min(200, ...stripsBy(cx, cz).map(s => stripDistance(s, cx, cz)))), smooth(1.5, 6, trailGap(cx, cz)), smooth(3, 14, apron(cx, cz)))
+        const share = lush * room
+        if (share < .08) continue
+        for (let k = 0; k < columns * rows; k++) {
+          const u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
+          const px = x + 2 * u, pz = z + 2 * v, group = clump(px, pz)
+          // It spreads by its roots in broad stands with ragged edges, each stand of one height and hue.
+          const stand = noise(px / 19 + 3, pz / 23), edge = noise(px / 5.3, pz / 4.7 - 11)
+          if (rng() > smooth(.12, .5, share * (.55 + .9 * stand) + .35 * (edge - .5))) continue
+          const dx = u > v ? b - a : d - c, dz = d - a - dx, y = a + dx * u + dz * v
+          const h = (.5 + .34 * stand + .16 * edge) * (.78 + .34 * group.vigour) * (.82 + .3 * rng()) * (.6 + .4 * share)
+          data.push(px, y - .008, pz, h, rng() * Math.PI * 2, Math.min(1, .75 * noise(px / 31 - 7, pz / 27) + .25 * group.tint + .16 * rng()), dx * .5, dz * .5,
+            1.25 * group.leanX, 1.25 * group.leanZ)
+        }
+        continue
+      }
+      // Little light comes down through it to whatever is short.
+      const growth = (1 - .75 * smooth(.3, .8, lush)) * (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
       const trodden = trailGap(cx, cz) < 2
       // On tundra the sedge stays ankle high and pale among the shrubs.
       const mat = heathMat(site)
@@ -202,7 +230,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     Object.assign(shader.uniforms, { treeShade: { value: shade } }, wind.uniforms, trodUniforms)
     shader.vertexShader = plantMotion + trodLib + /* glsl */ `
       attribute vec4 root, section;
-      attribute float horizon;
+      // How far off its layer ends, and where it starts.
+      attribute vec2 horizon;
       varying float ridge;
       attribute vec2 turnTint, grade, lean, habit;
       attribute vec3 blade;
@@ -217,11 +246,11 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       // light of the meadow. The next shoot to go shortens first.
       vec2 shootShare() {
         // Offset the end of each clump's fade to avoid a moving ring.
-        float end=horizon*(.87+.13*turnTint.y);
+        float end=horizon.x*(.87+.13*turnTint.y);
         float range=distance(root.xyz,cameraPosition);
         float cover=1.-smoothstep(.73*end,end,range);
         // The broad outer tufts would read as leeks beside the fine shoots.
-        if(horizon>40.) cover*=smoothstep(9.,17.,range);
+        if(horizon.y>0.) cover*=smoothstep(.7*horizon.y,1.3*horizon.y,range);
         if(cover<=0.) return vec2(0.);
         vec2 eye=cameraPosition.xz-root.xz;
         float facing=dot(vec2(-eye.y,eye.x)*inversesqrt(.0001+dot(eye,eye)),shootTurn()*section.xy);
@@ -339,7 +368,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       `)
   }
   bury(seat(material, 'root.xyz'), 'root')
-  function layer(spec: typeof close) {
+  function layer(spec: Layer) {
     const geometry = blades(spec)
     const radius = Math.ceil(spec.reach / pitch)
     const capacity = (2 * radius + 1) ** 2 * 4 * spec.columns * spec.rows
@@ -379,7 +408,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return { mesh, populate }
   }
   const fine = layer(close), field = layer(meadow), rest = layer(beyond)
-  fine.mesh.add(field.mesh, rest.mesh)
+  const high = stands.map(layer), reached = high.map(() => true)
+  fine.mesh.add(field.mesh, rest.mesh, ...high.map(l => l.mesh))
   fine.mesh.visible = false
   scene.add(fine.mesh)
   const brush = scrub(scene, shade, wind)
@@ -405,9 +435,17 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       fine.populate(cx, cz, reset)
       field.populate(cx, cz, reset)
       settled = rest.populate(cx, cz, reset)
-    } else if (!settled) settled = rest.populate((i + .5) * step, (j + .5) * step, false)
+      high.forEach((l, k) => { reached[k] = l.populate(cx, cz, reset) })
+    } else {
+      const cx = (i + .5) * step, cz = (j + .5) * step
+      if (!settled) settled = rest.populate(cx, cz, false)
+      const k = reached.indexOf(false)
+      if (k >= 0) reached[k] = high[k].populate(cx, cz, false)
+    }
+    let any = false
+    for (const { mesh } of high) if (mesh.visible = mesh.geometry.instanceCount > 0) any = true
     rest.mesh.visible = rest.mesh.geometry.instanceCount > 0
     field.mesh.visible = field.mesh.geometry.instanceCount > 0
-    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible || rest.mesh.visible
+    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible || rest.mesh.visible || any
   }
 }

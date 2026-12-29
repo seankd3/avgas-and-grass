@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
+import { altitude, apron, bank, runway, stakedStrip, stripDistance, strips, stripsBy } from '../../land'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { weather } from '../weather'
+import { bluejoint } from './groundGroups'
 import { clump, sward } from './sward'
 import { PlantWind } from './wind'
 
@@ -147,7 +148,7 @@ it('keeps the middle layer planted across a walking step within the previous sur
   const update = sward(scene, shade, new PlantWind())
   const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const meadow = near.children[0] as typeof near
-  expect(near.children).toHaveLength(2)
+  expect(near.children).toHaveLength(5)
   const outer = near.children[1] as typeof near
   expect(meadow.material).toBe(near.material)
   expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
@@ -189,6 +190,12 @@ it('keeps the middle layer planted across a walking step within the previous sur
       if (d >= 12 && d < 18) middle++
       if (d < limit - 2) persistent.push(record(i))
     }
+    // Where bluejoint stands over it, most of what covers the ground is that.
+    const high = (near.children[3] as typeof near).geometry, tops = high.getAttribute('root')
+    for (let i = 0; i < high.instanceCount; i++) {
+      const d = Math.hypot(tops.getX(i) - eye.x, tops.getZ(i) - eye.z)
+      if (d >= 12 && d < 18) middle++
+    }
     expect(middle).toBeGreaterThan(700)
     update(eye.clone().setX(x + 2), baseline)
     const moved = new Set(Array.from({ length: meadow.geometry.instanceCount }, (_, i) => record(i)))
@@ -213,4 +220,38 @@ it('gathers grass into tussocks that share a lean and a colour', () => {
     kinds.add([a.leanX, a.leanZ, a.tint].join())
   }
   expect(kinds.size).toBeGreaterThan(25)
+})
+
+it('grows bluejoint tall and thick on damp thawed ground, clear of the field, and none on frost', () => {
+  const damp = { moisture: .4, permafrost: 0, scree: 0, soil: 1, willow: 0, alder: 0, canopy: .1 }
+  expect(bluejoint(damp)).toBeGreaterThan(.95)
+  for (const spoilt of [{ permafrost: 1 }, { scree: .5 }, { moisture: .1 }, { soil: .1 }, { canopy: .9 }]) expect(bluejoint({ ...damp, ...spoilt })).toBeLessThan(.05)
+  expect(bluejoint({ ...damp, canopy: .9 }, true)).toBeGreaterThan(.95)
+
+  const scene = new T.Scene(), shade = new T.Texture(), update = sward(scene, shade, new PlantWind())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const tall = near.children.slice(2) as (typeof near)[]
+  // A meadow in the woods east of the lake, and the ground beside the home field.
+  for (const [x, z] of [[8980, -9200], [40, -420]]) {
+    const eye = new T.Vector3(x, altitude(x, z) + 1.7, z)
+    for (let i = 0; i < 400; i++) update(eye, baseline)
+    let triangles = 0
+    for (const { geometry: g } of tall) {
+      triangles += g.instanceCount * g.getIndex()!.count / 3
+      const root = g.getAttribute('root') as T.InterleavedBufferAttribute
+      expect(g.instanceCount).toBeLessThanOrEqual(root.count)
+      for (let k = 0; k < g.instanceCount; k++) if (stripsBy(root.getX(k), root.getZ(k)).some(s => stripDistance(s, root.getX(k), root.getZ(k)) < 6)) throw Error('Tall grass on the edge of a field')
+    }
+    expect(triangles).toBeLessThan(900000)
+    if (z < -4000) {
+      const root = tall[0].geometry.getAttribute('root') as T.InterleavedBufferAttribute, n = tall[0].geometry.instanceCount
+      expect(n).toBeGreaterThan(2500)
+      const heights = Array.from({ length: n }, (_, k) => root.getW(k)).sort((a, b) => a - b)
+      expect(heights[n >> 1]).toBeGreaterThan(.55)
+      expect(heights.at(-1)! / heights[Math.floor(n / 20)]).toBeGreaterThan(1.5)
+    }
+  }
+  for (const mesh of [near, ...near.children as (typeof near)[]]) mesh.geometry.dispose()
+  near.material.dispose()
+  shade.dispose()
 })

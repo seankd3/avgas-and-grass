@@ -48,6 +48,18 @@ export function heathMat(e?: { tussock: number; heath: number; permafrost: numbe
   return clamp(1.3 * (e.tussock + e.heath + e.dwarfBirch) + .7 * e.permafrost) * (1 - smooth(.2, .55, e.canopy)) * (1 - smooth(.15, .6, e.scree))
 }
 
+type Damp = { moisture: number; permafrost: number; scree: number; soil: number; willow: number; alder: number; canopy: number }
+/**
+ * How far bluejoint has the ground to itself, 0 to 1. It stands chest high on deep,
+ * damp soil that thaws: below the last trees, in open woods, along mild coasts, and
+ * wherever someone has `cleared` the forest. Frost, stones and shade keep it out.
+ */
+export function bluejoint(e?: Damp, cleared = false) {
+  if (!e) return 0
+  return smooth(.19, .28, e.moisture) * smooth(.2, .45, e.soil) * (1 - smooth(.25, .7, e.permafrost)) * (1 - smooth(.1, .35, e.scree)) *
+    (1 - smooth(.3, .8, e.willow + e.alder)) * (cleared ? 1 : 1 - smooth(.3, .75, e.canopy))
+}
+
 // Both rings share the same openings, independent of the plot seed.
 export function exposedLitter(patch: number, heath: number) {
   return 0.72 * patch + 0.28 * heath < 0.36

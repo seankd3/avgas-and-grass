@@ -33,21 +33,32 @@ function rapidGain(fall: number) {
 function drift(x: number, z: number, depth: number, share = running(x, z)): [number, number] {
   if (share < 0.02) return [0, 0]
   let vx = 0, vz = 0, sum = 0, area = 0
+  let n = 0, x1 = 0, z1 = 0, y1 = 0, xx = 0, xz = 0, zz = 0, xy = 0, zy = 0
   for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
     const near = runoff(x + 12 * i, z + 12 * j, !i && !j)
     if (!near?.stream) continue
     // The main thread sets the heading. What falls off the banks does not.
-    const near2 = Math.exp(-(i * i + j * j) / 3), pull = near2 * Math.sqrt(near.area)
-    vx += Math.cos(near.angle) * pull
-    vz += Math.sin(near.angle) * pull
+    const near2 = Math.exp(-(i * i + j * j) / 3), heft = near2 * Math.sqrt(near.area)
+    vx += Math.cos(near.angle) * heft
+    vz += Math.sin(near.angle) * heft
     sum += near2
     area = Math.max(area, near.area * near2)
+    const u = 12 * i, v = 12 * j, y = near.level
+    n++, x1 += u, z1 += v, y1 += y, xx += u * u, xz += u * v, zz += v * v, xy += u * y, zy += v * y
   }
-  const n = Math.hypot(vx, vz)
-  if (n < 1e-6) return [0, 0]
+  const pull = Math.hypot(vx, vz)
+  if (pull < 1e-6) return [0, 0]
+  const ux = vx / pull, uz = vz / pull
+  // How far the surface falls to the metre along the stream, over all of it in reach.
+  const spread = ux * ux * (xx - x1 * x1 / n) + 2 * ux * uz * (xz - x1 * z1 / n) + uz * uz * (zz - z1 * z1 / n)
+  const slope = spread > 1 ? Math.max(0, -(ux * (xy - x1 * y1 / n) + uz * (zy - z1 * y1 / n)) / spread) : 0
+  // However much it carries, water goes no faster than its slope can drive it over a
+  // stony bed (Manning), and on a level reach it glides along without a ripple.
+  const deep = Math.max(0.12, depth)
+  const most = 0.6 * Math.sqrt(deep) + 28 * Math.sqrt(slope) * deep ** (2 / 3)
   // Fast where most of the river runs, slow in the shallows along its banks.
-  const speed = Math.min(3, 0.025 * Math.sqrt(area), (0.05 * n) / sum) * (0.55 + 0.45 * smooth(0.05, 0.9, depth)) * share
-  return [(vx / n) * speed, (vz / n) * speed]
+  const speed = Math.min(3, most, 0.025 * Math.sqrt(area), (0.05 * pull) / sum) * (0.55 + 0.45 * smooth(0.05, 0.9, depth)) * share
+  return [ux * speed, uz * speed]
 }
 
 // Single source of truth for surface water velocity (world x, z in m/s),

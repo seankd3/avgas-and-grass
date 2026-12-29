@@ -678,7 +678,7 @@ export function runoff(x: number, z: number, followStream = false) {
   }
   const water = data.water[row * width + col]
   const flow = data.flow[Math.min(wide - 1, row + 1 >> 1) * wide + Math.min(wide - 1, col + 1 >> 1)]
-  return { angle: (flow & 7) * Math.PI / 4, area: 2 ** ((flow >> 3) / 2), stream: water > 220 && water < 255 }
+  return { angle: (flow & 7) * Math.PI / 4, area: 2 ** ((flow >> 3) / 2), stream: water > 220 && water < 255, level: data.head[row * width + col] * 0.1 }
 }
 
 // Bilinear lookup on the 20 m lattice. Two square-root densities

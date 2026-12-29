@@ -128,6 +128,14 @@ export const fragmentShader = /* glsl */ `
       normal = normalize(vec3(stone.b-.5,.72,.5-stone.a));
       rock = mix(vec3(.16,.18,.21),vec3(.32,.225,.135),stone.g)*stone.r;
     }
+    // From the air the same few metres of stones would show over and over like
+    // cloth. There only the bars and drifts among them still tell.
+    float woven = smoothstep(.02,.1,.5*(length(dx)+length(dy)));
+    if(woven>0.){
+      float drifts = textureGrad(field,p*.071,dx*.071,dy*.071).b+textureGrad(field,p.yx*.019,dx.yx*.019,dy.yx*.019).b;
+      rock = mix(rock,textureLod(stones,uv,12.).rgb*(pebblesReady ? 1. : .2)*(.45+.55*drifts),woven);
+      normal = normalize(mix(normal,vec3(0.,1.,0.),woven));
+    }
     tone = rock.g;
     return rock * (.52+beam*light.w*max(0.,dot(light.xyz,normal))) * (.62+.72*sand.a);
   }

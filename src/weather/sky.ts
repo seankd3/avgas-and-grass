@@ -5,6 +5,7 @@ import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
+import { opticsTable } from '../sky/optics'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
@@ -271,13 +272,15 @@ export function skyDome(
   const debug = new URLSearchParams(globalThis.location?.search).get('debug') === 'fog'
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
-  const volume = cloudVolume(), cells = cloudCellTexture(), map = new WeatherMap()
+  const volume = cloudVolume(), optics = opticsTable(), cells = cloudCellTexture(), map = new WeatherMap()
   const { base, depth, cover } = atmosphere.conditions
   const lighting = daylight(scene, clock, sun, hemi)
   const uniforms = {
     ...lighting.uniforms,
     wxVolume: { value: volume },
     wxField: { value: field },
+    wxOptics: { value: optics },
+    wxIce: { value: new T.Vector2() },
     wxCells: { value: cells },
     wxMap: { value: map.texture },
     wxMapFrame: { value: map.frame },
@@ -399,6 +402,7 @@ export function skyDome(
   sky.material.addEventListener('dispose', () => {
     volumetric.dispose()
     volume.dispose()
+    optics.dispose()
     cells.dispose()
     map.dispose()
     rainMap.dispose()
@@ -446,6 +450,9 @@ export function skyDome(
     uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
+    // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat.
+    const dust = smooth(-9, -17, c.temp - 0.0065 * Math.max(0, camera.position.y)) * (1 - smooth(0.35, 0.8, c.cover)) * smooth(9, 3, Math.hypot(c.wx, c.wz))
+    uniforms.wxIce.value.set(Math.max(c.cirrus, 0.35 * dust), Math.max(0.55 * c.cirrus, dust))
     const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
     uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain(c.rain, c.snow, c.cover), shafts)
     map.update(camera.position, atmosphere)

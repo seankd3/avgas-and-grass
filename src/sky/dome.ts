@@ -1,3 +1,5 @@
+import { haloes } from './optics'
+
 // Sample the same smooth background along a dome or a distant surface ray.
 // The lookup is single-level and may run inside a distance branch.
 export const scattering = /* glsl */ `
@@ -15,6 +17,7 @@ export const scattering = /* glsl */ `
 // half-degree bodies, point sources and auroral curtains at screen scale.
 export const dome = /* glsl */ `
   ${scattering}
+  ${haloes}
   uniform vec3 lunar, pole, disc;
   uniform float sidereal, starLight, aurora, seconds;
   varying vec3 ray;
@@ -90,6 +93,8 @@ export const dome = /* glsl */ `
     }
     float phase=.5-.5*dot(lunar,solar);
     sky+=vec3(.004,.006,.009)*phase*clear/(1.+r2*.002);
+    sky+=(4.4/12.566)*disc*iceSky(d,solar,.13);
+    if(disc.r<=0.) sky+=vec3(.0021,.0026,.0032)*phase*iceSky(d,lunar,.13);
     if(r2<2.5){
       vec3 normal=delta-lunar*sqrt(max(0.,1.-r2));
       float maria=textureLod(wxField,normal.xy*.1,1.).b;

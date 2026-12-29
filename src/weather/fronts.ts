@@ -6,6 +6,7 @@ export type Observation = ReturnType<typeof sampleFront>
 export type Observe = (station: Station, minutes: number) => Observation
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
+const smooth = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const wave = (phase: number) => (0.5 + 0.5 * Math.cos(2 * Math.PI * phase)) ** 4
 
 // World distances are compressed. Three independent pressure troughs travel
@@ -50,6 +51,9 @@ export function frontConditions(seed: number, minutes: number, x: number, z: num
   out.wz = 0.5 - 8 * gulf + 7 * valley + 2 * divide + 6 * forced
   out.gust = 0.4 + 5 * f
   out.convection = 0.72 * gulf + 0.2 * divide
+  // High ice runs ahead of a front, so a ring round the sun means weather within a couple of hours.
+  const ahead = field(seed, minutes + 90, x, z, cue).intensity
+  out.cirrus = smooth(0.34, 0.7, ahead - f) * (1 - smooth(0.4, 0.62, f))
   return out
 }
 // Lower decks are thicker: 480 m in fair weather and 1,540 m in the heart of a front.

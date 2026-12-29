@@ -6,7 +6,7 @@ import { Shelters } from './shelter'
 import type { SoftLayers } from './soft'
 
 // Metres MSL, °C at sea level, wind components in world m/s. Precipitation,
-// convection and coverage are fractions. Visibility is the 2% contrast range.
+// convection, coverage and the high ice veil (cirrus) are fractions. Visibility is the 2% contrast range.
 export const presets = {
   clear: {
     base: 1480,
@@ -22,6 +22,7 @@ export const presets = {
     wz: 0,
     gust: 0,
     convection: 0,
+    cirrus: 0,
   },
   overcast: {
     base: 970,
@@ -37,6 +38,7 @@ export const presets = {
     wz: 2,
     gust: 1.6,
     convection: 0.2,
+    cirrus: 0,
   },
   drizzle: {
     base: 135,
@@ -52,6 +54,7 @@ export const presets = {
     wz: 3,
     gust: 2,
     convection: 0.12,
+    cirrus: 0,
   },
   rain: {
     base: 260,
@@ -67,6 +70,7 @@ export const presets = {
     wz: 8,
     gust: 6,
     convection: 1,
+    cirrus: 0,
   },
   snow: {
     base: 100,
@@ -82,6 +86,7 @@ export const presets = {
     wz: 6,
     gust: 4,
     convection: 0.45,
+    cirrus: 0,
   },
   freezingFog: {
     base: 18,
@@ -97,6 +102,7 @@ export const presets = {
     wz: 0.5,
     gust: 0.5,
     convection: 0,
+    cirrus: 0,
   },
 }
 export type Preset = keyof typeof presets
@@ -228,8 +234,8 @@ export class Atmosphere {
     this.manual = saved.manual
     if (saved.manual) {
       Object.assign(this.conditions, saved.conditions)
-      this.start = { ...saved.start }
-      this.target = { ...saved.target }
+      this.start = { ...presets.clear, ...saved.start }
+      this.target = { ...presets.clear, ...saved.target }
       this.altimeter = saved.altimeter
       this.startAltimeter = saved.startAltimeter
       this.targetAltimeter = saved.targetAltimeter

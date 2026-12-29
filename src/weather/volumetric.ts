@@ -4,6 +4,7 @@ import { fullscreen } from '../render/upscale'
 import { depth } from '../render/post/occlusion'
 import { air } from './fog'
 import { cloudShadow, shadowSampling } from './cloudShadow'
+import { bows } from '../sky/optics'
 import { landShade } from './landShade'
 
 // Samples of falling rain along one view ray.
@@ -13,6 +14,7 @@ const curtainSteps = 10
 // transform works over both sky radiance and the depth-clipped scene.
 const valley = /* glsl */ `
   ${shadowSampling}
+  ${bows}
   vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans){
     float forwardLight=wxFall.w*smoothstep(.50,.97,mu);
     if(max(wxFall.z,wxSpan.w)+forwardLight<=0.) return background;
@@ -60,6 +62,7 @@ const valley = /* glsl */ `
     float dawnShaft=1.+1.35*wxGrazing()*pow(mu,4.);
     vec3 shaftTint=mix(vec3(1.,.82,.58),vec3(1.,.74,.44),wxGrazing());
     vec3 shaft=wxLight*shaftTint*visible*forwardLight*light*.0000019*dawnShaft;
+    if(max(wxFall.z,wxSpan.w)>0.) shaft+=visible*wxBow(d,span);
     return vec4(mix(background.rgb,veil,opacity)+shaft,background.a*(1.-opacity));
   }
 `
@@ -96,6 +99,7 @@ const skyRay = /* glsl */ `
     hitT=wxReach;
     vec4 cloud=vec4(0.,0.,0.,1.);
     if(hitSlab) cloud=wxMarch(eye,d,wxReach,mu,sunward,deck,path,hitT);
+    if(cloud.a<1.) cloud.rgb*=wxCloudBow(d);
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
@@ -286,7 +290,7 @@ const sceneFrag = /* glsl */ `
     float t0=exp(-tau0);
     float tFull=exp(-tauFull);
     float t1=clamp(t0>1e-6 ? tFull/t0 : 0.,0.,1.);
-    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y)) : vec3(0.);
+    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d),wxAerial(deck.x,d.y)) : vec3(0.);
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
     float blend=smoothstep(4.,9.,limit);

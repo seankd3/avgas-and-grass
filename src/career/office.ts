@@ -1,6 +1,6 @@
 // The Spruce Creek Air Service office: a plywood shack facing the strip, with a porch. Work order
-// slips hang on the corkboard by the door beside the calendar, Hank's squawk sheet and thank-you
-// cards. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
+// slips hang on the corkboard by the door beside the calendar, the squawk sheet and freight
+// receipts. The logbook, ledger, cash box, parts catalog and a returns tray sit on the window counter.
 import * as T from 'three'
 import { random } from '../land'
 import { bake, mesh } from '../shapes'
@@ -385,8 +385,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   function refresh(career: Career, all = false, what: Partial<Record<'board' | 'money' | 'log' | 'plane' | 'memory' | 'calendar', boolean>> = {}) {
     const base = career.base.name
     if (all || what.board) {
-      // Story work orders go up first, where Marge said she pinned them.
-      const jobs = [...career.state.board].sort((a, b) => Number(!!b.scenario) - Number(!!a.scenario) || Number(!!b.circuit) - Number(!!a.circuit)).slice(0, slots.length)
+      const jobs = [...career.state.board].sort((a, b) => Number(!!b.circuit) - Number(!!a.circuit)).slice(0, slots.length)
       for (const s of slips.splice(0)) release(s.mesh)
       jobs.forEach((job, i) => {
         const [y, z] = slots[i]

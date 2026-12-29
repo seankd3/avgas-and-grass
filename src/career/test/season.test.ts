@@ -38,7 +38,7 @@ describe('a month of work', () => {
 })
 
 it('charges one bill for a wreck and rebuilds the airplane for it, every time', () => {
-  const c = new Career(fixture, freshState(3), { altitude: flat, story: false })
+  const c = new Career(fixture, freshState(3), { altitude: flat })
   const at = { mode: 'flight' as const, x: 0, z: -190, agl: 0, speed: 0, throttle: 0, touchdown: 0 }
   for (let wreck = 0; wreck < 3; wreck++) {
     c.observe({ ...at, ground: false, speed: 40, agl: 50, crash: '' }, 2)
@@ -52,7 +52,7 @@ it('charges one bill for a wreck and rebuilds the airplane for it, every time', 
       expect(c.repair(w)).toBe(true)
     }
     expect(c.state.plane).toMatchObject({ airframe: 1, gear: 1, prop: 1 })
-    expect(c.state.ledger.some((e) => /^Hank: (airframe|gear|prop)/.test(e.memo))).toBe(false)
+    expect(c.state.ledger.some((e) => /^Shop: (airframe|gear|prop)/.test(e.memo))).toBe(false)
   }
   // Wearing the gear out afterwards is the pilot's own bill.
   c.state.plane.gear = 0.5

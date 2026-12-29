@@ -97,23 +97,23 @@ const fair = { ...sampleFront(1997, at(3, 13), 0, 0, 0), windX: 0, windZ: 0, gus
 it('puts the truth about the strip ahead on the radio, first of all the one the work goes to', () => {
   const crust = told(() => ({ fresh: 0.15, crust: 0.9 })), bar = named('Otter Bar')
   const calls = Array.from({ length: 600 }, (_, i) =>
-    chatter(rng(i * 7919 + 11), places, at(3, 13), () => fair, [], false, undefined, undefined, (p) => (p === bar ? crust : told(() => ({}))), bar))
+    chatter(rng(i * 7919 + 11), places, at(3, 13), () => fair, [], (p) => (p === bar ? crust : told(() => ({}))), bar))
   const ground = calls.filter((c) => c.key.startsWith('ground:'))
   expect(ground.length).toBeGreaterThan(50)
   expect(ground.length).toBeLessThan(250)
   expect(ground.every((c) => c.text.includes('Otter Bar') && c.text.includes('Breakable crust.'))).toBe(true)
-  expect(ground.map((c) => c.text)).toContain(`Two Alpha Kilo, base. Somebody was just into Otter Bar. Breakable crust. ${advice(crust)}`)
+  expect(ground.every(c => c.text.includes(advice(crust)!))).toBe(true)
   const spoken = (s: string) => s.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean)
   for (const c of ground) expect(spoken(c.parts!.join(' '))).toEqual(spoken(c.text))
 })
 it('says nothing of the ground when nobody can tell, and nothing of an easy strip nobody is going to', () => {
   for (const ground of [undefined, () => told(() => ({}))])
-    for (let i = 0; i < 300; i++) expect(chatter(rng(i), places, at(3, 13), () => fair, [], false, undefined, undefined, ground).key).not.toMatch(/^ground:/)
+    for (let i = 0; i < 300; i++) expect(chatter(rng(i), places, at(3, 13), () => fair, [], ground).key).not.toMatch(/^ground:/)
 })
 
 it('follows a weather report with the surface only when it calls for care', () => {
   const say = (going: Partial<Going>) => {
-    const c = new Career(places, freshState(1997), { altitude: flat, story: false }), bar = named('Otter Bar')
+    const c = new Career(places, freshState(1997), { altitude: flat }), bar = named('Otter Bar')
     c.events = []
     c.flightService(bar, 'report', { x: 0, z: 0, ground: true } as never, told(() => going))
     return c.events.flatMap((e) => (e.type === 'say' ? [e.text] : []))

@@ -1,6 +1,6 @@
 # Gravel & Gasoline
 
-Fly N72AK from Spruce Creek to Otter Bar in a fictional Alaskan valley in 1997. Land and stop on the destination strip to record a time, then fly home. This is an arcade flying game for keyboard and mouse or an Xbox controller.
+An Alaskan bush-flying sandbox set in 1997. Start at Spruce Creek in N72AK. Fly anywhere, explore on foot, build equipment or take optional freight jobs from the office board. See [Sandbox and optional work](docs/CAREER.md).
 
 ## Run
 

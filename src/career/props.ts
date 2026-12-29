@@ -1,34 +1,18 @@
-// Physical things the career puts in the world: loads waiting on the pad, people, search sites,
-// a strip lit by flare pots and headlights, a fish camp, and fuel stands. The built-in cargo
-// handler here shows the passengers; freight is carried on foot (src/player) from cargoMesh.
+// Freight, fuel stands and drifting smoke shared with the campfire.
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { fires, steadyFire } from '../fx/flame'
 import { bake, mesh, rod } from '../shapes'
 import { barrel, enamel, lid, turned } from '../places/hardware'
 import { tag } from './paper'
 import type { Cargo } from './model'
-import type { Job } from './missions'
-import { beside, type Place } from './places'
-import type { People } from './people'
 import { Plume, puffLife, type Wind } from './smoke'
 
 export type Altitude = (x: number, z: number) => number
 export interface Target {
   object: T.Object3D
-  kind: 'slip' | 'cargo' | 'door' | 'fuel' | 'squawk' | 'catalog' | 'leaf' | 'rest' | 'tray' | 'logbook' | 'cash'
+  kind: 'slip' | 'fuel' | 'squawk' | 'catalog' | 'leaf' | 'rest' | 'tray' | 'logbook' | 'cash'
   id: string
   reach: number
-}
-// The narrow interface the career uses for the people waiting on the pad and following the pilot.
-export interface CargoPort {
-  spawn(c: Cargo, to: string, serial: number): void
-  move(c: Cargo): void
-  remove(id: string): void
-  attachAircraft?(root: T.Object3D): void
-  targets(): Target[]
-  update(dt: number, s: { eye?: T.Vector3 }): { id: string; x: number; z: number }[] // walkers' new positions
-  dispose(): void
 }
 
 const materials = new Map<string, T.MeshStandardMaterial>()
@@ -197,65 +181,6 @@ export function cargoMesh(c: Cargo, to: string, serial: number) {
   return g
 }
 
-// Built-in passengers: they wait where the career says, walk after the player when asked, going
-// round what is in the way, and sit in the rear seat once aboard.
-export function builtinCargo(people: People): CargoPort {
-  const cargo = new Map<string, Cargo>()
-  const place = (c: Cargo) => {
-    const p = people.get(c.spec.id)
-    if (!p) return
-    p.shown = c.at !== 'waiting' && c.at !== 'lost'
-    people.ride(p, c.at === 'aboard')
-    if (!p.riding && Math.hypot(p.walk.x - c.x, p.walk.z - c.z) > 1.5) p.walk.place(c.x, c.z, p.walk.yaw)
-    if (c.at !== 'following') p.walk.target = undefined
-  }
-  return {
-    attachAircraft(aircraftRoot) {
-      aircraftRoot.add(people.cabin)
-    },
-    spawn(c) {
-      if (!c.spec.passenger) return
-      const { id, hurt } = c.spec
-      if (people.get(id)?.leaving) people.drop(id)
-      people.add({ id, name: c.spec.name ?? id, hurt, x: c.x, z: c.z })
-      cargo.set(id, c)
-      place(c)
-    },
-    move(c) {
-      if (!cargo.has(c.spec.id)) return
-      cargo.set(c.spec.id, c)
-      place(c)
-    },
-    remove(id) {
-      if (cargo.delete(id)) people.leave(id)
-    },
-    targets() {
-      const out: Target[] = []
-      for (const [id, c] of cargo) {
-        const p = people.get(id)
-        if (p?.body && p.shown && !p.riding && !p.leaving && c.at !== 'delivered') out.push({ object: p.body.mesh, kind: 'cargo', id, reach: 3 })
-      }
-      return out
-    },
-    update(_dt, s) {
-      const moved: { id: string; x: number; z: number }[] = []
-      for (const [id, c] of cargo) {
-        const p = people.get(id)
-        if (!p) continue
-        if (c.at === 'delivered') people.leave(id)
-        if (c.at !== 'following' || p.leaving) continue
-        p.walk.target = s.eye
-        if (p.walk.x !== c.x || p.walk.z !== c.z) moved.push({ id, x: p.walk.x, z: p.walk.z })
-      }
-      return moved
-    },
-    dispose() {
-      for (const id of cargo.keys()) people.drop(id)
-      cargo.clear()
-    },
-  }
-}
-
 // Soft grey smoke rising from a fire, visible for miles from the air and leaning with the wind.
 // x, y, z is the fire inside `parent`, which may be turned.
 export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale: number, wind: Wind) {
@@ -291,206 +216,6 @@ export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale
       s.material.opacity = 0.55 * amount * (1 - a / puffLife)
       s.visible = amount > 0.01
     }
-  }
-}
-
-function glow(parent: T.Object3D, color: number, x: number, y: number, z: number, size: number) {
-  const map = canvasTexture(64, 64, (c) => {
-    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
-    g.addColorStop(0, 'rgba(255,255,255,1)')
-    g.addColorStop(0.25, 'rgba(255,255,255,0.5)')
-    g.addColorStop(1, 'rgba(255,255,255,0)')
-    c.fillStyle = g
-    c.fillRect(0, 0, 64, 64)
-  })
-  const s = new T.Sprite(new T.SpriteMaterial({ map, color, transparent: true, depthWrite: false, blending: T.AdditiveBlending }))
-  s.position.set(x, y, z)
-  s.scale.set(size, size, 1)
-  parent.add(s)
-  return s
-}
-
-// The search site: a camp with smoke and an orange tarp, or an upturned Cub with its pilot.
-export function site(scene: T.Scene, job: Job, altitude: Altitude, wind: Wind, people: People, met = false) {
-  const s = job.search!
-  const g = new T.Group()
-  g.position.set(s.x, Math.max(0, altitude(s.x, s.z)), s.z)
-  scene.add(g)
-  // The party waits here until they are found; then the same people are the career's passengers.
-  let party = met ? [] : job.cargo.filter((c) => c.passenger).map((c, i) => {
-    const angle = i * 2.1, x = s.x + 1.5 * Math.cos(angle), z = s.z + 1.5 * Math.sin(angle)
-    people.add({ id: c.id, name: c.name ?? c.id, hurt: c.hurt, x, z, yaw: Math.atan2(s.x - x, s.z - z) })
-    return c.id
-  })
-  let puff: ((dt: number) => void) | undefined, fire: ReturnType<typeof fires.add> | undefined
-  if (s.what === 'hunters') {
-    const tarp = new T.Mesh(new T.PlaneGeometry(3.6, 2.8), paint(0xff5a12, 0.8, 0.25))
-    tarp.rotation.x = -Math.PI / 2
-    tarp.position.set(4, 0.04, 2)
-    g.add(tarp)
-    const tent = new T.Mesh(new T.SphereGeometry(1.3, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), paint(0x3d6b3a, 0.9))
-    tent.scale.y = 0.85
-    tent.position.set(-3, 0, -1)
-    tent.castShadow = true
-    g.add(tent)
-    for (let i = 0; i < 5; i++) cylinder(g, paint(0x4a3826, 0.9), Math.cos(i) * 0.3, 0.08, Math.sin(i) * 0.3, 0.05, 0.7).rotation.z = 1.3
-    fire = fires.add('camp', g.position.clone().setY(g.position.y + 0.05))
-    puff = smoke(g, 0, 0.6, 0, 1.6, wind)
-  } else {
-    const yellow = paint(0xe8b51c, 0.6),
-      dark = paint(0x2a2a2a, 0.7)
-    const wreck = new T.Group()
-    wreck.rotation.set(0.12, 0.7, Math.PI * 0.94)
-    wreck.position.set(-1.4, 0.9, 0.6) // clear of where its pilot sits
-    g.add(wreck)
-    block(wreck, yellow, 0, 0, 0, 0.75, 0.85, 4.8)
-    block(wreck, yellow, 0, 0.55, -0.6, 9.5, 0.12, 1.6).rotation.z = 0.08
-    block(wreck, yellow, 0, 0.3, 2.6, 2.4, 0.06, 0.7)
-    block(wreck, dark, 0, -0.2, -2.6, 0.12, 1.6, 0.08).rotation.z = 0.6
-    block(g, yellow, 5, 0.1, 3, 3.4, 0.1, 1.5).rotation.y = 0.4 // torn-off wing panel
-  }
-  return {
-    update(dt: number) {
-      puff?.(dt)
-    },
-    found() {
-      party = []
-    },
-    dispose() {
-      fire?.remove()
-      for (const id of party) people.drop(id)
-      release(g)
-    },
-  }
-}
-
-// Flare pots down both edges of a strip and two pickup trucks with headlights at the ends.
-export function flares(scene: T.Scene, p: Place, altitude: Altitude) {
-  const g = new T.Group()
-  scene.add(g)
-  const pot = paint(0x382f2a, 0.54)
-  const lantern = new T.Group()
-  mesh(
-    lantern,
-    turned(
-      [
-        [0.132, 0],
-        [0.141, 0.014],
-        [0.135, 0.02],
-        [0.127, 0.12],
-        [0.089, 0.158],
-        [0.072, 0.164],
-        [0.072, 0.19],
-        [0, 0.19],
-      ],
-      16,
-    ),
-    pot,
-  )
-  mesh(
-    lantern,
-    turned(
-      [
-        [0.065, 0.168],
-        [0.094, 0.222],
-        [0.09, 0.28],
-        [0.062, 0.374],
-      ],
-      16,
-    ),
-    paint(0xffbf58, 0.32, 2),
-  )
-  mesh(
-    lantern,
-    turned(
-      [
-        [0.114, 0.366],
-        [0.115, 0.38],
-        [0.056, 0.422],
-        [0.052, 0.457],
-        [0.065, 0.466],
-        [0, 0.474],
-      ],
-      16,
-    ),
-    pot,
-  )
-  for (const k of [-1, 1]) {
-    rod(lantern, pot, [k * 0.093, 0.106, 0], [k * 0.11, 0.381, 0], 0.011)
-    rod(lantern, pot, [k * 0.11, 0.381, 0], [0, 0.56, 0], 0.004)
-    rod(lantern, pot, [0, 0.164, k * 0.081], [0, 0.38, k * 0.103], 0.004)
-  }
-  bake(lantern)
-  const lamps = lantern.children.map((child) => {
-    const { geometry, material } = child as T.Mesh
-    const lights = new T.InstancedMesh(geometry, material, 14)
-    g.add(lights)
-    return lights
-  })
-  const flames: ReturnType<typeof fires.add>[] = []
-  let index = 0
-  for (const side of [-1, 1])
-    for (let i = 0; i <= 6; i++) {
-      const along = (i / 6 - 0.5) * p.length * 0.92
-      const { x, z } = beside(p, side < 0 ? -p.width - 1.5 : 1.5, along)
-      const y = Math.max(0, altitude(x, z))
-      for (const light of lamps) light.setMatrixAt(index, new T.Matrix4().makeTranslation(x, y, z))
-      index++
-      flames.push(fires.add('pot', new T.Vector3(x, y + 0.17, z), { state: steadyFire(0.35) }))
-    }
-  for (const end of [-1, 1]) {
-    const { x, z } = beside(p, -p.width / 2 - 8, end * (p.length / 2 + 6))
-    const y = Math.max(0, altitude(x, z))
-    const truck = new T.Group()
-    truck.position.set(x, y, z)
-    truck.rotation.y = p.heading + (end > 0 ? 0 : Math.PI) + 0.5
-    g.add(truck)
-    block(truck, paint(0x5a2a22, 0.6), 0, 0.85, 0, 1.9, 0.8, 5)
-    block(truck, paint(0x222a2e, 0.5), 0, 1.6, 0.5, 1.8, 0.7, 1.7)
-    for (const s of [-0.65, 0.65]) glow(truck, 0xfff3d2, s, 0.95, -2.55, 3.2)
-  }
-  return {
-    update() {},
-    dispose() {
-      for (const f of flames) f.remove()
-      release(g)
-    },
-  }
-}
-
-// A fish camp on the bar: wall tent, drying racks red with salmon, a skiff, a smoky fire.
-export function camp(scene: T.Scene, p: Place, altitude: Altitude, wind: Wind, people: People) {
-  const g = new T.Group()
-  const { x, z } = beside(p, 10, p.length * 0.25)
-  g.position.set(x, Math.max(0, altitude(x, z)), z)
-  g.rotation.y = p.heading
-  scene.add(g)
-  const canvas = paint(0xe8e2cc, 0.95)
-  block(g, canvas, 0, 0.8, 0, 3, 1.6, 4)
-  for (const s of [-1, 1]) block(g, canvas, s * 0.8, 1.85, 0, 1.8, 0.06, 4.1).rotation.z = s * -0.6
-  const pole = paint(0x6e5a40, 0.9)
-  for (let i = 0; i < 3; i++) {
-    cylinder(g, pole, 4 + i * 1.6, 1.0, -2, 0.04, 2)
-    cylinder(g, pole, 4 + i * 1.6, 1.0, 2, 0.04, 2)
-    const bar = cylinder(g, pole, 4 + i * 1.6, 1.9, 0, 0.035, 4)
-    bar.rotation.x = Math.PI / 2
-    for (let j = 0; j < 9; j++) block(g, paint(0xb8402a, 0.7), 4 + i * 1.6, 1.55, -1.7 + j * 0.42, 0.05, 0.6, 0.12)
-  }
-  block(g, paint(0x8e9ea8, 0.5), -4, 0.25, 6, 1.4, 0.5, 5.2)
-  // Joe keeps the fire.
-  g.updateMatrixWorld()
-  const hearth = g.localToWorld(new T.Vector3(1, 0.05, -4)), by = g.localToWorld(new T.Vector3(2.3, 0, -3))
-  const joe = 'camp:' + p.id
-  people.add({ id: joe, name: 'Joe Nicolai', speaker: 'joe', x: by.x, z: by.z, yaw: Math.atan2(hearth.x - by.x, hearth.z - by.z) })
-  const puff = smoke(g, 1, 0.4, -4, 1.2, wind)
-  const fire = fires.add('camp', hearth, { state: steadyFire(0.7) })
-  return {
-    update: (dt: number) => puff(dt),
-    dispose() {
-      fire.remove()
-      people.drop(joe)
-      release(g)
-    },
   }
 }
 

@@ -68,3 +68,37 @@ describe('saves', () => {
     expect(save(undefined, freshState(2))).toBe(false)
   })
 })
+
+it('retires old missions and passengers without changing voluntary freight, cash or the airplane', () => {
+  const store = new Memory()
+  const c = new Career(places, freshState(7), { altitude: flat })
+  c.advance(1)
+  const [job, next] = c.state.board
+  expect(c.accept(job.id)).toBe(true)
+  expect(c.load(job.cargo[0].id)).toBe(true)
+  c.state.plane.gear = 0.7
+  c.state.upgrades = ['skis']
+  c.state.discoveries = ['island']
+  c.state.parked = { x: 42, z: 27 }
+  const old = JSON.parse(JSON.stringify(c.state))
+  old.version = 3
+  old.story = { flags: { opening: true } }
+  old.pending = { at: old.minutes + 1, id: 'freeze-up' }
+  old.calls = { 'first-mail': 1 }
+  old.frontCue = { cue: 'storm', start: old.minutes, until: old.minutes + 90 }
+  old.memory.push({ text: 'Rescue', saved: true }, { kind: 'story' },
+    { at: 1, kind: 'freight', text: 'Received', scenario: job.id, place: job.to, saved: false })
+  old.active[0].fired = ['loaded']
+  for (const [id, passenger] of [['mission', false], ['customer', true]] as const) {
+    const spec = { ...job.cargo[0], id, job: id, passenger }
+    const retired = { ...next, id, cargo: [spec], scenario: passenger ? undefined : 'first-mail' }
+    old.board.push(retired)
+    old.active.push({ job: retired })
+    old.cargo[id] = { at: 'aboard', spec }
+  }
+  store.setItem(saveKey, JSON.stringify(old))
+  const { state } = load(store, 42)
+  expect(state).toEqual({ ...c.state, memory: [{ at: 1, text: 'Received', job: job.id, place: job.to }], stamp: expect.any(String) })
+  expect(save(store, state)).toBe(true)
+  expect(load(store, 42).state).toEqual(JSON.parse(JSON.stringify(state)))
+})

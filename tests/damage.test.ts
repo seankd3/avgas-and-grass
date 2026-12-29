@@ -349,7 +349,7 @@ describe('the damage persists', () => {
     expect(c.state.plane.damage.parts.tyreRight).toBe(0)
     expect(c.state.minutes - clock).toBeGreaterThanOrEqual(65)
     expect(c.money).toBeLessThan(before)
-    // The leg and the propeller need Hank.
+    // The leg and the propeller need shop work.
     expect(Damage.fieldWork(c.state.plane.damage)).toEqual([])
     const order = workOrder(c.state.plane, 'damage')
     expect(order.cost).toBeGreaterThan(1000)

@@ -77,7 +77,7 @@ it('shows a wall of rain from dry air, far enough off to turn round', () => {
 })
 
 it('takes its front from the career that writes the radio report', () => {
-  const career = new Career([], freshState(seed), { altitude: () => 0, story: false })
+  const career = new Career([], freshState(seed), { altitude: () => 0 })
   career.state.minutes = minutes
   career.weatherCue('storm', 60)
   career.state.minutes += 20

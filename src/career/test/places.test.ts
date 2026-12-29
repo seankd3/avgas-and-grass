@@ -45,6 +45,6 @@ it('has no mine work in a world without a mine', () => {
   expect(Array.from({ length: 200 }, (_, d) => generateBoard(none, d + 1, ctx)).flat().some((j) => j.kind === 'mine')).toBe(false)
 })
 
-it('writes notes that fit whoever the passenger is', () => {
+it('writes impersonal freight instructions', () => {
   for (const j of board) for (const n of j.notes) expect(n).not.toMatch(/\b(he|she|him|her|his|hers)\b/i)
 })

@@ -157,6 +157,16 @@ describe('tabs', () => {
     expect(old.trouble()).toBeUndefined()
   }, 30000)
 
+  it('drops queued campaign calls even on Flight Service when swapping from the old game', () => {
+    const tab = open()
+    const carried = JSON.parse(JSON.stringify(tab.snapshot()))
+    carried.state.version = 3
+    carried.radio = [{ speaker: 'fss', text: 'Scripted rescue', from: 'sky', urgent: true, queued: 0 }]
+    tab.restore(carried)
+    expect(tab.snapshot().radio).toEqual([])
+    expect(tab.model().state.version).toBe(currentVersion)
+  })
+
   it('a stale flight stays stale over a code swap', () => {
     const old = open(), next = open()
     old.play()

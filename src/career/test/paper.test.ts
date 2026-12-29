@@ -1,5 +1,5 @@
 // Nothing written on paper runs off it. The pages are drawn onto a recording canvas, with the
-// letter widths of the real typefaces, for every job, rescue and memory the game can print.
+// letter widths of the real typefaces, for every job and receipt the game can print.
 import { forSale } from '../economy'
 import { describe, expect, it } from 'vitest'
 import { strips as worldStrips } from '../../land'
@@ -11,9 +11,6 @@ import { generateBoard, type Context, type Job } from '../missions'
 import { Career, freshState } from '../model'
 import * as print from '../paper'
 import { placesFrom } from '../places'
-import { rng } from '../rng'
-import { instantiate, scenarios, type World } from '../scenarios'
-import { chapters } from '../story'
 import { flat, places } from './fixtures'
 
 // Courier New is 0.6 em a letter. The handwriting faces average a little under that.
@@ -49,22 +46,22 @@ function page(width: number, height: number) {
 }
 const world = placesFrom(worldStrips)
 const ctx: Context = { seed: 1997, serial: 100, standing: 90, reputation: () => 90, kit: stock, weather: 1 }
-const careers = [places, world].map((p) => new Career(p, freshState(7), { altitude: flat, story: false }))
+const careers = [places, world].map((p) => new Career(p, freshState(7), { altitude: flat }))
 
 function everyJob(career: Career) {
   const list = career.places
   const jobs: Job[] = Array.from({ length: 45 }, (_, d) => generateBoard(list, d + 1, ctx)).flat()
-  for (const s of [...scenarios, ...chapters])
-    for (let seed = 1; seed < 7; seed++) {
-      const w: World = { places: list, base: list.find((p) => p.home)!, now: startMinutes + seed * 700, altitude: flat }
-      const built = s.build(rng(seed * 77), w)
-      if (built) jobs.push(instantiate(s, built, w, 9000 + seed))
-    }
   return jobs
 }
 const uniq = (list: string[]) => [...new Set(list)].slice(0, 12)
 
 describe('paper', () => {
+  it('keeps the calendar current across years', () => {
+    const p = page(384, 448)
+    print.calendar(p.c, startMinutes + 365 * 1440)
+    expect(p.said).toContain('SEPTEMBER 1998')
+  })
+
   it('splits a word too long for its line', () => {
     const { c } = page(512, 100)
     c.font = '20px x'
@@ -106,17 +103,13 @@ describe('paper', () => {
       for (const [i, job] of jobs.entries()) {
         for (const item of job.cargo) draw(256, 128, (c) => print.tag(c, item.label, item.kg, name(job.to), 12345))
         if (i % 3) continue
-        career.state.active = jobs.slice(i, i + 3).map((j) => ({ job: j, found: false }) as (typeof career.state.active)[number])
+        career.state.active = jobs.slice(i, i + 3).map((j) => ({ job: j, accepted: startMinutes, damage: 0, tookOff: null }))
         career.state.cargo = Object.fromEntries(jobs.slice(i, i + 3).flatMap((j) => j.cargo.map((spec) => [spec.id, { spec, at: 'pad', x: 0, z: 0 }]))) as never
         draw(512, 736, (c) => print.kneeboard(c, career, 189))
       }
       career.state.active = []
       career.state.cargo = {}
-      for (const s of [...scenarios, ...chapters])
-        for (const text of Object.values(s.remember)) {
-          const told = text.replace(/\{\w+\}/g, longest)
-          draw(384, 256, (c) => print.note(c, { at: startMinutes, scenario: s.id, saved: true, text: told, place: longest }), told)
-        }
+      draw(384, 256, c => print.note(c, { at: startMinutes, job: 'wo123', text: 'Partial delivery at ' + longest, place: longest }))
       career.state.log = Array.from({ length: 14 }, () => ({ out: startMinutes, from: longest, to: longest, air: 1234, landings: 12, remarks: 'ACCIDENT: ' + longest + ', hard landing' }))
       career.state.ledger = Array.from({ length: 16 }, () => ({ at: startMinutes, amount: -12345.67, memo: 'alternator belt replaced and tensioned' }))
       career.state.plane = { ...career.state.plane, airframe: 0.2, gear: 0.2, tires: 0.1, prop: 0.2, smoh: 2103.4, sinceInspection: 143.2,

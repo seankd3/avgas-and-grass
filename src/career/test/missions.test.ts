@@ -32,7 +32,7 @@ describe('daily board', () => {
         const from = places.find((p) => p.id === j.from)!
         const kg = j.cargo.reduce((s, c) => s + c.kg, 0)
         expect(j.trips * tripCapacity(from, stock)).toBeGreaterThanOrEqual(kg)
-        expect(j.trips).toBeGreaterThanOrEqual(j.cargo.filter((c) => c.passenger).length)
+        expect(j.cargo.some(c => c.passenger)).toBe(false)
       }
   })
   it('limits loads out of a short, high tundra strip', () => {
@@ -44,19 +44,20 @@ describe('daily board', () => {
     const low = { ...ctx, reputation: (c: string) => (c === 'health' ? 10 : 50) }
     for (let d = 1; d < 40; d++) expect(generateBoard(places, d, low).some((j) => j.customer === 'health')).toBe(false)
   })
-  it('works with the current two-strip world', () => {
-    const two = placesFrom(worldStrips)
-    const jobs = Array.from({ length: 10 }, (_, d) => generateBoard(two, d + 1, ctx)).flat()
-    expect(jobs.length).toBeGreaterThan(30)
-    expect(new Set(jobs.flatMap((j) => [j.from, j.to]))).toEqual(new Set(two.map((p) => p.id)))
+  it('offers work across the surveyed strips within the first month', () => {
+    const surveyed = placesFrom(worldStrips)
+    const jobs = Array.from({ length: 30 }, (_, d) => generateBoard(surveyed, d + 1, ctx)).flat()
+    expect(jobs.length).toBeGreaterThan(90)
+    expect(new Set(jobs.flatMap(j => [j.from, j.to]))).toEqual(new Set(surveyed.map(p => p.id)))
   })
-  it('books the hunter pickup days later with the same people', () => {
+  it('books gear collection days later with the same equipment', () => {
     const hunter = Array.from({ length: 60 }, (_, d) => generateBoard(places, d + 1, ctx)).flat().find((j) => j.kind === 'hunter')!
     expect(hunter).toBeDefined()
     const back = returnLeg(hunter, hunter.posted + 600, 999, ctx, places)
     expect(back.from).toBe(hunter.to)
     expect(back.to).toBe(hunter.from)
     expect(back.available!).toBeGreaterThan(hunter.posted + 1440)
-    expect(back.cargo.find((c) => c.passenger)!.name).toBe(hunter.cargo.find((c) => c.passenger)!.name)
+    expect(back.cargo.map(c => c.label)).toEqual(expect.arrayContaining(hunter.cargo.map(c => c.label)))
+    expect(back.cargo.some(c => c.passenger)).toBe(false)
   })
 })

@@ -31,11 +31,11 @@ export interface Season {
   seed: number
   days: number
   end: number // dollars at the close
-  owed: number // the shop work put off, at Hank's price: money not lost yet, only not paid
+  owed: number // the shop work put off, at shop rates: money not lost yet, only not paid
   worth: number // end less owed
   lowest: number
   redDays: number
-  broke: boolean // deeper in the hole than the bank's $5,000 line
+  broke: boolean // over $5,000 in the red during the simulation
   crashes: number
   flown: number // real hours at the controls
   jobs: Partial<Record<Kind, number>> // delivered
@@ -58,7 +58,7 @@ const circuit = 2.5 // real minutes of taxi, climb and pattern on every leg
 const legMinutes = (a: Place, b: Place) => (distance(a, b) / cruise / 60 + circuit) * gameMinutes
 
 export function season(places: Place[], altitude: (x: number, z: number) => number, seed: number, style: Style, days = 90): Season {
-  const c = new Career(places, freshState(seed), { altitude, story: false })
+  const c = new Career(places, freshState(seed), { altitude })
   const r = rng(mix(seed, 'season', style.name))
   const last = startDay + days
   let here = c.base, crashes = 0, flown = 0, lowest = Infinity, redDays = 0
@@ -73,8 +73,8 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
       if (e.type !== 'money' || !e.amount) continue
       if (e.amount > 0) earned += e.amount
       else {
-        const what = /^Avgas/.test(e.memo) ? 'fuel' : /^Hank/.test(e.memo) ? 'shop' : /^Wreck/.test(e.memo) ? 'wrecks'
-          : /^Hangar/.test(e.memo) ? 'hangar' : /^Wages/.test(e.memo) ? 'wages' : /note/.test(e.memo) ? 'bank note' : 'other'
+        const what = /^Avgas/.test(e.memo) ? 'fuel' : /^Shop:/.test(e.memo) ? 'shop' : /^Wreck/.test(e.memo) ? 'wrecks'
+          : /^Hangar/.test(e.memo) ? 'hangar' : 'other'
         spent[what] = (spent[what] ?? 0) - e.amount
       }
     }
@@ -158,7 +158,7 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
   const estimate = (j: Job) =>
     legMinutes(here, c.place(j.from)!) + 2 * j.trips * legMinutes(c.place(j.from)!, c.place(j.to)!) + 6 * j.cargo.length + 30
   function choose() {
-    const board = c.state.board.filter((j) => !j.scenario)
+    const board = c.state.board
     const fit = style.careful
       ? board.filter((j) => now() + estimate(j) < Math.min(j.deadline, at(dayOf(now()), 20)) && !foul(c.place(j.to)!, j) && !foul(c.place(j.from)!, j))
       : board
@@ -180,8 +180,8 @@ export function season(places: Place[], altitude: (x: number, z: number) => numb
     const today = dayOf(now())
     if (hour(now()) < 7) c.advance((7 - hour(now())) * 60)
     for (let n = 0; n < style.jobsADay && dayOf(now()) === today && hour(now()) < 18; n++) {
-      // People left in the bush come first.
-      const due = c.state.active.find((a) => !a.job.scenario && now() >= (a.job.available ?? 0) && !tried.has(a.job.id + today))
+      // Finish accepted work before taking another job.
+      const due = c.state.active.find((a) => now() >= (a.job.available ?? 0) && !tried.has(a.job.id + today))
       if (due) {
         tried.add(due.job.id + today)
         work(due)

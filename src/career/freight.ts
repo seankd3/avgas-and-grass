@@ -1,8 +1,7 @@
 // Job freight as the on-foot player handles it. The career keeps the one record of where each
 // load is (state.cargo); picking a load up and carrying it is the on-foot layer's business. The
 // career hears the two moments that matter: a load goes aboard, and a load is set down off the
-// airplane (which delivers it at the destination). Passengers are not freight: they follow the
-// pilot and board through the career's own flow.
+// airplane (which delivers it at the destination).
 import { stationFor, type Station } from './loadsheet'
 import type { Career } from './model'
 

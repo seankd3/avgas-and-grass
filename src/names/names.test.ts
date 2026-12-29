@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { firstNames, lastNames } from '../career/missions'
 import { strips } from '../land'
 import { projection, width, margin, top, bottom } from '../nav/course'
 import { chart, region } from '../worldsim'
@@ -112,10 +111,8 @@ describe('naming them', () => {
     expect(Math.hypot(now.x - far.x, now.z - far.z)).toBeLessThan(4000)
   })
 
-  it('claims no Native name, and none of the people in the story', () => {
+  it('claims no Native name', () => {
     for (const n of names) expect(n.consulted).toBeUndefined()
-    const people = new Set([...firstNames, ...lastNames])
-    for (const w of words) for (const part of w.text.split(' ')) expect(people.has(part), w.text).toBe(false)
   })
 })
 

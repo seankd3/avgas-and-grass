@@ -27,7 +27,7 @@ export const monthName = (minutes: number) =>
     date(minutes).getUTCMonth()
   ]
 
-// How a dispatcher says a time on the radio: "nine-thirty", "twenty-one hundred".
+// Numbers used in weather and traffic reports.
 const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
   'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
 const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty']
@@ -35,16 +35,6 @@ export function number(n: number): string {
   if (n <= 20) return words[n]
   return tens[Math.floor(n / 10)] + (n % 10 ? '-' + words[n % 10] : '')
 }
-export function spokenTime(minutes: number) {
-  const m = Math.round(minutes % 1440)
-  const h = Math.floor(m / 60) % 24,
-    mm = m % 60
-  const h12 = h % 12 || 12
-  const suffix = h < 5 ? ' in the morning' : h >= 21 ? ' tonight' : ''
-  if (mm === 0) return number(h12) + " o'clock" + suffix
-  return number(h12) + ' ' + (mm < 10 ? 'oh ' + words[mm] : number(mm)) + suffix
-}
-
 // Sunrise and sunset in local hours for the career date, from the solar declination.
 export function daylight(minutes: number) {
   const d = date(minutes)

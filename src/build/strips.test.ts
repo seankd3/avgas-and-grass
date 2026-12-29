@@ -94,7 +94,7 @@ describe('staking a bush strip', () => {
     delete v2.builds
     delete v2.customStrips
     const up = migrate(v2 as never, 9)
-    expect(up.version).toBe(3)
+    expect(up.version).toBe(4)
     expect(up.builds).toEqual([])
     expect(up.customStrips).toEqual([])
     expect(up.ledger).toEqual(freshState(9).ledger)

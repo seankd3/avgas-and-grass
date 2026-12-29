@@ -35,7 +35,7 @@ if (process.argv[2] !== 'render') process.exit(0)
 
 mkdirSync(cache, { recursive: true })
 const job = join(cache, '.job.json')
-// Whole lines first, a few from each character in turn, then the words lines are joined from.
+// Whole lines first, a few from each radio voice in turn, then the words lines are joined from.
 const whole = (it) => it.text.split(/\s+/).length >= 6
 const turns = new Map()
 const order = unique

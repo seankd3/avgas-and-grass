@@ -56,8 +56,6 @@ export const rates = {
   perTrip: 20, // loading, tying down and signing for it
   perKg: 0.12, // lifting it twice
   hangarPerDay: 9,
-  wagesPerWeek: 210, // Marge, thirty hours at $7
-  notePerWeek: 115, // the hangar's note, every Monday: about $24,000 over five years at 9.5%
   overdraftPerDay: 0.0005,
 }
 
@@ -122,7 +120,7 @@ export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, pr
 export const tbo = 2000
 export const engineHealth = (c: Condition) => clamp(1 - Math.max(0, c.smoh - 1200) / (tbo * 0.75), 0.25, 1)
 
-// Hank's systems work (src/systems/maintenance's jobs): parts in 1997 dollars, his hours, what
+// Shop service (src/systems/maintenance's jobs): parts in 1997 dollars, labor hours, what
 // the squawk sheet calls it and how it reads on the ledger.
 export const service = {
   plugs: { title: 'SPARK PLUGS', parts: 24, hours: 1.5, memo: 'plugs pulled, cleaned, gapped and rotated' },
@@ -133,7 +131,7 @@ export const service = {
 } as const satisfies Record<ServiceJob, { title: string; parts: number; hours: number; memo: string }>
 export const isService = (w: Work): w is ServiceJob => w in service
 // The systems target a work order services on the airplane: its own job, or all of them at the
-// 100-hour, which Hank does as an annual.
+// 100-hour, which the shop does as an annual.
 export function serviceTarget(w: Work): ServiceTarget | undefined {
   return w === 'inspection' ? 'all' : isService(w) ? w : undefined
 }
@@ -154,7 +152,7 @@ function serviceParts(c: Condition, job: ServiceJob) {
 
 export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul' | 'inspection' | ServiceJob
 const shop = 48 // $/h
-// Parts and labor in 1997 dollars, and how many hours Hank needs.
+// Parts and labor in 1997 dollars, and time in the shop.
 export function workOrder(c: Condition, w: Work) {
   const order = priced(c, w)
   return c.rebuild?.includes(w) ? { ...order, cost: 0 } : order
@@ -259,7 +257,7 @@ export function squawks(c: Condition): Work[] {
   return list.filter(([, due]) => due).map(([w]) => w)
 }
 
-// Avgas from a drum brings water and dirt aboard with it, per litre drawn: none from Hank's
+// Avgas from a drum brings water and dirt aboard with it, per litre drawn: none from the shop's
 // filtered drums at the base, a little from a town's fuel truck, more from a village's or a
 // lodge's drums standing out in the weather. Water is litres per litre; sediment is the share of
 // the gascolator screen it blocks. A full 60 L fill from a drum leaves about 0.025 L in the sumps,
@@ -311,10 +309,10 @@ export const upgrades = {
   gross: { name: 'Gross weight increase kit', price: 2900, note: '2000 lb gross: 113 kg more useful load' },
   longRange: { name: '25 gal tip tanks', price: 3100, note: `${cub.longRangeFuelL} L of fuel` },
   // Judgement for a used pair in 1997, with new cables and bungees.
-  skis: { name: 'Federal A2000A skis', price: 1450, note: 'For snow and ice. No brakes. Hank swaps wheels and skis at Spruce Creek, no charge' },
+  skis: { name: 'Federal A2000A skis', price: 1450, note: 'For snow and ice. No brakes. Swap wheels and skis at Spruce Creek, no charge' },
   // A used, resealed pair with the Super Cub rigging: judgement for 1997, from about $15,000 asked for
   // such a set today (barnstormers.com). Bare hulls go for far less, new ones for more.
-  floats: { name: 'EDO 2000 straight floats', price: 9800, note: 'Rebuilt pair, 263 lb. Hank swaps wheels and floats at Spruce Creek, no charge' },
+  floats: { name: 'EDO 2000 straight floats', price: 9800, note: 'Rebuilt pair, 263 lb. Swap wheels and floats at Spruce Creek, no charge' },
 } as const satisfies Record<keyof Equipment | 'skis' | 'floats', { name: string; price: number; note: string }>
 export type Upgrade = keyof typeof upgrades
 export const forSale = (owned: readonly Upgrade[]) => (Object.keys(upgrades) as Upgrade[]).filter((u) => !owned.includes(u))

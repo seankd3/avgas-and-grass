@@ -83,14 +83,16 @@ python tools/alaska/whole.py artifacts/alaska/run/today.pkl artifacts/alaska/run
 node tools/alaska/towns.mjs
 mv public/worldsim artifacts/alaska/run/straight
 python tools/alaska/bend.py artifacts/alaska/run/straight public/worldsim src/survey.json
+python tools/alaska/rims.py public/worldsim src/survey.json
 node tools/wildlife/trails.mjs
 ```
 
-`bend.py` comes last because it must know where people live. On flat ground the
+`bend.py` comes late because it must know where people live. On flat ground the
 rivers come out of the solver as long ruled lines, one of eight ways. It draws
 the finished land along by a smooth field of shifts, 110 m or so, and up to 440,
 so that they wander with their valley, their banks and their plants. Nothing moves
 about home, a street, a road or a strip. Never bend land twice.
+`rims.py` then closes the few notches this leaves in the banks of lakes.
 
 On eight cores the 200 m map takes about twenty minutes, the close-up about
 fifteen, the hand-over about five and the whole map some four hours. It needs 50

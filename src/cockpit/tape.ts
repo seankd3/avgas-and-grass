@@ -5,6 +5,7 @@
 // The works are in deck.ts and the recordings in src/audio/tape.ts. This file is what you see, press
 // and hear.
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Sound } from '../audio'
 import { clack, sideLength, tapeRate, tapes, type Clack, type TapeId } from '../audio/tape'
 import { absorptionCutoff } from '../audio/space'
@@ -69,6 +70,22 @@ const signs = () =>
     for (let i = 0; i < 70; i++) c.fillRect((i * 97) % 512, (i * 53) % 48, 14, 1.5)
   })
 
+/** Draws the painted pieces that move together as one, each keeping its colour. */
+function fuse(part: T.Group, plastic: T.Material) {
+  const pieces = part.children.filter((o): o is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> => o instanceof T.Mesh && !o.material.map)
+  const shapes = pieces.map((o) => {
+    o.updateMatrix()
+    const g = o.geometry.toNonIndexed().applyMatrix4(o.matrix), n = g.getAttribute('position').count
+    g.deleteAttribute('uv')
+    g.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: n }, () => o.material.color.toArray()).flat(), 3))
+    o.geometry.dispose()
+    return g
+  })
+  part.remove(...pieces)
+  mesh(part, mergeGeometries(shapes), plastic)
+  for (const g of shapes) g.dispose()
+}
+
 /** The player's meshes, base centre at the origin and its keys facing +z. */
 function machine(shell: number) {
   const root = new T.Group()
@@ -90,8 +107,7 @@ function machine(shell: number) {
 
   // The lid lifts at its back edge with the cassette in it.
   const lid = group(root, -0.022, H, -0.062)
-  const well = box(root, dark, -0.022, H - 0.0006, -0.024, 0.11, 0.002, 0.074)
-  well.receiveShadow = false
+  box(root, dark, -0.022, H - 0.0006, -0.024, 0.11, 0.002, 0.074)
   const cassette = group(lid, 0, 0.002, 0.038)
   box(cassette, dark, 0, 0, 0, 0.1, 0.009, 0.064)
   const card = mesh(cassette, new T.PlaneGeometry(0.09, 0.034), labels['gravel-bar'], 0, 0.0047, 0.01)
@@ -120,6 +136,8 @@ function machine(shell: number) {
     box(cap, dark, 0, 0.007, 0.012, pitch - 0.012, 0.0012, 0.002)
     return cap
   })
+  const plastic = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 })
+  for (const part of [root, lid, cassette, spare, ...spools, ...caps]) fuse(part, plastic)
   root.traverse((o) => {
     if (o instanceof T.Mesh) o.castShadow = false
   })

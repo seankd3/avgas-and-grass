@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { coverWidth, surveyWidth } from '../../worldsim'
-import { iceBlock, iceBlocks, iceShores } from './calving'
+import { surveyAltitude } from '../../land'
+import { iceBlock, iceBlocks, iceShores, plotSize, seracs } from './calving'
 
 it('finds glacier edges on the sea and on deep lakes, and no others', () => {
   const n = coverWidth
@@ -45,4 +46,19 @@ it('stops whoever meets the cliff or a large berg, and lets small ice by', () =>
   ice.front(feet)
   for (let x = 1060; x < 1200; x += 3) expect(hits(x, -5, 3), `${x}`).toBe(true)
   expect(hits(1130, 4, 3)).toBe(false)
+})
+
+it('breaks ice into towers where it pours through a gap, and never on a dome', () => {
+  // How far the ground falls away to both sides of the way down, to the metre.
+  const sides = (x: number, z: number) => {
+    const gx = surveyAltitude(x + 12, z) - surveyAltitude(x - 12, z), gz = surveyAltitude(x, z + 12) - surveyAltitude(x, z - 12), s = Math.hypot(gx, gz)
+    return (2 * surveyAltitude(x, z) - surveyAltitude(x - (gz / s) * 120, z + (gx / s) * 120) - surveyAltitude(x + (gz / s) * 120, z - (gx / s) * 120)) / 120
+  }
+  let towers = 0
+  for (let i = -690; i < -640; i++) for (let j = -330; j < -290; j++) {
+    const n = seracs(i, j).length
+    if (n) expect(sides((i + 0.5) * plotSize, (j + 0.5) * plotSize)).toBeLessThan(0.12)
+    towers += n
+  }
+  expect(towers).toBeGreaterThan(300)
 })

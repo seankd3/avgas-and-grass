@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { seat } from '../close/seat'
+import { castStones, type Block } from '../shade'
 import { bury, sunkStone } from '../snowCover'
 import { surveyAltitude as altitude, barren, clamp, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
@@ -336,7 +337,13 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
           if (d < seenTo(rock.size)) put(d < 5 + rock.size * 13 ? near : d < 130 ? far : scree, rock)
         }
       }
-      complete = coarse(eye, deadline, show)
+      // The live shadow map ends 40 m out. Past it the ground has to be told.
+      const shades: Block[] = []
+      complete = coarse(eye, deadline, plot => {
+        show(plot)
+        for (const { x, z, size, proud } of plot) if (size > 0.42) shades.push({ x, z, w: 1.3 * size, d: 1.3 * size, h: size * (proud + 0.45) })
+      })
+      if (complete) castStones('rocks', eye, shades, (nearPlots - 1) * cell)
       // Farther boulders are worked out once everything around the eye lies.
       complete = beyond(eye, complete ? deadline : 0, show) && complete
       if (height < 14) complete = litter(eye, deadline, (plot) => {

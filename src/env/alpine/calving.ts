@@ -2,6 +2,7 @@ import * as T from 'three'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
+import { castStones, type Block } from '../shade'
 import { solidCells } from '../../places/solid'
 import type { Obstacle } from '../../world'
 
@@ -135,7 +136,10 @@ export function seracs(i: number, j: number) {
   // Ice breaks up where it pours over a lip.
   const ux = gx / slope, uz = gz / slope
   const bulge = (2 * h - surveyAltitude(cx + ux * reach, cz + uz * reach) - surveyAltitude(cx - ux * reach, cz - uz * reach)) / reach
-  const torn = smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5))
+  // On a dome or a rib it spreads thin instead, and only cracks.
+  const side = 120
+  const spread = (2 * h - surveyAltitude(cx - uz * side, cz + ux * side) - surveyAltitude(cx + uz * side, cz - ux * side)) / side
+  const torn = (1 - smooth(-0.08, 0.12, spread)) * smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5))
   if (torn < 0.05) return pieces
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ 60413), down = Math.atan2(-uz, -ux)
   for (let k = 0; k < 16; k++) {
@@ -496,12 +500,14 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       plots.clear()
       towers.clear()
     }
-    if (eye.y - altitude(eye.x, eye.z) < 700) for (const [i, j] of rounds) {
+    const shades: Block[] = []
+    let near = eye.y - altitude(eye.x, eye.z) < 700
+    if (near) for (const [i, j] of rounds) {
       const id = (a + i) * 65536 + b + j
       let plot = plots.get(id)
       if (!plot) {
         if (performance.now() > until) {
-          settled = false
+          settled = near = false
           break
         }
         plots.set(id, plot = seracs(a + i, b + j))
@@ -510,8 +516,10 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       for (const piece of plot) {
         const d = Math.hypot(piece.x - eye.x, piece.y - eye.y, piece.z - eye.z)
         if (d < 60 + 230 * piece.size) put(piece, d)
+        if (Math.hypot(piece.x - eye.x, piece.z - eye.z) < 260) shades.push({ x: piece.x, z: piece.z, w: 1.4 * piece.size, d: 1.4 * piece.size, h: piece.size })
       }
     }
+    if (near) castStones('ice', eye, shades, 220)
     for (const mesh of all) {
       mesh.visible = mesh.count > 0
       if (!mesh.count) continue

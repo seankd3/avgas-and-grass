@@ -10,7 +10,7 @@ import { clearFootprint, dryVertex } from './alpine/footprint'
 import { dryPlant } from './flora/clearance'
 import { groundModels } from './boughs'
 import { capacity, groundPlots } from './flora/cover'
-import { castShade, shadeField, shadeSpan } from './shade'
+import { castShade, castStones, shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
 import { groundBatch, type MicroPiece } from './groundBatch'
@@ -34,6 +34,41 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.update(pos.set(0, 0, 0))
   expect(shade()).toBeLessThan(128)
   field.texture.dispose()
+})
+
+it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {
+  const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
+  const { data, width } = field.texture.image, step = shadeSpan / width, eye = new T.Vector3(40, 0, 60)
+  const at = (x: number, z: number) => data![2 * (Math.floor(z / step) * width + Math.floor(x / step))]
+  const settle = () => { let n = 0; do { field.update(eye); n++ } while (field.pending() && n < 200) }
+  try {
+    sunlight.set(-1, 0.6, 0).normalize()
+    settle()
+    // The game knows its rocks for 160 m about, less than a whole plot.
+    const stone = { x: 80, z: 72, w: 2, d: 2, h: 2 }, known = 160
+    expect(known).toBeLessThan(plotSize)
+    castStones('test', eye, [stone], known)
+    settle()
+    expect(at(82, 72)).toBeLessThan(120)
+    expect(at(92, 72)).toBe(255)
+    const version = field.texture.version
+    eye.x += 60
+    castStones('test', eye, [stone], known)
+    settle()
+    expect(field.texture.version).toBe(version)
+    // Out of sight it keeps its shadow. Only a look at the bare ground takes it away.
+    eye.x += 400
+    castStones('test', eye, [], known)
+    settle()
+    expect(at(82, 72)).toBeLessThan(120)
+    eye.x -= 400
+    castStones('test', eye, [], known)
+    settle()
+    expect(at(82, 72)).toBe(255)
+  } finally {
+    sunlight.copy(saved)
+    field.texture.dispose()
+  }
 })
 
 it('keeps overhead shelter stationary as beams turn, combines crowns and releases both channels', () => {

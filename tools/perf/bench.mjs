@@ -312,6 +312,13 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
   return summarizeRaw(raw, gc, profileSummary)
 }
 
+async function playerAgent(browser) {
+  const page = await browser.newPage()
+  const agent = await page.evaluate(() => navigator.userAgent)
+  await page.close()
+  return agent.replace('HeadlessChrome', 'Chrome')
+}
+
 async function runSuite(url, opts, tag) {
   const browser = await chromium.launch({
     executablePath: opts.chrome,
@@ -332,6 +339,8 @@ async function runSuite(url, opts, tag) {
       viewport: { width: opts.width, height: opts.height },
       deviceScaleFactor: opts.dpr,
       colorScheme: 'dark',
+      // The game gives a headless browser slower, script-drawn water. Measure what a player gets.
+      userAgent: await playerAgent(browser),
     })
     const page = await context.newPage()
     page.on('pageerror', (e) => errors.push(e.message))

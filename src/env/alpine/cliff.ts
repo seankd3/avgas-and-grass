@@ -1,7 +1,7 @@
-import { altitude, bank, clearOfFalls, fold, noise, smooth } from '../../land'
+import { altitude, bank, clearOfFalls, noise, smooth } from '../../land'
 import { signedInland } from '../../worldsim'
 import { rockKind } from './bedrock'
-import { proud } from './strata'
+import { inRock, proud } from './strata'
 
 // A height field can only slope. Real cliffs break into beds, buttresses and
 // blocks that stand out over the drop. Push the drawn surface of steep rock
@@ -19,8 +19,8 @@ const rib = (u: number, v: number) => 1 - Math.abs(2 * noise(u, v) - 1)
 export function standsOut(x: number, y: number, z: number) {
   // The same beds and joints the shader paints, so its ledges have an edge to
   // stand on and its blocks a corner. Buttresses run through all of them.
-  const kind = rockKind(x, z), lift = fold(x, z)
-  const blocks = 1.5 * proud(kind, 0, x, y, z, lift) + 1.3 * proud(kind, 1, x, y, z, lift) + 0.5 * proud(kind, 2, x, y, z, lift)
+  const kind = rockKind(x, z), at = inRock(kind, x, y, z)
+  const blocks = 1.5 * proud(kind, 0, at) + 1.3 * proud(kind, 1, at) + 0.5 * proud(kind, 2, at)
   const buttress = rib(x / 43 + y / 170, z / 39 - y / 190) - 0.5
   const column = rib(x / 14.3 - y / 95, z / 13.1 + y / 88) - 0.5
   return blocks + 4.2 * buttress + 1.3 * column

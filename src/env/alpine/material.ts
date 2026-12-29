@@ -82,6 +82,7 @@ export const highCountry = /* glsl */ `
     vec3 face = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
     vec3 inRock = drawn*grid, faceInRock = face*grid;
     inRock.z += 34.*landNoise(ground.xz/vec2(430.,390.))+7.*landNoise(ground.xz/vec2(137.,121.));
+    inRock += wander(inRock);
     float foot = .5*(length(drawnDx)+length(drawnDy));
     // No joint runs dead straight. Chips have come off along every edge.
     float chipped = 1.-smoothstep(.08,.26,foot);
@@ -99,6 +100,9 @@ export const highCountry = /* glsl */ `
       float seen = 1.-smoothstep(.09,.3,foot/min(blockSize.x,min(blockSize.y,blockSize.z)));
       if(seen<=0.) break;
       Cut cut = cutRock(inRock,faceInRock,blockSize,habit.x,habit.y,40*k,foot);
+      // Great joints open only here and there on a mountain. Close to, the
+      // smaller ones show everywhere.
+      if(k<2) seen *= max(smoothstep(.45,.8,landNoise((inRock.xy+.8*inRock.z)/(k==0 ? 190. : 67.))),k==0 ? 0. : 1.-smoothstep(.15,.5,foot));
       // Some blocks stand whole and others are shattered through.
       seen *= broken;
       broken *= mix(.3,1.,smoothstep(.3,.62,cut.dice.z));

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { fold } from '../../land'
+import { fold, noise } from '../../land'
 import { rockCode, rockSheet, type Rock } from './bedrock'
 
 // How the bedrock is put together: beds one on another, cut across by two sets
@@ -66,16 +66,28 @@ function part(x: number, seed: number) {
   if (x < edge) return [k - 1, x - (k - 1 + 0.7 * dice(k - 1, seed)), edge - x] as const
   return [k, x - edge, k + 1 + 0.7 * dice(k + 1, seed) - x] as const
 }
-/** How far the blocks of one cut stand proud here, about -1 to 1. */
-export function proud(kind: Rock, cut: number, x: number, y: number, z: number, lift = fold(x, z)) {
-  const f = fabrics[kind], { up, along, across } = frames[kind], size = cuts[cut], seed = 40 * cut
+/** Joints and beds wander, or a whole mountain would look laid in brick. */
+function wander(u: number, v: number, w: number) {
+  const p = u / 47 + 0.013 * w, q = v / 47 - 0.011 * w, s = v / 13 - 0.041 * w, t = u / 13 + 0.047 * w
+  const a = noise(p, q) - 0.5, b = noise(q + 17, p + 17) - 0.5, c = noise(s, t) - 0.5, d = noise(t + 29, s + 29) - 0.5
+  return [18 * a + 7 * c, 18 * b + 7 * d, 4 * (a + b) + 2.5 * (c - d)] as const
+}
+/** Metres along the joints, across them and up through the beds. */
+export function inRock(kind: Rock, x: number, y: number, z: number) {
+  const { up, along, across } = frames[kind]
   const at = (v: T.Vector3) => v.x * x + v.y * y + v.z * z
+  const u = at(along), v = at(across), w = at(up) + fold(x, z), [du, dv, dw] = wander(u, v, w)
+  return [u + du, v + dv, w + dw] as const
+}
+/** How far the blocks of one cut stand proud at a place in the rock, about -1 to 1. */
+export function proud(kind: Rock, cut: number, [u, v, w]: readonly [number, number, number]) {
+  const f = fabrics[kind], size = cuts[cut], seed = 40 * cut
   const [length, breadth, height] = f.block.map(n => n * size)
-  const [k, kLow, kHigh] = part((at(up) + lift) / height, seed)
+  const [k, kLow, kHigh] = part(w / height, seed)
   const slip = f.bond * 7 * dice(k, seed + 1)
-  const [j, jLow, jHigh] = part(at(across) / breadth + slip, seed + 3)
+  const [j, jLow, jHigh] = part(v / breadth + slip, seed + 3)
   // The second joints end against the first, so no two rows line up.
-  const [i, iLow, iHigh] = part(at(along) / length + slip + 7 * dice(j, seed + 4), seed + 2)
+  const [i, iLow, iHigh] = part(u / length + slip + 7 * dice(j, seed + 4), seed + 2)
   // Broken edges are worn over most of a metre. A clean step would come out
   // of the mesh as a row of teeth.
   const worn = Math.min(0.9, 0.12 * size), low = kLow * height, high = kHigh * height
@@ -102,6 +114,12 @@ export const strata = /* glsl */ `
     vec2 f = fract(p);
     f *= f*(3.-2.*f);
     return mix(mix(dice(i.x,i.y),dice(i.x+1,i.y),f.x),mix(dice(i.x,i.y+1),dice(i.x+1,i.y+1),f.x),f.y);
+  }
+  // wander() above, for the painted rock.
+  vec3 wander(vec3 r){
+    vec2 p = r.xy/47.+r.z*vec2(.013,-.011), s = r.yx/13.+r.z*vec2(-.041,.047);
+    float a = landNoise(p)-.5, b = landNoise(p.yx+17.)-.5, c = landNoise(s)-.5, d = landNoise(s.yx+29.)-.5;
+    return vec3(18.*a+7.*c,18.*b+7.*d,4.*(a+b)+2.5*(c-d));
   }
   // rockKind() of bedrock.ts. Sixteen cells of the map share a texel.
   int rockAt(vec2 p){

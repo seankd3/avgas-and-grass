@@ -1,8 +1,9 @@
-import { surveyAltitude, apron, bank, barren, clamp, ecology, noise, random, smooth, stripDistance, stripsBy } from '../../land'
+import { surveyAltitude, approach, apron, bank, barren, clamp, ecology, noise, random, smooth, stripDistance, stripsBy } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { trailGap } from '../../wildlife/trails'
 import { freshwaterKind, wayGap } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
+import { bluejoint } from './groundGroups'
 
 // Where the low plants of scrub.ts stand, and which. No drawing here, so that a
 // worker can lay them out.
@@ -41,7 +42,8 @@ export function choose(e: Habitat, x: number, z: number, roll: number) {
     // Willow and alder scrub along the drains.
     .7 * open * clamp(e.willow + e.alder) * drift(.7 * other + .3 * near),
     1.15 * woods * (1 - cold) * smooth(.12, .5, damp) * drift(.5 * other + .5 * near),
-    .8 * woods * (1 - cold) * smooth(.3, .68, damp) * drift(.65 * (1 - broad) + .35 * near),
+    // Devil's club wants deep shade.
+    .8 * smooth(.45, .8, e.canopy) * (1 - cold) * smooth(.3, .68, damp) * drift(.65 * (1 - broad) + .35 * near),
   ]
   const total = weights.reduce((a, b) => a + b)
   // Close to a full stand on good soil, and scattered on stones.
@@ -86,7 +88,8 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     if (apron(x, z) < 4 || barren(x, z)) continue
     const e = soil(x, z)
     if (!e) continue
-    const kind = choose(e, x, z, roll)
+    // Bluejoint crowds out nearly everything lower than itself.
+    const kind = choose(e, x, z, roll / (1 - .85 * smooth(.3, .75, bluejoint(e, approach(x, z)))))
     if (kind === undefined || kind < 0) continue
     const [w0, w1, h0, h1] = build[kind], tall = h0 + h1 > 1
     if (bank(x, z) < (tall ? 7 : 5) || freshwaterKind(x, z) || trailGap(x, z) < .4 + .5 * size * (w0 + w1) * (1 + .6 * spread) || wayGap(x, z) < 1.2 ||

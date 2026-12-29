@@ -32,12 +32,12 @@ const beyond: Layer = { reach: 46, inner: 13, columns: 3, rows: 3, coarse: true,
 // Bluejoint stands over all of that, thick enough to hide the ground, and is
 // seen from much farther off. Its leaves are no wider for being so tall.
 const stands: Layer[] = [
-  { reach: 11, inner: 0, columns: 8, rows: 6, coarse: false, broad: .45, budget: Infinity, tall: true },
-  { reach: 36, inner: 0, columns: 5, rows: 4, coarse: true, broad: .95, budget: 30, tall: true },
-  { reach: 92, inner: 27, columns: 2, rows: 2, coarse: true, broad: 2.9, budget: 24, tall: true },
+  { reach: 11, inner: 0, columns: 8, rows: 7, coarse: false, broad: .62, budget: Infinity, tall: true },
+  { reach: 36, inner: 0, columns: 6, rows: 4, coarse: true, broad: 1.15, budget: 30, tall: true },
+  { reach: 92, inner: 27, columns: 3, rows: 2, coarse: true, broad: 2.7, budget: 24, tall: true },
 ]
 
-function blades({ coarse, reach, inner, broad }: Layer) {
+function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = [], blade: number[] = [], habit: number[] = []
   const shoots = coarse ? 6 : 12
@@ -51,8 +51,9 @@ function blades({ coarse, reach, inner, broad }: Layer) {
     { segments: 2, sweep: .65, length: 1.02 },
   ]
   for (let i = 0; i < shoots; i++) {
-    const a = i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
-    const spread = .28 + .74 * rng(), angle = a + 2.7 * (rng() - .5)
+    // Tall leaves are combed one way by the wind, short ones fan out all round.
+    const a = tall ? 1.9 * (rng() - .5) : i * 2.4 + rng() * .64, x = Math.sin(a), z = Math.cos(a)
+    const spread = .28 + .74 * rng(), angle = tall ? i * 2.4 : a + 2.7 * (rng() - .5)
     const fx = Math.sin(angle) * spread, fz = Math.cos(angle) * spread
     const width = (.017 + .016 * rng()) * broad
     const tint = .84 + .36 * rng(), rust = rng() ** 3
@@ -182,8 +183,10 @@ function plot(i: number, j: number, { coarse, columns, rows, broad, tall }: Laye
           if (rng() > smooth(.12, .5, share * (.55 + .9 * stand) + .35 * (edge - .5))) continue
           const dx = u > v ? b - a : d - c, dz = d - a - dx, y = a + dx * u + dz * v
           const h = (.5 + .34 * stand + .16 * edge) * (.78 + .34 * group.vigour) * (.82 + .3 * rng()) * (.6 + .4 * share)
-          data.push(px, y - .008, pz, h, rng() * Math.PI * 2, Math.min(1, .75 * noise(px / 31 - 7, pz / 27) + .25 * group.tint + .16 * rng()), dx * .5, dz * .5,
-            1.25 * group.leanX, 1.25 * group.leanZ)
+          // The wind has combed each stand its own way, and each tussock a little off that.
+          const way = 9 * noise(px / 44 + 17, pz / 41) + 1.1 * (group.tint - .5) + .7 * (rng() - .5)
+          data.push(px, y - .008, pz, h, way, Math.min(1, .62 * noise(px / 31 - 7, pz / 27) + .2 * group.tint + .14 * rng()), dx * .5, dz * .5,
+            -.3 * Math.sin(way) + .5 * group.leanX, .3 * Math.cos(way) + .5 * group.leanZ)
         }
         continue
       }
@@ -350,6 +353,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       // occlusion of skylight without suppressing the solar beam twice.
       // The wind turns up the paler backs of the leaves.
       vColor.rgb*=leaf*(.72+.28*light)*mix(vec3(1.),vec3(1.34,1.3,1.5),pose[0].w);
+      // Down among tall stems it is dark, and only the tops stand in the sun.
+      vColor.rgb*=mix(1.,mix(.34,1.12,smoothstep(0.,.8,section.w)),smoothstep(.36,.6,root.w));
       ${tipSnow('section.w*section.w', 'root.xz')}
     `)
     // Use the attenuated beam inside the Lambert light loop so clouds

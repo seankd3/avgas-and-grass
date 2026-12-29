@@ -115,6 +115,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const shape = Math.floor(cut * shapesHere(x, z))
     const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, lean - 0.5, tint - 0.5)
     if (!lie) continue
+    // What frost has heaved out of level ground still stands in it, some deeper than others.
+    if (!fine && size < 1.6) lie.matrix.elements[13] -= size * (0.1 + 0.3 * ((tint * 37) % 1)) * shattered * (1 - smooth(0.2, 0.5, slope))
     const seat = lie.matrix.elements[13]
     rocks.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint, proud: (seat - lie.ground) / size })
   }
@@ -161,7 +163,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.rockLooks = { value: Object.values(looks).map(({ tone, streaks }) => new T.Vector4(...tone, streaks)) }
-    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook;\n'
+    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook; varying float rockPrint;\n'
     shader.vertexShader = `uniform vec4 rockLooks[${kinds}];\n` + vars + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       mat3 turn = mat3(instanceMatrix);
@@ -175,6 +177,8 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       if(sunk+deeper>0.) transformed = transformed*(1.-sunk)-inverse(turn)*vec3(0.,span*max(deeper,sunk*(fract(instanceColor.z)+.02)),0.);
       rockAt = position*span + fract(instanceMatrix[3].xyz*vec3(.137,.211,.173))*3.;
       rockNormal = normal;
+      // One print covers the whole of a boulder, or it would show twice on a side.
+      rockPrint = 1.7*max(1.,span);
       rockLook = rockLooks[int(instanceColor.z)];
       // Height above the ground, then tint and lichen.
       rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.xy);
@@ -187,7 +191,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           vec3 rn = normalize(rockNormal);
           vec3 planes = rn*rn;
           planes = trimWeights(planes*planes,.06);
-          vec3 q = rockAt/1.7, qx = dFdx(q), qy = dFdy(q);
+          vec3 q = rockAt/rockPrint, qx = dFdx(q), qy = dFdy(q);
           vec4 scan = vec4(0.);
           vec3 bumps = vec3(0.);
           for(int k=0;k<3;k++){

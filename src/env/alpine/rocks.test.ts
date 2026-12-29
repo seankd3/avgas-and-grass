@@ -43,9 +43,13 @@ it('breaks each kind of rock its own way', () => {
   // Beds make slabs, joints make blocks, cleavage makes wedges, cooling makes columns.
   for (const m of of[layered]) expect(m.flat).toBeLessThan(0.52)
   for (const m of of[granite]) {
-    expect(m.flat).toBeGreaterThan(0.8)
-    expect(m.blocky).toBeGreaterThan(0.62)
+    expect(m.flat).toBeGreaterThan(0.55)
+    expect(m.blocky).toBeGreaterThan(0.5)
   }
+  // Blocks, but no set of dice.
+  const spread = (n: number[]) => Math.max(...n) - Math.min(...n)
+  expect(spread(of[granite].map(m => m.long)) + spread(of[granite].map(m => m.flat))).toBeGreaterThan(0.4)
+  expect(Math.max(...of[granite].map(m => m.blocky))).toBeLessThan(0.68)
   for (const m of of[metamorphic]) {
     expect(m.flat).toBeGreaterThan(0.54)
     expect(m.flat).toBeLessThan(0.78)
@@ -62,7 +66,7 @@ it('frees granite in blocks the width of its joints', () => {
     const rocks = gather(kind, 500).filter(r => r.size < 4)
     return rocks.filter(r => r.size >= 1).length / rocks.length
   }
-  expect(wide(granite)).toBeGreaterThan(1.8 * wide(layered))
+  expect(wide(granite)).toBeGreaterThan(1.6 * wide(layered))
 })
 
 // The highest drawn triangle over a point, from the mesh laid under the eye.

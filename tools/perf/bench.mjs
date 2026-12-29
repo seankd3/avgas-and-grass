@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
-import { prepareScenario } from '../capture/readiness.mjs'
+import { captureTimeout, prepareScenario } from '../capture/readiness.mjs'
 import { instrumentScript } from './instrument.mjs'
 import { abba, flyRoute } from './route.mjs'
 import { nameSpikes } from './spikes.mjs'
@@ -348,8 +348,8 @@ async function runSuite(url, opts, tag) {
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
       }
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: captureTimeout(120000) })
       if (!await page.evaluate(() => !!window.__gg?.ready)) await page.waitForTimeout(800)
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })

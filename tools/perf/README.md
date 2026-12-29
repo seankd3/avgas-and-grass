@@ -29,6 +29,8 @@ node tools/perf/bench.mjs --compare http://127.0.0.1:5326/ http://127.0.0.1:5325
 
 `--rounds 2` runs base, candidate, candidate, base twice.
 
+Add `--weather rain` or `--weather snow` to fly the route in that weather over soaked or snowed-in ground, and `--scale 1` to hold the render scale so GPU times compare directly.
+
 Quick check during iteration:
 ```bash
 node tools/perf/bench.mjs --url http://127.0.0.1:5325/ --quick --profile

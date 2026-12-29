@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
-import { prepareScenario } from '../capture/readiness.mjs'
+import { captureTimeout, prepareScenario } from '../capture/readiness.mjs'
 import { instrumentScript } from './instrument.mjs'
 import { abba, flyRoute } from './route.mjs'
 import { nameSpikes } from './spikes.mjs'
@@ -28,6 +28,8 @@ function parseArgs(argv) {
     height: 1350,
     dpr: 1.6,
     cpuThrottle: 2.5,
+    weather: 'clear',
+    scale: undefined,
     profile: false,
     shots: false,
     outDir: 'artifacts/perf',
@@ -47,6 +49,8 @@ function parseArgs(argv) {
     else if (a === '--height') opts.height = Number(argv[++i])
     else if (a === '--dpr') opts.dpr = Number(argv[++i])
     else if (a === '--cpu-throttle') opts.cpuThrottle = Number(argv[++i])
+    else if (a === '--weather') opts.weather = argv[++i]
+    else if (a === '--scale') opts.scale = Number(argv[++i])
     else if (a === '--profile') opts.profile = true
     else if (a === '--shots') opts.shots = true
     else if (a === '--out') opts.outDir = argv[++i]
@@ -71,6 +75,8 @@ function parseArgs(argv) {
   --height <px>              CSS viewport height (default: 1350)
   --dpr <n>                  deviceScaleFactor (default: 1.6)
   --cpu-throttle <rate>      CDP Emulation.setCPUThrottlingRate (default: 2.5)
+  --weather <name>           Weather on the route: clear, rain, snow, ... (default: clear)
+  --scale <n>                Hold the route's render scale, so GPU times compare directly
   --profile                  Capture V8 CPU profile top self/total functions per scenario
   --shots                    Save dark-theme verification screenshots
   --label <name>             Output filename prefix (default: run)
@@ -306,6 +312,13 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
   return summarizeRaw(raw, gc, profileSummary)
 }
 
+async function playerAgent(browser) {
+  const page = await browser.newPage()
+  const agent = await page.evaluate(() => navigator.userAgent)
+  await page.close()
+  return agent.replace('HeadlessChrome', 'Chrome')
+}
+
 async function runSuite(url, opts, tag) {
   const browser = await chromium.launch({
     executablePath: opts.chrome,
@@ -326,6 +339,8 @@ async function runSuite(url, opts, tag) {
       viewport: { width: opts.width, height: opts.height },
       deviceScaleFactor: opts.dpr,
       colorScheme: 'dark',
+      // The game gives a headless browser slower, script-drawn water. Measure what a player gets.
+      userAgent: await playerAgent(browser),
     })
     const page = await context.newPage()
     page.on('pageerror', (e) => errors.push(e.message))
@@ -342,8 +357,8 @@ async function runSuite(url, opts, tag) {
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
       }
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: captureTimeout(120000) })
       if (!await page.evaluate(() => !!window.__gg?.ready)) await page.waitForTimeout(800)
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })
@@ -359,7 +374,7 @@ async function runSuite(url, opts, tag) {
       // Slow frames stretch the run, but a build this slow has already failed.
       page.setDefaultTimeout(opts.flight * 10000 + 60000)
       results.route = await runScenario(page, cdp, 'route', opts,
-        () => page.evaluate(`(${flyRoute})(${opts.flight})`), shot)
+        () => page.evaluate(`(${flyRoute})(${opts.flight}, ${JSON.stringify(opts.weather)}, ${opts.scale})`), shot)
       await page.evaluate(() => {
         window.__perf.where = null
         window.__gg.stage.lock(null)

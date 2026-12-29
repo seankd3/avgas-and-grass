@@ -67,9 +67,18 @@ export function layRoute({ strips, bounds, altitude }, seconds) {
   }
 }
 
+/** What each kind of weather has left on the ground by the time the route is flown. */
+export const lying = { rain: { soak: 1, fresh: 0, frozen: false }, snow: { soak: 0, fresh: 0.2, frozen: true } }
+
 /** Page script: fly the route once, a sixtieth of a second a frame, then resolve. */
-export const flyRoute = `async (seconds) => {
+export const flyRoute = `async (seconds, weather = 'clear', scale) => {
   const gg = window.__gg
+  // Hours of that weather lie on the ground, on builds that keep count of it.
+  const ground = (${JSON.stringify(lying)})[weather], exposure = gg.tracks?.exposure
+  if (ground && exposure) {
+    const advance = exposure.advance
+    exposure.advance = function (...args) { advance.apply(this, args); Object.assign(this, ground) }
+  }
   const route = (${layRoute})(gg.land, seconds)
   let frame = 0
   let landed
@@ -77,7 +86,7 @@ export const flyRoute = `async (seconds) => {
   const where = { t: 0, leg: '', x: 0, z: 0 }
   window.__perf.where = where
   gg.stage.lock({
-    mode: 'flight', cockpit: true, hour: 14, preset: 'clear', fixedDt: 1 / 60,
+    mode: 'flight', cockpit: true, hour: 14, preset: weather, scale, fixedDt: 1 / 60,
     holdPlane(p) {
       const at = route.at(frame / 60)
       p.x = at.x; p.y = at.y; p.z = at.z

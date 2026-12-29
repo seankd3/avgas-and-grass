@@ -770,6 +770,8 @@ export function terrain(
             }
           }
           #endif
+          // Under whole turf a trace of rock never shows, yet costs as much as a cliff.
+          rock *= smoothstep(.15,.22,rock);
           float rockBase = rock;
           ${highCountry}
           ${tideline}

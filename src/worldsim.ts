@@ -457,10 +457,10 @@ function bed(data: Region, i: number) {
 }
 
 // Round off the facets of dry land with a cubic through the same nodes, and
-// report how much bare rock to add. Zero over the whole of any cell that
-// touches water.
+// report how much bare rock to add, and where it is a wall past 45 degrees.
+// Zero over the whole of any cell that touches water.
 export function ruggedness(data: Region, x: number, z: number) {
-  const none = { crag: 0, rise: 0 }
+  const none = { crag: 0, wall: 0, rise: 0 }
   const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.floor(u), b = Math.floor(v)
   if (a < 2 || b < 2 || a > width - 4 || b > width - 4) return none
@@ -480,16 +480,27 @@ export function ruggedness(data: Region, x: number, z: number) {
     (1 - tz) * ((1 - tx) * p + tx * q) + tz * ((1 - tx) * r + tx * s)
   const dry = mix(c0, c1, c2, c3)
   if (!dry) return none
-  const steep = (k: number) => {
-    const slope = Math.hypot(h[k + 1] - h[k - 1], h[k + width] - h[k - width]) / (20 * step)
-    const t = clip((slope - 0.42) / 0.5, 0, 1)
-    return t * t * (3 - 2 * t)
+  // Ease from node to node. A straight mix would crease a cliff along every line of the survey.
+  const ease = (t: number) => t * t * (3 - 2 * t), ex = ease(tx), ez = ease(tz)
+  const blend = (f: (k: number) => number) => (1 - ez) * ((1 - ex) * (c0 && f(i)) + ex * (c1 && f(i + 1))) +
+    ez * ((1 - ex) * (c2 && f(i + width)) + ex * (c3 && f(i + width + 1)))
+  const past = (from: number, over: number) => (k: number) =>
+    ease(clip((Math.hypot(h[k + 1] - h[k - 1], h[k + width] - h[k - width]) / (20 * step) - from) / over, 0, 1))
+  let crag = blend(past(0.42, 0.5))
+  const wall = crag && blend(past(1, 0.35))
+  if (crag) {
+    // Ribs and beds need a mountainside. On a short steep bank they would stand as fangs.
+    const reach = Math.min(5, a, b, width - 3 - a, width - 3 - b), down = reach * width
+    const tall = (k: number) => {
+      const high = Math.max(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down])
+      return ease(clip((high - Math.min(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - 200) / 400, 0, 1))
+    }
+    crag *= blend(tall)
   }
-  const crag = mix(c0 && steep(i), c1 && steep(i + 1), c2 && steep(i + width), c3 && steep(i + width + 1))
   const across = (k: number) => cubic(h[k - 1], h[k], h[k + 1], h[k + 2], tx)
   const curved = cubic(across(i - width), across(i), across(i + width), across(i + 2 * width), tz)
   const flat = mix(h[i], h[i + 1], h[i + width], h[i + width + 1])
-  return { crag, rise: dry * (curved - flat) * 0.1 }
+  return { crag, wall, rise: dry * (curved - flat) * 0.1 }
 }
 
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {

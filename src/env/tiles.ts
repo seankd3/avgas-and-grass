@@ -47,6 +47,8 @@ type TerrainPool = ReturnType<typeof fixedTilePool>
 type TerrainBucket = {
   pool: TerrainPool
   cx: number
+  /** Metres from its middle to each side. */
+  half: number
   cz: number
 }
 // The far canopy lifts the land by up to 11 m in the shader, and the simulated
@@ -170,7 +172,7 @@ export function stream(
         }
       }
       scene.add(pool.mesh)
-      bucket = { pool, cx, cz }
+      bucket = { pool, cx, cz, half: span / 2 }
       terrainBuckets.set(key, bucket)
     }
     return { key, pool: bucket.pool }
@@ -793,11 +795,11 @@ export function stream(
         dirtyTerrainBuckets.clear()
       }
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
-      // Bands by distance, so near valleys write depth before far ridges.
-      for (const { pool, cx, cz } of terrainBuckets.values()) {
+      // Order them by the distance to their nearest side, so near valleys write depth before far ridges.
+      for (const { pool, cx, cz, half } of terrainBuckets.values()) {
         if (!pool.mesh.visible) continue
-        const band = Math.min(19, Math.floor(Math.hypot(cx - p.x, cz - p.z) / 1000))
-        pool.mesh.renderOrder = landOrder + band * 0.04
+        const near = Math.hypot(Math.max(0, Math.abs(cx - p.x) - half), Math.max(0, Math.abs(cz - p.z) - half))
+        pool.mesh.renderOrder = landOrder + Math.min(19, near / 1000) * 0.04
       }
       brushPool.flush(brushMesh)
       treelinePool.flush(treelinePoints)

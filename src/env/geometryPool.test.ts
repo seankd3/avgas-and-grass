@@ -195,3 +195,16 @@ it('reuses a tile slot, follows moved tiles, and keeps its bounds around the hig
   pool.flush()
   expect(pool.mesh.visible).toBe(false)
 })
+
+it('draws solid tiles nearest first, from wherever the camera stands', () => {
+  const card = screen(), scene = new T.Scene()
+  const pool = fixedTilePool(new T.MeshBasicMaterial(), 3, 3, specs, 2, { up: 0, down: 0, out: 0 })
+  scene.add(pool.mesh)
+  const z = [-300, -900, -100, -700, -500]
+  z.forEach((at, tag) => pool.add(chunk(tag, 1, 0, at), new Uint16Array([0, 1, 2])))
+  pool.flush()
+  const order = (camera: T.Camera) => card.render(scene, camera).draws.flatMap(({ start, count }) =>
+    Array.from({ length: count / 3 }, (_, k) => card.held(pool.mesh.geometry.getAttribute('tag') as T.BufferAttribute)[card.held(pool.mesh.geometry.index!)[start + 3 * k]]))
+  expect(order(from(0, 60, 200, 0, 0, -2000))).toEqual([2, 0, 4, 3, 1])
+  expect(order(from(0, 60, -1200, 0, 0, 2000))).toEqual([1, 3, 4, 0, 2])
+})

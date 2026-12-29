@@ -10,6 +10,8 @@ export type Part = {
   /** Elements at the front that every part draws before any part's remainder. */
   first: number
   visible: boolean
+  /** Squared distance from the camera that last looked, when parts are drawn nearest first. */
+  away?: number
 }
 /** Metres that shaders may push a vertex outside its box. */
 export type Reach = { up: number; down: number; out: number }
@@ -67,7 +69,7 @@ function runList() {
 }
 type Runs = ReturnType<typeof runList>
 
-function select(parts: Iterable<Part | undefined>, reach: Reach, runs: Runs, camera?: T.Camera, scene?: T.Object3D) {
+function select(parts: Iterable<Part | undefined>, reach: Reach, runs: Runs, camera?: T.Camera, scene?: T.Object3D, nearFirst = false) {
   runs.clear()
   const ridges = scene && camera && ridgesOf(scene)
   const shaded = !!ridges && ridges.look(camera)
@@ -78,6 +80,15 @@ function select(parts: Iterable<Part | undefined>, reach: Reach, runs: Runs, cam
     if (camera && (outside(part.box, reach) || (shaded && ridges.hides(part.box, reach.up, reach.out)))) continue
     runs.add(part.start, part.first)
     seen.push(part)
+  }
+  // What stands in front goes down first, so nothing behind it is painted for nothing.
+  if (camera && nearFirst) {
+    const e = camera.matrixWorld.elements, x = e[12], y = e[13], z = e[14]
+    for (const part of seen) {
+      const { x0, y0, z0, x1, y1, z1 } = part.box
+      part.away = Math.max(x0 - x, x - x1, 0) ** 2 + Math.max(y0 - y, y - y1, 0) ** 2 + Math.max(z0 - z, z - z1, 0) ** 2
+    }
+    seen.sort((a, b) => a.away! - b.away!)
   }
   for (const { start, count, first } of seen) runs.add(start + first, count - first)
   seen.length = 0
@@ -95,9 +106,9 @@ export function drawnRuns(object: T.Object3D) {
 /**
  * Draw only the parts this camera can see. The buffers never change for it:
  * three.js draws the first run, and one more call draws the others while its
- * program and buffers are still bound.
+ * program and buffers are still bound. `nearFirst` is for solid ground.
  */
-export function drawParts(object: T.Mesh | T.Points, parts: Iterable<Part | undefined>, reach: Reach) {
+export function drawParts(object: T.Mesh | T.Points, parts: Iterable<Part | undefined>, reach: Reach, nearFirst = false) {
   const runs = runList()
   batches.set(object, parts)
   const { onBeforeRender } = object
@@ -128,7 +139,7 @@ export function drawParts(object: T.Mesh | T.Points, parts: Iterable<Part | unde
   }
   object.onBeforeRender = (...args) => {
     onBeforeRender.apply(object, args)
-    select(parts, reach, runs, args[2], args[1])
+    select(parts, reach, runs, args[2], args[1], nearFirst)
     first()
   }
   object.onAfterRender = rest

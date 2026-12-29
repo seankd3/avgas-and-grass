@@ -80,7 +80,7 @@ export function fixedTilePool(
   mesh.matrixAutoUpdate = false
   mesh.matrixWorldAutoUpdate = false
   mesh.visible = false
-  drawParts(mesh, slots, reach)
+  drawParts(mesh, slots, reach, true)
 
   function add(arrays: Record<string, Float32Array>, localIndices: T.TypedArray, visible = true): FixedTileHandle {
     const slot = freeSlots.pop() ?? slots.length

@@ -104,7 +104,8 @@ export const highCountry = /* glsl */ `
       Cut cut = cutRock(inRock,faceInRock,blockSize,habit.x,habit.y,40*k,foot);
       // Great joints open only here and there on a mountain. Close to, the
       // smaller ones show everywhere.
-      if(k<2) seen *= max(smoothstep(.45,.8,landNoise((inRock.xy+.8*inRock.z)/(k==0 ? 190. : 67.))),k==0 ? 0. : 1.-smoothstep(.15,.5,foot));
+      float close = k==1 ? 1.-smoothstep(.15,.5,foot) : 0.;
+      if(k<2 && close<1.) seen *= max(smoothstep(.45,.8,landNoise((inRock.xy+.8*inRock.z)/(k==0 ? 190. : 67.))),close);
       // Some blocks stand whole and others are shattered through.
       seen *= broken;
       broken *= mix(.3,1.,smoothstep(.3,.62,cut.dice.z));

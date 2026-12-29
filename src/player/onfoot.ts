@@ -800,7 +800,7 @@ export async function onFoot(d: Deps) {
       d.plane.swap(d.floats?.(), d.skis?.())
       sfx.thud(1)
       if (d.plane.floats === afloat) return
-      // Hank tows it to the water or back to the strip, and the pilot rides along.
+      // The shop tows it to the water or back to the strip, and the pilot rides along.
       d.moved?.()
       phys.syncPlane(true)
       stand(outsidePose(new T.Vector3()))

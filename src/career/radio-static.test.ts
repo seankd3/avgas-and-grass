@@ -51,7 +51,7 @@ describe('radio static', () => {
     const input = audio.node('mix-input')
     const radio = new Radio({ altitude: () => 0, output: () => input as unknown as AudioNode })
     radio.ear = { kind: 'cockpit', at: { x: 0, y: 300, z: 0 } }
-    radio.say({ speaker: 'marge', text: 'Cub two one, winds calm, strip is dry', from: 'sky', urgent: false })
+    radio.say({ speaker: 'fss', text: 'Cub two one, winds calm, strip is dry', from: 'sky', urgent: false })
     radio.update()
     expect(radio.idle).toBe(false) // keyed up and on air
     const keyed = audio.calls.length

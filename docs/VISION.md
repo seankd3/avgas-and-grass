@@ -2,6 +2,10 @@
 
 Design decisions, newest first.
 
+## 2026-12-29 Open sandbox
+
+Let the player set the goal. Flight, exploration, construction and repairs stand on their own. Work orders are optional. Keep radio reports about traffic, weather and conditions. Leave out named characters, scripted scenes, surprise assignments and campaign endings.
+
 ## 2026-12-16 Workshop and field
 
 **One machine, two ways to work on it.** The same parts, connections, damage and physics carry from the workshop into the field and back.
@@ -26,7 +30,7 @@ See the [workshop progression](ROADMAP.md#workshop-progression) for one way to c
 - **Realistic flight, not arcade.** The stick sets pitch and roll rates and the plane holds attitude when released (Sean: "a lot better"). Next: a realistic aerodynamic model, with trim on the D-pad and a trim indicator. Trim should move slowly.
 - **Themed UI.** The UI looked generic. Menus should feel like 1997 Alaska bush aviation, and in the long run the menus should become physical too.
 - **Seamless live development.** Changes land while playing with no refresh or interruption. Fullscreen stays on. Each change shows a notification.
-- **Models:** GPT-6.3 Astra for all graphics, modelling and visual work. Gemini 4 Neon for performance optimization. Claude Opus for gameplay, systems, story and integration.
+- **Models:** GPT-6.3 Astra for all graphics, modelling and visual work. Gemini 4 Neon for performance optimization. Claude Opus for gameplay, systems and integration.
 - **Hardware:** always render on the RTX 3050 Ti, never the Intel iGPU. Launch the live game with `gg-play`. Hold 60 fps at minimum.
 - **The plane:** an authentic, highly detailed Piper Cub type (PA-18 Super Cub).
 - **Weather:** advanced weather: volumetric fog and clouds, rain, snow (thick, like water streaming across the glass), turbulence, icing, and rain drumming on the windshield.

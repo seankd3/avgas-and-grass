@@ -9,14 +9,14 @@ import { migrate } from '../save'
 import { flat, places } from './fixtures'
 
 function setup() {
-  const c = new Career(places, freshState(7), { altitude: flat, story: false })
+  const c = new Career(places, freshState(7), { altitude: flat })
   c.advance(1)
   const job = c.state.board.find(j => j.circuit)!
   expect(c.accept(job.id)).toBe(true)
   return { c, job, port: freight(() => c, () => {}) }
 }
 function restore(c: Career) {
-  return new Career(places, migrate(JSON.parse(JSON.stringify(c.state)), 7), { altitude: flat, story: false })
+  return new Career(places, migrate(JSON.parse(JSON.stringify(c.state)), 7), { altitude: flat })
 }
 
 it('slides loose cargo once, re-centres it under straps and treats older loads as secured', () => {
@@ -168,97 +168,4 @@ it('reads prototype groundSpeed getter from Plane into career observe() in headw
   c.state.plane.damage.parts.frame = 0.6
   c.observe(sample, 0)
   expect(c.repair('damage')).toBe(true)
-})
-
-it('shows seated passengers in the rear cabin when aboard and hides them on the ground', async () => {
-  const T = await import('three')
-  const { builtinCargo } = await import('../props')
-  const { createPeople } = await import('../people')
-  const scene = new T.Scene()
-  const aircraft = new T.Group()
-  const people = createPeople(scene, () => ({ height: flat, depth: () => 0, clear: () => true }))
-  const port = builtinCargo(people)
-  port.attachAircraft?.(aircraft)
-  const cargo = {
-    spec: { id: 'pax-1', job: 'j1', label: 'Ada', name: 'Ada', kind: 'passenger' as const, passenger: true, kg: 72, m3: 0.25 },
-    at: 'pad' as const,
-    x: 4,
-    z: 6,
-  }
-  port.spawn(cargo, 'Otter Bar', 1)
-  people.ready()
-  const body = people.get('pax-1')!.body!.mesh
-  const cabin = aircraft.getObjectByName('career-passengers')!
-  expect(body.parent).toBe(scene)
-  expect(port.targets()).toHaveLength(1)
-
-  port.move({ ...cargo, at: 'aboard' })
-  expect(body.parent).toBe(cabin)
-  expect(port.targets()).toHaveLength(0)
-
-  port.move({ ...cargo, at: 'ground', x: 10, z: 12 })
-  expect(body.parent).toBe(scene)
-  expect(people.get('pax-1')!.walk).toMatchObject({ x: 10, z: 12 })
-  port.dispose()
-  people.dispose()
-})
-
-it('refuses passenger boarding through a closed cabin door and allows it once opened', async () => {
-  const T = await import('three')
-  const { createCareer } = await import('../index')
-  const prevDoc = (globalThis as any).document
-  const prevAdd = (globalThis as any).addEventListener
-  const prevRem = (globalThis as any).removeEventListener
-  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) })
-  ;(globalThis as any).document = { createElement: () => ({ width: 256, height: 128, getContext: () => ctx }) }
-  ;(globalThis as any).addEventListener = () => {}
-  ;(globalThis as any).removeEventListener = () => {}
-  try {
-    const scene = new T.Scene()
-    const aircraft = new T.Group()
-    let open = false
-    const api = createCareer(scene, {
-      strips: places.map((p) => ({ ...p, cos: 1, sin: 0 })),
-      altitude: flat,
-      doorOpen: () => open,
-      legs: false,
-    })
-    api.attachCockpit(aircraft)
-    const m = api.model()
-    const id = 'pax-door-test'
-    m.state.cargo[id] = {
-      spec: { id, job: 'j1', label: 'Ada', name: 'Ada', kind: 'passenger', passenger: true, kg: 72, m3: 0.25 },
-      at: 'following',
-      x: places[0].x + 1,
-      z: places[0].z + 1,
-    }
-    const cam = new T.PerspectiveCamera(70, 1, 0.1, 100)
-    // Door box is at (0.55, 0.55, 0.15) on aircraft at origin (world = aircraft local).
-    aircraft.position.set(places[0].x, places[0].y, places[0].z)
-    aircraft.updateMatrixWorld(true)
-    const doorPos = new T.Vector3(places[0].x + 0.55, places[0].y + 0.55, places[0].z + 0.15)
-    cam.position.set(doorPos.x + 1.2, doorPos.y, doorPos.z)
-    cam.lookAt(doorPos)
-    cam.updateMatrixWorld(true)
-    const world = {
-      mode: 'walk' as const,
-      plane: { x: places[0].x, y: places[0].y, z: places[0].z, heading: 0, speed: 0, ground: true, crash: '', touchdown: 0, throttle: 0, agl: 0 },
-      camera: cam,
-      eye: cam.position.clone(),
-    }
-    api.update(0.05, world)
-    api.update(0.05, world)
-    expect(api.hovered()?.kind).toBe('door')
-    expect(api.interact()).toBe('Open the door first')
-    expect(m.state.cargo[id].at).toBe('following')
-
-    open = true
-    expect(api.interact()).toBeNull()
-    expect(m.state.cargo[id].at).toBe('aboard')
-    api.dispose()
-  } finally {
-    ;(globalThis as any).document = prevDoc
-    ;(globalThis as any).addEventListener = prevAdd
-    ;(globalThis as any).removeEventListener = prevRem
-  }
 })

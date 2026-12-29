@@ -22,13 +22,12 @@ function fly(c: Career, from: { x: number; z: number }, to: { x: number; z: numb
   c.observe(sample({ ground: true, speed: 20, touchdown: 1, x: to.x, z: to.z }), 0.1)
   for (let i = 0; i < 5; i++) c.observe(sample({ ground: true, speed: 0, x: to.x, z: to.z }), 0.1)
 }
-// A career with a job taken from the home strip: freight only (with at least `loads` of it), or
-// a passenger and their gear.
-function setup(passenger = false, loads = 1) {
+// A job taken from the home strip with at least the requested number of loads.
+function setup(loads = 1) {
   let model = new Career(places, freshState(7), { altitude: flat })
   model.advance(60)
   const job = model.state.board.find(
-    (j) => j.cargo.some((x) => x.passenger) === passenger && j.cargo.length >= loads && places.find((p) => p.id === j.from)!.home,
+    (j) => j.cargo.length >= loads && places.find((p) => p.id === j.from)!.home,
   )!
   expect(model.accept(job.id)).toBe(true)
   const port = freight(() => model, () => {})
@@ -45,14 +44,11 @@ function apply(have: Map<string, Place>, want: Parameters<typeof reconcile>[1]) 
 }
 
 describe('job freight on foot', () => {
-  it('lists only what a person carries, and loads it through the doorway', () => {
-    const { model, job, port } = setup(true)
-    const person = job.cargo.find((c) => c.passenger)!
-    const gear = job.cargo.filter((c) => !c.passenger)
+  it('lists each piece of freight, and loads it through the doorway', () => {
+    const { model, job, port } = setup()
+    const gear = job.cargo
     expect(port.list().map((l) => l.id).sort()).toEqual(gear.map((c) => c.id).sort())
     expect(port.list().every((l) => l.at === 'ground' && l.to === places.find((p) => p.id === job.to)!.name)).toBe(true)
-    // Passengers keep their own flow: they follow and board through the career's door.
-    expect(port.load(person.id)).toBe('Not here')
     expect(port.load(gear[0].id)).toBe(true)
     expect(model().state.cargo[gear[0].id].at).toBe('aboard')
     expect(port.list().find((l) => l.id === gear[0].id)).toMatchObject({ at: 'aboard', station: 'rear' })
@@ -99,7 +95,7 @@ describe('job freight on foot', () => {
   })
 
   it('keeps a delivered load where it was set down until the rest of the job is in', () => {
-    const { model, job, port } = setup(false, 3)
+    const { model, job, port } = setup(3)
     const to = places.find((p) => p.id === job.to)!
     const [a] = job.cargo.map((x) => x.id)
     expect(port.load(a)).toBe(true)
@@ -111,7 +107,7 @@ describe('job freight on foot', () => {
   })
 
   it('never duplicates or loses a load across a save and reload, or a live swap', () => {
-    const { model, set, job, port } = setup(false, 3)
+    const { model, set, job, port } = setup(3)
     const [a, b, c] = job.cargo.map((x) => x.id)
     const have = new Map<string, Place>()
     apply(have, port.list())

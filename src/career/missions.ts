@@ -9,7 +9,6 @@ import { between, int, mix, pick, rng, weighted, type Rng } from './rng'
 
 export type Kind =
   | 'mail' | 'freight' | 'mine' | 'hunter' | 'angler' | 'fuel' | 'clinic' | 'haul' | 'meat' | 'pickup'
-  | 'medical' | 'search'
 export type CargoKind =
   | 'sack' | 'crate' | 'box' | 'can' | 'drum' | 'cooler' | 'bottle' | 'duffel' | 'rifle' | 'rods'
   | 'passenger' | 'lumber' | 'stove' | 'meat'
@@ -25,15 +24,6 @@ export interface CargoSpec {
   hazmat?: boolean
   passenger?: boolean
   name?: string
-  hurt?: 'leg' | 'arm' | 'cold' | 'slow' // how a passenger moves: limping, nursing an arm, chilled through, or just slowly
-}
-export interface Search {
-  x: number
-  z: number
-  what: 'hunters' | 'plane'
-  elt: boolean
-  smoke: boolean
-  near: string // place id the search is described from
 }
 export interface Job {
   id: string
@@ -51,25 +41,10 @@ export interface Job {
   trips: number
   weather: { maxWindKt: number; minVisKm: number }
   notes: string[]
-  search?: Search
   available?: number // the load waits at the origin until this time
   returnDays?: number // books the return pickup when delivered
   circuit?: { second: string; home: string }
-  scenario?: string
-  vars?: Record<string, string>
-  optional?: boolean // a radio call: nothing is held against you if you don't go
 }
-
-// Each first name with the build and voice of the person who carries it (src/career/people).
-const given = {
-  Dale: 'm', Gary: 'm', Wes: 'm', Earl: 'm', Norm: 'm', Curt: 'm', Lyle: 'm', Duane: 'm', Rick: 'm', Vern: 'm', Doug: 'm', Terry: 'm',
-  Linda: 'f', Carol: 'f', Darlene: 'f', Sue: 'f', Joanne: 'f', Marlys: 'f', Pete: 'm', Arnie: 'm', Randy: 'm', Glen: 'm',
-} as const
-export const firstNames = Object.keys(given)
-export const sexOf = (name: string): 'f' | 'm' | undefined => given[name.split(' ')[0] as keyof typeof given]
-export const lastNames = ['Whitcomb', 'Lunde', 'Pruitt', 'Hagen', 'Sorensen', 'Tulley', 'Ostrander', 'Kessler', 'Brandt',
-  'McAllister', 'Fenske', 'Iverson', 'Dahlquist', 'Petrie', 'Gustafson', 'Rasmussen', 'Nicolai', 'Esai', 'Demientieff']
-export const person = (r: Rng) => pick(r, firstNames) + ' ' + pick(r, lastNames)
 
 export interface Context {
   seed: number
@@ -109,7 +84,6 @@ const cabins: PlaceType[] = ['homestead', 'camp', 'bar', 'beach', 'strip'] // gr
 
 type Draft = Omit<Job, 'id' | 'serial' | 'pay' | 'trips' | 'customer' | 'posted' | 'cargo'> & {
   cargo: Omit<CargoSpec, 'id' | 'job'>[]
-  passengers?: number
 }
 interface Template {
   kind: Kind
@@ -158,7 +132,7 @@ const templates: Template[] = [
         kind: 'freight', title: 'Store freight', from: base.id, to: dest.id, cargo,
         deadline: at(dayOf(posted) + int(r, 1, 2), 18), urgent: false,
         weather: { maxWindKt: 25, minVisKm: 3 },
-        notes: cargo.some((c) => c.fragile) ? ['EGGS. Land soft.'] : ['Walt has the bill of lading.'],
+        notes: cargo.some((c) => c.fragile) ? ['EGGS. Land soft.'] : ['Bill of lading enclosed.'],
       }
     },
   },
@@ -176,7 +150,7 @@ const templates: Template[] = [
         kind: 'mine', title: 'Mining camp resupply', from: base.id, to: dest.id, cargo,
         deadline: at(dayOf(posted) + 1, 12), urgent: r() < 0.25,
         weather: { maxWindKt: 22, minVisKm: 5 },
-        notes: ['Wash plant is down until the part arrives.', 'Lloyd meets you with the loader.'],
+        notes: ['Wash plant is down until the part arrives.', 'Unload by the loader.'],
       }
     },
   },
@@ -185,17 +159,15 @@ const templates: Template[] = [
     make(r, places, base, posted) {
       const dest = chooseDest(r, places, moose)
       if (!dest) return
-      const who = person(r)
       return {
-        kind: 'hunter', title: 'Moose hunter drop-off', from: base.id, to: dest.id,
+        kind: 'hunter', title: 'Hunting equipment', from: base.id, to: dest.id,
         cargo: [
-          { label: who, kind: 'passenger', kg: Math.round(between(r, 78, 104)), m3: 0, passenger: true, name: who },
           { label: 'Duffel & tent', kind: 'duffel', kg: Math.round(between(r, 18, 27)), m3: 0.12 },
           { label: 'Rifle case', kind: 'rifle', kg: 6, m3: 0.03 },
         ],
         deadline: at(dayOf(posted) + 1, 12), urgent: false, returnDays: int(r, 3, 6),
         weather: { maxWindKt: 18, minVisKm: 5 },
-        notes: [`Hunter: ${who}.`, 'Book the pickup at the drop-off.', 'No meat in the cabin without bags.'],
+        notes: ['Return pickup included.', 'Use game bags for meat.'],
       }
     },
   },
@@ -204,17 +176,15 @@ const templates: Template[] = [
     make(r, places, base, posted) {
       const dest = chooseDest(r, places, ['bar', 'beach', 'lake', 'camp'])
       if (!dest) return
-      const who = person(r)
       return {
-        kind: 'angler', title: 'Silver salmon fisherman', from: base.id, to: dest.id,
+        kind: 'angler', title: 'Fishing equipment', from: base.id, to: dest.id,
         cargo: [
-          { label: who, kind: 'passenger', kg: Math.round(between(r, 70, 98)), m3: 0, passenger: true, name: who },
           { label: 'Rod tube', kind: 'rods', kg: 4, m3: 0.02 },
           { label: 'Cooler', kind: 'cooler', kg: Math.round(between(r, 9, 16)), m3: 0.07 },
         ],
         deadline: at(dayOf(posted), 15), urgent: false, returnDays: int(r, 1, 2),
         weather: { maxWindKt: 18, minVisKm: 5 },
-        notes: [`${who}, Kettle River Lodge guest.`, 'Silvers are running.'],
+        notes: ['Fishing equipment. Return pickup included.'],
       }
     },
   },
@@ -255,7 +225,6 @@ const templates: Template[] = [
       const short = places.filter((p) => !p.home && usable(p) && cabins.includes(p.type)).sort((a, b) => difficulty(b) - difficulty(a))
       const dest = short.length ? short[Math.floor(r() * Math.min(2, short.length))] : undefined
       if (!dest) return
-      const who = person(r)
       const cargo = [
         { label: 'Lumber, 2x6x6', kind: 'lumber' as const, kg: 34, m3: 0.11 },
         { label: 'Lumber, 2x6x6', kind: 'lumber' as const, kg: 34, m3: 0.11 },
@@ -267,7 +236,7 @@ const templates: Template[] = [
         kind: 'haul', title: 'Cabin outfit', from: base.id, to: dest.id, cargo,
         deadline: at(dayOf(posted) + 3, 18), urgent: false,
         weather: { maxWindKt: 20, minVisKm: 5 },
-        notes: [`${who} is building before snow.`, 'Short, rough strip. Light loads.'],
+        notes: ['Building supplies.', 'Short, rough strip. Light loads.'],
       }
     },
   },
@@ -295,10 +264,9 @@ function finish(d: Draft, t: Template, ctx: Context, places: readonly Place[], p
     to = places.find((p) => p.id === d.to)!
   const id = 'wo' + serial
   const cargo = d.cargo.map((c, i) => ({ ...c, id: id + '-' + i, job: id }))
-  const freight = cargo.filter((c) => !c.passenger).reduce((s, c) => s + c.kg, 0)
-  const passengers = cargo.filter((c) => c.passenger).length
+  const freight = cargo.reduce((s, c) => s + c.kg, 0)
   const capacity = tripCapacity(from, ctx.kit)
-  const trips = Math.max(passengers, Math.ceil(cargo.reduce((s, c) => s + c.kg, 0) / capacity))
+  const trips = Math.ceil(freight / capacity)
   const quote: Quote = {
     kg: freight,
     meters: distance(from, to),
@@ -329,11 +297,10 @@ export function generateBoard(places: readonly Place[], dayNumber: number, ctx: 
   return jobs
 }
 
-// The return leg booked when a hunter or fisherman is dropped off.
+// The return leg booked when equipment is delivered.
 export function returnLeg(job: Job, now: number, serial: number, ctx: Context, places: readonly Place[]): Job {
   const id = 'wo' + serial
   const pickupDay = dayOf(now) + (job.returnDays ?? 3)
-  const people = job.cargo.filter((c) => c.passenger)
   const r = rng(mix(ctx.seed, 'return', job.id))
   const cargo = [
     ...job.cargo.map((c, i) => ({ ...c, id: id + '-' + i, job: id })),
@@ -342,15 +309,15 @@ export function returnLeg(job: Job, now: number, serial: number, ctx: Context, p
       : []),
   ]
   const from = places.find((p) => p.id === job.to)!
-  const trips = Math.max(people.length, Math.ceil(cargo.reduce((s, c) => s + c.kg, 0) / tripCapacity(from, ctx.kit)))
+  const trips = Math.max(1, Math.ceil(cargo.reduce((s, c) => s + c.kg, 0) / tripCapacity(from, ctx.kit)))
   return {
     ...job,
-    id, serial, kind: 'pickup', title: (job.kind === 'hunter' ? 'Hunter' : 'Fisherman') + ' pickup',
+    id, serial, kind: 'pickup', title: (job.kind === 'hunter' ? 'Hunting gear' : 'Fishing gear') + ' pickup',
     from: job.to, to: job.from, cargo, trips,
     posted: now, available: at(pickupDay, 9), deadline: at(pickupDay, 19), urgent: false,
     returnDays: undefined,
     pay: Math.round(job.pay * (cargo.length > job.cargo.length ? 1.25 : 1)),
-    notes: [`${people.map((p) => p.name).join(', ')} waiting at ${from.name}.`, 'Do not leave them out there.'],
+    notes: [`Collect equipment at ${from.name}.`],
   }
 }
 

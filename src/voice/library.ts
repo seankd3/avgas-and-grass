@@ -1,4 +1,4 @@
-// Pre-rendered character speech (tools/voices). The manifest lists every clip per speaker; a line
+// Pre-rendered radio speech (tools/voices). The manifest lists every clip per speaker; a line
 // plays as one whole clip when it was rendered as written, or is joined from shorter clips (place
 // names, numbers, the fixed parts of a template) when it has parts that change. Lines that can't
 // be covered either way fall back to the browser's speech synthesis.
@@ -107,5 +107,5 @@ export interface Neural {
   speed: number
   pitch: number
 }
-// The developer's crew radio under `npm run live`: a voice no character in the story has.
+// The developer's crew radio under `npm run live`: separate from the traffic voices.
 export const crewVoice: Neural = { blend: 'bm_george:0.7,bm_fable:0.3', speed: 1.06, pitch: 1 }

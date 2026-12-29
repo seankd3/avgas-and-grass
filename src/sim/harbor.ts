@@ -7,7 +7,7 @@ import { freshwaterKind } from '../worldsim'
 export type Harbor = { x: number; z: number; y: number; heading: number; length: number }
 export const wadeable = 1.2 // m of water a pilot can stand in
 const run = 600 // m, twice what a loaded Cub needs
-const near = 150 // m off home ground that Hank's trailer reaches, from the strip or the harbor
+const near = 150 // m off home ground that the tow trailer reaches, from the strip or the harbor
 
 // How far there is water ahead, with room at both wingtips that widens for drift on the way out.
 function clear(x: number, z: number, heading: number) {
@@ -40,7 +40,7 @@ export function harbor(): Harbor | undefined {
     }
   return undefined
 }
-/** Whether an airplane is near enough to Hank's shop to have its wheels and floats changed. */
+/** Whether an airplane is near enough to the shop to have its wheels and floats changed. */
 export function atHome(x: number, z: number) {
   if (stripDistance(strips[0], x, z) < near) return true
   const h = harbor()

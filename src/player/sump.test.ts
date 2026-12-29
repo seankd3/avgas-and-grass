@@ -13,7 +13,7 @@ it('drains the water from the sumps and the line, and says when the fuel runs cl
   expect(systems.fuel.water).toBe(0)
   expect(diagnoseSystems(systems.wear).findings.some((f) => f.job === 'fuel-sump')).toBe(false)
   expect(drainSump(systems)).toBe('Fuel ran clear')
-  // It drains water only: dirt on the screen waits for Hank.
+  // It drains water only: dirt on the screen requires service.
   systems.wear.filter = 0.3
   drainSump(systems)
   expect(systems.wear.filter).toBe(0.3)

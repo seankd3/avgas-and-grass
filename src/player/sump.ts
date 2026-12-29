@@ -1,6 +1,6 @@
 // The gascolator's quick drain under the cowl, worked on foot before a flight: push the valve up
 // with the sampler cup until the fuel runs clear. What it drains is the systems' own water
-// (src/systems/maintenance's `fuel-sump` job), so the engine and Hank's squawk sheet see it gone.
+// (src/systems/maintenance's `fuel-sump` job), so the engine and the squawk sheet see it gone.
 import type { ServiceJob, ServiceTarget, SystemsWear } from '../systems/maintenance'
 
 export type Sumped = {

@@ -1,5 +1,5 @@
 // What hitting things does to N72AK. The airplane is a set of parts, each from 0 (as it left
-// Hank's shop) to 1 (destroyed). Damage comes only from cause: how hard and in what direction a
+// the shop) to 1 (destroyed). Damage comes only from cause: how hard and in what direction a
 // contact point (a wheel, the tail, a wingtip, the propeller's arc, the belly, the nose, the top)
 // meets the ground, the water or a tree. Damage then changes the numbers the flight model already
 // flies by: drag, each wing's lift, the controls' authority, the gear's springs and geometry, the
@@ -636,7 +636,7 @@ export function obstacle(s: State, t: Tracker, what: 'cabin' | 'left' | 'right',
 }
 
 // ── Repairs ──────────────────────────────────────────────────────────────────────────────────
-// Hank's shop: parts and labour in 1997 dollars, and his hours. Each part's price is for a full
+// the shop: parts and labour in 1997 dollars, and hours. Each part's price is for a full
 // replacement; less damage costs its share (judgement, from period Univair and Cub Crafters
 // prices: a 74DM6 prop overhaul $450 or new $1,700; a gear vee $900; a wing tip bow and recover
 // $1,100; a sudden-stoppage teardown $3,500; a Plexiglas windshield $380 plus fitting).

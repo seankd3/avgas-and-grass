@@ -11,8 +11,6 @@ import { advice, phrase, stuck } from './ground'
 import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
-import { whereIs } from '../names'
-import { distance } from './places'
 import { rng, mix, type Rng } from './rng'
 
 export const type = "'Courier New', 'IBM Plex Mono', monospace"
@@ -91,20 +89,10 @@ function stamp(c: CanvasRenderingContext2D, s: string, x: number, y: number, ang
 }
 const money = (n: number) => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const kg = (n: number) => Math.round(n) + ' kg'
-const compass = (dx: number, dz: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((Math.atan2(dx, -dz) / Math.PI) * 4 + 8) % 8) % 8]
-
-export function searchHint(job: Job, career: Career) {
-  const s = job.search
-  if (!s) return ''
-  const near = career.place(s.near)
-  if (!near) return ''
-  const miles = distance(near, s) / 1609
-  return `${miles < 0.6 ? 'about half a mile' : (Math.round(miles * 2) / 2).toFixed(1) + ' mi'} ${compass(s.x - near.x, s.z - near.z)} of ${near.name}`
-}
 
 // A carbon-copy work order slip, 512 × 680.
 export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base: string) {
-  const r = paper(c, job.scenario ? '#f4efe0' : ['#f3ead2', '#efe6cc', '#f5edd8'][job.serial % 3], job.serial)
+  const r = paper(c, ['#f3ead2', '#efe6cc', '#f5edd8'][job.serial % 3], job.serial)
   const from = career.place(job.from)?.name ?? job.from,
     to = career.place(job.to)?.name ?? job.to
   c.fillStyle = '#e8b9b9'
@@ -122,12 +110,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   }
   row('CUSTOMER', customers[job.customer].name)
   row('JOB', job.title)
-  if (job.search) {
-    row('AREA', searchHint(job, career), false, 19)
-    const known = whereIs(job.search.x, job.search.z)
-    if (known && known.distance < 5000) row('BY', known.note)
-  }
-  else row('FROM', from.toUpperCase(), true)
+  row('FROM', from.toUpperCase(), true)
   row('TO', to.toUpperCase(), true)
   row('DUE', dateText(job.deadline) + '  ' + clockText(job.deadline))
   c.fillRect(24, y - 18, 464, 1)
@@ -158,7 +141,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   text(c, 'PAY', 24, y, `16px ${type}`, '#555')
   text(c, money(job.pay), 130, y + 4, `bold 36px ${type}`)
   y += 22
-  // Marge writes smaller when she has more to say than the slip has room for.
+  // Shrink the notes until they fit on the slip.
   let size = 25, lines: string[] = []
   for (; size > 12; size--) {
     c.font = `${size}px ${hand}`
@@ -166,8 +149,7 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
     if (y + lines.length * size * 1.24 < 656) break
   }
   for (const line of lines) scrawl(c, r, line, 28, (y += size * 1.24), size, blue)
-  if (job.scenario && job.optional) stamp(c, 'RADIO CALL', 360, 600, -0.18)
-  else if (job.urgent) stamp(c, 'URGENT', 380, 600, -0.2)
+  if (job.urgent) stamp(c, 'URGENT', 380, 600, -0.2)
 }
 
 // The pilot's kneeboard pad: active jobs in pencil and a load sheet, 512 × 736.
@@ -195,8 +177,8 @@ export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: nu
     const j = a.job
     const from = career.place(j.from)?.name ?? '',
       to = career.place(j.to)?.name ?? ''
-    scrawl(c, r, `#${j.serial} ${j.title}`, 66, (y += 30), 23, j.scenario ? red : pencil, 430)
-    scrawl(c, r, j.search && !a.found ? searchHint(j, career) : `${from} > ${to}`, 80, (y += 30), 22, pencil, 410)
+    scrawl(c, r, `#${j.serial} ${j.title}`, 66, (y += 30), 23, pencil, 430)
+    scrawl(c, r, `${from} > ${to}`, 80, (y += 30), 22, pencil, 410)
     scrawl(c, r, `by ${clockText(j.deadline)}  ${dateText(j.deadline)}${a.extension ? ' WX ' + a.extension : ''}`, 80, (y += 30), 22, pencil, 410)
     const items = career.cargoOf(j.id)
     // [ ] waiting, [/] aboard, [X] delivered
@@ -266,8 +248,6 @@ export function logbook(c: CanvasRenderingContext2D, career: Career) {
   })
   text(c, 'TOTALS', 30, 620, `bold 16px ${type}`, '#2b3a5c')
   scrawl(c, r, `${career.hours.toFixed(1)} hrs   ${career.landings} ldg`, 120, 620, 22)
-  const saved = career.state.memory.filter((m) => m.saved && m.kind !== 'story').length
-  if (saved) scrawl(c, r, `Saves: ${saved}`, 540, 620, 22, red)
 }
 
 // The business ledger beside the cash box, 512 × 640.
@@ -308,10 +288,10 @@ export function calendar(c: CanvasRenderingContext2D, minutes: number) {
   text(c, 'BERING SEA FUEL & OIL', 16, 30, `bold 17px ${type}`, '#f6e7b4')
   c.fillStyle = '#7fa7c0'
   for (let i = 0; i < 6; i++) c.fillRect(20 + i * 58, 60 + (i % 2) * 14, 40, 60 - (i % 2) * 14)
-  text(c, monthName(minutes) + ' 1997', 16, 186, `bold 28px ${type}`)
-  const d = date(minutes)
-  const first = new Date(Date.UTC(1997, d.getUTCMonth(), 1)).getUTCDay()
-  const days = new Date(Date.UTC(1997, d.getUTCMonth() + 1, 0)).getUTCDate()
+  const d = date(minutes), year = d.getUTCFullYear()
+  text(c, monthName(minutes) + ' ' + year, 16, 186, `bold 28px ${type}`)
+  const first = new Date(Date.UTC(year, d.getUTCMonth(), 1)).getUTCDay()
+  const days = new Date(Date.UTC(year, d.getUTCMonth() + 1, 0)).getUTCDate()
   'SMTWTFS'.split('').forEach((k, i) => text(c, k, 22 + i * 51, 216, `bold 16px ${type}`, i ? '#555' : red))
   const startDate = date(startMinutes)
   for (let n = 1; n <= days; n++) {
@@ -319,7 +299,7 @@ export function calendar(c: CanvasRenderingContext2D, minutes: number) {
     const x = 16 + (cell % 7) * 51,
       y = 248 + Math.floor(cell / 7) * 38
     text(c, String(n), x + 6, y, `18px ${type}`, cell % 7 ? ink : red)
-    const past = n < d.getUTCDate() && !(d.getUTCMonth() === startDate.getUTCMonth() && n < startDate.getUTCDate())
+    const past = n < d.getUTCDate() && !(year === startDate.getUTCFullYear() && d.getUTCMonth() === startDate.getUTCMonth() && n < startDate.getUTCDate())
     if (past) {
       c.strokeStyle = 'rgba(30,30,30,0.7)'
       c.lineWidth = 3
@@ -343,7 +323,7 @@ export function calendar(c: CanvasRenderingContext2D, minutes: number) {
   text(c, `Sunrise ${hm(sunrise)}  Sunset ${hm(sunset)}`, 16, 438, `15px ${type}`, '#555')
 }
 
-// What Hank found on the systems, in a mechanic's shorthand: the run-up's mag drops, the meter on
+// System findings, in a mechanic's shorthand: the run-up's mag drops, the meter on
 // the battery and the belt, the sump cup and the screen, in `celsius`, the air at the shop.
 export function systemsNotes(
   wear: SystemsWear,
@@ -377,7 +357,7 @@ export function systemsNotes(
 // The air at the shop, for the run-up and the battery.
 export const shopCelsius = (career: Career) => career.weatherAt(career.base).temperatureC
 
-// Hank's squawk sheet: what's wrong with the airplane and what it costs to fix, 512 × 704.
+// the squawk sheet: what's wrong with the airplane and what it costs to fix, 512 × 704.
 export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   const r = paper(c, '#f2f2ec', 71)
   const p = career.state.plane
@@ -416,7 +396,7 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
           : []
     const rowHeight = 38 + details.length * 26
     const limit = i + 1 < due.length ? signatureY - 58 : signatureY - 30
-    // Reserve the complete row height before drawing so nothing collides with Hank's signature.
+    // Reserve the complete row height before drawing so nothing collides with the signature line.
     if (y + rowHeight > limit) {
       text(c, `  + ${due.length - i} more`, 44, (y += 26), `16px ${type}`, '#555')
       break
@@ -424,10 +404,10 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
     const o = workOrder(p, w)
     const title = w === 'damage' ? 'ACCIDENT DAMAGE' : isService(w) ? service[w].title : w.toUpperCase()
     scrawl(c, r, `${title}  ${p.rebuild?.includes(w) ? 'paid' : '$' + o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
-    // Hank lists the worst of the damage under its line, and what he found on the systems.
+    // List damage and system findings under the relevant repair.
     for (const line of details) text(c, line, 44, (y += 26), `16px ${type}`, '#555', 440)
   }
-  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue, 460)
+  if (due.length) scrawl(c, r, 'Sign here for the first repair.', 30, signatureY, 22, blue, 460)
 }
 
 // The parts catalog lying open on the counter, at the page the pilot turned to, 512 × 640.
@@ -445,7 +425,7 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   c.font = `22px ${type}`
   wrap(c, u.note, 440).forEach((l, i) => text(c, l, 30, 190 + i * 30, `22px ${type}`, '#444'))
   text(c, '$' + u.price.toLocaleString(), 30, 320, `bold 44px ${type}`, '#8c1d18')
-  text(c, 'Installed by Hank, 4 hrs', 30, 360, `18px ${type}`, '#555')
+  text(c, 'Shop installation, 4 hrs', 30, 360, `18px ${type}`, '#555')
   c.font = `16px ${type}`
   wrap(c, 'Owned: ' + (owned.map((k) => upgrades[k].name).join(', ') || 'stock PA-18'), 450).forEach((l, i) => text(c, l, 30, 410 + i * 20, `16px ${type}`, '#555'))
   c.strokeStyle = ink
@@ -454,14 +434,13 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   text(c, balance >= u.price ? 'Sign to order' : 'Not enough in the cash box', 44, 560, `22px ${hand}`, balance >= u.price ? blue : red)
 }
 
-// A thank-you card for a rescue the world remembers, 384 × 256.
+// Freight receipt on the board, 384 × 256.
 export function note(c: CanvasRenderingContext2D, m: Memory) {
-  const r = paper(c, m.saved ? '#fdf6e3' : '#e9e6df', mix(m.at, m.scenario))
+  const r = paper(c, '#e9e6df', mix(m.at, m.job))
   c.font = `21px ${hand}`
   const lines = wrap(c, m.text, 340)
-  lines.slice(0, 6).forEach((l, i) => scrawl(c, r, l, 22, 44 + i * 32, 21, m.saved ? blue : pencil))
-  if (m.saved && m.kind !== 'story') scrawl(c, r, 'Thank you!', 210, 236, 26, red)
-  else scrawl(c, r, dateText(m.at), 230, 236, 20, pencil)
+  lines.slice(0, 6).forEach((l, i) => scrawl(c, r, l, 22, 44 + i * 32, 21, pencil))
+  scrawl(c, r, dateText(m.at), 230, 236, 20, pencil)
 }
 
 // The shipping tag tied to each load, 256 × 128.

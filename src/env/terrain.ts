@@ -92,7 +92,7 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
+      'varying float bluejoint; varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
       varyings + closeLib + closeLift + trenchLib +
@@ -124,6 +124,7 @@ export function terrain(
         transformed.y += risen;
         if(lie.w>.5) transformed.y += trenchLift(position.xz,range);
         lying = 4.*lie.xyz;
+        bluejoint = lie.w>.5 ? 0. : lie.w/.45;
         ground = position;
         up = normal;
         land = biome;
@@ -544,6 +545,13 @@ export function terrain(
             }
             ${quiltFloor}
             ${floorTone}
+            // Past where its leaves are drawn (sward.ts), and from the air, a meadow is their colour.
+            if(bluejoint>.05){
+              float standing = smoothstep(.12,.5,bluejoint*(.6+.8*rough.b)+.4*(grain.b-.5));
+              float sere = smoothstep(.24,.82,.42+.9*(broad.b-.5)+.7*(rough.b-.5)+.3*(grain.b-.5));
+              vec3 leaves = mix(vec3(.118,.16,.05),vec3(.315,.244,.088),sere)*(.6+.36*grain.a+.3*(rough.b-.5));
+              moss = mix(moss,leaves,standing*mix(.45,.92,smoothstep(25.,85.,dist)));
+            }
             // Low spruce and riparian brush fill the gaps between the upright
             // cards. Rise into the sunlit crown layer as their coverage recedes.
             if(land.z>0. || species.y>0.){

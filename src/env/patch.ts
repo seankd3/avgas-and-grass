@@ -1,7 +1,9 @@
 import * as T from 'three'
-import { ecology, hardwoods, lastTree } from './ecology'
+import { ecology, hardwoods, lastSoil, lastTree } from './ecology'
 import { cliffFace, cliffTile, nearCliff } from './alpine/cliff'
-import { altitude, apron, bank, ice, stripsBy, type Strip } from '../land'
+import { altitude, approach, apron, bank, ice, smooth, stripsBy, type Strip } from '../land'
+import { ecology as simulated } from '../worldsim'
+import { bluejoint } from './flora/groundGroups'
 import { height, lieAt, lieOf, pitch, type Lie } from '../sim/lie'
 
 // A fixed sample lattice keeps the edges coincident at every other vertex.
@@ -61,7 +63,8 @@ export function patch(x: number, z: number, size: number) {
   const biome = new Float32Array(4 * count),
     field = new Float32Array(4 * count)
   const trees = new Float32Array(4 * count)
-  // How the land here sorts snow and water, a quarter of it in a short, and whether the mesh is fine enough to follow a rut.
+  // How the land here sorts snow and water, a quarter of it in a short. The last is 1 where the mesh is fine enough
+  // to follow a rut. Anywhere coarser it is under a half, and tells how thick bluejoint stands.
   const lies = new Int16Array(4 * count), lie: Lie = [0, 0, 0]
   const pad = row + 2,
     heights = new Float32Array(pad * pad)
@@ -136,7 +139,7 @@ export function patch(x: number, z: number, size: number) {
         const here = spacing >= 16 ? lieOf(u, v, -nx / ny, -nz / ny, trees[index * 4 + 2]) : lieAt(u, v, lie)
         for (let c = 0; c < 3; c++) lies[4 * index + c] = Math.round(32767 * Math.max(-1, Math.min(1, here[c] / 4)))
       }
-      lies[4 * index + 3] = spacing < 0.13 ? 32767 : 0
+      lies[4 * index + 3] = spacing < 0.13 ? 32767 : y > 2.4 && y < lastSoil ? Math.round(14745 * bluejoint(simulated(u, v), approach(u, v)) * smooth(3, 14, apron(u, v))) : 0
       if (s) pave(u, v, s, field, 4 * index)
     }
   rim.forEach((index, i) => {

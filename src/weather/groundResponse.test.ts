@@ -383,7 +383,7 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     #define textureLod(s,uv,lod) sampleTap()
     #define varying
     const vec3 cameraPosition = vec3(0.);
-    ${source.slice(source.indexOf('varying vec4 species'), source.indexOf('#define LAMBERT'))}
+    ${source.slice(source.indexOf('varying float bluejoint'), source.indexOf('#define LAMBERT'))}
     void main(){
       uint i = gl_GlobalInvocationID.x;
       vec4 diffuseColor = vec4(1.);

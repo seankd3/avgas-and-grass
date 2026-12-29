@@ -202,8 +202,10 @@ export const bows = /* glsl */ `
 /** Ice in a clear sky: the ring, the dogs either side and the pillar, for the sun and the moon. */
 export const haloes = /* glsl */ `
   ${table}
-  // How much ice hangs in the air: the high veil ahead of a front, then flat plates lying level.
-  uniform vec2 wxIce;
+  // How much ice hangs in the air: crystals that ring the sun, flat plates lying level, and the
+  // streaks of high cloud that come first.
+  uniform vec3 wxIce;
+  uniform vec3 aloft; // sunlight at the height of that cloud, which outlasts sunset on the ground
   vec3 iceHalo(vec3 d,vec3 light){
     float x=opticAngle(d,light);
     if(x>56.) return vec3(0.);
@@ -227,11 +229,34 @@ export const haloes = /* glsl */ `
     }
     return sum*smoothstep(0.,.03,d.y);
   }
-  vec3 iceSky(vec3 d,vec3 light,float thickness){
+  float iceNoise(vec2 at,float level){ return textureLod(wxField,at,level).b; }
+  // How thick the high ice stands this way, 0 to 1: long fibres combed out by the wind aloft, in
+  // loose banks that close up into a sheet.
+  float iceVeil(vec3 d){
+    if(wxIce.z<=0. || d.y<=0.) return 0.;
+    // The sheet bends down to the horizon with the Earth.
+    vec2 at=d.xz*(1.9/(d.y+sqrt(d.y*d.y+.012)));
+    at=mat2(.83,.56,-.56,.83)*at+vec2(seconds*.00045,0.);
+    // Fine fibres shimmer where the sheet runs away to the horizon.
+    float far=2.6*(1.-smoothstep(.03,.3,d.y));
+    float bank=iceNoise(at*.034+vec2(.13,0.),1.);
+    // Falling ice trails off into hooks where the wind changes with height.
+    at.y+=3.2*(iceNoise(at*.045+vec2(.57,.2),3.)-.5)+.5*(iceNoise(at*.13+vec2(.3,0.),3.)-.5);
+    float fibre=.5*iceNoise(at*vec2(.022,.16),far)+.3*iceNoise(at*vec2(.05,.42)+vec2(.4,.1),far)+.2*iceNoise(at*vec2(.11,1.1)+vec2(.7,0.),far);
+    fibre=1.7*fibre-.35;
+    float puff=iceNoise(at*vec2(.09,.13)+vec2(.2,0.),far);
+    float cover=smoothstep(.68-.5*wxIce.z,1.02-.5*wxIce.z,bank+.45*(fibre-.5)+.3*(puff-.5));
+    return cover*mix(smoothstep(.3,.8,fibre),1.,.5*wxIce.x)*smoothstep(0.,.05,d.y);
+  }
+  vec3 iceCloud(vec3 sky,vec3 d,vec3 sun,float veil){
+    if(veil<=0.) return sky;
+    float x=opticAngle(d,sun);
+    // Thin ice is brightest looking towards the sun. The rest is the light of the sky below it.
+    vec3 lit=aloft*(.28+.34*exp(-x/24.))*smoothstep(-.075,.02,sun.y)+.8*sky+.12*vec3(dot(sky,vec3(.3333)));
+    return mix(sky,lit,.8*veil*min(1.,.45+wxIce.z));
+  }
+  vec3 iceSky(vec3 d,vec3 light,float veil){
     if(max(wxIce.x,wxIce.y)<=0. || light.y<-.01) return vec3(0.);
-    // The veil is combed out by the wind aloft, so the ring is brighter where it is thicker.
-    vec2 at=d.xz/(d.y+.18);
-    float comb=textureLod(wxField,at*vec2(.11,.035)+.3,1.).b;
-    return iceHalo(d,light)*(thickness*mix(.45,1.35,smoothstep(.25,.75,comb)));
+    return iceHalo(d,light)*(.13*mix(.55,1.2,max(veil,wxIce.y)));
   }
 `

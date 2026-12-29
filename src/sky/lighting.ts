@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { blend, clamp, smooth } from '../land'
 import type { SkyClock } from './clock'
-import { skyRadiance } from './scattering'
+import { skyRadiance, sunlight } from './scattering'
 import { environment } from './environment'
 
 // Display key relative to the original meter (a sunlit 18% card reads about
@@ -24,6 +24,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     lunar: { value: clock.moon },
     pole: { value: clock.pole },
     disc: { value: sky.direct },
+    aloft: { value: new T.Color() },
     sidereal: { value: 0 },
     starLight: { value: 0 },
     aurora: { value: 0 },
@@ -38,6 +39,8 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const solar = uniforms.solar.value.copy(clock.sun)
     solar.y += 0.009 * smooth(0.12, 0, Math.abs(y))
     solar.normalize()
+    // High ice cloud stands 8 km up and sees the sun a while longer.
+    sunlight(8, y, uniforms.aloft.value)
     uniforms.sidereal.value = clock.sidereal
     uniforms.seconds.value = seconds
 

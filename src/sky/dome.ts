@@ -17,9 +17,9 @@ export const scattering = /* glsl */ `
 // half-degree bodies, point sources and auroral curtains at screen scale.
 export const dome = /* glsl */ `
   ${scattering}
-  ${haloes}
   uniform vec3 lunar, pole, disc;
   uniform float sidereal, starLight, aurora, seconds;
+  ${haloes}
   varying vec3 ray;
 
   // Lambert equal-area disc about the celestial pole. Its singularity
@@ -78,7 +78,8 @@ export const dome = /* glsl */ `
   }
 
   vec3 radiance(vec3 d){
-    vec3 sky=skyScatter(d);
+    float veil=iceVeil(d);
+    vec3 sky=iceCloud(skyScatter(d),d,solar,veil);
     float pixel=length(dFdy(d));
     float edge=clamp(pixel*.6,.00004,.002);
     float angle=length(d-solar);
@@ -88,13 +89,13 @@ export const dome = /* glsl */ `
     vec3 delta=(d-lunar)/.00452;
     float r2=dot(delta,delta);
     if(starLight>0. && d.y>0. && r2>1.){
-      sky+=stars(d,pixel)*(.32*starLight);
+      sky+=stars(d,pixel)*(.32*starLight*(1.-.6*veil));
       if(aurora>0. && d.z<0. && d.y>.22) sky+=curtains(d)*aurora*.16;
     }
     float phase=.5-.5*dot(lunar,solar);
     sky+=vec3(.004,.006,.009)*phase*clear/(1.+r2*.002);
-    sky+=(4.4/12.566)*disc*iceSky(d,solar,.13);
-    if(disc.r<=0.) sky+=vec3(.0021,.0026,.0032)*phase*iceSky(d,lunar,.13);
+    sky+=(4.4/12.566)*disc*iceSky(d,solar,veil);
+    if(disc.r<=0.) sky+=vec3(.0021,.0026,.0032)*phase*iceSky(d,lunar,veil);
     if(r2<2.5){
       vec3 normal=delta-lunar*sqrt(max(0.,1.-r2));
       float maria=textureLod(wxField,normal.xy*.1,1.).b;

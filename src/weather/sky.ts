@@ -280,7 +280,7 @@ export function skyDome(
     wxVolume: { value: volume },
     wxField: { value: field },
     wxOptics: { value: optics },
-    wxIce: { value: new T.Vector2() },
+    wxIce: { value: new T.Vector3() },
     wxCells: { value: cells },
     wxMap: { value: map.texture },
     wxMapFrame: { value: map.frame },
@@ -450,9 +450,11 @@ export function skyDome(
     uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
-    // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat.
+    // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat,
+    // and rings the sun once it has closed up.
     const dust = smooth(-9, -17, c.temp - 0.0065 * Math.max(0, camera.position.y)) * (1 - smooth(0.35, 0.8, c.cover)) * smooth(9, 3, Math.hypot(c.wx, c.wz))
-    uniforms.wxIce.value.set(Math.max(c.cirrus, 0.35 * dust), Math.max(0.55 * c.cirrus, dust))
+    const ring = smooth(0.35, 0.95, c.cirrus)
+    uniforms.wxIce.value.set(Math.max(ring, 0.35 * dust), Math.max(0.55 * ring, dust), c.cirrus)
     const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
     uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain(c.rain, c.snow, c.cover), shafts)
     map.update(camera.position, atmosphere)

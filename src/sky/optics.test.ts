@@ -67,7 +67,7 @@ it('rings the sun only ahead of rain or snow, in air that is still fair', () => 
   let ringed = 0
   for (let minute = 0; minute < 20 * 1440; minute += 20) {
     const now = sampleFront(1997, minute, 0, 0, 50)
-    if (now.conditions.cirrus < 0.3) continue
+    if (now.conditions.cirrus < 0.6) continue
     ringed++
     expect(now.visibilityM).toBeGreaterThan(2000)
     const soon = [40, 80, 120, 180].map(later => sampleFront(1997, minute + later, 0, 0, 50))

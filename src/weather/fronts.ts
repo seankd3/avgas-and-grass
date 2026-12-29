@@ -51,9 +51,9 @@ export function frontConditions(seed: number, minutes: number, x: number, z: num
   out.wz = 0.5 - 8 * gulf + 7 * valley + 2 * divide + 6 * forced
   out.gust = 0.4 + 5 * f
   out.convection = 0.72 * gulf + 0.2 * divide
-  // High ice runs ahead of a front, so a ring round the sun means weather within a couple of hours.
+  // High ice runs ahead of a front: streaks first, then a sheet with a ring round the sun.
   const ahead = field(seed, minutes + 90, x, z, cue).intensity
-  out.cirrus = smooth(0.34, 0.7, ahead - f) * (1 - smooth(0.4, 0.62, f))
+  out.cirrus = smooth(0.1, 0.7, ahead - f) * (1 - smooth(0.4, 0.62, f))
   return out
 }
 // Lower decks are thicker: 480 m in fair weather and 1,540 m in the heart of a front.

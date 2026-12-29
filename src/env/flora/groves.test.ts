@@ -106,7 +106,7 @@ it('plants groves as densely as the wood stands, and none on burns, walls, summi
   bank.mockReturnValue(-1)
   expect(count()).toBe(0)
   bank.mockReturnValue(200)
-  height.mockReturnValue(700)
+  height.mockReturnValue(1200)
   expect(count()).toBe(0)
 })
 
@@ -117,7 +117,7 @@ it('keeps stable, bounded quadrants clear of water, strips and barren land', () 
   expect(group.roots.length).toBeLessThanOrEqual(4 * 3 * groveLimit)
   for (let i = 0; i < group.roots.length; i += 3) {
     const [x, y, z] = group.roots.subarray(i, i + 3)
-    expect(y > 2.4 && y < 600 && land.bank(x, z) > 5).toBe(true)
+    expect(y > 2.4 && y < 1150 && land.bank(x, z) > 5).toBe(true)
     expect(land.approach(x, z) || land.apron(x, z) < 12 || land.barren(x, z)).toBe(false)
   }
 })

@@ -11,12 +11,12 @@ import { stemHeight, stemMatrix } from './standForm'
 it('keeps the same rooted lean and height when tree cards give way to branches', () => {
   const angle = 1.3
   for (const id of [species.white.start, species.black.start, species.poplar.start]) {
-    const low = stemHeight(30, id, angle, 12)
-    const high = stemHeight(365, id, angle, 12)
+    const low = stemHeight(30, 29, id, angle, 12)
+    const high = stemHeight(980, 29, id, angle, 12)
     const spruce = id !== species.poplar.start
     if (spruce) expect(high).toBeLessThan(low * 0.75)
     else expect(high).toBe(low)
-    const y = spruce ? 365 : 30
+    const y = spruce ? 980 : 30
     const far = stemMatrix(new T.Matrix4(), 17, y, 29, high, 4, id, angle, false)
     const near = stemMatrix(new T.Matrix4(), 17, y, 29, high, 4, id, angle, true)
     const top = new T.Vector3(0, 1, 0).applyMatrix4(far)

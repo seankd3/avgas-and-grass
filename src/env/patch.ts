@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { ecology, hardwoods } from './ecology'
+import { ecology, hardwoods, lastTree } from './ecology'
 import { cliffFace, cliffTile, nearCliff } from './alpine/cliff'
 import { altitude, apron, bank, ice, stripsBy, type Strip } from '../land'
 import { height, lieAt, lieOf, pitch, type Lie } from '../sim/lie'
@@ -34,7 +34,7 @@ rim.forEach((a, i) => {
 export function dress(u: number, v: number, y: number, nx: number, ny: number, nz: number, biome: Float32Array, trees: Float32Array, at: number) {
   biome[at] = bank(u, v)
   biome[at + 1] = Math.min(100, apron(u, v))
-  if (y > 2.4 && y < 600) {
+  if (y > 2.4 && y < lastTree) {
     const c = ecology(u, v, y, biome[at], Math.max(Math.abs(nx), Math.abs(nz)) / ny, nz)
     biome[at + 2] = c.canopy
     // Signed mix in the existing grove channel. Negative is low river brush.

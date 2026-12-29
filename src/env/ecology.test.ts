@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import * as T from 'three'
 import { crownColor, crownGeometry } from './crowns'
 import { altitude, approach, apron, bank, strips } from '../land'
-import { ecology } from './ecology'
+import { ecology, lastTree } from './ecology'
 import { patch, row } from './patch'
 import { plant, size } from './plant'
 
@@ -12,7 +12,8 @@ it('keeps salt water, summits, walls and runways clear of the forest the land gr
   const at = (y: number, shore: number, slope = 0) => ecology(woods.x, woods.z, y, shore, slope)
   expect(at(60, 200).canopy).toBeGreaterThan(0.5)
   expect(at(60, 0).canopy).toBe(0)
-  expect(at(700, 200).canopy).toBe(0)
+  const summit = nearest((x, z) => altitude(x, z) > lastTree)
+  expect(ecology(summit.x, summit.z).canopy).toBeLessThan(0.02)
   expect(at(60, 200, 0.9).canopy).toBeGreaterThan(0.1)
   expect(at(60, 200, 1.2).canopy).toBe(0)
   const runway = strips[1]

@@ -285,7 +285,7 @@ export function streamStands(
       const y = data[b + 1]
       // Finalize the shared collision, shadow and render height once on
       // admission, for both worker replies and synchronous plots.
-      data[b + 3] = stemHeight(y, data[b + 5], data[b + 6], data[b + 3])
+      data[b + 3] = stemHeight(y, data[b + 2], data[b + 5], data[b + 6], data[b + 3])
       const h = data[b + 3]
       maxWidth = Math.max(maxWidth, data[b + 4])
       if (y < minY) minY = y
@@ -368,7 +368,7 @@ export function streamStands(
           const core = data[b + 10]
           hitTree.x = x
           hitTree.y = y - rootSink
-          hitTree.lean = stemLean(hitTree.y, width, data[b + 5], data[b + 6])
+          hitTree.lean = stemLean(hitTree.y, z, width, data[b + 5], data[b + 6])
           hitTree.z = z
           hitTree.h = h
           hitTree.w = core

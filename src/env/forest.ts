@@ -37,14 +37,14 @@ function populate(surface: Surface, obstacles: Obstacle[]) {
   scatter(flyway.left, flyway.top, flyway.right, flyway.bottom, 9, (x, z) => {
     const stem = sampleStem(x, z, surface, rng)
     if (!stem) return
-    stem.h = stemHeight(stem.y, stem.id, stem.angle, stem.h)
+    stem.h = stemHeight(stem.y, stem.z, stem.id, stem.angle, stem.h)
     const a = Math.floor(x / cellSize),
       b = Math.floor(z / cellSize),
       key = a + ',' + b
     if (!stands.has(key))
       stands.set(key, { x: (a + 0.5) * cellSize, z: (b + 0.5) * cellSize, trees: [] })
     stands.get(key)!.trees.push(stem)
-    stem.lean = stemLean(stem.y, stem.width, stem.id, stem.angle)
+    stem.lean = stemLean(stem.y, stem.z, stem.width, stem.id, stem.angle)
     obstacles.push(stem)
   })
   return [...stands.values()]
@@ -803,7 +803,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
         mesh.count = lo
         mesh.visible = lo > 0
       }
-      // Close 3D trees (<=54 m, y <=600) and ground cover (<=33 m) are strictly empty above the last soil.
+      // Close 3D trees (<=54 m) and ground cover (<=33 m) are strictly empty above the last soil.
       if (camera.y > lastSoil + 60) {
         for (let i = 0; i < dynamic.length; i++) {
           const mesh = dynamic[i]

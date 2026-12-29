@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { altitude, bank, random } from '../land'
-import { ecology, hardwoods, steepest } from './ecology'
+import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { crownSampling } from './crowns'
 import { canopyLift, distantCrown, groveGround, groveSite } from './flora/distantMix'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
@@ -188,7 +188,7 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const u = x + (i + .05 + .9 * rng()) * step, v = z + (j + .05 + .9 * rng()) * step
     const chance = rng(), roll = rng(), variant = rng(), size = rng()
     const y = altitude(u, v)
-    if (y < 2.4 || y > 600) continue
+    if (y < 2.4 || y > lastTree) continue
     const shore = bank(u, v)
     if (shore < 8) continue
     const south = (y - altitude(u, v + 6)) / 6

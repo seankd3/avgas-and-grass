@@ -4,7 +4,7 @@ import { scatter } from './scatter'
 import { altitude, bank, noise, random } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
-import { ecology, hardwoods, steepest } from './ecology'
+import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { trailGap } from '../wildlife/trails'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
@@ -23,7 +23,7 @@ export function sampleStem(
   rng: () => number,
 ): Stem | undefined {
   const y = surface(x, z)
-  if (y < 2.4 || y > 600) return
+  if (y < 2.4 || y > lastTree) return
   const shore = bank(x, z)
   if (shore < 8) return
   const dx = (y - surface(x + 6, z)) / 6

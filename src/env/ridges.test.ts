@@ -89,6 +89,11 @@ it('never hides anything a brute-force line of sight can reach, over invented mo
       const camera = eyeAt(x, ground(x, z) + 60 + rng() ** 3 * 900, z)
       expect(ridges.look(camera)).toBe(true)
       for (let k = 0; k < 100; k++) {
+        // Drift about, now and then further than one march reaches.
+        camera.position.add(new T.Vector3().randomDirection().multiplyScalar(k % 20 ? 1.5 : 9))
+        camera.position.y = Math.max(camera.position.y, ground(camera.position.x, camera.position.z) + 40)
+        camera.updateMatrixWorld()
+        ridges.look(camera)
         const x0 = rng() * 15000 - 7800, z0 = rng() * 15000 - 7800, wide = 20 + rng() * 500, y1 = height(x0, z0) + rng() * 120
         const box = { x0, z0, x1: x0 + wide, z1: z0 + wide, y0: 0, y1 }
         if (!ridges.hides(box)) { exposed++; continue }

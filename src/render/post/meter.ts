@@ -34,6 +34,9 @@ const fragment = depth + /* glsl */ `
 // A view this bright, log mean, takes the plain exposure. The eye makes up half of any difference.
 const key = 0.15, share = 0.5
 
+/** How far the sun is up, for the eye. It opens less and less through the evening, so dusk is seen to fall. */
+export const daytime = (solarElevation: number) => T.MathUtils.smoothstep(solarElevation, -.1, .35)
+
 /** Exposure for a view of this mean level. By night the lamps and the panel hold the eye where it is. */
 export function exposureFor(level: number, day: number) {
   const most = 1.12 + 0.88 * day

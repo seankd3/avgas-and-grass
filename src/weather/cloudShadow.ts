@@ -6,9 +6,12 @@ import { landShadeLib } from './landShade'
 import { regionField } from './weatherMap'
 
 const size = 256, span = 32000
-// The light a cloud always lets through. A low beam runs for miles inside the layer. Sample it no
+// The light a cloud always lets through. A low beam runs far inside the layer. Sample it no
 // farther apart than a small cloud is wide, or slopes facing the sun show each sample as a stripe.
 const shadowFloor = 0.22, lowSun = 0.05, fewest = 5, most = 40, stride = 260
+// Follow no beam through the layer at less than this slope. A lower one meets some cloud along its
+// miles wherever it goes, and no evening sun would find the gaps and turn a hillside gold.
+const flattest = 0.25
 
 // March the drawn cloud along the sunbeam, starting from the local cloud base.
 const mapFragment = /* glsl */ `
@@ -24,7 +27,7 @@ const mapFragment = /* glsl */ `
     vec4 here=wxHere(world);
     float depth=wxDepthOver(here.r), closed=wxSheetWeight(here.g);
     float rim=wxDeckRim(here.r,depth,wxHaze.y);
-    float slope=max(${lowSun},wxSun.y), tau=0.;
+    float slope=max(${flattest},wxSun.y), tau=0.;
     int steps=clamp(int(depth/(slope*${stride}.)),${fewest},${most});
     for(int i=0;i<steps;i++){
       float h=(float(i)+.5)/float(steps);

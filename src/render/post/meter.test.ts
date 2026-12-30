@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { expect, it, vi } from 'vitest'
 import { compile, hasCompiler } from '../shaderTest'
-import { adapted, exposureFor, eyes } from './meter'
+import { adapted, daytime, exposureFor, eyes } from './meter'
 
 it('opens in the shade, closes on snow, and leaves the night to the lamps', () => {
   expect(exposureFor(.02, 1)).toBeGreaterThan(1.7)
@@ -13,6 +13,14 @@ it('opens in the shade, closes on snow, and leaves the night to the lamps', () =
   expect(opening).toBeGreaterThan(1)
   expect(2 / closing).toBeGreaterThan(opening)
   expect(adapted(1, 2, 60)).toBeCloseTo(2)
+})
+
+it('lets the woods darken towards sunset', () => {
+  const woods = [.6, .35, .2, .08, .01, -.07, -.2].map(sun => exposureFor(.02, daytime(sun)))
+  expect(woods[1]).toBe(woods[0])
+  for (let i = 2; i < woods.length; i++) expect(woods[i]).toBeLessThan(woods[i - 1])
+  // The sun on the horizon is much nearer night than day.
+  expect(woods[4]).toBeLessThan(1.3)
 })
 
 it('reads one texel at a time and hands the exposure back as it found it', async () => {

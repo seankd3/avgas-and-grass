@@ -493,8 +493,9 @@ export function createPipeline(
       for (const cockpit of [true, false])
         await buildShaders(renderer, scene, rehearse(renderer, scene, () => render(camera, cockpit), know))
     }
+    // Beds of plants stay, since only an empty one shows that its colours are still to come.
     const cast = new Set<T.Object3D>()
-    scene.traverse((o) => cast.add(o))
+    scene.traverse((o) => (o as T.InstancedMesh).isInstancedMesh || cast.add(o))
     await build()
     // Shaders kept from last time are ready at once. Give the land a moment all the same.
     await shadersReady(renderer, 700, land)

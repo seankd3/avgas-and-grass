@@ -134,7 +134,7 @@ button:focus {
   inset: 0;
   pointer-events: none;
   background: #8a5a2c;
-  opacity: 0.42;
+  opacity: 0.27;
   mask: url('./ui/topo.svg') -60px 0 / 860px repeat;
 }
 #hero::after {
@@ -418,7 +418,7 @@ h2 {
   justify-items: start;
 }
 .manual #options button {
-  padding-inline: 0.7em 3em;
+  padding-inline: 0.7em;
 }
 .orders #options button:last-child::before,
 .manual #options::before {

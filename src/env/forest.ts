@@ -783,7 +783,9 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     mesh.castShadow = mat === close
     if (mat === close) mesh.customDepthMaterial = cast
     mesh.receiveShadow = mat !== far
-    mesh.renderOrder = 2
+    // Nearest first, so what stands behind a bough is never shaded: shoots,
+    // then whole trees, then their photographs and the undergrowth.
+    mesh.renderOrder = mat === closest ? 1.8 : mat === close ? 1.9 : 2
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     if (mat === far || mat === close) mesh.layers.enable(reflectLayer)
@@ -896,10 +898,17 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
       // Any spruce with a bough in reach, allowing for the metre until the next pass.
       shooting.forEach((mesh, id) => {
         const { instanceMatrix: from, instanceColor: hue, count } = near[id], at = from.array
-        for (let i = 0; i < count && mesh.count < mesh.instanceMatrix.count; i++) {
+        const reach: [number, number][] = []
+        for (let i = 0; i < count; i++) {
           const k = 16 * i, breadth = Math.hypot(at[k], at[k + 2])
-          if (Math.hypot(at[k + 12] - camera.x, at[k + 14] - camera.z) > shootsOut[1] + 1 + 0.75 * breadth) continue
-          mesh.setMatrixAt(mesh.count, matrix.fromArray(at, k))
+          const beside = Math.max(0, Math.hypot(at[k + 12] - camera.x, at[k + 14] - camera.z) - 0.75 * breadth)
+          const above = Math.max(0, camera.y - at[k + 13] - at[k + 5])
+          const away = Math.hypot(beside, above)
+          if (away < shootsOut[1] + 1) reach.push([away, i])
+        }
+        reach.sort((a, b) => a[0] - b[0])
+        for (const [, i] of reach.slice(0, mesh.instanceMatrix.count)) {
+          mesh.setMatrixAt(mesh.count, matrix.fromArray(at, 16 * i))
           if (hue) mesh.setColorAt(mesh.count, color.fromArray(hue.array, 3 * i))
           mesh.count++
         }

@@ -77,6 +77,8 @@ type Tile = {
   points?: MergedChunk | null
   brush?: MergedChunk | null
   shoreline?: boolean
+  /** Metres from the eye when it was queued to be split. */
+  away?: number
   alpine?: boolean
   // Rock steep enough to be drawn standing out from the slope.
   cliff?: boolean
@@ -629,6 +631,7 @@ export function stream(
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
+    let unsorted = false
     function visit(t: Tile, parentRange = Infinity) {
       const d = distance(t, p)
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
@@ -701,7 +704,9 @@ export function stream(
       setTileVisible(t, !ready)
       if (!ready) {
         for (const child of t.children) if (!child.built && !jobs?.hopeless(child)) pendingTiles++
+        t.away = d
         queue.push(t)
+        unsorted = true
         return
       }
       // Converge on the actual parent triangles before the handoff. The
@@ -740,8 +745,9 @@ export function stream(
       for (let i = a - reachRoots; i <= a + reachRoots; i++)
         for (let j = b - reachRoots; j <= b + reachRoots; j++) {
           const id = rootId(i, j)
+          if (roots.has(id)) continue
           const t: Tile = { x: i * root, z: j * root, size: root }
-          if (roots.has(id) || distance(t, p) > horizon) continue
+          if (distance(t, p) > horizon) continue
           if (!initial && rootsCommitted && performance.now() > budget) {
             pendingTiles++
             continue
@@ -753,7 +759,11 @@ export function stream(
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0
       while (queue.length) {
-        queue.sort((a, b) => distance(b, p) - distance(a, p))
+        // A visit puts more tiles on the end. Most turns it has not.
+        if (unsorted) {
+          queue.sort((a, b) => b.away! - a.away!)
+          unsorted = false
+        }
         const t = queue.pop()!
         for (const child of t.children!) {
           if (child.built) continue

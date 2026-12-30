@@ -163,10 +163,13 @@ function glazing(envMap: T.Texture) {
   return glass
 }
 
+/** The doped fabric's name, which the paints made from it for each part keep: what can tear, and take tape. */
+export const cloth = 'Doped fabric'
+
 export function exteriorFinishes(cabin: Finishes): Finishes {
   const envMap = outdoors(),
     peel = orangePeel(),
-    cloth = dope()
+    weave = dope()
   const fogged = <M extends T.Material>(src: M): M => {
     const copy = src.clone() as M
     if ('fog' in copy) (copy as M & { fog: boolean }).fog = true
@@ -190,11 +193,12 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   // The finish coats on the fabric are flatted and buffed: the same colour
   // under a thinner, softer gloss.
   const linen = enamel.clone()
+  linen.name = cloth
   linen.roughness = 0.62
-  linen.roughnessMap = cloth.roughness
+  linen.roughnessMap = weave.roughness
   linen.clearcoat = 0.5
   linen.clearcoatRoughness = 0.24
-  linen.normalMap = cloth.normal
+  linen.normalMap = weave.normal
   // Exterior fittings see the same sky as the enamel. Preserve the cabin's
   // warm window reflections on the cockpit controls and the inside glass.
   const metal = fogged(cabin.metal), rim = fogged(cabin.rim), glass = glazing(envMap),

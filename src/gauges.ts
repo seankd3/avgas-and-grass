@@ -151,16 +151,16 @@ function faces() {
       )
       print('RPM', 0, -40, 16)
       print('× 100', 0, -26, 11)
-      // The hour drums sit low in the gap, clear of the hand at rest.
+      // The hour drums sit at the bottom of the gap, clear of the hand at rest even from the side.
       c.fillStyle = '#050607'
-      c.fillRect(-31, 41, 62, 18)
+      c.fillRect(-26, 56, 52, 17)
       for (const [digit, number] of [...'08642'].entries()) {
-        const x = (digit - 2) * 12
+        const x = (digit - 2) * 10
         c.fillStyle = digit === 4 ? ivory : '#17171a'
-        c.fillRect(x - 5.6, 42.5, 11.2, 15)
-        print(number, x, 50.5, 13, 15, digit === 4 ? '#181815' : ivory)
+        c.fillRect(x - 4.6, 57.5, 9.2, 14)
+        print(number, x, 65, 12, 15, digit === 4 ? '#181815' : ivory)
       }
-      print('HOURS', 0, 67, 9.5)
+      print('HOURS', 0, 47, 9.5)
     } else if (i === 4) {
       // Lycoming O-320 limits: oil 75 to 245 °F, red line 245; pressure 60 to 90 psi, red
       // lines at 25 (idle minimum) and 100.

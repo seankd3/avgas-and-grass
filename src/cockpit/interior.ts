@@ -212,9 +212,9 @@ function controls(
   const grip = [[0.0195, 0], [0.0205, 0.004]]
   for (let i = 0; i < 6; i++) for (const [r, d] of [[0.0208, 0.002], [0.0208, 0.0125], [0.0197, 0.0155]]) grip.push([r, 0.006 + i * 0.0172 + d])
   grip.push([0.0212, 0.112], [0.0195, 0.117], [0.0165, 0.119])
-  mesh(lever, new T.LatheGeometry(grip.map(([r, d]) => new T.Vector2(r, d)), 24).rotateX(-Math.PI / 2), m.seal, 0.085, 0, -0.254)
-  for (const z of [-0.255, -0.3685]) knob(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.0055], 0.0222, 0.0222, 0.0018)
-  knob(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.0105, 0.0098, 0.0032)
+  mesh(lever, new T.LatheGeometry(grip.map(([r, d]) => new T.Vector2(r, d)), 40).rotateX(-Math.PI / 2), m.seal, 0.085, 0, -0.254)
+  for (const z of [-0.255, -0.3685]) knob(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.0055], 0.0222, 0.0222, 0.0018, 0.00005)
+  knob(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.0105, 0.0098, 0.0032, 0.00005)
   box(fixed, m.rim, -0.358, 0.222, 0.078, 0.014, 0.045, 0.249)
   label(fixed, 'flaps', 0.241, 0.037, -0.35, 0.222, 0.078).rotation.y = side
   interaction.bind('flaps', lever, [0.085, 0, -0.316], 0.065)

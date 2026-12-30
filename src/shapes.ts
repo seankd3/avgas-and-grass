@@ -48,8 +48,9 @@ export function sphere(
   m.scale.set(w, h, d)
   return m
 }
-/** Sides that keep a round part within `off` of its true circle, m: under a pixel from the seat. */
-export const around = (r: number, off = 0.0004) => Math.min(28, Math.max(7, Math.ceil(Math.PI / Math.acos(1 - off / Math.max(r, 0.001)))))
+/** Sides that keep a round part within `off` of its true circle, m: under a pixel from the seat. The
+ * finest are for what sits at the pilot's elbow. */
+export const around = (r: number, off = 0.0004) => Math.min(off < 0.0002 ? 40 : 28, Math.max(7, Math.ceil(Math.PI / Math.acos(1 - off / Math.max(r, 0.001)))))
 function between(p: Parent, g: T.BufferGeometry, c: Paint, a: number[], b: number[]) {
   const start = new T.Vector3(...a),
     end = new T.Vector3(...b)
@@ -63,13 +64,13 @@ export function rod(p: Parent, c: Paint, a: number[], b: number[], r: number, r2
   return between(p, new T.CylinderGeometry(r2, r, apart(a, b), sides), c, a, b)
 }
 /** A turned or moulded piece: a rod whose ends are broken to a small round edge that catches the light. */
-export function knob(p: Parent, c: Paint, a: number[], b: number[], r: number, r2 = r, edge = 0.0014) {
+export function knob(p: Parent, c: Paint, a: number[], b: number[], r: number, r2 = r, edge = 0.0014, off = 0.00025) {
   const length = apart(a, b), e = Math.min(edge, length * 0.45, r * 0.6, r2 * 0.6), h = length / 2
   const small = Math.max(r, r2) < 0.007
   // The ring just inside each edge keeps the flat ends and the barrel flat up to the round.
   const half = (r: number) => (small ? [[0, 0], [r - e, 0], [r, e]] : [[0, 0], [r - 1.3 * e, 0], [r - 0.3 * e, 0.3 * e], [r, 1.3 * e]])
   const section = [...half(r).map(([x, y]) => [x, y - h]), ...half(r2).map(([x, y]) => [x, h - y]).reverse()]
-  const sides = Math.max(small ? 14 : 16, around(Math.max(r, r2), 0.00025))
+  const sides = Math.max(small ? 14 : 16, around(Math.max(r, r2), off))
   const g = new T.LatheGeometry(section.map(([x, y]) => new T.Vector2(Math.max(0, x), y)), sides)
   // Unwrap it at true size, so the grain of the metal is not drawn out along the barrel.
   const { uv } = g.attributes, round = Math.max(1, Math.round((2 * Math.PI * Math.max(r, r2)) / 0.05)) * 0.5

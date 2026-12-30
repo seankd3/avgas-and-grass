@@ -90,7 +90,7 @@ function pelt(herd: T.IUniform, unit: number, grain: T.Texture) {
       .replace('#include <opaque_fragment>', `
         // Under the belly and between the legs little of the sky gets in.
         float open = coatColor.a;
-        outgoingLight = reflectedLight.indirectDiffuse * open + reflectedLight.directDiffuse * mix(.5, 1., open)
+        outgoingLight = reflectedLight.indirectDiffuse * mix(.4, 1., open) + reflectedLight.directDiffuse * mix(.65, 1., open)
           + (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * open + totalEmissiveRadiance;
         float rim = 1.-min(1.,abs(dot(normal,geometryViewDir)));
         vec3 skyRay = inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);

@@ -191,6 +191,8 @@ export function skeleton(species: Mammal, frame: Frame) {
       }
       const parent = f ? C : H
       put(parent, ...top, at)
+      // Reaching down, the chest sinks between the shoulder blades and the legs stay straight.
+      if (f) at[1] += 0.85 * how.low * Math.max(0, top[1] - at[1])
       const dx = to[0] - at[0], dz = to[2] - at[2]
       let drop = Math.hypot(dx, to[1] - at[1])
       // The shoulder blade slides down when the leg cannot reach.

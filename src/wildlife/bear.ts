@@ -16,7 +16,7 @@ const spine = new Axis(0, 0, 0), throat = new Axis(0.95, 0.5, 0.2), skull = new 
 // The muzzle is laid out longer than it is, then drawn in.
 const short = 0.8, drawn = (s: number) => (s > 0.17 ? 0.17 + (s - 0.17) * short : s)
 const face = (x: number, h: number, s: number) => skull.at(x, h, drawn(s))
-const brown = 0x523724, dark = 0x2c1d14, saddle = 0x3d291b, gold = 0x7a5a3a, muzzle = 0x7d5f44, black = 0x120e0c
+const brown = 0x614733, dark = 0x3a2a1f, saddle = 0x4b3728, gold = 0x8b6c4c, muzzle = 0x8f7153, black = 0x120e0c
 const nostril = face(0.021, -0.026, 0.433), socket = face(0.066, 0.036, 0.158)
 
 const paint: Painter = (p, n, out) => {

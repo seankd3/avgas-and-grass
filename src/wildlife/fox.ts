@@ -12,7 +12,7 @@ const frame: Frame = {
   nose: [0.385, 0.435], face: 0.3, feed: { face: 0.75, height: 0.05 }, girth: 0.075,
 }
 const spine = new Axis(0, 0, 0), throat = new Axis(0.36, 0.155, 0.5), skull = new Axis(0.435, 0.29, -0.28)
-const red = 0x8f4a22, rust = 0x6d341a, gold = 0xa8683a, white = 0xe3d8c2, black = 0x1c1613
+const red = 0x8a4d2a, rust = 0x683820, gold = 0xa36c44, white = 0xe3d8c2, black = 0x1c1613
 const nose = skull.at(0, -0.004, 0.142), socket = skull.at(0.03, 0.012, 0.055)
 
 const paint: Painter = (p, n, out) => {

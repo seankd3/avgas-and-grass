@@ -13,7 +13,7 @@ const frame: Frame = {
 }
 const spine = new Axis(0, 0, 0), throat = new Axis(1.6, 0.6, 0.56), skull = new Axis(1.95, 1.13, -0.64)
 
-const brown = 0x38271c, black = 0x1a120e, back = 0x4d3725, hump = 0x5f4630, leg = 0x887a68, face = 0x46352a, muzzle = 0x6e5b4b
+const brown = 0x49382b, black = 0x271c16, back = 0x5f4b39, hump = 0x715a43, leg = 0x887a68, face = 0x46352a, muzzle = 0x6e5b4b
 const nostril = skull.at(0.082, -0.03, 0.665), socket = skull.at(0.107, 0.035, 0.15)
 
 const paint: Painter = (p, n, out) => {

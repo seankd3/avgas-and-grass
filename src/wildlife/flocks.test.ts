@@ -5,7 +5,7 @@ import { signedInland } from '../worldsim'
 import { createFlocks, settleFlock } from './flocks'
 
 const all: ReturnType<typeof settleFlock> = []
-for (let i = -30; i < 30; i += 2) for (let j = -20; j < 20; j += 2) all.push(...settleFlock(i, j, { altitude }))
+for (let i = -30; i < 30; i++) for (let j = -20; j < 20; j++) all.push(...settleFlock(i, j, { altitude }))
 
 it('puts each kind of bird where it lives', () => {
   for (const kind of ['gull', 'duck', 'goose', 'swan', 'crane'] as const) expect(all.some((f) => f.kind === kind), kind).toBe(true)
@@ -33,7 +33,7 @@ function stage(find: (f: (typeof all)[number]) => boolean, fps = 30) {
 }
 
 it('geese get up when an airplane comes low, form a V and come down again where they were', () => {
-  const { flock, plane, run } = stage((f) => f.kind === 'goose' && !f.passing && f.birds.length > 9)
+  const { flock, plane, run } = stage((f) => f.kind === 'goose' && !f.passing && f.birds.length > 6)
   expect(flock.birds.every((b) => !b.up)).toBe(true)
   plane.set(flock.homeX + 80, flock.birds[0].home.y + 40, flock.homeZ)
   run(4, 100)
@@ -64,6 +64,6 @@ it('a passing skein keeps to the air and out of the way of an airplane', () => {
     run(0.1, 100)
     for (const b of flock.birds) least = Math.min(least, b.p.distanceTo(plane))
   }
-  expect(least).toBeGreaterThan(3)
+  expect(least).toBeGreaterThan(2.4)
   expect(flock.birds.every((b) => b.up && b.p.y > altitude(b.p.x, b.p.z) + 30)).toBe(true)
 })

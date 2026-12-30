@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { altitude as survey, bank, clamp, ice, noise, random, runway, smooth } from '../land'
+import { ecology } from '../env/ecology'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
 import { townGap } from '../clearings'
@@ -74,7 +75,7 @@ export function settleFlock(i: number, j: number, land: Land): Flock[] {
   }
   const roll = rng(), wanted = rng()
   // A few places looked at, and the first that suits someone is taken.
-  for (let n = 0; n < 9; n++) {
+  for (let n = 0; n < 14; n++) {
     const x = (i + rng()) * cell, z = (j + rng()) * cell, y = land.altitude(x, z)
     if (y <= 0.3 || y > 420) continue
     if (water(x, z) !== undefined) {
@@ -83,8 +84,10 @@ export function settleFlock(i: number, j: number, land: Land): Flock[] {
       else add('duck', between(5, 13), x, z, 1.7, water, 40)
       break
     }
+    // Down among trees or tall fern none of them could see what is coming.
+    if (ecology(x, z).canopy > 0.22) continue
     const shore = bank(x, z), town = townGap(x, z)
-    if (y < 5 && shore < 45 || town > 4 && town < 60) {
+    if (y < 4 && shore < 16 || town > 4 && town < 60) {
       if (roll > 0.75 || ground(x, z) === undefined) continue
       add('gull', between(6, 16), x, z, 1.1, ground, 22)
       break

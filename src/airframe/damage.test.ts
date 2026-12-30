@@ -130,7 +130,29 @@ it('cuts tape off at the edge of the cloth and lays none on the fittings', () =>
     piece.geometry.computeBoundingBox()
     const { min, max } = piece.geometry.boundingBox!, wing = min.y > 1
     expect(facesOut(piece)).toBeGreaterThan(0.01)
-    if (wing) expect(max.y).toBeLessThan(1.104), expect(max.z).toBeLessThan(0.0501)
-    else expect(Math.max(-min.x, max.x)).toBeLessThan(0.304), expect(max.z).toBeLessThan(2.0501)
+    if (wing) expect(max.y).toBeLessThan(1.106), expect(max.z).toBeLessThan(0.0501)
+    else expect(Math.max(-min.x, max.x)).toBeLessThan(0.306), expect(max.z).toBeLessThan(2.0501)
   }
+})
+
+it('carries tape over a crease without the skin standing through it', () => {
+  const root = new T.Group(), body = new T.Group(), ridge = 0.013
+  for (const s of [-1, 1]) {
+    const slope = new T.PlaneGeometry(8, 1).rotateX(-Math.PI / 2).translate(0, 0, s * 0.5).toNonIndexed()
+    const { position } = slope.attributes
+    for (let i = 0; i < position.count; i++) position.setXYZ(i, position.getX(i), 1.1 - 0.2 * Math.abs(position.getZ(i)), position.getZ(i) + ridge)
+    body.add(new T.Mesh(slope, new T.MeshStandardMaterial({ name: cloth })))
+  }
+  const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never), p = new Plane()
+  p.damage = intact()
+  p.damage.tears.push({ at: [0, 1.1, 2], size: 0.4, taped: true })
+  view.update(p, 1)
+  const strips = root.getObjectByName('Damage: tears')!.children
+  const down = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0))
+  let hits = 0
+  for (let x = 1.8; x < 2.2; x += 0.003) {
+    down.ray.origin.set(x, 2, ridge)
+    for (const { point } of down.intersectObjects(strips)) hits++, expect(point.y).toBeGreaterThan(1.1)
+  }
+  expect(hits).toBeGreaterThan(40)
 })

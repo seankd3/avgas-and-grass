@@ -263,9 +263,8 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     const cols = 17, rows = 5, cos = Math.cos(turn), sin = Math.sin(turn)
     const lay = (a: number, b: number) => skinAt(u + a * cos - b * sin, v + a * sin + b * cos)
     if (!lay(0, 0)) return undefined
-    // From a point on the skin toward another: how far the same sheet carries on, as a share of the way.
+    // From the point just laid toward another: how far the same sheet carries on, as a share of the way.
     const carry = (a: number, b: number, a1: number, b1: number) => {
-      lay(a, b)
       last.copy(at)
       lastOut.copy(out)
       const on = (f: number) =>
@@ -282,19 +281,23 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
     // How far along its middle line the strip gets each way.
     const along: number[] = [0]
-    for (const way of [-1, 1])
+    for (const way of [-1, 1]) {
+      lay(0, 0)
       for (let k = 1, a = 0; k <= (cols - 1) / 2; k++) {
         const next = (way * k * long) / (cols - 1), f = carry(a, 0, next, 0)
         a += (next - a) * f
         if (f > 0) way < 0 ? along.unshift(a) : along.push(a)
         if (f < 1) break
       }
+    }
     if (along.length < 2) return undefined
     const position: number[] = [], normal: number[] = [], uv: number[] = [], index: number[] = []
+    const places: number[] = [] // along and across the strip
     along.forEach((a, i) => {
       // Then out from the middle line to both edges.
       const across = [0, 0, 0, 0, 0]
-      for (const way of [-1, 1])
+      for (const way of [-1, 1]) {
+        lay(a, 0)
         for (let k = 1, b = 0, f = 1; k <= 2; k++) {
           if (f === 1) {
             const next = (way * k * wide) / (rows - 1)
@@ -303,6 +306,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           }
           across[2 + way * k] = b
         }
+      }
       across.forEach((b, j) => {
         lay(a, b)
         // Tape bridges the weave and lifts in small ruckles where it was pulled on.
@@ -310,12 +314,29 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         position.push(at.x, at.y, at.z)
         normal.push(out.x, out.y, out.z)
         uv.push(a / 0.2, 0.5 + b / wide)
+        places.push(a, b)
         const k = i * rows + j
         if (!i || !j) return
         if (mirrored) index.push(k - rows - 1, k, k - 1, k - rows - 1, k - rows, k)
         else index.push(k - rows - 1, k - 1, k, k - rows - 1, k, k - rows)
       })
     })
+    // Pulled tight over a crease it rides on the ridge, so the skin never stands through between points.
+    const raise = new Float32Array(normal.length / 3)
+    const clear = (p: number, q: number) => {
+      if (!lay((places[p * 2] + places[q * 2]) / 2, (places[p * 2 + 1] + places[q * 2 + 1]) / 2)) return
+      let gap = 0
+      for (let c = 0; c < 3; c++) gap += ((position[p * 3 + c] + position[q * 3 + c]) / 2 - at.getComponent(c)) * out.getComponent(c)
+      const up = Math.min(0.006, 2 * (0.6 * lift - gap))
+      raise[p] = Math.max(raise[p], up)
+      raise[q] = Math.max(raise[q], up)
+    }
+    for (let k = 0; k < raise.length; k++) {
+      if (k % rows) clear(k - 1, k)
+      if (k >= rows) clear(k - rows, k)
+      if (k % rows && k >= rows) clear(k - rows - 1, k)
+    }
+    for (let i = 0; i < position.length; i++) position[i] += normal[i] * raise[Math.floor(i / 3)]
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(position, 3))
     g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
@@ -358,7 +379,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     spot.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(y.clone().cross(out), y, out))
     if (t.taped) {
       const turn = (n % 3) * 0.4 - 0.4
-      for (const [long, wide, angle, lift] of [[1.15, 0.36, turn, 0.0016], [0.9, 0.3, turn + 1.2, 0.0026]]) {
+      for (const [long, wide, angle, lift] of [[1.15, 0.36, turn, 0.0016], [0.9, 0.3, turn + 1.2, 0.0034]]) {
         const piece = strip(skinAt, u, v, t.size * long, Math.min(0.12, t.size * wide), angle, lift, wing || centre.x > 0)
         if (piece) patch.pieces.push(piece)
       }

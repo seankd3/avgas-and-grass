@@ -17,16 +17,15 @@ import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
 function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = [], blade: number[] = [], habit: number[] = []
-  // Underfoot the bent leaves of the sparse layer need one more joint, and get it from a low one.
+  // Underfoot the bent leaves of the sparse layer need more joints, and get them from a low one.
   const bent = coarse && !tall && !inner, shoots = bent ? 5 : coarse ? 6 : 12
   const rng = random(82409)
-  // Spend the extra joint on the recurved leaf. All twelve shoots fit
-  // the original vertex budget, including a continuous taper into the ear.
+  // Enough joints that none shows as an elbow to somebody kneeling, and most on the recurved leaf.
   const arcs = [
-    { segments: 3, sweep: .82, length: 1.5 },
-    { segments: 3, sweep: 1.05, length: 1.32 },
-    { segments: 4, sweep: 1.56, length: 1.34 },
-    { segments: 2, sweep: .65, length: 1.02 },
+    { segments: 5, sweep: .82, length: 1.5 },
+    { segments: 5, sweep: 1.05, length: 1.32 },
+    { segments: 6, sweep: 1.56, length: 1.34 },
+    { segments: 3, sweep: .65, length: 1.02 },
   ]
   for (let i = 0; i < shoots; i++) {
     // Tall leaves are combed one way by the wind, short ones fan out all round.
@@ -63,7 +62,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
       if (i < 2) {
         // An even arc from the foot to the tip, so that no joint shows as an elbow.
-        const n = bent ? 3 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
+        const n = bent ? 4 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
         for (let j = 0; j <= n; j++) {
           const t = j / n, pitch = start + (end - start) * t
           const out = offset * (Math.cos(start) - Math.cos(pitch)) / (Math.cos(start) - Math.cos(end))

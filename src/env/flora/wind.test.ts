@@ -143,7 +143,7 @@ it('lays grass that a wheel has passed over flat on the ground at its full lengt
   down.forEach((line, i) => {
     expect(line.at(-1)![1]).toBeGreaterThan(-.02)
     expect(reach(line) / reach(up[i])).toBeGreaterThan(.85)
-    expect(reach(line) / reach(up[i])).toBeLessThan(1.15)
+    expect(reach(line) / reach(up[i])).toBeLessThan(1.2)
   })
   ring[3] = 0
   expect(shoots(fine.geometry, air)).toEqual(up)

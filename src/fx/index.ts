@@ -316,12 +316,12 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
         for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 3600); j > 0; j--) {
           // Fine drops break away at the crest of the sheet and make up most of it. A few are fat.
           const size = rng() ** 3
-          const v = (skim || puddle ? force : 0.24 + 0.4 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
+          const v = (skim || puddle ? force : 0.38 + 0.45 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
           emit(
             drop,
             shade,
-            0.75,
-            0.0007 + size * 0.0034,
+            0.9,
+            0.0011 + size * 0.0045,
             0,
             0.4 + v * 0.62,
             sign * (0.35 + v * 6 * rng() + 2.4 * kick),
@@ -331,8 +331,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
           )
         }
         // It takes speed to beat water to mist.
-        const beaten = smooth(4, 13, velocity)
-        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 0.6) * 110); j > 0; j--)
+        const beaten = smooth(2.5, 11, velocity)
+        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 1.6) * 110); j > 0; j--)
           emit(
             sprayMist,
             shade,

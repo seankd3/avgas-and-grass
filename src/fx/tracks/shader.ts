@@ -59,7 +59,10 @@ export const stamp = /* glsl */ `
   float heap = 0.;
   // Ground does not part along a line. It crumbles, by a few millimetres where the texels can show it.
   float close = 1.-smoothstep(.008,.03,texel);
-  float crumb = sin(u*61.+seed*9.)*sin(v*73.+seed*5.)+.6*sin(u*143.+v*97.+seed*7.)+.4*sin(u*37.-v*211.+seed*3.);
+  // Bent out of line, or the waves show as a weave.
+  float cu = u+.03*sin(v*31.+u*13.+seed*3.)+.012*sin(v*83.-u*41.+seed);
+  float cv = v+.03*sin(u*37.-v*11.+seed*2.)+.012*sin(u*71.+v*59.+seed*4.);
+  float crumb = sin(cu*61.+seed*9.)*sin(cv*73.+seed*5.)+.6*sin(cu*143.+cv*97.+seed*7.)+.4*sin(cu*37.-cv*211.+seed*3.);
   float lump = sin(u*9.1+seed*6.)*sin(v*11.3+seed*4.)+.5*sin(u*21.+v*17.+seed*8.);
   if(shape<.5){
     // Runs overlap their neighbours, so a bend leaves no gap.
@@ -72,7 +75,7 @@ export const stamp = /* glsl */ `
     float half_ = (.74-.16*smoothstep(.2,.36,t)+.42*smoothstep(.4,.66,t))*sqrt(max(0.,1.-back*back))*sqrt(max(0.,1.-toe*toe));
     outside = max(abs(v)-reach*half_,max(-u,u-len))+close*.0022*crumb;
     // A light step does not press the arch down. In deep snow the whole sole goes in.
-    hold = 1.-.5*smoothstep(.27,.33,t)*(1.-smoothstep(.37,.45,t))*(1.-smoothstep(.02,.07,depth));
+    hold = 1.-.3*smoothstep(.27,.33,t)*(1.-smoothstep(.37,.45,t))*(1.-smoothstep(.02,.07,depth));
     // The tread stands half a centimetre deep in bars across the sole and round the heel.
     float bars = smoothstep(-.1,.45,sin((t<.35 ? sqrt((u-.1*len)*(u-.1*len)+v*v)*330. : (u+.35*abs(v))*300.)));
     hold = hold*(1.-close*min(.34,.0045/max(depth,.001))*bars);

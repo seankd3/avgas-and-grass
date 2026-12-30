@@ -73,7 +73,7 @@ export function rotation(root: T.Group) {
     u.sweep.value = Math.min(Math.PI, Math.max(0.05, turn / 90))
     u.phase.value = phase
     u.cabin.value = seated ? cruise : 0
-    u.strength.value = (seated ? 0.62 - 0.34 * cruise : 1) * smooth(220, 470, rpm)
+    u.strength.value = (seated ? 1 - 0.72 * cruise : 1) * smooth(220, 470, rpm)
     disc!.visible = rpm > 220
     blades!.visible = rpm < 455
   }

@@ -9,7 +9,7 @@ import { pool } from './particles'
 
 /** Puffs alive at once. Each is large, so a whiteout is a dozen of them deep, not hundreds. */
 const count = 150
-const white = new T.Color(0.9, 0.93, 0.95)
+const white = new T.Color(0.84, 0.9, 0.96)
 
 /** How much powder the propeller can lift from the ground around it, 0 to 1. Wet snow stays put. */
 export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp))

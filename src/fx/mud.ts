@@ -79,7 +79,7 @@ export const mudLib = /* glsl */ `
     float low=smoothstep(.12,-.42,at.y);
     float splash=wxMud.y*fan*max(low*(.35+.65*under),.62*under);
     // The bare metal of the hub sheds most of it.
-    float load=max(wxMud.x*max(tyre*mix(.4,1.,smoothstep(.1,.19,r)),.85*leg),splash);
+    float load=max(wxMud.x*max(tyre*mix(.4,1.,smoothstep(.1,.3,r)),.85*leg),splash);
     if(load<.004) return vec3(0.);
     // The tread carries its own mud round with it. On the airplane it is laid on from whichever side a face looks.
     vec3 mud;

@@ -278,9 +278,9 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
       if (!cut) return
       store.add(x - dx / n * spade / 2, z - dz / n * spade / 2, Math.atan2(dx, dz), spade, cut, 'spade')
       // It lands to the left of the pilot, looser than it lay.
-      const lx = dz / n, lz = -dx / n, away = 0.86 + 0.1 * Math.sin(x * 31 + z * 17), long = 0.95
+      const lx = dz / n, lz = -dx / n, away = 0.74 + 0.1 * Math.sin(x * 31 + z * 17), long = 0.68
       store.add(x + lx * away - (dx / n) * long / 2, z + lz * away - (dz / n) * long / 2, Math.atan2(dx, dz), long,
-        { width: 0.84, depth: Math.min(0.24, 0.02 + 0.8 * cut.depth), ground: cut.ground }, 'spoil')
+        { width: 0.6, depth: Math.min(0.3, 0.03 + 1.3 * cut.depth), ground: cut.ground }, 'spoil')
       felt.fill(NaN)
       return cut.ground === 'snow' ? 'snow' as const : 'mud' as const
     },

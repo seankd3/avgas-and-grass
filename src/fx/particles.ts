@@ -222,7 +222,7 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
           float pixel = useSceneDepth > .5 ? 2.*invRes.y/projectionMatrix[1][1] : .0018;
           float thick = max(size,.55*pixel*-mvPosition.z);
           float streak = thick+.5*length(v)/90.;
-          own = size/thick*min(1.,3.*size/streak+.3);
+          own = size/thick*(.5+.5*min(1.,3.*size/streak));
           size = thick;
           lengthen = streak/thick;
         } else if (!mist) {

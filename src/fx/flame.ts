@@ -192,14 +192,14 @@ const boxFragment = /* glsl */ `
       if (i > 0) {
         float sheet = sheetOf(last, f, widthOf(v)) * smoothstep(.002, .059, max(g.r, lastFuel));
         // Each tongue ends at its own height, the outer ones first, so the top is all points.
-        float flash = flashOf(g.g), gate = gateOf(v * (1. + 1.1 * max(0., n.y - .42) + .9 * dot(r, r)), length(r));
+        float flash = flashOf(g.g + .1), gate = gateOf(v * (1. + 1.1 * max(0., n.y - .42) + .9 * dot(r, r)), length(r));
         gate *= smoothstep(vWindow.x, vWindow.x + .1, p.y) * (1. - smoothstep(vWindow.y - .15, vWindow.y, p.y));
         float heat = heatOf(sheet, flash, v, g.r, wet);
         float cover = coverOf(optical, densityOf(gate, sheet, flash), P);
         // Soot glows by its heat, steeply: straw where it is hottest, and a dim orange where it cools.
-        vec3 tint = mix(vec3(1., .2, .018), vec3(1., .4, .06), smoothstep(0., .45, heat));
+        vec3 tint = mix(vec3(1., .3, .035), vec3(1., .47, .08), smoothstep(0., .45, heat));
         tint = mix(tint, vec3(1., .74, .33), smoothstep(.4, .95, heat));
-        light += clear * cover * tint * (.16 + 1.9 * heat * heat) * (.7 + .3 * P);
+        light += clear * cover * tint * (.3 + 2.5 * heat * heat) * (.7 + .3 * P);
         // It is light, not paint. Only the sooty heart of it hides what stands behind.
         hidden += clear * cover * (.04 + .5 * heat * heat);
         clear *= 1. - cover;

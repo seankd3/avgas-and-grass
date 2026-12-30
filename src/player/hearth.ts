@@ -4,8 +4,8 @@ import { noise } from '../land'
 
 // The stones, ash, coals and wood of a campfire. Everything is laid out in the fire's own metres, so one
 // material can soot whatever stands near the middle and set the coals there alight.
-const pale = new T.Color(0.42, 0.4, 0.37), rust = new T.Color(0.3, 0.22, 0.16), slate = new T.Color(0.19, 0.2, 0.21)
-const bark = new T.Color(0.13, 0.09, 0.06), cut = new T.Color(0.48, 0.33, 0.19), ashes = new T.Color(0.4, 0.38, 0.35), charcoal = new T.Color(0.022, 0.02, 0.019)
+const pale = new T.Color(0.27, 0.26, 0.24), rust = new T.Color(0.22, 0.165, 0.12), slate = new T.Color(0.12, 0.125, 0.13)
+const bark = new T.Color(0.13, 0.09, 0.06), cut = new T.Color(0.48, 0.33, 0.19), ashes = new T.Color(0.19, 0.18, 0.17), charcoal = new T.Color(0.022, 0.02, 0.019)
 
 /** How `glows` marks a surface: a stone takes soot only, wood chars, a coal glows through. */
 const stone = 0, wood = 1, coal = 2
@@ -80,8 +80,8 @@ export function hearth(rng: () => number, ground: (x: number, z: number) => numb
   ash.setIndex(index)
   parts.push(dress(ash, ashes, 0.5))
   const lumps = Array.from({ length: 5 }, () => dress(lump(rng, 1, 0.1, 1), charcoal, coal))
-  for (let i = 0; i < 70; i++) {
-    const r = 0.27 * Math.sqrt(rng()), t = 6.283 * rng(), x = r * Math.cos(t), z = r * Math.sin(t), size = 0.011 + 0.02 * rng() ** 1.5
+  for (let i = 0; i < 130; i++) {
+    const r = 0.27 * rng() ** 0.8, t = 6.283 * rng(), x = r * Math.cos(t), z = r * Math.sin(t), size = 0.007 + 0.015 * rng() ** 2
     const g = lumps[i % 5].clone()
     turn.set(6.283 * rng(), 6.283 * rng(), 0)
     g.applyMatrix4(shift.compose(place.set(x, ground(x, z) + 0.036 * (1 - (r / 0.36) ** 2) + size * 0.35, z), spin.setFromEuler(turn), new T.Vector3().setScalar(size)))
@@ -160,9 +160,11 @@ export function hearthMaterial(grain: T.Texture) {
         #include <color_fragment>
         vec3 side=pow(abs(normalize(vFace)),vec3(3.));
         side/=side.x+side.y+side.z;
-        float rough_=grainOn(vHearth*3.7,side), fine_=grainOn(vHearth*17.,side), away=length(vHearth.xz);
+        float rough_=grainOn(vHearth*3.7,side), fine_=grainOn(vHearth*17.,side), grit_=grainOn(vHearth*61.,side), away=length(vHearth.xz);
         bool isWood=vGlows>.75 && vGlows<1.5, isCoal=vGlows>1.5, isStone=vGlows<.25;
-        diffuseColor.rgb*=(.45+1.1*rough_)*(.55+.9*fine_);
+        diffuseColor.rgb*=(.45+1.1*rough_)*(.5+fine_)*(.6+.8*grit_);
+        // Ash settles on the coals and greys them.
+        if(isCoal) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.2,.19,.18),.75*burnt*smoothstep(.45,.62,grit_));
         // Stones are smoked on the side that has faced the flames, and wood chars from the middle out.
         float inward=clamp(-dot(normalize(vFace.xz+vec2(1e-4)),vHearth.xz/max(away,.01)),-1.,1.);
         float soot=isStone ? burnt*smoothstep(-.25,.75,inward+.7*(rough_-.5))*.88
@@ -172,18 +174,18 @@ export function hearthMaterial(grain: T.Texture) {
         if(vGlows>.4 && vGlows<.6) diffuseColor.rgb*=mix(1.,.35,smoothstep(.45,.7,rough_)*(1.-smoothstep(.2,.36,away)));
         // Coals burn hottest in their cracks and where the draught reaches them.
         float draught=.72+.28*sin(embers*2.1+rough_*17.)*sin(embers*1.3+away*30.);
-        float ember=heat*draught*(1.-smoothstep(.12,.3,away))*(isCoal ? smoothstep(.72,.3,fine_) : isWood ? soot*smoothstep(.46,.33,rough_)*1.1 : isStone ? 0. : .25*smoothstep(.55,.3,fine_));`)
+        float ember=heat*draught*(1.-smoothstep(.12,.3,away))*(isCoal ? smoothstep(.6,.36,grit_)*(.4+1.2*(1.-fine_)) : isWood ? soot*smoothstep(.46,.33,rough_)*1.1 : isStone ? 0. : .25*smoothstep(.55,.3,fine_));`)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
         {
-          float h=.0035*rough_+.0016*fine_;
+          float h=.0032*fine_+.0008*grit_;
           vec3 vx=dFdx(-vViewPosition), vy=dFdy(-vViewPosition), r1=cross(vy,normal), r2=cross(normal,vx);
           float det=dot(vx,r1);
           normal=normalize(abs(det)*normal-sign(det)*(dFdx(h)*r1+dFdy(h)*r2));
         }`)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
-        totalEmissiveRadiance+=mix(vec3(.75,.06,.004),vec3(3.4,1.05,.17),ember*ember)*ember;`)
+        totalEmissiveRadiance+=mix(vec3(.9,.13,.012),vec3(3.6,1.3,.24),ember*ember)*ember;`)
   }
   material.customProgramCacheKey = () => 'hearth'
   return { material, heat, burnt, clock }

@@ -124,7 +124,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
     vec4 sc = sum / wSum;
-    return c * sc.a + sc.rgb;
+    // As above, cloud that hides both sides of an edge hides the edge.
+    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+    return mix(c * sc.a + sc.rgb, sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, sc.a)));
   }
   // At an opaque snow horizon the reconstruction filter can mix sky
   // and terrain before the bilateral pass rejects all four depth taps.

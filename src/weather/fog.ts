@@ -319,7 +319,7 @@ export const air = /* glsl */ `
       // Below, light soaks down through the cloud: a hollow is thin and bright, a sagging lump
       // thick and dark. On top it comes from the sun. Either way a lump shades what lies behind it.
       vec3 q=(p+mix(vec3(0.,70.,0.),70.*wxBeam.xyz,top*wxBeam.w))/1480.;
-      float shade=.62*(billows(q,max(0.,lod))-.54)+.46*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
+      float shade=.62*(billows(q,max(0.,lod))-.54)+.46*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.2,0.,5.))-.54);
       float swell=mix(clamp(p.y/rim,-1.,1.2),clamp((p.y-thickness)/rim,-1.2,1.),top);
       float light=clamp(.4+.08*top+1.4*(relief-shade)+.24*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
       vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.27,.34,.44),top);

@@ -274,7 +274,8 @@ export function createPipeline(
         // Includes instruments and weather glass attached after construction.
         aircraft.traverse(moveToCabin)
         camera.layers.disable(cabin)
-        camera.near = 0.45
+        // Upside down the ground is at the windshield, and must not be cut away before it.
+        camera.near = Math.min(0.45, Math.max(0.04, 0.4 * (camera.position.y - Math.max(0, altitude(camera.position.x, camera.position.z)))))
         camera.updateProjectionMatrix()
         nearSun.color.copy(sun.color)
         nearSun.intensity = sun.intensity

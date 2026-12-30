@@ -8,6 +8,7 @@ import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { buoy, carry } from './afloat'
 import { anchors } from './anchors'
+import { slide } from './slide'
 
 // The physical world on foot: a Rapier kinematic character capsule, the terrain under it as a
 // heightfield that follows the player, trees and buildings, the aircraft as a moving hull, and
@@ -187,6 +188,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   controller.enableSnapToGround(0.35)
   controller.setApplyImpulsesToDynamicBodies(true)
   controller.setCharacterMass(85)
+  /** Whether a pilot this tall has room to stand with the feet here, whatever loose things lie about. */
+  function clear(at: T.Vector3, tall: number) {
+    shape.halfHeight = capsule(tall)
+    const c = centerOf(at, tall)
+    c.y += 0.03
+    return !world.intersectionWithShape(c, zeroQuat, shape, undefined, undefined, collider, undefined, (hit) => tags.get(hit.handle)?.what !== 'item')
+  }
   const centerOf = (f: T.Vector3, h = height) => ({ x: f.x, y: f.y + h / 2, z: f.z })
   function place(f: T.Vector3) {
     feet.copy(f)
@@ -254,10 +262,12 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       const want = Math.hypot(desired.x, desired.z)
       if (want > 1e-4 && Math.hypot(m.x, m.z) < want * 0.1) {
         if (++stalls >= 3) {
-          shape.halfHeight = capsule(height)
-          const probe = centerOf(probePos.copy(feet).addScaledVector(desired, 1).setY(feet.y + 0.03))
-          if (!world.intersectionWithShape(probe, zeroQuat, shape, undefined, undefined, collider)) {
-            out.set(desired.x, Math.max(0, m.y), desired.z)
+          // Failing that, along the wall, or a hair back out of what it has been pressed into.
+          const free = (x: number, z: number) => clear(probePos.set(feet.x + x, feet.y, feet.z + z), height)
+          const step = free(desired.x, desired.z) ? [desired.x, desired.z] as const
+            : slide(desired.x, desired.z, free) ?? slide(-desired.x, -desired.z, free)
+          if (step) {
+            out.set(step[0], Math.max(0, m.y), step[1])
             stalls = 0
           }
         }
@@ -338,6 +348,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       }
       world.step()
     },
+    clear,
     // What the capsule overlaps right now, for diagnosing a stuck player.
     touching() {
       const found: string[] = []

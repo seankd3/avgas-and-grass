@@ -13,6 +13,7 @@ function setup(hdr = true, temporal = false, fsr = false, lines?: number) {
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
   const camera = new T.PerspectiveCamera(72, 1.6, .045, 17000)
+  camera.position.y = 500
   let bound: T.WebGLRenderTarget | null = null
   const draws: { target: T.WebGLRenderTarget | null; shader?: T.ShaderMaterial }[] = []
   const projections: T.Matrix4[] = []

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { altitude } from '../land'
 import { createPipeline, defaultQuality, quality } from './index'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
@@ -53,6 +54,7 @@ it('transfers indexed coat geometry and bounds without reconstructing model vert
 it('isolates both passes, restores picking after a failed draw and releases the extra light', () => {
   const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
   const ambient = new T.HemisphereLight(), camera = new T.PerspectiveCamera(84, 1.6, 0.045, 17000)
+  camera.position.y = 500
   const sky = new T.Color(0x445566)
   scene.background = sky
   scene.add(root, sun, sun.target, ambient)
@@ -75,6 +77,10 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   expect(frames).toEqual([
     [0.45, 17000, false, true], [0.012, 8, true, false], [0.045, 17000, true, true],
   ])
+  // On its back, the ground against the windshield is still drawn.
+  camera.position.y = altitude(0, 0) + 0.34
+  expect(() => pipeline.render(camera, true)).toThrow('interrupted')
+  expect((frames[3] as number[])[0]).toBeLessThan(0.2)
   pipeline.dispose()
   expect(scene.children).toHaveLength(4)
   expect(ambient.layers.mask).toBe(1)

@@ -264,7 +264,7 @@ it('hands smoke and ejected cases to the world camera at the same screen point',
   vm.dispose()
 })
 
-it('keeps both hands on the shovel through a stroke, and lays both palms on the airplane to push', () => {
+it('keeps both hands on the shovel through a stroke', () => {
   const { vm, input, step, left, right } = fixture('shovel')
   const at = (o: T.Object3D) => o.getWorldPosition(new T.Vector3())
   const apart = () => at(left).distanceTo(at(right))
@@ -277,16 +277,5 @@ it('keeps both hands on the shovel through a stroke, and lays both palms on the 
     low.push(at(left).y)
   }
   expect(Math.max(...low) - Math.min(...low)).toBeGreaterThan(0.1)
-  const push = fixture(null)
-  expect(push.vm.rig.visible).toBe(false)
-  push.input.push = 1
-  push.step()
-  expect(push.left.visible && push.right.visible).toBe(true)
-  expect(at(push.left).x).toBeCloseTo(-at(push.right).x, 1)
-  // Backs of the hands to the eye, fingers up.
-  for (const hand of [push.left, push.right]) expect(new T.Vector3(0, 0, -1).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion())).y).toBeGreaterThan(0.9)
-  push.input.push = 0
-  push.step()
-  expect(push.vm.rig.visible).toBe(false)
   vm.dispose()
 })

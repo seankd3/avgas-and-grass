@@ -16,9 +16,11 @@ function sleeve(m: T.Material) {
   for (let i = 0; i <= 42; i++) {
     const z = 0.344 * i / 42 - 0.045
     const bunch = smooth(0.12, 0.19, z) * (1 - smooth(0.214, 0.229, z))
-    const r = 0.066 - 0.044 * (z + 0.045) + bunch * rolls(z)
+    // Under the cuff the cloth is gathered in flat, clear of the band sewn round it.
+    const sewn = smooth(0.218, 0.231, z)
+    const r = (0.066 - 0.044 * (z + 0.045)) * (1 - 0.05 * sewn) + bunch * rolls(z)
     const taper = i === 0 || i === 42 ? 0.005 : i === 1 || i === 41 ? 0.69 : 1
-    rings.push([z, r * taper, r * taper * 0.97, 0, 0, 1 + 0.75 * bunch])
+    rings.push([z, r * taper, r * taper * 0.97, 0, 0, (1 + 0.75 * bunch) * (1 - sewn)])
   }
   cut(cloth, m, canvas, rings, 0.073, 36)
   const band: Ring[] = [[0.228, 0.049, 0.049], [0.232, 0.059, 0.059], [0.235, 0.0605, 0.0605],

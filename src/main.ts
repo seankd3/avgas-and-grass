@@ -44,6 +44,8 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { slide } from './player/slide'
+import { roaming } from './roam'
 import { waveAt } from './env/water/seaWaves'
 import type { Swell } from './sim/floats'
 import { chaseView } from './player/chase'
@@ -388,6 +390,7 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 // ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
+const sunward = new T.Vector3()
 const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
@@ -423,6 +426,7 @@ const onFoot = await walkAround({
   floats: () => career.model().state.upgrades.includes('floats'),
   skis: () => career.model().state.upgrades.includes('skis'),
   moved: () => aircraftModel.place(p),
+  sun: () => sunward.subVectors(world.weather.sun.position, world.weather.sun.target.position).normalize(),
   snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
   ground: tracks,
   tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
@@ -756,6 +760,7 @@ function setMode(next: Mode) {
   lag = 0
   mode = next
   modal = ''
+  veil(0)
   keys.clear()
   drag = false
   zoom = 1
@@ -787,6 +792,7 @@ function lamp() {
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
   if (mode !== 'home') field.flush()
+  const far = mode !== 'home' && Math.hypot(camera.position.x - strips[0].x, camera.position.z - strips[0].z) > 400
   career.leave()
   career.catchUp()
   onFoot.body.reset()
@@ -803,6 +809,8 @@ function home() {
   practice = false
   from = 0
   setMode('home')
+  landing = { age: 0, quiet: 0, drawn: 0, ground: altitude(p.x, p.z), veil: +far }
+  veil(+far)
   title()
   const news = career.news()
   if (strayed) news.push(`N72AK could not be set down where you left it. It is parked at ${strips[0].name}.`)
@@ -810,6 +818,29 @@ function home() {
   if (news.length)
     dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
       news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Understood', resume]])
+}
+// Coming home from far off, the land about the strip is brought in under the title. The picture stays dark until
+// the first of it is there, and stops being drawn only once the last of it is.
+let landing = { age: 0, quiet: 0, drawn: 0, ground: 0, veil: 0 }
+function arrived(dt: number) {
+  const { render, memory } = renderer.info, drawn = render.triangles + memory.geometries, at = landing, ground = altitude(p.x, p.z)
+  at.age += dt
+  at.quiet = drawn === at.drawn && !roaming() ? at.quiet + dt : 0
+  at.drawn = drawn
+  // The airplane stands on whatever ground has come.
+  if (Math.abs(ground - at.ground) > 0.002) {
+    at.ground = ground
+    p.reset()
+    aircraftModel.place(p)
+  }
+  if (at.veil && (at.quiet > 0.4 || at.age > 7)) at.veil = Math.max(0, at.veil - dt / 0.7)
+  veil(at.veil)
+  return (at.quiet > 3 && !at.veil) || at.age > 60
+}
+let veiled = 0
+function veil(amount: number) {
+  if (amount !== veiled) canvas.style.opacity = amount ? String(1 - amount) : ''
+  veiled = amount
 }
 function title() {
   visible('resume', !!career.model().state.parked)
@@ -859,6 +890,7 @@ function launch(origin = 0, approach = false, how = start) {
   world.weather.resetAircraft()
   career.resetFlight()
   p.reset(from, practice)
+  if (!approach) resting = { ground: altitude(p.x, p.z), until: performance.now() + 20000 }
   dog.reset()
   syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
@@ -1507,14 +1539,18 @@ function fly(input: Controls) {
       : collision.hits(root.position, root.quaternion)
         ? 'cabin'
         : undefined
-  const struck = strike(), pressing = against.pressing
+  const struck = strike(), pressing = against.pressing || rubbing > 0
+  rubbing = Math.max(0, rubbing - step)
   if (against.stops(!!struck) && struck) {
-    const stop = pressing ? 0.7 : Damage.obstacle(p, struck, p.groundSpeed, p.mass)
+    const stop = pressing ? 0.02 : Damage.obstacle(p, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
     const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
     const lost = kept === undefined ? stop : 1 - kept
     if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
-    if (kept === undefined) Object.assign(p, was)
+    if (kept === undefined) {
+      giveWay(was, strike)
+      rubbing = 0.3
+    }
     p.vx *= 1 - lost
     p.vy *= 1 - lost
     p.vz *= 1 - lost
@@ -1532,6 +1568,29 @@ function fly(input: Controls) {
   }
   tracks.wheels(p, root)
   soil(world.weather, p, p.speed, step)
+}
+let rubbing = 0 // s for which another touch is the same blow going on
+// Up against a trunk or a wall, it loses only its way into it. It goes on falling, swings if the wing is free to, and
+// slides off along the side.
+function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'>, touching: () => unknown) {
+  const { x, y, z, heading, pitch, bank } = p, dx = x - was.x, dz = z - was.z
+  const free = (pose: Partial<typeof was>) => {
+    aircraftModel.place(Object.assign(p, pose))
+    return !touching()
+  }
+  for (const turn of [{ heading, pitch, bank }, { heading: was.heading, pitch: was.pitch, bank: was.bank }]) {
+    if (!free({ ...turn, x: was.x, y, z: was.z })) continue
+    const way = slide(dx, dz, (x, z) => free({ x: was.x + x, z: was.z + z }))
+    if (!way) free({ x: was.x, z: was.z })
+    const [sx, sz] = way ?? [0, 0], far = Math.hypot(sx, sz) || 1, along = Math.max(0, (p.vx * sx + p.vz * sz) / far)
+    p.vx = (along * sx) / far
+    p.vz = (along * sz) / far
+    if (turn.heading !== heading) p.yawRate = p.pitchRate = p.rollRate = 0
+    return
+  }
+  // Resting on it.
+  Object.assign(p, was)
+  p.vx = p.vy = p.vz = p.yawRate = p.pitchRate = p.rollRate = 0
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
@@ -2152,7 +2211,7 @@ function frame(now: number) {
     raf = requestAnimationFrame(frame)
     return
   }
-  frozen = freeze
+  frozen = freeze && (mode !== 'home' || arrived(dt))
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
     if (stageLock?.holdPlane) {
@@ -2466,7 +2525,7 @@ function rest() {
   if (Math.abs(ground - resting.ground) > 0.005) {
     p.place(p.x, p.z, p.heading)
     resting.ground = ground
-  } else if (!world.ready || world.ready().settled) resting = undefined
+  }
 }
 function saveField() {
   if (mode === 'home') return

@@ -107,7 +107,7 @@ export const tideline = /* glsl */ `
         speck = mix(speck,clamp(.5+2.4*(chip.a-.57)+.5*(speck-.5),0.,1.),close);
         tilt += 1.5*chipped*close;
       }
-      vec3 bare = mix(vec3(.066,.071,.077),vec3(.150,.141,.127),clamp(.25+.7*slab.a+.7*(mass.a-.5),0.,1.));
+      vec3 bare = mix(vec3(.076,.074,.071),vec3(.170,.154,.129),clamp(.25+.7*slab.a+.7*(mass.a-.5),0.,1.));
       bare *= .30+.70*clamp(luma,.2,1.9);
       // Old rock out of reach of the spray greys over with lichen.
       bare = mix(bare,vec3(.205,.204,.178)*(.6+.4*luma),.45*smoothstep(2.1,3.2,level)*smoothstep(.45,.7,speck));

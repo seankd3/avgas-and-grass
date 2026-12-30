@@ -96,19 +96,14 @@ export function shorePlot(i: number, j: number): Plot {
   return plot.stones.length || plot.logs.length ? plot : nothing
 }
 
-// Rockweed: strands as wide as a finger that hang down the rock in clumps, over
-// one another and with dark gaps between. Height of the mat, 0 to 1.
+// Rockweed: strands as wide as a finger that hang down the rock in clumps with
+// dark gaps between. Height of the mat, 0 to 1.
 const weedMat = /* glsl */ `
   float weedMat(vec2 u){
     u += .10*(vec2(shellNoise(u*2.9+4.),shellNoise(u*3.1+31.))-.5);
-    float clump = shellNoise(vec2(u.x*9.,u.y*5.));
-    float strand = shellNoise(vec2(u.x*62.+6.*clump,u.y*11.+9.*clump));
-    float blade = shellNoise(vec2(u.x*118.,u.y*34.+5.*clump));
-    // Each clump lies over the next. It is thick at its root and frays out
-    // below, where the dark of the one beneath shows between its ends.
-    float shag = fract(u.y*4.3+2.4*clump+.55*strand);
-    float layer = smoothstep(0.,.16,shag)*(1.-.85*shag);
-    return clamp(layer*(.42+.30*clump+.34*strand)+.14*blade,0.,1.);
+    float clump = shellNoise(vec2(u.x*9.,u.y*5.)), knot = shellNoise(vec2(u.x*23.,u.y*13.)+7.);
+    float strand = shellNoise(vec2(u.x*62.+4.*clump,u.y*9.+3.*knot)), blade = shellNoise(vec2(u.x*118.,u.y*24.));
+    return (.22+.78*smoothstep(.27,.62,.6*clump+.4*knot))*(.42+.40*strand+.18*blade);
   }
 `
 

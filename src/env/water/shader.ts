@@ -570,9 +570,10 @@ export const fragmentShader = /* glsl */ `
     // The waves too small to see still scatter what the water mirrors. A slick
     // or a lee keeps a third of the slope of the water the wind has reached.
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
-    // The octaves just above a pixel are seen, but turn from one to the next.
-    float scattered = min(1.,variance+.45*smoothstep(.003,.03,span))*((windSlope(knots*.514)+.0034*force*force)*mix(.34,1.,open)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
-      + .011*riffle) + .004*rain*smoothstep(6.,40.,dist);
+    // The octaves just above a pixel are seen, but turn from one to the next, so
+    // they count in part.
+    float scattered = variance*((windSlope(knots*.514)+.0034*force*force)*mix(.34,1.,open)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
+      + .011*riffle) + .45*smoothstep(.003,.03,span)*(.3*windSlope(knots*.514)+.0034*force*force)*(.25+.75*energy) + .004*rain*smoothstep(6.,40.,dist);
     // Seen low, the facets that lean towards the eye hide those that lean away.
     vec2 toEye = view.xz/max(.0001,length(view.xz));
     float lean = scattered/(max(.0,view.y)+.8*sqrt(scattered)+.0001);
@@ -810,7 +811,8 @@ export const fragmentShader = /* glsl */ `
     // Foam is a net around its bubbles. Little of it leaves only the strands,
     // more of it closes the holes, and either way it covers its share. The
     // plunge under a fall is solid, and far away the net is finer than a pixel.
-    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(.72-foamCover,1.28-foamCover,netting),foamNear*(1.-influence)*step(.001,foamCover));
+    float strands = 1.-foamCover, frayed = .02+.26*smoothstep(0.,.4,foamCover);
+    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(strands-frayed,strands+frayed,netting),foamNear*(1.-influence)*smoothstep(0.,.06,foamCover));
     foamCover = min(mix(.86,1.,min(1.,influence)),foamCover);
     water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.60+.5*netting,foamNear),foamCover);
     water = mix(water,vec3(.52,.57,.59)*(.6+.4*clearSun),.5*min(1.,rings.z));
@@ -881,7 +883,7 @@ export const fragmentShader = /* glsl */ `
     float lit = .47+.53*beam*clamp(1.+1.7*(dot(n,sun)-sun.y),.4,1.5);
     vec3 dark = mix(vec3(.010,.017,.019),vec3(.030,.048,.050),.6*floes.b+.4*blots.b)*lit;
     dark = mix(dark,vec3(.36,.44,.47)*lit,max(.8*cracks,.42*gas));
-    vec3 dull = mix(vec3(.27,.34,.38),vec3(.50,.56,.60),smoothstep(.3,.7,.5*grain.b+.3*blots.b+.2*floes.b))*lit*(1.-.38*cracks);
+    vec3 dull = mix(vec3(.27,.34,.38),vec3(.44,.50,.54),smoothstep(.3,.7,.5*grain.b+.3*blots.b+.2*floes.b))*lit*(1.-.38*cracks);
     vec3 body = mix(dark,dull,white);
     vec2 toEye = view.xz/max(.0001,length(view.xz));
     float scattered = mix(.00012,.02,white)+.0006*grain.a+.01*heaved;
@@ -896,7 +898,7 @@ export const fragmentShader = /* glsl */ `
     vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
     wxReflW = fresnel;
     wxReflCol = sky;
-    float edge = smoothstep(.0,.035,depth+.09*(blots.b-.5)+.05*(grain.b-.5));
+    float edge = smoothstep(.0,.05,depth-.42*smoothstep(.28,.72,.45*blots.b+.35*floes.b+.2*grain.b));
     return vec4(color,edge*shoreFade(dist,depth));
   }
 

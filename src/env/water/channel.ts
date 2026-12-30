@@ -6,7 +6,7 @@ import { cragginess } from './tideline'
 import { cells, row } from '../patch'
 import { deepWater, inletAt } from '../../sim/ice'
 import { apron, clamp, ice, smooth } from '../../land'
-import { bankGap, bankWidth, hasRaisedFreshwater, raisedFreshwaterDepth, running, wetSteps } from './shoreline'
+import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -164,7 +164,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         z = positions[3 * i + 2]
       // Keep terrain coordinates so the wet gravel rasterizes at the same depth.
       position.push(x, beach ? y : 0, z)
-      response.push(0)
+      response.push(0, 1)
       lane.push(0, beach ? 0 : -1)
       // The wet line has no current. It carries how rocky the shore is instead.
       flow.push(beach ? cragginess(x, z) : 0, 0, -y, beach ? -1 : 0)
@@ -184,7 +184,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const [vx, vz] = drift(x, z, Math.max(0, depth), share)
     position.push(x, positions[i * 3 + 1] + depth, z)
     // Lakes run from -1, and down to -2 where a creek keeps the winter ice weak.
-    response.push(kind === 'lake' ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind === 'stream' ? 1 : 0)
+    response.push(kind === 'lake' ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind === 'stream' ? 1 : 0, insideBank(x, z))
     waterFlow(i, x, z, 1000 + share, vx, vz, depth, vx || vz ? .35 * share : 0)
     return index
   }
@@ -208,7 +208,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       const rise = Math.hypot(surface(x + 2, z) - surface(x - 2, z), surface(x, z + 2) - surface(x, z - 2)) / 4
       const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise))
       position.push(x, positions[3 * i + 1], z)
-      response.push(0)
+      response.push(0, 1)
       lane.push(1001, 0)
       flow.push(0, clear, raised![i] > 0 ? Math.min(3, raised![i]) : -gap(i), -.05 - bare)
     }
@@ -219,9 +219,9 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     // Pin any triangle that can cross or approach the waterline in any season,
     // including low autumn water. Otherwise displacement shifts the shoreline.
     if (spacing > 2) return
-    const minDepth = (v: number) => flow[4 * v + 2] + Math.max(0, response[v]) * lowStage
+    const minDepth = (v: number) => flow[4 * v + 2] + Math.max(0, response[2 * v]) * lowStage
     const deep = Math.min(minDepth(a), minDepth(b), minDepth(c)) > .25
-    if (deep && (response[a] < 0) === (response[b] < 0) && (response[b] < 0) === (response[c] < 0)) return
+    if (deep && (response[2 * a] < 0) === (response[2 * b] < 0) && (response[2 * b] < 0) === (response[2 * c] < 0)) return
     for (const v of [a, b, c]) lane[2 * v + 1] = -Math.abs(lane[2 * v + 1])
   }
   function triangle(a: number, b: number, c: number) {
@@ -260,7 +260,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
   geometry.setAttribute('flow', new T.Float32BufferAttribute(flow, 4))
-  geometry.setAttribute('response', new T.Float32BufferAttribute(response, 1))
+  geometry.setAttribute('response', new T.Float32BufferAttribute(response, 2))
   geometry.setAttribute('lane', new T.Float32BufferAttribute(lane, 2))
   // Draw the entire gravel band first. Its submerged triangles may project
   // across several neighbouring water triangles at grazing angles.

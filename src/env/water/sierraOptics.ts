@@ -236,7 +236,7 @@ export const sierraOptics = /* glsl */ `
     const mat2 coord=mat2(.8936473,-.8258702,.6769428,.7324977);
     const float size=2.51;
     vec4 facets=vec4(0.);
-    if(activity>.0001) facets=textureGrad(windMap,coord*world.xz/size,
+    if(activity>.0001 && (sunRange<90. || V.y>.065 && V.y<.676)) facets=textureGrad(windMap,coord*world.xz/size,
                              coord*pixelX/size,coord*pixelY/size)-.5;
     vec2 rip=transpose(turn)*facets.ba;
     vec2 slope=rip*(2.82*min(windForce,1.13));

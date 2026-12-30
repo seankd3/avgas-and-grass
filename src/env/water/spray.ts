@@ -147,13 +147,13 @@ export function crestSpray(scene: T.Scene, water: T.ShaderMaterial) {
         const { position, flow, lane, response } = chunk.arrays
         for (let i = 0; i < chunk.vertCount; i++) {
           const fall = lane[2 * i + 1] - 1
-          if (fall < 0 || response[i] < 0 || flow[4 * i + 3] <= 0) continue
+          if (fall < 0 || response[2 * i] < 0 || flow[4 * i + 3] <= 0) continue
           const vx = flow[4 * i] * discharge, vz = flow[4 * i + 1] * discharge
-          const depth = flow[4 * i + 2] + Math.max(0, response[i]) * stage
+          const depth = flow[4 * i + 2] + Math.max(0, response[2 * i]) * stage
           if (depth <= .06) continue
           const speed2 = vx * vx + vz * vz
           if (speed2 < 1.6 || (fall < .04 && speed2 < Math.min(7.8, 2.6 * depth))) continue
-          const x = position[3 * i], z = position[3 * i + 2], y = position[3 * i + 1] + Math.max(0, response[i]) * stage
+          const x = position[3 * i], z = position[3 * i + 2], y = position[3 * i + 1] + Math.max(0, response[2 * i]) * stage
           const d2 = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
           // Keep the closer emitter on collisions so the first distant
           // tile streamed in cannot consume the whole budget.

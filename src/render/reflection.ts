@@ -46,23 +46,35 @@ export const reflectionUV = /* glsl */ `
     ray = flat2+away*turn;
     return ray.xy/max(.001,ray.w);
   }
+  // One look into the mirror k steps from the middle of a footprint. height is
+  // how far the middle stands over the horizon and rise the step up from there.
+  // Under the horizon there is only more water, which sends the ray up again.
+  vec3 mirrorTap(vec2 uv, vec2 leap, float lod, float height, float rise, float k){
+    if(abs(rise)>.00001){
+      float at = height+k*rise;
+      k = (sqrt(at*at+.2*rise*rise)-height)/rise;
+    }
+    return textureLod(tDiffuse,clamp(uv+k*leap,.001,.999),lod).rgb;
+  }
   // The mirror averaged over a footprint: the pixel's own, widened by waves too
-  // small to see. s holds its second moments xx, xy, yy in texels. Such a
-  // footprint is long and thin, so look along it.
-  vec3 mirrorOver(vec2 uv, vec3 s){
+  // small to see. s holds its second moments xx, xy, yy in texels, and lift how
+  // much higher a ray goes for a texel. Such a footprint is long and thin, so
+  // look along it.
+  vec3 mirrorOver(vec2 uv, vec3 s, float height, vec2 lift){
     vec2 size = vec2(textureSize(tDiffuse,0));
     float mean = .5*(s.x+s.z), apart = length(vec2(.5*(s.x-s.z),s.y));
     float wide = sqrt(mean+apart), thin = sqrt(max(.25,mean-apart));
     vec2 axis = apart<.0001 ? vec2(0.,1.) : s.x>s.z ? normalize(vec2(mean+apart-s.z,s.y)) : normalize(vec2(s.y,mean+apart-s.x));
-    vec2 leap = axis*wide*.85/size;
     float lod = log2(max(1.2*thin,.75*wide));
     // Off the edge of the picture only its broad colours still hold.
     vec2 over = max(vec2(0.),abs(uv-.5)-.5);
     lod += min(4.,9.*max(over.x,over.y));
     if(wide<1.1) return textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb;
-    return .4*textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb
-      + .24*(textureLod(tDiffuse,clamp(uv+leap,.001,.999),lod).rgb+textureLod(tDiffuse,clamp(uv-leap,.001,.999),lod).rgb)
-      + .06*(textureLod(tDiffuse,clamp(uv+2.*leap,.001,.999),lod).rgb+textureLod(tDiffuse,clamp(uv-2.*leap,.001,.999),lod).rgb);
+    vec2 leap = axis*wide*1.2;
+    float rise = dot(leap,lift);
+    leap /= size;
+    return .5*mirrorTap(uv,leap,lod,height,rise,0.)
+      + .25*(mirrorTap(uv,leap,lod,height,rise,1.)+mirrorTap(uv,leap,lod,height,rise,-1.));
   }`
 
 export const reflectLayer = 3

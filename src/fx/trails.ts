@@ -1,19 +1,18 @@
 import * as T from 'three'
 import { attributes, pool } from './particles'
 import { clamp, localPoint, random, smooth, type Strip } from '../land'
+import { canopyAt } from '../worldsim'
 import { wakeAngle } from './stream'
 
 const track = 0,
   wake = 1,
   vortex = 2,
-  puddle = 3,
   ripple = 4,
   skate = 5
 const packed = new T.Color(0x75899b),
   scratch = new T.Color(0xdce9ef)
 const foam = new T.Color(0xd0edf0),
-  cloud = new T.Color(0xf2f6fa),
-  poolColor = new T.Color(0x465969)
+  cloud = new T.Color(0xf2f6fa)
 /** What a tyre marks on lake ice. Ground keeps its own marks (./tracks). */
 export type Tread = 'snow' | 'ice'
 
@@ -115,11 +114,9 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
           float crest = 1.-smoothstep(.0,.07+.08*bubbles,abs(r-.84+.1*(bubbles-.5)));
           float chop = sheen*(1.-smoothstep(.45,.86,r))*smoothstep(.42,.78,grit);
           a = (crest*(.5+.6*grit)+.45*chop)*(1.-smoothstep(.94,1.,r));
-        } else if (kind == 5.) {
+        } else {
           // Polished centre with chipped white edges.
           a *= (.45+.55*smoothstep(.28,.74,lateral))*(.78+.36*grit);
-        } else {
-          a = 1.-smoothstep(.59,.91,dot(uvFx,uvFx)+.48*(grit-.5));
         }
         gl_FragColor = vec4(color.rgb,color.a*a);
         #include <tonemapping_fragment>
@@ -225,54 +222,213 @@ export function trails(scene: T.Scene, field: T.Texture) {
   }
 }
 
-// The terrain's bog shading is GPU-only. Use one world-locked set of
-// shallow depressions for both standing rainwater and tire splash tests.
+// Standing rainwater in the ruts and low spots of a strip. A pool's outline is a sum of a few
+// waves in metres, so the shader that draws it and the wheel that splashes in it read one shape.
+const waves = [
+  [0.21, 2.3, 1.1, 1],
+  [0.15, -4.1, 3.2, 2.1],
+  [0.1, 9.3, 6.1, 3.7],
+] as const
+/** How far (u, v) lies inside a pool with half sizes a and b, brim full. Negative is dry. */
+function lies(u: number, v: number, a: number, b: number, phase: number) {
+  let depth = 1 - Math.hypot(u / a, v / b)
+  for (const [high, along, across, turn] of waves) depth += high * Math.sin(along * u + across * v + turn * phase)
+  return depth
+}
+const liesLib = /* glsl */ `
+  float lies(vec2 p,vec2 size,float phase){
+    return 1.-length(p/size)${waves.map(([high, along, across, turn]) =>
+      `+${high.toFixed(3)}*sin(${along.toFixed(2)}*p.x+${across.toFixed(2)}*p.y+${turn.toFixed(2)}*phase)`).join('')};
+  }
+`
+const most = 72, brim = 1.45
+
 export function puddles(scene: T.Scene, field: T.Texture) {
-  const pools = ribbons(scene, field, 32)
-  const points: T.Vector3[] = []
-  let strip: Strip | undefined,
-    amount = 0
-  function update(next: Strip | undefined, wet: number) {
-    const level = Math.round(clamp((wet - 0.18) * 1.5) * 16) / 16
-    if (next === strip && level === amount) return
-    strip = next
-    amount = level
-    points.length = 0
-    pools.reset()
-    if (!next || !amount || next.surface === 'ice' || next.surface === 'grass') return
-    const rng = random(next.z)
-    for (let i = 0; i < 28; i++) {
-      const { x, z } = localPoint(next, (rng() - 0.5) * (next.width - 4), (rng() - 0.5) * (next.length - 6))
-      const point = new T.Vector3(x, next.y + 0.007, z)
-      points.push(point)
-      const start = point.clone().addScaledVector(new T.Vector3(next.sin, 0, -next.cos), 2.3 * amount)
-      pools.add(
-        start,
-        0,
-        -4.6 * amount * next.sin,
-        0,
-        4.6 * amount * next.cos,
-        1,
-        poolColor,
-        0.72,
-        1.24 * amount,
-        0,
-        puddle,
-        0,
-      )
+  const place = new T.BufferAttribute(new Float32Array(most * 16), 4)
+  const size = new T.BufferAttribute(new Float32Array(most * 16), 4)
+  const corners = new T.BufferAttribute(new Float32Array(most * 12), 3)
+  const index: number[] = []
+  for (let i = 0; i < most; i++) {
+    for (const [k, [x, z]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entries()) corners.setXYZ(4 * i + k, x, 0, z)
+    index.push(...[0, 2, 1, 0, 3, 2].map(k => 4 * i + k))
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', corners)
+  geometry.setAttribute('place', place)
+  geometry.setAttribute('size', size)
+  geometry.setIndex(index)
+  const uniforms = {
+    field: { value: field },
+    /** How much of each low spot is under water. */
+    amount: { value: 0 },
+    /** Whether drops are still falling on it. */
+    falling: { value: 0 },
+    seconds: { value: 0 },
+    /** Which way is across the strip, and how high the trees stand along its sides, m. */
+    side: { value: new T.Vector3(1, 0, 0) },
+  }
+  const material = new T.ShaderMaterial({
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    uniforms,
+    vertexShader: /* glsl */ `
+      attribute vec4 place, size;
+      varying vec2 low, flat2, ground;
+      varying vec3 sight;
+      varying float phase;
+      void main(){
+        flat2=size.xy;
+        phase=place.w;
+        low=position.xz*(size.xy*${brim.toFixed(2)}+.25);
+        vec3 p=vec3(place.x+low.x*size.z-low.y*size.w,place.y,place.z+low.x*size.w+low.y*size.z);
+        ground=p.xz;
+        vec4 world=modelMatrix*vec4(p,1.);
+        sight=world.xyz-cameraPosition;
+        vec4 mvPosition=viewMatrix*world;
+        // The coarse ground of the distance cuts through a sheet of water a finger above it.
+        float away=length(mvPosition.xyz);
+        gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.03,.04/max(away,.01)+min(.002,away*.000002))),1.);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D field;
+      uniform vec3 side;
+      uniform float amount, falling, seconds;
+      varying vec2 low, flat2, ground;
+      varying vec3 sight;
+      varying float phase;
+      ${liesLib}
+      float dropHash(vec2 c){ return fract(sin(dot(c,vec2(127.1,311.7)))*43758.5453); }
+      // Rings opening from drops, one to a cell and turn. Slope of the water, not its height.
+      vec2 rings(vec2 p,float rate,float turn){
+        vec2 cell=floor(p);
+        float t=seconds*rate+dropHash(cell+turn)*7.;
+        float cycle=floor(t), life=t-cycle;
+        vec2 at=cell+.25+.5*vec2(dropHash(cell+cycle*.37+turn),dropHash(cell+cycle*.71+turn+9.));
+        vec2 d=p-at;
+        float r=length(d), front=r-life*.5;
+        return d/max(r,.001)*sin(front*62.)*exp(-front*front*520.)*(1.-life)*(1.-life);
+      }
+      void main(){
+        float away=length(sight);
+        vec3 look=sight/max(away,.001);
+        // Stones break the shallow rim, and the wet runs a hand past it.
+        vec4 grit=texture2D(field,ground*.93), broad=texture2D(field,ground*.21);
+        float near=1.-smoothstep(14.,45.,away);
+        float depth=lies(low,flat2,phase)-1.12*(1.-amount)+.1*(broad.r-.5)+.24*near*(grit.r-.55);
+        float soft=.02+min(.3,fwidth(depth));
+        float water=smoothstep(-soft,soft,depth);
+        float damp=smoothstep(-.34,-.02,depth)*(1.-water);
+        if(water+damp<.004) discard;
+        vec2 slope=.012*(vec2(texture2D(field,ground*.6+seconds*.021).r,texture2D(field,ground*.6-seconds*.017).r)-.5);
+        float fine=1.-smoothstep(8.,26.,away);
+        if(falling>0. && fine>0.) slope+=.17*fine*falling*(rings(ground*4.3,1.7,0.)+rings(ground*4.3+.5,1.4,5.)+.7*rings(ground*7.1,2.1,11.));
+        vec3 n=normalize(vec3(-slope.x,1.,-slope.y)), mirror=reflect(look,n);
+        mirror.y=max(mirror.y,.012);
+        mirror=normalize(mirror);
+        float graze=1.-clamp(-dot(look,n),0.,1.);
+        float fresnel=.021+.979*graze*graze*graze*graze*graze;
+        vec3 light=vec3(1.), above=vec3(.5,.56,.62), haze=above;
+        float thick=0.;
+        #ifdef WX_CLOUD_LIGHT
+          light=max(wxLight,vec3(.004));
+          haze=wxAirColor(0.);
+          // Broken cloud stands in it too, softened by the wind.
+          above=mix(skyScatter(mirror)*gain/light,haze,max(wxHaze.w,wxDeck.z*smoothstep(.36,.62,texture2D(field,mirror.xz/(.25+mirror.y)*.3).r)));
+          thick=wxHaze.w;
+        #endif
+        // The clearing's own walls of trees stand in the water wherever the glance meets them.
+        float across=abs(dot(mirror.xz,side.xy));
+        float top=side.z*(.55+.9*texture2D(field,vec2(atan(mirror.z,mirror.x)*3.1,.37)).r)*across/58.;
+        float wall=(1.-smoothstep(top*.86,top*1.06+.004,mirror.y/max(.05,length(mirror.xz))))*smoothstep(.02,.1,top);
+        vec3 trees=mix(vec3(.034,.046,.03),haze,(1.-exp(-58./max(across,.12)*mix(.0007,.0045,thick))));
+        above=mix(above,trees,wall);
+        // Through it, the silt and the drowned stones.
+        vec3 bed=mix(vec3(.040,.034,.026),vec3(.085,.074,.058),grit.r)*(1.-.45*smoothstep(0.,.5,depth));
+        float cover=mix(.34,.78,smoothstep(0.,.45,depth));
+        float a=1.-(1.-fresnel)*(1.-cover);
+        vec3 tone=(above*fresnel+bed*cover*(1.-fresnel))/a;
+        float shown=water*a, rim=damp*.42;
+        float total=shown+rim*(1.-shown);
+        gl_FragColor=vec4((tone*shown+vec3(.018,.015,.012)*rim*(1.-shown))/max(total,.001),total);
+        #ifdef WX_CLOUD_LIGHT
+          gl_FragColor.a*=1.-smoothstep(.005,.03,wxLying.x);
+        #endif
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  })
+  const mesh = new T.Mesh(geometry, material)
+  mesh.name = 'rain puddles'
+  mesh.frustumCulled = false
+  mesh.visible = false
+  scene.add(mesh)
+  type Pool = { x: number; z: number; a: number; b: number; sin: number; cos: number; phase: number }
+  const pools: Pool[] = []
+  let strip: Strip | undefined, last = 0
+  function lay(s: Strip) {
+    const rng = random(Math.round(s.z) + 7)
+    const spread = () => rng() + rng() - 1
+    pools.length = 0
+    const count = Math.min(most, Math.round(s.length / 10))
+    for (let i = 0; i < count; i++) {
+      // Wheels dig the long ones. The rest gather where the grader left a low spot, mostly to the sides.
+      const rut = i % 5 < 2
+      const across = rut ? (rng() < 0.5 ? -1 : 1) * 1.07 + 0.12 * spread() : (rng() - 0.5) * (s.width - 5)
+      const { x, z } = localPoint(s, across, (rng() - 0.5) * (s.length - 8))
+      const a = rut ? 0.2 + 0.2 * rng() : 0.3 + 1.7 * rng() ** 2.6
+      const b = rut ? 0.7 + 2.3 * rng() ** 1.6 : a * (1 + 1.6 * rng())
+      const turn = s.heading + spread() * (rut ? 0.05 : 0.6)
+      const pool = { x, z, a, b, sin: Math.sin(turn), cos: Math.cos(turn), phase: rng() * 40 }
+      pools.push(pool)
+      for (let k = 4 * i; k < 4 * i + 4; k++) {
+        place.setXYZW(k, x - s.x, 0, z - s.z, pool.phase)
+        size.setXYZW(k, a, b, pool.cos, pool.sin)
+      }
     }
-    pools.update(0)
+    place.needsUpdate = size.needsUpdate = true
+    geometry.setDrawRange(0, 6 * count)
+    mesh.position.set(s.x, s.y + 0.007, s.z)
+    mesh.updateMatrixWorld()
+    let canopy = 0
+    for (const across of [-75, 75]) for (const along of [-0.3, 0, 0.3]) {
+      const p = localPoint(s, across, along * s.length)
+      canopy += canopyAt(p.x, p.z) / 6
+    }
+    uniforms.side.value.set(s.cos, s.sin, 17 * smooth(0.1, 0.5, canopy))
+  }
+  function update(next: Strip | undefined, wet: number) {
+    const amount = next && next.surface !== 'ice' && next.surface !== 'grass' ? clamp((wet - 0.18) * 1.5) : 0
+    mesh.visible = amount > 0
+    uniforms.falling.value = wet >= last ? 1 : 0
+    uniforms.seconds.value = (performance.now() / 1000) % 3600
+    uniforms.amount.value = amount
+    last = wet
+    if (!amount) {
+      strip = undefined
+      return
+    }
+    if (next !== strip) lay(next!)
+    strip = next
   }
   function touches(p: T.Vector3) {
     if (!strip) return false
-    const { sin, cos } = strip
-    for (const q of points) {
-      const x = p.x - q.x,
-        z = p.z - q.z
-      if (((x * cos + z * sin) / 1.24) ** 2 + ((z * cos - x * sin) / 2.3) ** 2 < 0.71 * amount ** 2)
-        return true
-    }
-    return false
+    const dry = 1.12 * (1 - uniforms.amount.value)
+    return pools.some(({ x, z, a, b, sin, cos, phase }) => {
+      const dx = p.x - x, dz = p.z - z, u = dx * cos + dz * sin, v = dz * cos - dx * sin
+      return Math.abs(u) < a * brim + 0.25 && Math.abs(v) < b * brim + 0.25 && lies(u, v, a, b, phase) > dry
+    })
   }
-  return { update, touches, dispose: pools.dispose }
+  return {
+    update,
+    touches,
+    dispose() {
+      mesh.removeFromParent()
+      geometry.dispose()
+      material.dispose()
+    },
+  }
 }

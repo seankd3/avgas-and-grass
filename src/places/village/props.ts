@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { random } from '../../land'
 import { cabin, drums, type Flue } from '../buildings'
-import { fishingNet, woodpile } from '../gear'
+import { fishingNet, salmon, woodpile } from '../gear'
 import { skiff } from './boats'
+import { vessel } from '../loft'
 import { finish as f } from '../materials'
 import type { Point } from '../solid'
 import { runabout } from '../vehicles'
@@ -28,10 +29,7 @@ export const props: Record<PropKind, Emit> = {
     for (const x of [-0.75, 0, 0.75]) {
       near.rod(0x8a7355, [x, 1.9, -2.2], [x, 1.9, 2.2], 0.035, 0.03, 6)
       for (let i = 0; i < 17; i++) if (rng() < 0.8) {
-        const z = -1.85 + i * 0.23
-        const long = 0.4 + rng() * 0.2, turn = (rng() - 0.5) * 0.9, meat = [0xb4553a, 0xa3452e, 0x8a3a28, 0xbd6a48][Math.floor(rng() * 4)]
-        // Two sides joined at the tail, hung over the pole.
-        for (const k of sides) near.box(meat, x + k * 0.045, 1.9 - long / 2, z, 0.022, long, 0.1).rotation.set(0, turn, k * 0.07)
+        salmon(near, rng, x, 1.9, -1.85 + i * 0.23)
       }
     }
   },
@@ -81,7 +79,11 @@ export const props: Record<PropKind, Emit> = {
     const legs = grid(0.35, 0.6)
     footings(shell, legs, 0.09, land, at)
     for (const [x, z] of legs) near.box(timber, x, 0.6, z, 0.09, 1.2, 0.09, f.boards)
-    shell.rod([red, 0xd9d6cb, 0x4b8068, 0xb7bcba][seed % 4], [0, 1.55, -0.85], [0, 1.55, 0.85], 0.4, 0.4, 14, seed % 3 ? f.paint : f.rust)
+    shell.shape([red, 0xd9d6cb, 0x4b8068, 0xb7bcba][seed % 4], vessel(0.4, 1.76, 14), 0, 1.55, 0, seed % 3 ? f.body : f.rust)
+    for (const k of sides) {
+      near.rod(timber, [k * 0.35, 0.25, -0.6], [k * 0.35, 1.05, 0.6], 0.028, 0.028, 5, f.bark)
+      near.box(timber, 0, 1.16, k * 0.6, 0.82, 0.09, 0.09, f.boards)
+    }
     shell.solid(0, 0, 0.85, 1.95, 1.75)
     near.rod(iron, [0, 1.9, 0.4], [0, 2.1, 0.4], 0.04)
     near.rod(iron, [0, 1.17, -0.7], [0, 0.95, -0.7], 0.025)
@@ -104,7 +106,7 @@ export const props: Record<PropKind, Emit> = {
 /** A fuel tank on two saddles: the summer barge fills enough for the year. */
 export function fuelTank(shell: Yard, near: Yard, land: Land, at: (u: number, v: number) => Point) {
   footings(shell, grid(1.6, 0.6), 0.3, land, at)
-  shell.rod(cream, [-2.4, 1.45, 0], [2.4, 1.45, 0], 1, 1, 18, f.paint)
+  shell.shape(cream, vessel(1, 4.8), 0, 1.45, 0, f.body).rotation.y = Math.PI / 2
   for (const x of [-1.6, 1.6]) near.box(iron, x, 0.33, 0, 0.3, 0.66, 1.8)
   near.rod(iron, [2.42, 0.75, 0], [2.65, 0.75, 0], 0.06)
   near.rod(red, [2.6, 0.75, 0], [2.6, 0.95, 0], 0.07)

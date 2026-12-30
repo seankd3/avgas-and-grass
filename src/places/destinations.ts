@@ -1,29 +1,23 @@
 import * as T from 'three'
-import { outposts, strips, type Strip } from '../land'
+import { outposts, random, strips, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
 import { cabin, drums, fuelShed, hangar, type Flue } from './buildings'
 import { turned } from './hardware'
-import { fuelLoad, fishingNet, tarp } from './gear'
+import { fuelLoad, fishingNet, salmon, tarp } from './gear'
 import { lighting, patina } from './light'
+import { block, loft, plate, type Spot } from './loft'
 import { finish as f, siding } from './materials'
 import { homestead, lodge, mine, supplies, village } from './settlements'
 import { pickup, wreck } from './vehicles'
+import { skiff } from './village/boats'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
 
-function skiff(shell: Yard, near: Yard, x: number, z: number) {
-  shell.box(iron, x, 0.166, z, 1.52, 0.213, 5.46, f.rust)
-  for (const k of sides) {
-    shell.box(red, x + k * 0.86, 0.494, z, 0.117, 0.791, 5.51, f.paint).rotation.z = -k * 0.283
-    near.box(cream, x + k * 0.981, 0.872, z, 0.149, 0.072, 5.52)
-    near.box(timber, x, 0.673, z + k * 1.58, 1.87, 0.122, 0.415)
-    shell.rod(red, [x + k * 0.878, 0.496, z - 2.71], [x, 0.669, z - 4], 0.427, 0.324, 5)
-  }
-  shell.box(iron, x, 0.474, z + 2.74, 1.81, 0.724, 0.124)
-  near.box(black, x, 1.02, z + 2.87, 0.545, 0.628, 0.65, f.paint)
-  near.box(iron, x, 0.567, z + 3, 0.154, 0.89, 0.226)
-  shell.solid(x, z - 0.365, 1.93, 0.89, 7)
+/** Hauled out on the bank, bow toward the head of the strip. */
+function beached(shell: Yard, near: Yard, x: number, z: number) {
+  shell.place(x, 0.02, z - 0.3, Math.PI / 2, () => near.place(x, 0.02, z - 0.3, Math.PI / 2, () => skiff(shell, near, 4)))
+  shell.solid(x, z - 0.365, 1.93, 0.89, 5.6)
 }
 
 export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
@@ -41,7 +35,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
     case 'outpost':
       cabin(shell, near, smoke, -29, -3, 0xa16e47, iron, 5, 7, 'shed')
       drums(shell, near, -26, 3, 4, true)
-      skiff(shell, near, -28, 12)
+      beached(shell, near, -28, 12)
       fishingNet(near, -31, 7)
       break
     case 'village':
@@ -60,26 +54,27 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       for (let i = 0; i < 3; i++) {
         const x = -39 - (i % 2) * 4,
           z = i * 6
+        const cloth = i === 1 ? 0xa8482a : 0xd07a2c, half = 2.13, high = 2.0, wide = 1.67
+        // The ridge sags between its poles, and each side bellies in between the pegs.
+        const sheet = (k: number, out: number) => (v: number): Spot[] => Array.from({ length: 9 }, (_, j): Spot => {
+          const t = j / 8, pull = 1 - (v / half) ** 2, slack = 0.05 * Math.sin(Math.PI * t) * (1 + pull) + 0.018 * Math.sin(9 * v + 7 * t + i) * t
+          return [x + k * (wide * t - slack * 0.75) + k * out, high - (high - 0.05) * t - 0.07 * pull * (1 - t) - slack * 0.6 + 0.03 * t * Math.abs(Math.cos(3.7 * v)), z + v]
+        })
         for (const k of sides) {
-          shell.box(
-            i === 1 ? 0xbb4720 : 0xef7e23,
-            x + k * 0.839,
-            1.034,
-            z,
-            2.689,
-            0.075,
-            4.26,
-            f.tarp,
-          ).rotation.z = -k * 0.893
-          for (const j of sides)
-            near.rod(cream, [x, 2.08, z + j * 2.07], [x + k * 2.88, 0.04, z + j * 2.55], 0.017)
-        }
-        for (const k of sides) {
-          const end = new T.CircleGeometry(1, 3, Math.PI / 2)
-          // Close the ridge with a triangular fly sheet.
-          const fly = shell.shape(k === 1 ? 0x965029 : 0xc47837, end, x, 0.69, z + k * 2.07, f.tarp)
-          fly.scale.set(1.932, 1.383, 1)
-          if (k < 0) fly.rotation.y = Math.PI
+          const rows = Array.from({ length: 13 }, (_, n) => -half + (2 * half * n) / 12), over = sheet(k, 0), under = sheet(k, -0.012)
+          shell.shape(cloth, loft(rows.map(v => [...over(v), ...under(v).reverse()])), 0, 0, 0, f.tarp)
+          // Poles cross at each end and hold the fly out past the wall.
+          near.rod(0xb9bcb8, [x - 0.02 * k, high + 0.12, z + k * (half + 0.02)], [x - wide * 0.96, 0, z + k * (half + 0.06)], 0.013)
+          near.rod(0xb9bcb8, [x + 0.02 * k, high + 0.12, z + k * (half + 0.02)], [x + wide * 0.96, 0, z + k * (half + 0.06)], 0.013)
+          near.rod(cream, [x, high + 0.02, z + k * half], [x, 0.02, z + k * (half + 1.9)], 0.005, 0.005, 4)
+          near.box(iron, x, 0.05, z + k * (half + 1.92), 0.02, 0.2, 0.03, f.paint).rotation.x = k * 0.35
+          for (const v of [-1.9, 0, 1.9]) {
+            near.rod(cream, [x + k * wide * 0.98, 0.07, z + v], [x + k * (wide + 0.45), 0.01, z + v], 0.005, 0.005, 4)
+            near.box(iron, x + k * (wide + 0.46), 0.04, z + v, 0.03, 0.16, 0.02, f.paint).rotation.z = -k * 0.4
+          }
+          const door = plate([[-wide * 0.94, 0.03], [wide * 0.94, 0.03], [0, high - 0.12]], 0.012)
+          shell.shape(new T.Color(cloth).multiplyScalar(0.82).getHex(), door, x, 0, z + k * (half - 0.05), f.tarp)
+          near.rod(0x2a2a2a, [x, 0.05, z + k * (half - 0.03)], [x, high - 0.35, z + k * (half - 0.03)], 0.008, 0.008, 4)
         }
         shell.solid(x, z, 3.28, 1.42, 4.25)
       }
@@ -89,19 +84,25 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       near.solid(-34, 2, 2.67, 1.04, 2.27)
       break
     case 'sandbar':
-      skiff(shell, near, -31, 5)
+      beached(shell, near, -31, 5)
       wreck(shell, -38, -19)
       break
     case 'beach':
-      skiff(shell, near, -31, 5)
+      beached(shell, near, -31, 5)
       cabin(shell, near, smoke, -36, -19, red, iron, 5, 7, 'shed')
       fishingNet(near, -30, -11)
       // Salmon drying racks beside the fish camp.
+      const rng = random(1997)
       for (const z of [-8, -5]) {
         for (const k of sides) near.box(timber, -32 + k * 2, 1.25, z, 0.17, 2.5, 0.17)
         near.box(timber, -32, 2.16, z, 4.61, 0.18, 0.17)
-        for (let i = 0; i < 15; i++)
-          near.rod(0xb85836, [-33.71 + i * 0.24, 2.13, z], [-33.68 + i * 0.24, 1.49, z], 0.037, 0.107, 5)
+        for (const k of sides) {
+          const pole = z + k * 0.22
+          near.rod(0x8a7355, [-34.2, 2.27, pole], [-29.8, 2.27, pole], 0.03, 0.026, 6)
+          near.place(-32, 0, pole, Math.PI / 2, p => {
+            for (let i = 0; i < 17; i++) if (rng() < 0.85) salmon(p, rng, 0, 2.27, -1.9 + i * 0.235)
+          })
+        }
         near.solid(-32, z, 4.23, 2.5, 0.185)
       }
       break
@@ -159,7 +160,7 @@ export function markers(shell: Yard) {
     const bars = original ? 3 : s.type === 'village' || s.type === 'mine' ? 2 : 0
     if (bars)
       for (let i = -bars; i <= bars; i++)
-        shell.box(cream, i * 3.35, 0.046, side * (s.length / 2 - 7), 1.4, 0.022, 6, f.paint)
+        shell.lime(i * 3.35, side * (s.length / 2 - 7), 1.4, 6, 0.62 + 0.3 * Math.abs(i / bars))
   }
   const x = s.width / 2 + (original ? 4 : 6),
     z = original ? 43 : 47
@@ -227,12 +228,12 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
       float phase = drift.z*1.24-age*9.+position.x+position.z;
       float carried = age*age*(11.-3.6*age);
       transformed += vec3(drift.x*carried+age*(1.1*sin(phase)+.35*cos(order)),
-        .15+19.*age-7.*age*age+.4*age*cos(phase),
+        .12+age*(8.5+age*(13.-9.5*age))+.4*age*cos(phase),
         drift.y*carried+age*(.95*cos(phase)+.4*sin(order)));`,
       ).replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(.52+10.5*age);
+      gl_PointSize = size*(.62+10.4*age);
       warmth = 1.-smoothstep(.015,.19,age);
       density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.02,age);`,
       )
@@ -263,12 +264,19 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     root.rotation.y = -s.heading
     root.name = s.name
     const details = group(root)
-    const shell = new Yard(s, obstacles),
+    const posts = group(root)
+    const line = new Yard(s, obstacles),
+      shell = new Yard(s, obstacles),
       near = new Yard(s, obstacles)
     const stacks: Flue[] = []
-    const { x, z } = markers(shell)
+    const { x, z } = markers(line)
+    line.bake(posts, material, trim, true)
+    const walls = obstacles.length
     camp(shell, near, stacks)
-    shell.shade(details, field, near, updateLights.afterDark)
+    // What a pilot sees from afar is the largest thing that stands here.
+    const largest = obstacles.slice(walls).reduce((most, o) => Math.max(most, Math.min(o.h, 4), Math.max(o.w, o.d) * Math.min(1, o.h / 3)), 4)
+    shell.takeMarks(line)
+    shell.shade(root, field, near, updateLights.afterDark)
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     const sock = group(root, x, 6.92, z)
@@ -300,10 +308,13 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     const center = root.position.clone()
     if (s.type === 'base') center.z += 186
     return (camera: T.Vector3, t: number) => {
-      root.visible = root.position.distanceToSquared(camera) < 2600 ** 2
+      const away = center.distanceTo(camera)
+      root.visible = worthDrawing(root.visible, largest, away)
       if (!root.visible) return
+      // Cones and the mast are gone long before the roofs are. They stand along the whole field.
+      posts.visible = worthDrawing(posts.visible, 0.66, Math.max(0, root.position.distanceTo(camera) - s.length / 2), 0.4)
       // Boards, tools and trim, of about this size. A lodge's logs are coarser.
-      details.visible = worthDrawing(details.visible, s.type === 'lodge' ? 0.55 : 0.36, center.distanceTo(camera))
+      details.visible = worthDrawing(details.visible, s.type === 'lodge' ? 0.55 : 0.36, away)
       const wind = windAt(s)
       const dx = wind.x * s.cos + wind.z * s.sin,
         dz = wind.z * s.cos - wind.x * s.sin

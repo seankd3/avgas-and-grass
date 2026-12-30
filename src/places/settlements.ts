@@ -4,6 +4,8 @@ import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { cabin, drums, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
+import { plankWalls } from './cladding'
+import { block, loft, plate, stone, vessel, type Spot } from './loft'
 import { finish as f } from './materials'
 import { dozer, pickup, runabout } from './vehicles'
 import { lookOf } from './village/look'
@@ -85,11 +87,18 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   drums(shell, near, -25, 10, 6)
   fishingNet(near, -46, 16)
   fuelLoad(near, -25, 15)
-  shell.rod(cream, [-31, 1.789, 10], [-31, 1.789, 16], 1.22, 1.22, 18, f.paint)
+  shell.shape(cream, vessel(1.22, 6), -31, 1.789, 13, f.body)
   for (const z of [10.89, 15.1]) {
-    near.box(iron, -31, 0.4, z, 2.28, 0.8, 0.31)
-    near.rod(iron, [-31, 1.789, z], [-31, 1.789, z + 0.09], 1.255, 1.255, 18)
+    // Saddles cut to the round of the tank, with a strap over it.
+    near.shape(0x5d5f5c, plate([[-1.2, 0], [1.2, 0], ...Array.from({ length: 9 }, (_, i): [number, number] => {
+      const t = (-0.16 - 0.68 * (i / 8)) * Math.PI
+      return [1.23 * Math.cos(t), 1.789 + 1.23 * Math.sin(t)]
+    })], 0.24), -31, 0, z, f.paint)
+    near.shape(iron, new T.CylinderGeometry(1.232, 1.232, 0.08, 28, 1, true), -31, 1.789, z).rotation.x = Math.PI / 2
   }
+  near.rod(0x8b8d86, [-31, 2.98, 13], [-31, 3.12, 13], 0.27, 0.27, 16, f.paint)
+  near.rod(iron, [-31, 2.95, 11.4], [-31, 3.45, 11.4], 0.035)
+  near.rod(iron, [-31, 3.45, 11.4], [-31, 3.45, 11.18], 0.035)
   shell.solid(-31, 13, 2.5, 3.04, 6)
   runabout(near, -26, 4, false)
   runabout(near, -25.3, -5, true)
@@ -112,10 +121,35 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   }
 }
 
+/** Waste rock as trucks leave it: straight sides at the angle it slides at, a trodden top, and blocks round the foot. */
+function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number, h: number, color: number) {
+  const around = 36, up = 9, foot = 1 + h * 1.3, turn = rng() * 6, long = 0.75 + rng() * 0.5
+  const swell = (t: number) => 1 + 0.09 * Math.sin(2 * t + turn) + 0.06 * Math.sin(5 * t + 2 * turn) + 0.035 * Math.sin(11 * t - turn)
+  const rings = Array.from({ length: up + 1 }, (_, j) => Array.from({ length: around }, (_, i): Spot => {
+    const t = (i / around) * 2 * Math.PI, v = j / up, r = (foot * (1 - v) + (1.1 + long * Math.abs(Math.cos(t - turn))) * v) * (1 + (swell(t) - 1) * (1 - 0.4 * v))
+    // Slumps leave shallow runnels from the top down.
+    const rough = 0.16 * (rng() - 0.5) * (1 - v * 0.5) - 0.12 * Math.max(0, Math.sin(7 * t + turn + 2 * v)) * Math.sin(Math.PI * v)
+    return [x + (r + rough) * Math.cos(t), -0.5 + (h + 0.5) * v + (j < up ? 0 : 0.2 * Math.sin(3 * t + turn)), z + (r + rough) * Math.sin(t)]
+  }))
+  shell.shape(color, loft(rings), 0, 0, 0, f.spoil)
+  for (let i = 0; i < 90; i++) {
+    const t = rng() * 2 * Math.PI, low = rng() ** 2.2, size = (0.12 + 0.55 * rng() ** 3) * (1.15 - 0.6 * low), r = foot * swell(t) * (1.04 - 0.75 * low) + (rng() - 0.3) * 0.7 * (1 - low)
+    const rock = (size > 0.3 ? shell : near).shape(new T.Color(color).multiplyScalar(0.72 + 0.4 * rng()).getHex(), stone(rng),
+      x + r * Math.cos(t), Math.max(0.02, (1 - r / (foot * swell(t))) * h * 1.04) + size * 0.12, z + r * Math.sin(t), f.rock)
+    rock.scale.set(size, size * (0.55 + 0.4 * rng()), size * (0.7 + 0.5 * rng()))
+    rock.rotation.set(rng() * 6, rng() * 6, rng() * 6)
+  }
+  for (const [low, high] of [[0, 0.3], [0.3, 0.65], [0.65, 1]]) {
+    const wide = 1.75 * foot * (1 - (low + high) / 2) + 0.9
+    shell.solid(x, z, wide, h * (high - low), wide, h * low)
+  }
+}
+
 export function mine(shell: Yard, near: Yard) {
   for (const z of [-36, -26, 22, 31]) {
-    shell.box(cream, -35, 1.75, z, 13.45, 2.82, 3.72, f.tin)
+    plankWalls(shell, -35, z, 13.45, 3.72, 0.34, 2.82, cream, f.clad)
     shell.box(iron, -35, 3.24, z, 13.75, 0.21, 3.91, f.tar)
+    shell.box(0x2a2624, -35, 0.2, z, 13.2, 0.3, 3.4)
     shell.solid(-35, z, 13.45, 3.36, 3.72)
     shell.mud(-33, z, 21, 8)
     for (const side of sides) {
@@ -129,40 +163,75 @@ export function mine(shell: Yard, near: Yard) {
     near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)
     near.box(timber, -27.93, 0.17, z, 0.54, 0.36, 1.41)
   }
-  const ochre = 0xbd722e
+  const steel = 0x6f5241, rail = 0xb08a34
+  // An ore bin of welded plate on four legs, stiffened outside, over a pair of belts.
   for (const k of sides) {
     const x = -38 + 3 * k
-    for (const j of sides) shell.box(0x8e4a2b, x, 4.5, j * 3, 0.33, 9, 0.33, f.rust)
-    for (let j = 0; j < 3; j++)
-      for (const d of sides) near.rod(iron, [x, 3 * j, d * 3], [x, 3 * j + 3, -d * 3], 0.095)
-    near.box(ochre, x, 8.91, 0, 0.11, 0.106, 7.46)
+    for (const j of sides) {
+      // Wide-flange columns on concrete feet.
+      for (const w of sides) shell.box(steel, x, 4.45, j * 3 + w * 0.14, 0.3, 8.9, 0.035, f.rust)
+      shell.box(steel, x, 4.45, j * 3, 0.035, 8.9, 0.27, f.rust)
+      near.shape(0x8d877b, block(0.8, 0.3, 0.8, 0.05), x, 0.12, j * 3, f.gravel)
+    }
+    for (let j = 0; j < 3; j++) {
+      for (const d of sides) near.rod(steel, [x, 3 * j, d * 3], [x, 3 * j + 3, -d * 3], 0.05, 0.05, 6, f.rust)
+      near.box(steel, x, 3 * j + 3, 0, 0.16, 0.2, 6, f.rust)
+    }
+    for (let j = 1; j < 3; j++) near.box(steel, -38, 3 * j, k * 3, 6, 0.2, 0.16, f.rust)
   }
-  shell.rod(ochre, [-38, 5.69, 0], [-38, 9.86, 0], 1.37, 4.04, 8, f.rust)
-  shell.rod(iron, [-38, 9.87, 0], [-38, 9.94, 0], 3.86, 3.86)
-  shell.box(iron, -38, 5.57, 0, 4.4, 0.92, 3.97)
+  const corners = 8, girth = (r: number, y: number, i: number): Spot => {
+    const t = ((i + 0.5) / corners) * 2 * Math.PI
+    return [-38 + r * Math.cos(t), y, r * Math.sin(t)]
+  }
+  const tiers: [number, number][] = [[0.95, 5.75], [2.45, 7.35], [3.95, 8.95], [4.0, 9.86]]
+  for (let j = 1; j < tiers.length; j++) for (let i = 0; i < corners; i++) {
+    const [r0, y0] = tiers[j - 1], [r1, y1] = tiers[j]
+    const face = [girth(r0, y0, i), girth(r0, y0, i + 1), girth(r1, y1, i + 1), girth(r1, y1, i)]
+    const tone = new T.Color(steel).multiplyScalar(0.88 + 0.24 * ((i * 7 + j * 3) % 5) / 5)
+    const inner = face.map(([x, y, z]): Spot => [-38 + (x + 38) * 0.985, y + 0.02, z * 0.985])
+    shell.shape(tone.getHex(), loft([inner, face]), 0, 0, 0, f.rust)
+    shell.rod(steel, face[0], face[3], 0.055, 0.055, 5, f.rust)
+    if (j < 3) near.rod(steel, face[3], face[2], 0.05, 0.05, 5, f.rust)
+    if (j < 3) near.rod(steel, face[0].map((n, k) => (n + face[1][k]) / 2) as Spot, face[3].map((n, k) => (n + face[2][k]) / 2) as Spot, 0.04, 0.04, 5, f.rust)
+  }
+  // Muck standing in it, just under the grate.
+  shell.shape(0x756a5c, new T.ConeGeometry(3.7, 0.9, 16), -38, 9.4, 0, f.spoil)
+  shell.box(0x3d3834, -38, 5.45, 0, 2.6, 0.7, 2.6, f.rust)
   shell.solid(-38, 0, 6.55, 9.93, 6.54)
   sign(shell, f.mine, -34.66, 6.89, 0, 5.88, 0.88)
   // Feed grate, catwalk and safety rail around the top of the hopper.
   for (let j = -5; j <= 5; j++)
-    near.box(iron, -38 + j * 0.59, 10, 0, 0.098, 0.148, 2 * Math.sqrt(14.6 - (j * 0.59) ** 2))
+    near.box(iron, -38 + j * 0.59, 10, 0, 0.06, 0.148, 2 * Math.sqrt(14.6 - (j * 0.59) ** 2))
   for (const k of sides) {
-    near.box(iron, -38 + k * 3.63, 8.34, 0, 0.95, 0.146, 7.78, f.rust)
-    for (let j = -3; j <= 3; j++) near.box(ochre, -38 + k * 4.05, 8.9, j * 1.217, 0.074, 1.13, 0.074)
-    for (const y of [8.94, 9.42]) near.box(ochre, -38 + k * 4.05, y, 0, 0.086, 0.084, 7.36)
+    near.box(iron, -38 + k * 3.63, 8.34, 0, 0.95, 0.08, 7.78, f.rust)
+    near.box(rail, -38 + k * 4.05, 8.46, 0, 0.012, 0.14, 7.4)
+    for (let j = -3; j <= 3; j++) near.box(rail, -38 + k * 4.05, 8.9, j * 1.217, 0.045, 1.13, 0.045)
+    for (const y of [8.94, 9.42]) near.rod(rail, [-38 + k * 4.05, y, -3.68], [-38 + k * 4.05, y, 3.68], 0.026)
     near.box(iron, -34.88, 6.89, k * 2.83, 0.48, 0.13, 0.146)
   }
   for (const k of sides) {
-    const z = k * 9
-    shell.box(iron, -38, 3.1, z, 2.3, 0.34, 14.21, f.tar).rotation.x = k * 0.32
-    for (const side of sides)
-      near.box(ochre, -38 + side * 1.16, 3.14, z, 0.2, 0.56, 14.31, f.rust).rotation.x = k * 0.32
-    for (let i = -5; i <= 5; i++)
-      near.rod(
-        iron,
-        [-39.12, 3.12 - 0.4 * i, z + k * i * 1.2],
-        [-36.88, 3.12 - 0.4 * i, z + k * i * 1.2],
-        0.111,
-      )
+    // Belts ride in a lattice of angle iron, on a trestle at the low end.
+    const z = k * 9, tilt = k * 0.32, slope = new T.Vector2(Math.cos(0.32), Math.sin(0.32))
+    const at = (u: number, h: number, w: number): Spot => [-38 + w, 3.1 - u * slope.y + h * slope.x, z + k * (u * slope.x + h * slope.y)]
+    shell.box(0x232224, -38, 3.24, z, 1.5, 0.05, 14.21, f.tar).rotation.x = tilt
+    shell.box(0x232224, -38, 2.86, z, 1.3, 0.03, 14.1, f.tar).rotation.x = tilt
+    for (const w of [-0.92, 0.92]) {
+      for (const h of [-0.42, 0.2]) shell.rod(steel, at(-7.1, h, w), at(7.1, h, w), 0.05, 0.05, 5, f.rust)
+      for (let i = 0; i < 12; i++) {
+        const u = -7.1 + i * 14.2 / 12, d = i % 2 ? 1 : -1
+        near.rod(steel, at(u, 0.2, w), at(u, -0.42, w), 0.026, 0.026, 5, f.rust)
+        near.rod(steel, at(u, -0.11 - d * 0.31, w), at(u + 14.2 / 12, -0.11 + d * 0.31, w), 0.022, 0.022, 5, f.rust)
+      }
+    }
+    for (let i = -6; i <= 6; i++) {
+      near.rod(0x4d4741, at(i * 1.12, 0.07, -0.86), at(i * 1.12, 0.07, 0.86), 0.055, 0.055, 8, f.rust)
+      near.rod(0x4d4741, at(i * 1.12, -0.3, -0.7), at(i * 1.12, -0.3, 0.7), 0.045, 0.045, 8, f.rust)
+    }
+    near.rod(0x4d4741, at(7.1, -0.05, -0.8), at(7.1, -0.05, 0.8), 0.19, 0.19, 14, f.rust)
+    const foot = at(4.2, -0.42, 0)
+    for (const w of [-0.92, 0.92]) shell.rod(steel, [-38 + w * 1.35, 0, foot[2]], [-38 + w, foot[1], foot[2]], 0.07, 0.07, 6, f.rust)
+    // What it spilled, in a cone under the head.
+    shell.shape(0x7d7263, new T.ConeGeometry(1.7, 1.0, 14, 3), -38, 0.42, z + k * 7.7, f.spoil)
     for (let j = 0; j < 5; j++) shell.solid(-38, k * (4.5 + 2.5 * j), 2.43, 1, 2.5, 4.13 - 0.79 * j)
   }
   const rng = random(48)
@@ -170,20 +239,7 @@ export function mine(shell: Yard, near: Yard) {
     const z = -42 + 14 * i,
       h = 3 + rng() * 3,
       x = -53 + rng() * 4
-    const heap = new T.CylinderGeometry(1.26, 6.81, h + 0.83, 13, 4)
-    const pos = heap.attributes.position
-    for (let j = 0; j < pos.count; j++) {
-      const a = pos.getX(j),
-        b = pos.getZ(j),
-        v = pos.getY(j)
-      // Deform the shared rim and cap identically.
-      const r = 1 + 0.127 * Math.cos(a * 2.17 + b * 0.42 + i) + 0.069 * Math.sin(b * 2 - v)
-      pos.setXYZ(j, a * r, v + 0.42 * Math.sin(2 * a + b + i), b * r)
-    }
-    heap.computeVertexNormals()
-    shell.shape(i % 2 ? 0x938573 : 0x796954, heap, x, h * 0.5 - 0.415, z, f.gravel)
-    shell.solid(x, z, 9, h * 0.57, 9)
-    shell.solid(x, z, 4, h * 0.43, 4, h * 0.57)
+    spoil(shell, near, rng, x, z, h, i % 2 ? 0x8a7d6c : 0x756a5c)
   }
   drums(shell, near, -26, -8, 6)
   fuelLoad(near, -28, -6)

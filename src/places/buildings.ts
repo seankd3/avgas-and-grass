@@ -234,7 +234,7 @@ function windowFrame(
 function door(shell: Yard, yard: Yard, x: number, z: number, floor: number, color: number, trim = cream) {
   shell.box(color, x + 0.08, 1.03 + floor, z, 0.1, 2.06, 0.98, f.frame)
   yard.doors.push(localPoint(yard.s, x + 0.9, z))
-  yard.box(trim, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16)
+  yard.box(trim, x + 0.06, 1.07 + floor, z, 0.12, 2.14, 1.16, f.frame)
   yard.box(color, x + 0.13, 1.03 + floor, z, 0.065, 2.06, 0.98, f.paint)
   yard.box(cream, x + 0.17, 1.45 + floor, z, 0.05, 0.79, 0.69)
   yard.box(0x9c876c, x + 0.17, floor + 0.154, z, 0.021, 0.25, 0.938, f.rust)
@@ -436,6 +436,7 @@ export function cabin(
   near.rod(0x48564e, [step + 0.346, floor + 2.161, lamp], [step + 0.346, floor + 2.283, lamp], 0.178, 0.049, 10)
   near.rod(cream, [step + 0.346, floor + 2.085, lamp], [step + 0.346, floor + 2.165, lamp], 0.045, 0.074, 8, f.lamp)
   near.spill(step + 1.66, z, 3.22, 2.7)
+  for (const yard of [shell, near]) yard.lamp(step + 0.346, floor + 2.09, lamp)
   for (const k of sides) near.spill(front + 1.14, z + k * width * 0.32, 2.8, width > 10 ? 3.3 : 2.1)
   const count = floor > 0.3 ? 4 : 1
   for (let j = 0; j < count; j++) {
@@ -659,7 +660,7 @@ export function hangar(shell: Yard, near: Yard) {
       if (side === 1) near.box(iron, u, 6.25, z, 0.13, 0.17, 22.8)
       for (let j = 0; j < 5; j++) {
         const v = z + side * j * 2.17
-        near.rod(iron, [u, 6.25, v], [u, 8.85 - j * 0.51, v + side * 2.17], 0.058, 0.058, 5)
+        near.rod(iron, [u, 6.25, v], [u, 8.52 - j * 0.517, v + side * 2.17], 0.058, 0.058, 5)
       }
       if (i % 2 === 0) {
         const v = z + side * pendants.row

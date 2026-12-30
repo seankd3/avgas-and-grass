@@ -14,6 +14,9 @@ export const cream = 0xe6d9bb,
 export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
+/** How near something must stand to be lit, and the longest way to a lamp that is kept, m. */
+const lampReach = 5
+export const lampSpan = 32
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
@@ -23,6 +26,7 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
+  private lamps: T.Vector3[] = []
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   constructor(
@@ -106,6 +110,7 @@ export class Yard {
       }
       this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
     }
+    this.lamps.push(...other.lamps.map(lamp => lamp.clone().applyMatrix4(move)))
     other.parts = []
     other.footprints = []
   }
@@ -128,6 +133,11 @@ export class Yard {
     }
     const s = this.s, at = localPoint(s, x, z)
     this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
+  }
+
+  /** A lamp that lights what stands about it after dark. */
+  lamp(x: number, y: number, z: number) {
+    this.lamps.push(new T.Vector3(x, y, z))
   }
 
   mud(x: number, z: number, w: number, d: number) {
@@ -198,8 +208,22 @@ export class Yard {
     }
   }
 
-  // Share the contact draw. Red above .5 distinguishes light from dark mud
-  // and shadow. The patch falls to zero before the edge of the quad.
+  /** Lime swept onto the stones by hand, thin where wheels have scattered it. */
+  lime(x: number, z: number, w: number, d: number, strength: number) {
+    const patch = new T.PlaneGeometry(w + 0.3, d + 0.3, 8, 24)
+    patch.rotateX(-Math.PI / 2).translate(x, 0.012, z)
+    const { uv } = patch.attributes
+    const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
+    for (let i = 0; i < uv.count; i++) {
+      const edge = Math.min((0.5 - Math.abs(uv.getX(i) - 0.5)) * w, (0.5 - Math.abs(uv.getY(i) - 0.5)) * d)
+      color.setXYZW(i, 0.52, 0.505, 0.465, strength * Math.min(1, edge / 0.32))
+    }
+    patch.setAttribute('color', color)
+    this.footprints.push(patch)
+  }
+
+  // Share the contact draw. Red above .5 without blue is light, and with
+  // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
     const patch = new T.PlaneGeometry(w, d)
     patch.rotateX(-Math.PI / 2).translate(x, y, z)
@@ -246,7 +270,7 @@ export class Yard {
       })
       out.boxes = { matrices, colors }
     }
-    const parts: T.BufferGeometry[] = []
+    const parts: T.BufferGeometry[] = [], middle = new T.Vector3()
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
       pose.updateMatrix()
@@ -258,6 +282,18 @@ export class Yard {
       for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
       geo.setAttribute('color', colors)
       geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
+      // The way to the nearest lamp, from each corner. Between corners it stays exact, so a wall
+      // needs no more of them to carry a pool of light.
+      const reach = new Int16Array(count * 4), p = geo.attributes.position
+      if (this.lamps.length) {
+        geo.computeBoundingBox()
+        geo.boundingBox!.getCenter(middle)
+        const lamp = this.lamps.reduce((best, l) => l.distanceToSquared(middle) < best.distanceToSquared(middle) ? l : best)
+        if (geo.boundingBox!.distanceToPoint(lamp) < lampReach)
+          for (let i = 0; i < count; i++)
+            reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), lampSpan].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
+      }
+      geo.setAttribute('lamp', new T.BufferAttribute(reach, 4, true))
       parts.push(geo)
     }
     if (parts.length) {
@@ -320,7 +356,19 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
         '#include <color_fragment>',
         `
       #include <color_fragment>
-    if(diffuseColor.r>.5){
+    if(diffuseColor.b>.4){
+      // It holds on the crowns of the stones and has washed out from between them.
+      vec4 broad=texture2D(wear,dirtUV*.31), close=texture2D(wear,vec2(.8*dirtUV.x-.6*dirtUV.y,.6*dirtUV.x+.8*dirtUV.y)*1.9);
+      vec4 stone=texture2D(wear,dirtUV*3.7+.2*close.rg);
+      float held=.36*broad.r+.24*broad.a+.24*close.b+.16*close.a+.34*(stone.b-.5);
+      float laid=diffuseColor.a;
+      diffuseColor.a=smoothstep(.36,.66,held+(laid-.74)*.62)*min(1.,laid*1.5)*.86;
+      diffuseColor.rgb*=.72+.34*close.b+.3*(stone.a-.5);
+      #ifdef WX_CLOUD_LIGHT
+        diffuseColor.rgb*=1.-.35*max(wxHaze.z,.85*wxLying.y);
+        diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
+      #endif
+    }else if(diffuseColor.r>.5){
       float falloff=1.-smoothstep(.04,.5,length(spillUV));
       diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
       // The weather pass multiplies unlit vertex colours by ambient sky.
@@ -337,15 +385,19 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
       diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
     }else if(diffuseColor.r>0.){
-      vec4 dirt=texture2D(wear,dirtUV*.29);
-      vec4 fleck=texture2D(wear,vec2(.81*dirtUV.x-.59*dirtUV.y,.59*dirtUV.x+.81*dirtUV.y)*1.42);
+      // Bent by slow swells and dealt from two turns of the field, so no patch shows its repeats.
+      vec4 swell=texture2D(wear,dirtUV*.037+.31);
+      vec2 bent=dirtUV+.4*(swell.rb-.5);
+      vec4 dirt=texture2D(wear,bent*.23);
+      vec4 fleck=texture2D(wear,vec2(.81*bent.x-.59*bent.y,.59*bent.x+.81*bent.y)*1.13);
       // Stones as small as a fingertip, and between them the grass they lie in.
-      vec4 stone=texture2D(wear,vec2(.36*dirtUV.x+.93*dirtUV.y,.36*dirtUV.y-.93*dirtUV.x)*2.37+.13*fleck.ra);
+      vec4 stone=mix(texture2D(wear,vec2(.36*bent.x+.93*bent.y,.36*bent.y-.93*bent.x)*2.37+.13*fleck.ra),
+        texture2D(wear,vec2(.71*bent.x-.70*bent.y,.70*bent.x+.71*bent.y)*1.61+.17*fleck.ar),smoothstep(.42,.58,.6*dirt.b+.4*fleck.r));
       float held=.4*dirt.r+.25*dirt.a+.2*fleck.b+.15*fleck.a+.3*(stone.b-.5);
       float worn=diffuseColor.a;
       diffuseColor.a=smoothstep(.4,.6,held+(worn-.5)*.7)*min(1.,worn*1.3);
       diffuseColor.rgb*=(.5+.5*fleck.b+.45*dirt.a)*(.62+.76*stone.b);
-      diffuseColor.rgb*=1.+.8*smoothstep(.62,.74,stone.a)-.45*smoothstep(.44,.3,stone.a);
+      diffuseColor.rgb*=1.+.7*smoothstep(.6,.76,stone.a)-.28*smoothstep(.44,.26,stone.a);
       // Water stands in the hollows of trodden ground and holds the sky, more the lower the eye.
       vec4 low=texture2D(wear,dirtUV*.083);
       float rained=0.;
@@ -355,7 +407,14 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
         diffuseColor.rgb*=1.-.5*rained;
       #endif
       float puddle=smoothstep(.66-.05*rained,.69-.05*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
-      vec3 sheen=mix(vec3(.030,.030,.027),vec3(.24,.3,.36),.05+.8*pow(1.-clamp(eyeRise,0.,1.),3.));
+      float glance=1.-clamp(eyeRise,0.,1.);
+      vec3 above=vec3(.24,.3,.36);
+      #ifdef WX_CLOUD_LIGHT
+        vec3 mirror=normalize(wxRay);
+        mirror.y=max(-mirror.y,.02);
+        above=mix(skyScatter(normalize(mirror))*gain/max(wxLight,vec3(.004)),wxAirColor(0.),max(wxHaze.w,.25+.4*wxDeck.z));
+      #endif
+      vec3 sheen=mix(vec3(.034,.028,.021),above,.021+.979*glance*glance*glance*glance*glance);
       diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);
       diffuseColor.a=mix(diffuseColor.a,.94,puddle);
     }

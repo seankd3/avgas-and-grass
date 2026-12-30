@@ -472,11 +472,11 @@ it('shares rainwater locations with the splash test and removes dry puddles', ()
     field = new T.Texture(),
     rain = puddles(scene, field)
   rain.update(strips[0], 1)
-  const geometry = (scene.children[0] as T.Mesh).geometry
-  const start = new T.Vector3().fromBufferAttribute(geometry.getAttribute('birth'), 0)
-  const axis = new T.Vector3().fromBufferAttribute(geometry.getAttribute('motion'), 0)
-  start.addScaledVector(axis, 0.5)
+  const pool = scene.children[0] as T.Mesh, { place } = pool.geometry.attributes
+  const start = new T.Vector3(place.getX(0), 0, place.getZ(0)).add(pool.position)
+  expect(pool.visible).toBe(true)
   expect(rain.touches(start)).toBe(true)
+  expect(rain.touches(start.clone().add(new T.Vector3(400, 0, 0)))).toBe(false)
   rain.update(strips[0], 0)
   expect(rain.touches(start)).toBe(false)
   rain.dispose()
@@ -507,16 +507,17 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
 })
 
 it('keeps standing water visible across takeoff without splashing in the air', () => {
-  const { p, weather, effects, tick, instances } = rig()
+  const { p, scene, weather, effects, tick, instances } = rig()
   weather.wetness = 1
   tick()
-  const [pools] = instances()
-  expect(pools.instanceCount).toBeGreaterThan(0)
+  const pools = scene.getObjectByName('rain puddles')!
+  expect(pools.visible).toBe(true)
   p.ground = false
   p.y += 5
   p.speed = 21
   tick()
-  expect(instances()).toEqual([pools])
+  expect(pools.visible).toBe(true)
+  expect(instances()).toEqual([])
   effects.dispose()
 })
 
@@ -640,7 +641,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
     (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry,
   )
   // Snow the propeller lifts and clods of mud have pools of their own.
-  expect(pools).toHaveLength(7)
+  expect(pools).toHaveLength(6)
   const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { block, loft, rounded, type Spot } from '../loft'
 import { finish as f } from '../materials'
 import { black, cream, iron, sides, timber, type Yard } from '../yard'
 
@@ -6,7 +7,7 @@ type Hull = { length: number; beam: number; keel: number; rail: number; paint: n
 
 /** A hull lofted from its bow, at +X, back to a flat transom. Open inside, with y = 0 at its keel. */
 function hull(yard: Yard, { length, beam, keel, rail, paint, bottom, inside, tile = f.paint }: Hull) {
-  const stations = 9
+  const stations = 15
   // Half width at the chine and the rail, then the heights of keel, chine and rail.
   const section = (i: number) => {
     const t = i / (stations - 1), full = t < 0.45 ? 0.86 + 0.14 * Math.sin((t / 0.45) * Math.PI / 2) : Math.cos(((t - 0.45) / 0.55) * Math.PI / 2) ** 0.72
@@ -47,15 +48,44 @@ function hull(yard: Yard, { length, beam, keel, rail, paint, bottom, inside, til
   return section
 }
 
+/** A forty-horse outboard clamped to a transom whose top is at (x, h), run aft of it along -X and tipped a little up. */
+function outboard(shell: Yard, near: Yard, x: number, h: number) {
+  const tip = -0.2, at = (u: number, v: number, w: number): Spot => [x + u * Math.cos(tip) - v * Math.sin(tip), h + u * Math.sin(tip) + v * Math.cos(tip), w]
+  // Cowl moulded in one piece, narrower to the back and drawn in under its rim.
+  shell.shape(0x22252a, loft(([[0.1, 0.27, 0.22, 0.1], [0.14, 0.33, 0.27, 0.12], [0.36, 0.38, 0.29, 0.13], [0.45, 0.35, 0.27, 0.12], [0.51, 0.25, 0.18, 0.08], [0.525, 0.12, 0.08, 0.035]] as const)
+    .map(([v, long, wide, r]) => rounded(wide, long, r).map(([w, u]) => at(-0.16 + u, v, w)))), 0, 0, 0, f.body)
+  near.shape(0xd8d4c4, loft([0.2, 0.235].map(v => rounded(0.296, 0.386, 0.13).map(([w, u]) => at(-0.16 + u, v, w)))), 0, 0, 0, f.body)
+  near.shape(0x3b3f43, loft(([[0.1, 0.2, 0.17], [-0.05, 0.15, 0.1], [-0.42, 0.13, 0.075], [-0.62, 0.2, 0.05], [-0.72, 0.17, 0.04]] as const)
+    .map(([v, long, wide]) => rounded(wide, long, wide / 2.2).map(([w, u]) => at(-0.17 + u, v, w)))), 0, 0, 0, f.body)
+  // Gearcase, cavitation plate, skeg and three blades.
+  near.shape(0x3b3f43, loft(([[0.0, 0.02], [-0.03, 0.045], [-0.2, 0.05], [-0.34, 0.035]] as const).map(([u, r]) => rounded(2 * r, 2 * r, r).map(([w, v]) => at(u - 0.02, -0.62 + v, w)))), 0, 0, 0, f.body)
+  near.shape(0x3b3f43, loft([-0.445, -0.455].map(v => ([[0, 0.05], [-0.16, 0.1], [-0.34, 0.09], [-0.34, -0.09], [-0.16, -0.1], [0, -0.05]] as const).map(([u, w]) => at(u, v, w)))), 0, 0, 0, f.body)
+  for (let i = 0; i < 3; i++) {
+    const t = (i * 2 * Math.PI) / 3
+    near.shape(0x8b8c87, loft([0.03, 0.08, 0.13].map((r, j): Spot[] => [[-1, -1], [1, 1], [1, 1.2], [-1, -0.8]].map(([c, d]) => {
+      const c2 = c * [0.03, 0.055, 0.03][j], a = t + c2 / r * 0.8
+      return at(-0.37 + d * 0.018, -0.62 + r * Math.cos(a), r * Math.sin(a))
+    }))), 0, 0, 0, f.alloy)
+  }
+  for (const k of sides) near.box(iron, x - 0.02, h - 0.08, k * 0.09, 0.14, 0.24, 0.025)
+  near.rod(iron, at(0, 0.12, 0), at(0.42, 0.2, 0), 0.018)
+  near.rod(black, at(0.4, 0.196, 0), at(0.56, 0.23, 0), 0.026)
+}
+
 /** An open river or harbour skiff with its motor tipped up. */
 export function skiff(shell: Yard, near: Yard, seed: number) {
   const paint = [0xb7c0c1, 0x4f8a78, 0xd9dcd6, 0x3f76a3, 0xc9543a][seed % 5]
-  hull(shell, { length: 4.7, beam: 1.62, keel: 0.2, rail: 0.68, paint, bottom: [0x8d9797, 0x8f3327][seed % 2], inside: 0x9aa09c, tile: seed % 5 === 0 ? f.tin : f.paint })
+  hull(shell, { length: 4.7, beam: 1.62, keel: 0.2, rail: 0.68, paint, bottom: [0x8d9797, 0x8f3327][seed % 2], inside: 0x9aa09c, tile: seed % 5 === 0 ? f.alloy : f.body })
   for (const x of [-1.45, -0.1, 1.05]) near.box(timber, x, 0.47, 0, 0.3, 0.045, x > 1 ? 1.16 : 1.4, f.boards)
-  shell.box(black, -2.52, 0.95, 0, 0.36, 0.46, 0.32, f.paint)
-  near.box(iron, -2.5, 0.5, 0, 0.12, 0.62, 0.15)
-  near.box(cream, -2.5, 1.0, 0, 0.29, 0.06, 0.33)
-  near.rod(0xb8452f, [-1.9, 0.16, 0.38], [-1.9, 0.5, 0.38], 0.15, 0.15, 10, f.paint)
+  outboard(shell, near, -2.36, 0.68)
+  near.shape(0xb8452f, block(0.36, 0.24, 0.26, 0.05), -1.85, 0.33, 0.36, f.body)
+  near.rod(black, [-1.85, 0.44, 0.36], [-1.85, 0.49, 0.36], 0.03)
+  near.shape(black, new T.TubeGeometry(new T.CatmullRomCurve3([[-1.85, 0.49, 0.36], [-2.05, 0.42, 0.3], [-2.2, 0.55, 0.16], [-2.42, 0.8, 0.05]].map(p => new T.Vector3(...p))), 12, 0.011, 5), 0, 0, 0)
+  // Frames pressed across the floor and up the sides.
+  for (const x of [-1.8, -1.1, -0.4, 0.3, 0.9]) for (const k of sides) {
+    near.box(0x8d938f, x, 0.2, k * 0.27, 0.035, 0.03, 0.54)
+    near.rod(0x8d938f, [x, 0.2, k * 0.53], [x, 0.62, k * 0.7], 0.015, 0.015, 5)
+  }
   for (const k of sides) near.rod(0xb99a6c, [-1.2, 0.56, k * 0.48], [1.2, 0.58, k * 0.3], 0.022)
 }
 
@@ -64,7 +94,7 @@ export function gillnetter(shell: Yard, near: Yard, seed: number) {
   const paint = [0xf1efe7, 0x3f6f98, 0xf1efe7, 0x2f6a5a, 0xf1efe7][seed % 5], house = [0xf4f2ea, 0xe6dcc0][seed % 2]
   const at = hull(shell, { length: 9.4, beam: 3, keel: 0.5, rail: 1.5, paint, bottom: 0x8f3327, inside: 0xb7b3a6 })
   const stripe = [0xb23a2c, 0xf1efe7, 0x2f6187, 0xe0a83c, 0x2f6a5a][seed % 5]
-  for (const k of sides) for (let i = 1; i < 9; i++) {
+  for (const k of sides) for (let i = 1; i < 15; i++) {
     const a = at(i - 1), b = at(i)
     shell.rod(stripe, [a.x, a.top - 0.16, k * a.side], [b.x, b.top - 0.16, k * b.side], 0.045, 0.045, 5, f.paint)
   }

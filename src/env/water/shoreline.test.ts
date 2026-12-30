@@ -15,7 +15,7 @@ import { terrain } from '../terrain'
 import { weather } from '../weather'
 import { channelGeometry } from './channel'
 import { vertexShader, fragmentShader } from './shader'
-import { mixedShore, refineShore } from './shoreline'
+import { insideBank, mixedShore, refineShore } from './shoreline'
 
 it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', () => {
   const tile = terrainPatch(0, 0, 512)
@@ -82,6 +82,17 @@ it('keeps dry samples clear and the omitted bed opaque through wave extrema', ()
     expect(alpha(.24)).toBe(1)
     expect(alpha(.08)).toBeGreaterThan(alpha(.01))
   }
+})
+
+it('knows the inside of a bank from the outside wherever the shore is cut', () => {
+  let wet = 0, dry = 0
+  for (let x = -6000; x < 6000; x += 37) for (let z = -6000; z < 6000; z += 41) {
+    const depth = signedInland(x, z)
+    if (Math.abs(insideBank(x, z)) < 1e-6) continue
+    if (depth > 0) { wet++; expect(insideBank(x, z)).toBeGreaterThan(0) }
+    else if (depth > -0.25 && depth < 0) { dry++; expect(insideBank(x, z)).toBeLessThan(0) }
+  }
+  expect(Math.min(wet, dry)).toBeGreaterThan(50)
 })
 
 it('moves unresolved slopes monotonically into mirror blur and glint roughness', () => {

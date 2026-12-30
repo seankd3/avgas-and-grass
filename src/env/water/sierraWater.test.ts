@@ -314,7 +314,7 @@ it('couples controls to local wind and optics while preserving frozen state', ()
     position: new Float32Array([-1, 0, -2, 1, 0, -2, 0, 0, -3]),
     lane: new Float32Array(6),
     flow: new Float32Array(12),
-    response: new Float32Array(3),
+    response: new Float32Array(6),
     index: [0, 1, 2],
     sphere: new T.Sphere(new T.Vector3(0, 0, -2), 2),
   })

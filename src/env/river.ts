@@ -269,7 +269,7 @@ export function glacialRiver(
         ['position', 3],
         ['flow', 4],
         ['lane', 2],
-        ['response', 1],
+        ['response', 2],
       ],
       true,
       524288,

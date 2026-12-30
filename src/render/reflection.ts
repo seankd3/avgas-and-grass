@@ -70,12 +70,11 @@ export const reflectionUV = /* glsl */ `
     vec2 over = max(vec2(0.),abs(uv-.5)-.5);
     lod += min(4.,9.*max(over.x,over.y));
     if(wide<1.1) return textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb;
-    vec2 leap = axis*wide*.85;
+    vec2 leap = axis*wide*1.2;
     float rise = dot(leap,lift);
     leap /= size;
-    return .4*mirrorTap(uv,leap,lod,height,rise,0.)
-      + .24*(mirrorTap(uv,leap,lod,height,rise,1.)+mirrorTap(uv,leap,lod,height,rise,-1.))
-      + .06*(mirrorTap(uv,leap,lod,height,rise,2.)+mirrorTap(uv,leap,lod,height,rise,-2.));
+    return .5*mirrorTap(uv,leap,lod,height,rise,0.)
+      + .25*(mirrorTap(uv,leap,lod,height,rise,1.)+mirrorTap(uv,leap,lod,height,rise,-1.));
   }`
 
 export const reflectLayer = 3

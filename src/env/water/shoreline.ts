@@ -1,5 +1,5 @@
 import { altitude } from '../../land'
-import { chartHasLake, freshwaterKind, hasFreshwater, landAt, shoreGap, signedInland } from '../../worldsim'
+import { chartHasLake, freshwaterKind, hasFreshwater, landAt, shoreCover, shoreGap, signedInland, surveyStep, surveyWidth } from '../../worldsim'
 import { cells, row } from '../patch'
 
 export function hasRaisedFreshwater(x: number, z: number, size: number, spacing: number) {
@@ -13,6 +13,8 @@ export const wetSteps = (spacing: number) => coarsest / spacing
 export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {
   const depth = signedInland(x, z)
   if (spacing <= 8) return depth
+  // The shore still shows in cells of 16 m, and the shader cuts the sheet along it.
+  if (spacing <= 16 && landAt(x, z)) return freshwaterKind(x, z) === 'stream' ? Math.min(depth, -0.05) : depth
   // From farther off only lakes are sheets of water, and only their open parts.
   // Rivers narrower than these cells would break up. The ground wears their colour.
   if (depth <= 0.3 || freshwaterKind(x, z) !== 'lake') return -2
@@ -21,6 +23,30 @@ export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {
   // Ending just under the bed lets the sheet fade across the whole last cell.
   const near = landAt(x, z), d = (near ? 1 : 0.3) * spacing
   return signedInland(x - d, z) > 0 && signedInland(x + d, z) > 0 && signedInland(x, z - d) > 0 && signedInland(x, z + d) > 0 ? depth : near ? -0.05 : -2
+}
+
+/**
+ * How far inside its bank a place lies, in the smoothed cover of wet nodes that
+ * signedInland cuts the shore from: above 0 on fresh water, below on land. Unlike
+ * a depth it runs evenly through the shore, so that a triangle whose corners stand
+ * on both sides still knows where between them the water ends.
+ */
+export function insideBank(x: number, z: number) {
+  const data = landAt(x, z)
+  if (!data) return 1
+  const u = (x - data.left) / surveyStep, v = (z - data.top) / surveyStep
+  const a = Math.floor(u), b = Math.floor(v)
+  if (a < 1 || b < 1 || a > surveyWidth - 3 || b > surveyWidth - 3) return 1
+  const share = (t: number, k: number) => {
+    const d = Math.abs(t - k)
+    return d < 1 ? (4 - 6 * d * d + 3 * d ** 3) / 6 : d < 2 ? (2 - d) ** 3 / 6 : 0
+  }
+  let cover = 0
+  for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) {
+    const code = data.water[(b + j) * surveyWidth + a + i]
+    if (code > 0 && code < 255) cover += share(u - a, i) * share(v - b, j)
+  }
+  return cover - shoreCover(x, z)
 }
 
 /**

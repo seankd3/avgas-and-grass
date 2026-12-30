@@ -15,12 +15,14 @@ export function lakeSnow(water: T.ShaderMaterial) {
     uniforms: { field, sun, direct, snowline: { value: 0 }, ...trackUniforms },
     vertexShader: /* glsl */ `
       attribute vec4 flow;
-      attribute float response;
+      // The second number tells how far inside its bank the water lies.
+      attribute vec2 response;
       varying vec3 world;
-      varying float frozen, inlet, depth;
+      varying float frozen, inlet, depth, inside;
       void main(){
-        frozen = response<0. && flow.w>=0. ? 1. : 0.;
-        inlet = max(0.,-1.-response);
+        inside = response.y;
+        frozen = response.x<0. && flow.w>=0. ? 1. : 0.;
+        inlet = max(0.,-1.-response.x);
         depth = flow.z;
         world = position;
         gl_Position = projectionMatrix*(modelViewMatrix*vec4(position,1.));
@@ -41,7 +43,7 @@ export const fragmentShader = /* glsl */ `
   uniform vec3 sun;
   uniform float direct, snowline;
   varying vec3 world;
-  varying float frozen, inlet, depth;
+  varying float frozen, inlet, depth, inside;
   ${snowfieldLib}
   ${iceSnowLib}
   ${trackLib}
@@ -103,7 +105,7 @@ export const fragmentShader = /* glsl */ `
       color = mix(color,water,wet);
     }
     cover *= 1.-.7*(1.-wet)*clamp(track.a*2.5,0.,1.);
-    gl_FragColor = vec4(color,cover*smoothstep(0.,.06,depth));
+    gl_FragColor = vec4(color,cover*smoothstep(0.,.06,depth)*smoothstep(0.,.03+fwidth(inside),inside));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

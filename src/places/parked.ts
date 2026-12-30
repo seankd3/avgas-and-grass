@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { random } from '../land'
 import { turned } from './hardware'
+import { strokes } from './lettering'
 import { loft, rounded, type Spot } from './loft'
 import { finish as f } from './materials'
 import { balloon } from './vehicles'
@@ -92,12 +93,6 @@ const above = (wing: Shape['wing'], k: number, t: number, share: number) => {
   const row = wingAt(wing, k, t).slice(0, 8), x = row[0][0] + (row[7][0] - row[0][0]) * share
   const i = Math.max(1, row.findIndex(p => p[0] <= x)), [a, b] = [row[i - 1], row[i]], s = (x - a[0]) / (b[0] - a[0] || 1)
   return [x, a[1] + (b[1] - a[1]) * s, a[2]] as Spot
-}
-
-// Strokes of a sign painter's plain letters, on a cell 4 wide and 6 high.
-const strokes: Record<string, string> = {
-  N: '0006 0640 4046', 0: '0006 0646 4640 4000', 1: '2026 2615', 2: '0040 0003 0343 4346 4606', 3: '0040 4046 4606 1343', 4: '3036 3602 0242', 5: '0040 4043 4303 0306 0646',
-  6: '0006 0646 0040 4043 4303', 7: '0646 4610', 8: '0006 0646 4640 4000 0343', 9: '4046 4606 0603 0343', F: '0006 0646 0333', G: '4606 0600 0040 4043 4323', H: '0006 4046 0343', K: '0006 0246 1340', L: '0006 0040', P: '0006 0646 4643 4303',
 }
 
 function float(y: Parts, n: Parts, paint: number, stripe: number, k: number) {

@@ -1,10 +1,12 @@
 import * as T from 'three'
 import type { Street } from '../../clearings'
+import { localPoint } from '../../land'
 import type { Flue } from '../buildings'
 import { Yard, type Pieces } from '../yard'
 import { buoy, gillnetter, skiff } from './boats'
 import { buildLot, services } from './build'
 import { wornGround } from './dressing'
+import { buildHarbor, type Harbor } from './harbor'
 import { buildFence, buildPoles, buildWalk } from './ground'
 import { Path } from './path'
 import type { Land } from './site'
@@ -14,8 +16,8 @@ import type { Solid } from '../solid'
 /** The ground under a street, sampled on a square lattice. */
 export type Patch = { x: number; z: number; cell: number; side: number; heights: Float32Array }
 /** A boat at its mooring: its height is the water's. */
-export type Afloat = { x: number; y: number; z: number; heading: number; seed: number; kind: 'gillnetter' | 'skiff' }
-export type Order = { id: number; street: Street; patch: Patch; afloat?: Afloat[] }
+export type Afloat = { x: number; y: number; z: number; heading: number; seed: number; kind: 'gillnetter' | 'skiff'; tied?: boolean }
+export type Order = { id: number; street: Street; patch: Patch; afloat?: Afloat[]; harbor?: Harbor }
 type Bare = { attributes: Record<string, { array: T.TypedArray; size: number; normalized: boolean }>; index?: Uint16Array | Uint32Array }
 type Packed = { boxes?: Pieces['boxes']; merged?: Bare }
 /** Joinery of a few neighbouring lots, drawn only near them. */
@@ -42,7 +44,7 @@ export function landOn({ x, z, cell, side, heights }: Patch): Land {
 }
 
 /** Build a street's meshes from its plan. Everything is authored about the street's centre. */
-export function raise({ id, street, patch, afloat = [] }: Order): Raised {
+export function raise({ id, street, patch, afloat = [], harbor }: Order): Raised {
   const land = landOn(patch), { center } = street, buffers: ArrayBuffer[] = []
   const village: Village = { ...street, road: new Path(street.road) }
   const frame = { x: center.x, y: land.ground(center.x, center.z), z: center.z, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }
@@ -76,15 +78,28 @@ export function raise({ id, street, patch, afloat = [] }: Order): Raised {
   for (const fence of village.fences) buildFence(near(fence.posts), fence, land)
   for (const boat of afloat) {
     const yard = shell.stand(boat.x, boat.y - (boat.kind === 'skiff' ? 0.1 : 0.55), boat.z, boat.heading), ahead = boat.kind === 'skiff' ? 5 : 9
-    const joinery = near(village.lots.reduce((best, l) => Math.hypot(l.outline[0].x - boat.x, l.outline[0].z - boat.z) < Math.hypot(best.outline[0].x - boat.x, best.outline[0].z - boat.z) ? l : best).outline)
+    const joinery = near(harbor ? [boat] : village.lots.reduce((best, l) => Math.hypot(l.outline[0].x - boat.x, l.outline[0].z - boat.z) < Math.hypot(best.outline[0].x - boat.x, best.outline[0].z - boat.z) ? l : best).outline)
     const fine = yard.stand(boat.x, yard.s.y, boat.z, boat.heading)
     if (boat.kind === 'skiff') skiff(yard, fine, boat.seed)
     else gillnetter(yard, fine, boat.seed)
     shell.adopt(yard, land.ground)
     joinery.adopt(fine, land.ground)
+    if (boat.tied) continue
     const mark = shell.stand(boat.x + ahead * Math.cos(boat.heading), boat.y, boat.z + ahead * Math.sin(boat.heading), 0)
     buoy(mark)
     shell.adopt(mark, land.ground)
+  }
+  if (harbor) {
+    // Nothing of it ships with the plan, so all its walls are met here.
+    const whole = new Yard(frame, met).stand(harbor.x, 0, harbor.z, harbor.heading), fine = near([harbor]), detail = fine.stand(harbor.x, 0, harbor.z, harbor.heading), flues: Flue[] = []
+    buildHarbor(whole, detail, flues, harbor, land)
+    for (const [u, y, v] of flues) {
+      const p = localPoint(whole.s, u, v)
+      smoke.push([p.x - center.x, y - frame.y, p.z - center.z])
+    }
+    // Its own marks are laid already, on the wharf or the land.
+    shell.adopt(whole, () => 0)
+    fine.adopt(detail, () => 0)
   }
   wornGround(shell, village, land)
   if (village.poles.length) buildPoles(shell, near(village.poles), village.poles, services(village))

@@ -174,7 +174,7 @@ function eaves(
 }
 
 const surround = 0.065
-function windowFrame(
+export function windowFrame(
   shell: Yard,
   yard: Yard,
   x: number,

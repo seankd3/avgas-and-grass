@@ -1,4 +1,5 @@
 import { noise } from './land'
+import harbors from './places/harbors.json'
 import survey from './survey.json'
 import { towns } from './worldsim'
 import type { Point } from './places/solid'
@@ -113,6 +114,15 @@ export function yards(): Point[][] {
   })
 }
 
+/** The road and the trodden yard of each harbour. Its frame is that of places/village/harbor.ts. */
+const waterfronts = harbors.map(({ x, z, heading, road }) => {
+  const cos = Math.cos(heading), sin = Math.sin(heading)
+  return {
+    road: Array.from({ length: road.length / 2 }, (_, i) => ({ x: road[2 * i], z: road[2 * i + 1] })),
+    yard: [[-45, -51], [-15, -51], [-6, -36], [-6, 38], [-13, 51], [-45, 51]].map(([u, v]) => ({ x: x + u * cos - v * sin, z: z + u * sin + v * cos })),
+  }
+})
+
 let known: readonly Town[] | undefined, gap: (x: number, z: number) => number, bare: (x: number, z: number) => number
 /** Metres from ground a town has cleared, negative on it. Infinite beyond 24 m. */
 export function townGap(x: number, z: number) {
@@ -120,7 +130,7 @@ export function townGap(x: number, z: number) {
   if (known !== towns) {
     known = towns
     gap = clearOf(towns.flatMap(t => t.streets))
-    bare = clearOf([], yards())
+    bare = clearOf(waterfronts.map(h => ({ road: h.road, lots: [], walks: [] })), [...yards(), ...waterfronts.map(h => h.yard)])
   }
   const yard = bare(x, z)
   // Grass creeps in over the edge of a yard here and there, and boots wear it back elsewhere.

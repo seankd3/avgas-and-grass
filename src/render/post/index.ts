@@ -7,7 +7,7 @@ import { bloom } from './bloom'
 import { temporal } from './temporal'
 import { cameraImage } from './camera'
 import { easu, NATIVE_SHARPNESS, rcas, SHARPNESS } from './fsr'
-import { eyes } from './meter'
+import { daytime, eyes } from './meter'
 import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
@@ -223,7 +223,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
-      if (clouds) eye?.update(camera, T.MathUtils.smoothstep(clouds.solarElevation, -.1, .05))
+      if (clouds) eye?.update(camera, daytime(clouds.solarElevation))
       onPass?.('postFinish')
       if (composed && enlarged) {
         finish.uniforms.toneMappingExposure.value = renderer.toneMappingExposure

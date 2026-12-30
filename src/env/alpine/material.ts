@@ -217,6 +217,17 @@ export const highCountry = /* glsl */ `
     else if(country==2) colour *= mix(vec3(.66,.74,.78),vec3(1.26,1.22,1.12),smoothstep(-.4,.4,bedTone));
     else if(country==3) colour *= mix(vec3(1.),vec3(1.35,1.02,.9),smoothstep(.25,.6,bedTone));
     colour *= 1.+.5*blockTone;
+    // Where a block has come away the rock is clean and pale. The rest has stood for ages: black
+    // crust where water seeps, grey-green lichen in the lee, and a rare splash of orange.
+    float broke = smoothstep(.80,.88,piece.z)*wallRock*(1.-smoothstep(1.2,3.,foot));
+    float crusted = (1.-broke)*(1.-.75*fan)*(1.-smoothstep(1500.,2600.,h));
+    float spots = .55*rough.b+.45*grain.b+.55*(midPbr.a-.669);
+    float grown = crusted*smoothstep(.50,.62,spots+.10*dampSlope-.08*south);
+    float black = (1.-broke)*smoothstep(.54,.68,.6*(1.-rough.b)+.4*grain.b+.16*dampSlope+.3*(.62-rockCav));
+    colour = mix(colour,vec3(.062,.060,.056),.62*black*wallRock);
+    colour = mix(colour,mix(vec3(.142,.150,.104),vec3(.205,.208,.165),grain.a),.58*grown);
+    colour = mix(colour,vec3(.33,.150,.045),.55*grown*smoothstep(.64,.72,spots)*smoothstep(.56,.64,broad.b+.3*(grain.a-.5)));
+    colour *= 1.+.42*broke;
     colour = mix(colour,vec3(.40,.385,.355),.75*quartz);
     // Water off each ledge leaves dark streaks down the face.
     float washed = cliff*(1.-smoothstep(.3,1.2,foot)), trickle = 0.;
@@ -388,6 +399,8 @@ export const highCountry = /* glsl */ `
     }
     // Melt creeps out from under a patch of snow and wets the rock below it, in tongues.
     stoneRoughness = mix(stoneRoughness,.27,.85*smoothstep(.10,.34,pack)*smoothstep(.40,.60,rough.b+.5*(grain.b-.5)+.6*(.62-rockCav))*(1.-smoothstep(1500.,4000.,dist)));
+    // Facets too small for a pixel spread its reflection. Left sharp, each would flash white by itself.
+    stoneRoughness = max(stoneRoughness,mix(.22,.60,smoothstep(.012,.11,foot)));
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
     // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
     // On bare rock and turf it melts back in smooth bays.

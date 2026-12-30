@@ -162,6 +162,8 @@ export const iceGround = /* glsl */ `
     float margin = 1.-smoothstep(.52,.97,inside);
     float steep = 1.-smoothstep(.80,.95,slope);
 
+    flutes = mix(vec4(0.,0.,.5,.5),flutes,smoothstep(.35,.62,slope));
+
     // Rock that fell on the ice far above rides down in stripes, and melts out
     // below the snow line. More gathers along the walls and at the snout.
     float load = carried+.10*(flutes.b-.5)+.07*(rough.b-.5)+.045*(grain.b-.5);
@@ -263,13 +265,16 @@ export const iceGround = /* glsl */ `
     // and leaves ribs between them. The ribs weather white and rough. The runnels are wet,
     // blue and dirty. Every summer's dust melts out again in a band across the flow.
     vec2 ribs = vec2(0.);
-    float runnel = 0., bared = (1.-neve)*(1.-debris)*(1.-.8*apron)*(1.-crack);
+    float runnel = 0., bared = (1.-neve)*(1.-debris)*(1.-crack)*smoothstep(.5,.78,slope);
+    if(kind==4.) bared *= smoothstep(1.,16.,max(edge.x,edge.y)+8.*(grain.b-.5));
     float carved = bared*(1.-smoothstep(700.,1700.,dist))*(.35+.65*smoothstep(0.,.2,below));
+    // Some stretches are cut deep and others lie smooth.
+    carved *= .22+.78*smoothstep(.40,.62,.6*rough.b+.4*broad.b+.25*(flutes.a-.5));
     if(carved>.02){
-      vec4 comb = iceGrain(p+vec2(5.,-4.)*(rough.b-.5),pDx,pDy,74.,vec2(17.,86.));
-      float drain = .5+1.25*(comb.b-.5)+.35*(comb.a-.5)+.30*(grain.b-.5)-.35*(rough.b-.5);
-      runnel = carved*smoothstep(.56,.40,drain);
-      ribs = (comb.rg*1.5+(grain.rg-.5)*.55)*carved;
+      vec4 comb = iceGrain(p+vec2(5.,-4.)*(rough.b-.5),pDx,pDy,137.,vec2(43.,310.));
+      float drain = .5+1.05*(comb.b-.5)+.30*(comb.a-.5)+.55*(grain.b-.5)-.30*(rough.b-.5);
+      runnel = carved*(1.-smoothstep(.36,.52,drain));
+      ribs = (comb.rg*1.9+(grain.rg-.5)*.55)*carved;
       ice *= 1.+carved*(.40*(drain-.5)-.10*runnel);
       ice = mix(ice,mix(vec3(.19,.31,.37),vec3(.150,.158,.155),smoothstep(.35,.7,rough.b)),.55*runnel);
     }
@@ -346,6 +351,7 @@ export const iceGround = /* glsl */ `
     float freshBlue = clamp(.6*crack+.22*blue*steep,0.,1.);
     // Wet in the runnels, glassy where it is blue, and a dull crust on the ribs.
     float iceRoughness = mix(.74-.24*freshBlue-.36*stream-.20*rot-.40*runnel+.10*(grain.a-.5),.86,neve);
+    iceRoughness = max(iceRoughness,mix(.16,.50,smoothstep(.02,.25,foot)));
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
     vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
     facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);

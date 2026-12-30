@@ -34,15 +34,17 @@ export function shorelines(land: Region, basin: number): Shoreline[] {
   })
 }
 
-/** The coast and the lakes of the whole map, from its 200 m chart. */
+const away = 1e6
+/** The coast and the lakes of the whole map, from its 200 m chart. Sea that runs off it goes on out of sight. */
 export function coast({ cols, rows, height, lake }: Pick<Chart, 'cols' | 'rows' | 'height' | 'lake'>, map: { west: number; north: number; cell: number }): Shoreline[] {
   const field = new Float32Array(cols * rows)
   for (let r = 0, i = 0; r < rows; r++) for (let c = 0; c < cols; c++, i++)
     field[i] = !r || !c || r === rows - 1 || c === cols - 1 ? 100 : lake[i] ? -30 : Math.max(-100, Math.min(100, height[i] || 1))
   return trace(field, cols, rows).map(loop => {
     for (let i = 0; i < loop.length; i += 2) {
-      loop[i] = map.west + (loop[i] + 0.5) * map.cell
-      loop[i + 1] = map.north + (loop[i + 1] + 0.5) * map.cell
+      const c = loop[i], r = loop[i + 1]
+      loop[i] = map.west + (c + 0.5) * map.cell + (c < 2 ? -away : c > cols - 3 ? away : 0)
+      loop[i + 1] = map.north + (r + 0.5) * map.cell + (r < 2 ? -away : r > rows - 3 ? away : 0)
     }
     return loop
   })

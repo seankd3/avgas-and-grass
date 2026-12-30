@@ -145,10 +145,10 @@ describe('first-person pilot', () => {
     expect(least).toBeGreaterThan(0.7)
   })
 
-  it('bends the neck out from under the eyes to look behind', () => {
+  it('keeps the neck behind the eyes whichever way they look', () => {
     const { rig, camera, part, plane } = fixture()
     const collar = part('pilot').getObjectByName('Coat')!, way = new T.Vector3()
-    for (const side of [-1, 1]) for (const yaw of [2.3, 2.75]) {
+    for (const side of [-1, 1]) for (const yaw of [1.6, 2.3, 2.75]) {
       camera.rotation.set(0, side * yaw, 0, 'YXZ')
       rig.pose(true, null, camera, 0)
       part('pilot').updateMatrixWorld(true)
@@ -159,7 +159,7 @@ describe('first-person pilot', () => {
     }
     camera.rotation.set(0, 0, 0)
     rig.pose(true, null, camera, 0)
-    expect(collar.rotation.x).toBeCloseTo(0)
+    expect(collar.quaternion.angleTo(new T.Quaternion())).toBeLessThan(1e-6)
   })
 
   it('keeps a short A tap visible after release and tracks a moving switch in aircraft space', () => {

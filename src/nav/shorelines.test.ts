@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { region } from '../worldsim'
-import { shorelines, strands, surveyed, trace } from './shorelines'
+import { coast, shorelines, strands, surveyed, trace } from './shorelines'
 
 const n = 40
 /** Water where `wet` says so, one step in or out. */
@@ -54,3 +54,14 @@ it('draws no bank where the survey ends, only where the water does', () => {
   const [half] = strands(ring, { ...square, right: 20 }, true)
   expect(Math.max(...half.filter((_, i) => !(i % 2)))).toBeLessThan(20)
 }, 60000)
+
+it('runs the sea on past the edge of the map, and closes a lake within it', () => {
+  // Sea down the east side and a lake in the middle.
+  const at = (f: (c: number, r: number) => number) => Float32Array.from({ length: n * n }, (_, i) => f(i % n, Math.floor(i / n)))
+  const lake = Uint8Array.from(at((c, r) => +(Math.hypot(c - 15, r - 20) < 6)))
+  const lines = coast({ cols: n, rows: n, height: at(c => c > 30 ? -50 : 60), lake }, { west: 0, north: 0, cell: 200 })
+  expect(lines).toHaveLength(2)
+  const reach = lines.map(l => Math.max(...l.filter((_, i) => !(i % 2)))).sort((a, b) => a - b)
+  expect(reach[0]).toBeLessThan(5000)
+  expect(reach[1]).toBeGreaterThan(100000)
+})

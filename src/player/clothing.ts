@@ -224,18 +224,21 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   stations.forEach((s, i) => {
     const bone = s < joints[0] ? 0 : s < joints[1] ? 1 : 2
     p.copy(points[bone]).addScaledVector(t.copy(dirs[bone]), s - along[bone])
+    let lower = +(bone === 2)
     for (let k = 0; k < 2; k++) {
       const soft = 0.052, x = (s - joints[k] + soft) / (2 * soft)
       if (x <= 0 || x >= 1) continue
       const corner = points[k + 1], a = corner.clone().addScaledVector(dirs[k], -soft), b = corner.clone().addScaledVector(dirs[k + 1], soft)
       p.copy(a).multiplyScalar((1 - x) ** 2).addScaledVector(corner, 2 * x * (1 - x)).addScaledVector(b, x * x)
       t.copy(dirs[k]).lerp(dirs[k + 1], x).normalize()
+      // It goes over to the lower bone as fast as it turns, so that straightened out no fold is left lying over the next.
+      if (k) lower = t.angleTo(dirs[1]) / (dirs[2].angleTo(dirs[1]) || 1)
     }
     up.applyQuaternion(q.setFromUnitVectors(before, t))
     before.copy(t)
     side.crossVectors(t, up)
     const { r, gather = 1, taut = 0, cuff } = tailor.shape(s, joints)
-    const upper = smooth(joints[0] - 0.02, joints[0] + 0.1, s), lower = smooth(joints[1] - 0.055, joints[1] + 0.055, s)
+    const upper = smooth(joints[0] - 0.02, joints[0] + 0.1, s)
     const turned = (wrung - 1) * clamp((s - joints[0]) / (joints[1] - 0.05 - joints[0])), place = Math.min(wrung - 2, Math.floor(turned)), share = turned - place
     for (const [j, { a: off, mm, rise }] of angles.entries()) {
       const a = tailor.seam + off + (mm ?? 0) / 1000 / r, cos = Math.cos(a), sin = Math.sin(a)

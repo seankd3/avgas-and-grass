@@ -213,7 +213,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // during startup so the first climbOut never stalls building Rapier colliders.
   terrainAround(hullPos.x, hullPos.z)
   while (coming.length) addObstacle(coming.pop()!)
-  world.step()
+  warmUp()
   // What the pilot has built (src/build): fixed boxes, replaced as a set whenever the field changes.
   let built: R.Collider[] = []
   return {
@@ -349,32 +349,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       }, undefined, undefined, collider)
       return found
     },
-    // `displaces`: the water its solid bulk pushes aside, m³; a sealed box's is the whole of it.
-    addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3, displaces = 8 * half[0] * half[1] * half[2]) {
-      removeItem(id)
-      const rb = world.createRigidBody(
-        R.RigidBodyDesc.dynamic()
-          .setTranslation(pos.x, pos.y, pos.z)
-          .setRotation(quat)
-          .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
-          .setAngvel(spin ?? { x: 0, y: 0, z: 0 })
-          .setCcdEnabled(true)
-          .setLinearDamping(0.05)
-          .setAngularDamping(0.6),
-      )
-      const volume = 8 * half[0] * half[1] * half[2]
-      const c = world.createCollider(
-        R.ColliderDesc.cuboid(...half)
-          .setDensity(mass / volume)
-          .setFriction(0.85)
-          .setRestitution(0.08),
-        rb,
-      )
-      tag(c, 'item', id)
-      items.set(id, { body: rb, collider: c, half, displaces, wet: false, synced: false })
-      const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
-      if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
-    },
+    addItem,
     removeItem,
     itemPose(id: string, pos: T.Vector3, quat: T.Quaternion) {
       const item = items.get(id)
@@ -455,6 +430,47 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     dispose() {
       world.free()
     },
+  }
+  // `displaces`: the water its solid bulk pushes aside, m³; a sealed box's is the whole of it.
+  function addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3, displaces = 8 * half[0] * half[1] * half[2]) {
+    removeItem(id)
+    const rb = world.createRigidBody(
+      R.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation(quat)
+        .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
+        .setAngvel(spin ?? { x: 0, y: 0, z: 0 })
+        .setCcdEnabled(true)
+        .setLinearDamping(0.05)
+        .setAngularDamping(0.6),
+    )
+    const volume = 8 * half[0] * half[1] * half[2]
+    const c = world.createCollider(
+      R.ColliderDesc.cuboid(...half)
+        .setDensity(mass / volume)
+        .setFriction(0.85)
+        .setRestitution(0.08),
+      rb,
+    )
+    tag(c, 'item', id)
+    items.set(id, { body: rb, collider: c, half, displaces, wet: false, synced: false })
+    const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
+    if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
+  }
+  // The browser compiles each part of the engine the first time it runs. Take a few steps of a walk and drop two boxes
+  // while loading, so that the first step out of the airplane, with the kit settling beside it, has little left to compile.
+  function warmUp() {
+    const { x, y: z } = center, y = floorAt(x, z), turned = new T.Quaternion(0.2, 0.1, 0.1, 1).normalize(), fall = new T.Vector3(0, -6, 0)
+    person.setTranslation({ x: x + 3, y: y + height / 2 + 0.05, z }, true)
+    // The lower one has a corner in the ground, near enough for the walker to shove.
+    for (const n of [1, 2]) addItem('warm-up ' + n, [0.2, 0.2, 0.2], 8, new T.Vector3(x + 3.5, y + 0.4 * n - 0.1, z), turned, fall)
+    for (let i = 0; i < 12; i++) {
+      controller.computeColliderMovement(collider, { x: 0.05, y: -0.05, z: 0 }, R.QueryFilterFlags.EXCLUDE_SENSORS)
+      world.step()
+    }
+    for (const n of [1, 2]) removeItem('warm-up ' + n)
+    person.setTranslation({ x: 0, y: 0, z: 0 }, true)
+    world.step()
   }
   function removeItem(id: string) {
     const item = items.get(id)

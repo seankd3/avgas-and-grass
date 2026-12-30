@@ -71,11 +71,11 @@ function trouserSeat(parent: T.Group, m: T.MeshStandardMaterial) {
   const part = cut(parent, m, denim, rings, 0.075, sides), at = part.geometry.attributes.position, color = part.geometry.attributes.color
   // Worn pale over the top like the thighs, and dark down in the fork.
   for (let i = 0; i < at.count; i++) {
-    const deep = 1 - 0.55 * smooth(0.02, 0.09, -at.getZ(i))
+    const deep = 1.28 - 0.75 * smooth(0.035, 0.095, -at.getZ(i))
     color.setXYZ(i, color.getX(i) * deep, color.getY(i) * deep, color.getZ(i) * deep)
   }
   // The fly.
-  stitch(part, 2.6, i => [at.getY(i) > -0.03 ? 1000 * at.getX(i) : 60, 1000 * at.getZ(i)])
+  stitch(part, 2.6, i => [1000 * at.getX(i), 1000 * at.getZ(i)])
 }
 
 // The coat's outline from the hips up over the shoulders to the neck: height, half width, half depth.
@@ -231,11 +231,15 @@ export function pilot(body: T.Group, fabric = finish(true), leather = finish(fal
     lap.updateMatrix()
     return sway.multiplyMatrices(lap.matrix, home)
   }
-  /** Bends the coat forward from the hips, radians, and tells how it has moved with that. */
-  const waist = new T.Vector3(0, 0.086, 0.12), lean = new T.Matrix4()
-  function bow(angle: number) {
-    torso.rotation.x = -angle
-    torso.position.copy(waist).applyEuler(torso.rotation).negate().add(waist)
+  const waist = new T.Vector3(0, 0.2, 0.12), spine = 0.44, upright = new T.Vector3(0, 0.999, 0.052).normalize()
+  const back = new T.Vector3(), lean = new T.Matrix4()
+  /** Bends the coat from the waist to bring the neck over a place in the airplane, going `much` of the way, and tells how it has moved. */
+  function bow(x: number, z: number, much: number) {
+    back.set(x - waist.x, 0, z - waist.z).divideScalar(spine).lerp(upright, 1 - much).setY(0)
+    back.y = Math.sqrt(1 - back.lengthSq())
+    torso.quaternion.setFromUnitVectors(upright, back)
+    back.subVectors(waist, seated)
+    torso.position.copy(back).applyQuaternion(torso.quaternion).negate().add(back)
     torso.updateMatrix()
     lap.updateMatrix()
     return lean.multiplyMatrices(lap.matrix, torso.matrix).multiply(home)

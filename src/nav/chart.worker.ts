@@ -319,7 +319,9 @@ if (region && chart) {
   const beyond = strands(all, surveyed(region, 0), false)
   near.push(...strands(close, here, true), ...beyond)
   far.push(...strands(shorelines(region, 18), here, true), ...beyond)
-  tints.push(tint(all, map.west, map.north, map.cols * map.cell, map.rows * map.cell, 1 / map.cell, region),
+  // As far past the map as the scope can see from its edge.
+  const pad = 92000
+  tints.push(tint(all, map.west - pad, map.north - pad, map.cols * map.cell + 2 * pad, map.rows * map.cell + 2 * pad, 0.004, region),
     tint(close, region.left, region.top, heldSize, heldSize, 0.034))
 }
 const buffers = new Set([...near, ...far].map(l => l.buffer))

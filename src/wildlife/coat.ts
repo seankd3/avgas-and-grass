@@ -44,6 +44,8 @@ export class Coat {
       )
     for (let i = 0; i < g.index!.count; i++) this.indices.push(base + g.index!.getX(i))
   }
+  /** Any indexed solid, in one colour. */
+  part(g: T.BufferGeometry, color: number, gloss = 0) { this.add(g, color, gloss) }
   oval(
     center: Point,
     radii: Point,

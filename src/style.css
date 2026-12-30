@@ -151,9 +151,13 @@ button:focus {
   height: 100%;
   width: 29.2vh;
   margin-right: -29.2vh;
-  background: var(--paper);
   transform: perspective(170vh) rotateY(62deg);
   transform-origin: 0 50%;
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+#leaf.printed {
+  opacity: 1;
 }
 .kicker {
   color: var(--plum);

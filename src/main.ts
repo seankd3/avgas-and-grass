@@ -1159,7 +1159,8 @@ void chart().then(({ sheet }) => {
   for (const [at, color] of [[0, '#1c120ce0'], [0.12, '#2a1c1296'], [0.6, '#2a1c1255'], [1, '#2a1c1230']] as const) shade.addColorStop(at, color)
   c.fillStyle = shade
   c.fillRect(0, 0, leaf.width, leaf.height)
-}, () => {}) // Without a print the fold stays blank paper.
+  leaf.className = 'printed'
+}, () => {}) // Without a print the cover stands alone.
 $('resume').onclick = carryOn
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
@@ -1962,15 +1963,17 @@ function updateCamera() {
     // would put the eye behind the hangar wall.
     const portrait = camera.aspect <= 1
     const distance = 13.75
-    const width = portrait ? 16 : 23.5
+    // In a tall window the whole airplane stands in the gap the paper leaves above it.
+    const gap = $('hero').offsetTop
+    const width = portrait ? Math.max(16, (5.3 * innerWidth) / Math.max(gap, 1)) : 23.5
     camera.fov = Math.max(36, (2 * Math.atan((Math.tan(18 * rad) * width) / (camera.aspect * distance))) / rad)
     camera.position.copy(root.position).addScaledVector(temp.set(-0.862, 0.128, -0.52).normalize(), distance)
-    camera.lookAt(p.x, p.y + 0.66, p.z + 0.14)
+    camera.lookAt(p.x, p.y + (portrait ? 0.1 : 0.66), p.z + 0.14)
     camera.setViewOffset(
       innerWidth,
       innerHeight,
       -innerWidth * (portrait ? -0.045 : 0.127),
-      innerHeight * (portrait ? 0.105 : -0.047),
+      portrait ? (innerHeight - gap) / 2 : innerHeight * -0.047,
       innerWidth,
       innerHeight,
     )

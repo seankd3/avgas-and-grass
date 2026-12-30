@@ -230,7 +230,7 @@ export function fairing(
 // The front of a sealed-beam lamp: a shallow dish of glass pressed into vertical flutes over the
 // silvered bowl, with the filament's shield in the middle.
 export function sealedBeam() {
-  const rings = 10, around = 48, pos: number[] = [], uv: number[] = [], index: number[] = []
+  const rings = 8, around = 40, pos: number[] = [], uv: number[] = [], index: number[] = []
   for (let i = 0; i <= rings; i++)
     for (let j = 0; j <= around; j++) {
       const r = (0.0445 * i) / rings, a = (j / around) * 2 * Math.PI, x = r * Math.cos(a), y = r * Math.sin(a)
@@ -271,7 +271,7 @@ function roofAt(x: number, z: number) {
 }
 function rootFairing(body: T.Group, paint: T.Material, s: number) {
   // Down the chord, then the run-out behind the trailing edge.
-  const chord = Array.from({ length: 33 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 32))
+  const chord = Array.from({ length: 29 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 28))
   const tail = Array.from({ length: 10 }, (_, i) => (i + 1) / 10)
   const across = [0.3045, 0.308, 0.33, 0.355, 0.363, 0.37, 0.378, 0.386, 0.394, 0.402, 0.41, 0.419, 0.432, 0.445].map((x) => (x - edge.curb) / (edge.outer - edge.curb))
   const reach = (t: number) => lerp(edge.outer, 0.335, t * t * (3 - 2 * t))
@@ -302,24 +302,28 @@ function rootFairing(body: T.Group, paint: T.Material, s: number) {
     const { y, z } = section(Math.max(x, 0.397), chord[i], -1)
     return [s * x, y - down, z, z * 1.3, x * 2]
   }, s > 0)
-  // Behind the rear bulkhead it closes against the side of the turtledeck.
-  const closing = Array.from({ length: 13 }, (_, i) => lerp(0.836, roofEnd, i / 12))
-  loft(body, paint, closing.length, 7, (i, j) => {
-    const z = closing[i], past = Math.max(0, (z - trailing.z) / (roofEnd - trailing.z)), x = reach(past)
-    const y = past ? lerp(trailing.y + 0.001, deckAt(x, z) + 0.0012, past * past * (3 - 2 * past)) : section(x, (z - leadingZ) / (trailing.z - leadingZ), -1).y - 0.001
-    const [ax, ay] = turtledeck(z, lerp(0.95, 0.88, past)), f = j / 6
-    // Drawn in a little between its two edges, as sheet stretched over a corner is.
-    return [s * (lerp(x, ax - 0.003, f) - 0.012 * Math.sin(Math.PI * f) * (1 - past)), lerp(y, ay - 0.002, f), z, z * 1.3, f * 0.2]
+  // Behind the rear bulkhead it closes against the side of the turtledeck: a web that follows the
+  // deck and stands off it only as far as the edge above does, so it runs out to nothing with it.
+  const bay = [0, 0.35, 0.7, 1].map((f) => [lerp(0.836, trailing.z, f), 0])
+  const back = [...bay, ...tail.map((past) => [lerp(trailing.z, roofEnd, past), past])]
+  loft(body, paint, back.length, 9, (i, j) => {
+    const [z, past] = back[i], [ex, ey] = past ? top(chord.length + i - bay.length, 1) : [s * edge.outer, section(edge.outer, (z - leadingZ) / (trailing.z - leadingZ), -1).y - (i < bay.length - 1 ? 0.001 : -0.001)]
+    // Where the deck stands under that edge, and how far down its side the web is let in.
+    let under = 1
+    while (under > 0.5 && turtledeck(z, under)[0] > Math.abs(ex) + 0.001) under -= 0.01
+    const f = j / 8, [x, y] = turtledeck(z, lerp(under, Math.max(0.95, under), f)), [ax, ay] = turtledeck(z, under)
+    const hang = (1 - f) ** 2, proud = 0.0014 * (1 - f)
+    return [s * (x + (Math.abs(ex) - ax) * hang + proud), y + (ey - ay) * (1 - f) + proud, z, z * 1.3, f * 0.2]
   }, s < 0)
 }
 function rearRoof(body: T.Group, paint: T.Material) {
   const rows = [0.664, 0.665, 0.72, 0.785, 0.83, 0.87, 0.905, 0.94, 0.975, 1.01, 1.045, 1.08, 1.12, roofEnd]
-  loft(body, paint, rows.length, 25, (i, j) => {
-    const x = edge.curb * (1 - j / 12), z = rows[i]
+  loft(body, paint, rows.length, 13, (i, j) => {
+    const x = edge.curb * (1 - j / 6), z = rows[i]
     return [x, roofAt(x, z) - (i ? 0 : 0.026), z, z * 1.3, x * 2]
   }, true)
   for (const x of [-0.27, -0.16, -0.05, 0.05, 0.16, 0.27])
-    for (const z of [0.683, 1.128]) rod(body, paint, [x, roofAt(x, z) - 0.002, z], [x, roofAt(x, z) + 0.0018, z], 0.0046, 0.0038, 8)
+    for (const z of [0.683, 1.128]) rod(body, paint, [x, roofAt(x, z) - 0.002, z], [x, roofAt(x, z) + 0.0018, z], 0.0046, 0.0038, 6)
 }
 
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {

@@ -95,15 +95,22 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     c = new T.Vector3()
   const spread = (d: Dent, depth: number) => Math.max(d.radius, 1.7 * depth)
   const crease = (t: number) => Math.asin(Math.sin(t)) / (Math.PI / 2)
+  // The welded cage round the seats gives far less than the sheet and cloth outside it, and what is
+  // bolted to the panel moves with the panel alone.
+  const cage = new T.Box3(new T.Vector3(-0.42, -0.4, -0.95), new T.Vector3(0.42, 1.08, 1))
+  const give = (x: number, y: number, z: number) => {
+    const out = Math.hypot(Math.max(0, Math.abs(x) - cage.max.x), Math.max(0, cage.min.y - y, y - cage.max.y), Math.max(0, cage.min.z - z, z - cage.max.z))
+    return out > 0.5 ? 1 : (0.3 + 0.7 * smooth(0, 0.5, out)) * (1 - fascia(x, y, z))
+  }
   function crush(x: number, y: number, z: number, reach: number, depth: number, sign: number, out: T.Vector3) {
     const rx = x - centre.x, ry = y - centre.y, rz = z - centre.z
     const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
     if (depth <= 0 || q >= 1) return
-    const w = (1 - q) ** 2
+    const share = give(x, y, z), w = share * (1 - q) ** 2
     const along = rx * push.x + ry * push.y + rz * push.z
     const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
     const folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
-    const buckle = Math.min(0.055, 0.3 * depth) * Math.sqrt(w) * (folds - 0.3)
+    const buckle = Math.min(0.055, 0.3 * depth) * share * (1 - q) * (folds - 0.3)
     const aside = (sign * buckle) / (Math.hypot(sx, sy, sz) + 0.1)
     const inward = sign * depth * w
     out.x += push.x * inward + sx * aside
@@ -146,6 +153,11 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           b.fromArray(arr, t * 3 + 3)
           c.fromArray(arr, t * 3 + 6)
           v.subVectors(b, a).cross(c.sub(a)).normalize()
+          // What was carried along whole keeps its own smooth shading.
+          a.fromArray(rest, t * 3)
+          b.fromArray(rest, t * 3 + 3).sub(a)
+          c.fromArray(rest, t * 3 + 6).sub(a)
+          if (v.dot(b.cross(c).normalize()) > 0.985) continue
           for (let j = 0; j < 3; j++) normals.setXYZ(t + j, v.x, v.y, v.z)
         }
       if (normals) normals.needsUpdate = true
@@ -153,7 +165,107 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       reshape(s.mesh)
     }
   }
+
+  // A nose or roof crushed hard enough shoves the instrument panel back and down at the pilot, skewed on
+  // its mounts. The dash behind it stretches between the panel and the firewall.
+  const seat = new T.Vector3(0, 0.449, -0.565), lean = 0.39
+  function fascia(x: number, y: number, z: number) {
+    const ry = y - seat.y, rz = z - seat.z
+    const up = ry * Math.cos(lean) - rz * Math.sin(lean), off = ry * Math.sin(lean) + rz * Math.cos(lean)
+    return smooth(0.397, 0.386, Math.abs(x)) * smooth(-0.3, -0.21, up) * smooth(0.44, 0.33, up) * smooth(-0.32, -0.05, off) * smooth(0.15, 0.08, off)
+  }
+  let shoved = 0
+  const skew = new T.Quaternion(), still = new T.Quaternion()
+  const shoveTo = (hard: number, x: number, y: number, z: number, out: T.Vector3) => {
+    skew.setFromEuler(new T.Euler(-0.2 * hard, 0.06 * hard, 0.085 * hard))
+    out.set(x, y, z).sub(seat).applyQuaternion(skew).add(seat)
+    out.x += 0.015 * hard
+    out.y -= 0.045 * hard
+    out.z += 0.13 * hard
+    return out.sub(a.set(x, y, z)).multiplyScalar(fascia(x, y, z))
+  }
+  const to = new T.Vector3(), from = new T.Vector3()
+  function shove(hard: number) {
+    for (const s of skins) {
+      if (!s.box.intersectsBox(cage)) continue
+      const pos = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
+      const arr = pos.array as Float32Array, rest = s.position
+      let any = false
+      for (let i = 0; i < rest.length; i += 3) {
+        const x = rest[i], y = rest[i + 1], z = rest[i + 2]
+        if (z > -0.2 || z < -1 || y < 0.1 || y > 1 || Math.abs(x) > 0.397 || fascia(x, y, z) <= 0) continue
+        shoveTo(hard, x, y, z, to).sub(shoveTo(shoved, x, y, z, from))
+        arr[i] += to.x
+        arr[i + 1] += to.y
+        arr[i + 2] += to.z
+        any = true
+      }
+      if (!any) continue
+      pos.needsUpdate = true
+      s.mesh.geometry.computeBoundingSphere()
+      reshape(s.mesh)
+    }
+    shoved = hard
+  }
+  // Needles, switches, levers and what hangs or is clamped in the cabin go where the cabin round them
+  // went. The fittings are posed every frame, so each stands in a frame of its own that moves. The rest,
+  // clamped on over the airplane, are knocked loose as well.
+  const carriers = new Map<T.Object3D, { frame: T.Object3D; at: T.Vector3; loose: boolean }>()
+  function carry(d: State) {
+    root.updateWorldMatrix(true, true)
+    const box = new T.Box3()
+    const add = (o: T.Object3D, loose: boolean) => {
+      if (carriers.has(o)) return
+      const at = o.position.clone()
+      if (!box.setFromObject(o).isEmpty()) root.worldToLocal(box.getCenter(at))
+      if (!cage.containsPoint(at) || at.z > 0.7) return
+      let frame = o
+      if (!loose) {
+        frame = new T.Group()
+        frame.name = 'Damage: shoved'
+        root.add(frame)
+        frame.add(o)
+      }
+      carriers.set(o, { frame, at, loose })
+    }
+    for (const o of [...root.children]) {
+      if (o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved') continue
+      if (o.userData.interior) add(o, false)
+      else if (o.type === 'Group' && !o.position.lengthSq())
+        for (const part of o.children) if (box.setFromObject(part).isEmpty() || fascia(...root.worldToLocal(box.getCenter(from)).toArray()) > 0.3) add(part, true)
+    }
+    for (const { frame, at, loose } of carriers.values()) {
+      const w = fascia(at.x, at.y, at.z)
+      skew.setFromEuler(new T.Euler(-0.2 * shoved, 0.06 * shoved, 0.085 * shoved))
+      frame.quaternion.slerpQuaternions(still, skew, w)
+      if (loose) frame.quaternion.multiply(skew.setFromEuler(new T.Euler(0.12 * shoved * w, -0.16 * shoved * w, 0.42 * shoved * w)))
+      // Turned about its own middle, then moved with the place it stood.
+      v.set(0, 0, 0)
+      for (const dent of d.dents) {
+        toModel(dent.at, centre)
+        toModel(dent.dir, push).normalize()
+        crush(at.x, at.y, at.z, spread(dent, dent.depth), dent.depth, 1, v)
+      }
+      v.add(shoveTo(shoved, at.x, at.y, at.z, to))
+      if (loose) v.y -= 0.03 * shoved * w
+      frame.position.copy(at).add(v).sub(from.copy(at).applyQuaternion(frame.quaternion))
+    }
+    // The cracked sheet stays in its bent frame.
+    const corners = shield.getAttribute('position')
+    for (let i = 0; i < 4; i++) {
+      at.fromArray(corner, i * 3)
+      v.set(0, 0, 0)
+      for (const dent of d.dents) {
+        toModel(dent.at, centre)
+        toModel(dent.dir, push).normalize()
+        crush(at.x, at.y, at.z, spread(dent, dent.depth), dent.depth, 1, v)
+      }
+      corners.setXYZ(i, at.x + v.x, at.y + v.y, at.z + v.z)
+    }
+    corners.needsUpdate = true
+  }
   function restoreSkins() {
+    shoved = 0
     hub?.position.copy(hubRest)
     for (const s of skins) {
       const g = s.mesh.geometry as T.BufferGeometry
@@ -423,35 +535,74 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     if (patches[n].pieces.length) tearGroup.add(...patches[n].pieces)
   }
 
-  // The windshield's cracks: a star from the hit and long runners across the Plexiglas.
-  const cracks = canvas(512, 512)
-  const rng = random(4051)
-  cracks.strokeStyle = 'rgba(235,240,245,0.95)'
-  cracks.lineCap = 'round'
-  const star = (cx: number, cy: number, n: number, reach: number) => {
-    for (let i = 0; i < n; i++) {
-      let x = cx,
-        y = cy,
-        angle = (i / n) * Math.PI * 2 + rng() * 0.5
-      cracks.lineWidth = 1.2 + rng() * 1.4
+  // The windshield's cracks. Acrylic breaks in a few long runs that wander off from the blow, fork,
+  // and end in the sheet or at its edge, with short arcs between them close in. A crack is a sliver
+  // of air: it flashes white where it leans to the light and all but vanishes where it does not.
+  const size = 1536, cracks = canvas(size), rng = random(4051)
+  cracks.lineCap = cracks.lineJoin = 'round'
+  const stroke = (from: number[], to: number[], wide: number) => {
+    const lit = Math.abs(Math.sin(Math.atan2(to[1] - from[1], to[0] - from[0]) * 1.5 + 0.7)) ** 1.6
+    for (const [off, ink, w] of [[1.3, `rgba(16,22,24,${0.2 + 0.22 * lit})`, wide], [0, `rgba(238,244,248,${0.13 + 0.8 * lit})`, wide * (0.55 + 0.6 * lit)]] as const) {
+      cracks.strokeStyle = ink
+      cracks.lineWidth = w
       cracks.beginPath()
-      cracks.moveTo(x, y)
-      const steps = 6 + Math.floor(rng() * 8)
-      for (let k = 0; k < steps; k++) {
-        angle += (rng() - 0.5) * 0.5
-        x += Math.cos(angle) * reach * (0.5 + rng())
-        y += Math.sin(angle) * reach * (0.5 + rng())
-        cracks.lineTo(x, y)
-      }
+      cracks.moveTo(from[0] + off, from[1] + off)
+      cracks.lineTo(to[0] + off, to[1] + off)
       cracks.stroke()
     }
-    cracks.fillStyle = 'rgba(240,244,248,0.55)'
-    cracks.beginPath()
-    cracks.arc(cx, cy, 6 + rng() * 6, 0, Math.PI * 2)
-    cracks.fill()
   }
-  star(300, 330, 13, 22)
-  star(150, 220, 7, 14)
+  const run = (x: number, y: number, angle: number, long: number, wide: number, forks: number) => {
+    const path = [[x, y]], bend = (rng() - 0.5) * 0.0016
+    for (let gone = 0, turn = 0; gone < long; ) {
+      const step = 7 + rng() * 9, left = 1 - gone / long
+      turn = turn * 0.8 + (rng() - 0.5) * 0.09
+      angle += turn * 0.5 + bend * step
+      const next = [x + Math.cos(angle) * step, y + Math.sin(angle) * step]
+      stroke([x, y], next, 0.7 + wide * left)
+      ;[x, y] = next
+      gone += step
+      path.push(next)
+      if (forks && rng() < (0.9 * forks * step) / long) run(x, y, angle + (rng() > 0.5 ? 1 : -1) * (0.3 + 0.4 * rng()), long * left * (0.3 + 0.5 * rng()), wide * left * 0.8, 0)
+    }
+    return path
+  }
+  const star = (cx: number, cy: number, n: number, reach: number) => {
+    const turn = rng() * 6
+    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.5 * rng()) / n) * 2 * Math.PI, reach * (0.35 + 1.1 * rng() ** 1.4), 1.9, 2))
+    // Short arcs join neighbouring runs, and the plastic is crazed and chalky under the blow itself.
+    for (const at of [3, 6, 10, 16])
+      for (let i = 0; i < n; i++) {
+        const a = runs[i][at + Math.floor(rng() * 3)], b = runs[(i + 1) % n][at + Math.floor(rng() * 3)]
+        if (!a || !b || rng() < 0.12 * at ** 0.6) continue
+        const m = [(a[0] + b[0]) / 2 + 0.12 * ((a[0] + b[0]) / 2 - cx), (a[1] + b[1]) / 2 + 0.12 * ((a[1] + b[1]) / 2 - cy)]
+        stroke(a, m, 1)
+        stroke(m, b, 1)
+      }
+    for (let i = 0; i < 90; i++) {
+      const a = rng() * 7, r = 46 * rng() ** 1.8, l = 2 + 7 * rng()
+      cracks.fillStyle = `rgba(236,242,246,${0.12 + 0.5 * rng() ** 2})`
+      cracks.beginPath()
+      for (let k = 0; k < 3; k++) cracks.lineTo(cx + r * Math.cos(a) + l * Math.cos(a + 2.1 * k + rng()), cy + r * Math.sin(a) + l * Math.sin(a + 2.1 * k + rng()))
+      cracks.fill()
+    }
+    return runs
+  }
+  const main = star(900, 990, 11, 640)
+  star(430, 640, 6, 330)
+  // Two pieces have gone from between the runs. The broken edge is thick, green inside and bright along the lip.
+  for (const [i, near, far] of [[1, 5, 22], [6, 4, 17]]) {
+    const one = main[i], two = main[i + 1], end = Math.min(far, one.length - 1, two.length - 1)
+    if (end <= near + 3) continue
+    const rim = [...one.slice(near, end), [(one[end][0] + two[end][0]) / 2 + 9, (one[end][1] + two[end][1]) / 2 - 14], ...two.slice(near, end).reverse()]
+    for (const [w, ink] of [[9, 'rgba(120,146,138,0.5)'], [5, 'rgba(34,46,44,0.55)'], [1.6, 'rgba(246,250,252,0.95)']] as const) {
+      cracks.lineWidth = w
+      cracks.strokeStyle = ink
+      cracks.beginPath()
+      for (const [x, y] of rim) cracks.lineTo(x, y)
+      cracks.closePath()
+      cracks.stroke()
+    }
+  }
   const glassCrack = new T.MeshStandardMaterial({
     map: texture(cracks),
     transparent: true,
@@ -463,8 +614,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   // The windshield's own corners (src/cockpit/interior.ts glazing), a few millimetres outboard.
   const post = (s: number) => [s * 0.397, 0.329, -0.923]
   const header = (s: number) => [s * 0.397, 1.014, -0.566]
+  const corner = [...post(-1), ...post(1), ...header(1), ...header(-1)]
   const shield = new T.BufferGeometry()
-  shield.setAttribute('position', new T.Float32BufferAttribute([...post(-1), ...post(1), ...header(1), ...header(-1)], 3))
+  shield.setAttribute('position', new T.Float32BufferAttribute(corner, 3))
   shield.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
   shield.setIndex([0, 1, 2, 0, 2, 3])
   shield.computeVertexNormals()
@@ -516,13 +668,21 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       }
     }
     if (reset) {
-      if (appliedDents.size) restoreSkins()
+      const bent = appliedDents.size || shoved
+      if (bent) restoreSkins()
       appliedDents.clear()
       applied = d
       for (const patch of patches) patch.tear = undefined
       pressed = -1
+      if (bent) carry(d)
     }
-    if (time - pressed > 0.12)
+    if (time - pressed > 0.12) {
+      const was = pressed
+      const hard = Math.round(20 * Math.max(smooth(0.5, 1.35, d.crush.nose), 0.5 * smooth(0.2, 0.6, d.crush.top))) / 20
+      if (hard !== shoved) {
+        shove(hard)
+        pressed = time
+      }
       for (const dent of d.dents) {
         const done = appliedDents.get(dent) ?? 0
         if (dent.depth - done > 0.002) {
@@ -531,6 +691,8 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           pressed = time
         }
       }
+      if (pressed !== was) carry(d)
+    }
     bend(d.parts.prop)
     mend(d.tears)
     // The slipstream and the airspeed beat the flaps; parked, they stir in the breeze.

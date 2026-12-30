@@ -195,7 +195,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     for (const i of [3, 5]) rod(body, m.yellow, sill(i), shoulder(i), 0.014)
     // The tubes round the glass are welded and faired at every corner.
     for (const i of [3, 4, 5])
-      for (const at of [sill(i), shoulder(i)]) sphere(body, m.yellow, ...at, 0.0144, 0.0144, 0.0144)
+      for (const at of [sill(i), shoulder(i)]) mesh(body, new T.SphereGeometry(0.0144, 12, 6), m.yellow, ...at)
     // Fabric fillet over the rear bulkhead, under the skylight.
     loft(body, m.yellow, 2, deck.length, (i, j) => {
       const [x, y, z] = roof(3, j)

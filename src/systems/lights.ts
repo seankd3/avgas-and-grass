@@ -20,8 +20,8 @@ function painted(size: number, stops: [number, string][]) {
 // The veil a bright point throws across the eye: a small hot core that falls away quickly, then a
 // wide faint skirt. Added to the picture, it all but vanishes against a daylit sky.
 const veil = () => painted(128, [
-  [0, 'rgba(255,255,255,1)'], [0.05, 'rgba(255,255,255,0.8)'], [0.12, 'rgba(255,255,255,0.4)'], [0.25, 'rgba(255,255,255,0.17)'],
-  [0.45, 'rgba(255,255,255,0.065)'], [0.7, 'rgba(255,255,255,0.018)'], [1, 'rgba(255,255,255,0)'],
+  [0, 'rgba(255,255,255,1)'], [0.05, 'rgba(255,255,255,0.8)'], [0.11, 'rgba(255,255,255,0.36)'], [0.2, 'rgba(255,255,255,0.15)'],
+  [0.32, 'rgba(255,255,255,0.06)'], [0.5, 'rgba(255,255,255,0.02)'], [0.72, 'rgba(255,255,255,0.005)'], [1, 'rgba(255,255,255,0)'],
 ])
 // The front of a lit sealed beam: the filament's bright patch in the bowl, thinning to a warm rim.
 const bowl = () => painted(128, [
@@ -74,7 +74,7 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   }
   const nav = new T.SphereGeometry(1, 20, 12).scale(0.0246, 0.0236, 0.0536)
   const bulb = new T.SphereGeometry(1, 16, 10)
-  lens('nav', anchors.navLeft, nav, 0xff2412, 3.4, 0.42)
+  lens('nav', anchors.navLeft, nav, 0xff1a0a, 1.9, 0.42)
   lens('nav', anchors.navRight, nav, 0x1eff62, 2.6, 0.42)
   lens('nav', anchors.tail, bulb.clone().scale(0.0196, 0.0196, 0.0166), 0xffe6c2, 4, 0.36)
   const flash = bulb.scale(0.0206, 0.0216, 0.0266)

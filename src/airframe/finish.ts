@@ -153,10 +153,10 @@ function glazing(envMap: T.Texture) {
   glass.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
       float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-      // Each face of the sheet gives back its Fresnel share, and the tint takes a little more from
-      // what stands behind. Light it gives back is light it did not let through.
-      float back = 1.9 * (.04 + .96 * pow(1. - facing, 5.));
-      vec3 shine = reflectedLight.directSpecular + 1.9 * reflectedLight.indirectSpecular;
+      // Both faces of the sheet give back their Fresnel share, the far one's dimmed by the near, and the
+      // tint takes a little more from what stands behind. Light given back was not let through.
+      float face = .04 + .96 * pow(1. - facing, 5.), back = 2. * face / (1. + face);
+      vec3 shine = reflectedLight.directSpecular + 2. / (1. + face) * reflectedLight.indirectSpecular;
       float cover = clamp(.05 + back, 0., .9);
       outgoingLight = shine / cover;
       diffuseColor.a = cover;

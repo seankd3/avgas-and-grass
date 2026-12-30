@@ -393,7 +393,7 @@ export class Tracker {
   // by which seats and capsules are judged (NASA-STD-3001). A knock too short to move the body does
   // no harm; what is held long enough does, soonest up the spine and sideways. At 1 on this scale
   // about half are badly hurt. From there to no one living is judgement, after crash surveys: flat
-  // onto the belly, 8 m/s is walked away from and 14 is not survived.
+  // onto the belly, 10 m/s is walked away from and 14 is not survived.
   feel(v: V3, axes: readonly [V3, V3, V3], dt: number) {
     if (this.v) {
       const a: V3 = [0, 0, 0]

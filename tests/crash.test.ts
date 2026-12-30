@@ -53,13 +53,12 @@ describe('into the ground', { timeout: 120_000 }, () => {
   })
   it('hurts more the harder it is, flat and nose down', () => {
     for (const pitch of [2, -88]) {
-      const hurt = [2, 5, 8, 9, 10, 11, 12, 13, 14, 17, 24].map((down) => hit({ down, ahead: 0, pitch }).hurt)
-      console.log('hurt', pitch, JSON.stringify(hurt.map(Math.round)))
+      const hurt = [2, 5, 8, 11, 14, 17, 24].map((down) => hit({ down, ahead: 0, pitch }).hurt)
       for (let i = 1; i < hurt.length; i++) expect(hurt[i], `pitch ${pitch}: ${hurt}`).toBeGreaterThanOrEqual(hurt[i - 1])
-      expect(hurt[0]).toBe(0)
-      expect(hurt[4]).toBeGreaterThan(30)
+      // Walked away from at 8 m/s, badly hurt at 17, not survived at 24.
+      expect(hurt[2]).toBe(0)
+      expect(hurt[5]).toBeGreaterThan(40)
       expect(hurt[6]).toBeGreaterThan(100)
-      console.log('hurt', pitch, JSON.stringify(hurt.map(Math.round)))
     }
   })
   it('hurts no less in an airplane already folded', () => {

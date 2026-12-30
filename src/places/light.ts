@@ -293,18 +293,18 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.085,.105,.026)*(.45+1.1*chips.b),mossy);
   }
   if(coat==${f.spoil}){
-    vec2 st=laidAt.xz+.35*laidAt.y;
+    vec2 st=laidAt.xz;
     float texel=length(fwidth(st));
     vec4 broad=texture2D(wear,st*.11), grit=texture2D(wear,st*.9), grain=texture2D(wear,st*5.3);
-    float seenBig=1.-smoothstep(.25,.8,texel*3.3), seenSmall=1.-smoothstep(.25,.8,texel*9.), seenTiny=1.-smoothstep(.2,.7,texel*27.);
+    float seenBig=1.-smoothstep(.25,.8,texel*4.3), seenSmall=1.-smoothstep(.25,.8,texel*13.), seenTiny=1.-smoothstep(.2,.7,texel*36.);
     vec4 none=vec4(0.,0.,.5,.5);
-    vec4 big=seenBig>0. ? lumps(st*3.3) : none, small=seenSmall>0. ? lumps(st*9.+7.) : none, tiny=seenTiny>0. ? lumps(st*27.+3.) : none;
+    vec4 big=seenBig>0. ? lumps(st*4.3) : none, small=seenSmall>0. ? lumps(st*13.+7.) : none, tiny=seenTiny>0. ? lumps(st*36.+3.) : none;
     // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
-    float blocks=smoothstep(.0,.06,big.w)*step(.52-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
+    float blocks=smoothstep(.0,.06,big.w)*step(.62-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
     vec4 one=mix(small,big,blocks);
     float seen=mix(seenSmall,seenBig,blocks);
-    stoneLean=vec3(one.x,0.,one.y)*1.9*seen+vec3(tiny.x,0.,tiny.y)*.5*seenTiny+vec3(grain.r-.5,0.,grain.a-.5)*1.1*seenTiny;
-    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.45,1.,smoothstep(.0,.13,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
+    stoneLean=vec3(one.x,0.,one.y)*2.4*seen+vec3(tiny.x,0.,tiny.y)*.5*seenTiny+vec3(grain.r-.5,0.,grain.a-.5)*1.1*seenTiny;
+    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.28,1.,smoothstep(.0,.15,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
     diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.105,.05)*(.5+one.z),.55*smoothstep(.56,.72,broad.g+.2*(one.z-.5)));
   }

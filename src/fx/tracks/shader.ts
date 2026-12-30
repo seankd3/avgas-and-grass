@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-// Four squares around the eye, each a layer of one texture. Every texel is a
+// Five squares around the eye, each a layer of one texture. Every texel is a
 // power of two, so a corner anywhere in the world is exact in a float.
 export const size = 1024
 export const rings = [
@@ -8,6 +8,8 @@ export const rings = [
   { texel: 1 / 8, ceiling: 100 },
   { texel: 1 / 2, ceiling: 350 },
   { texel: 2, ceiling: 900 },
+  // Last, for the ground at the pilot's own feet: fine enough for the tread of a boot.
+  { texel: 1 / 128, ceiling: 5 },
 ] as const
 /** Texels that a square moves at a time. */
 export const stride = 32
@@ -45,7 +47,7 @@ const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
 
 /**
  * One mark at one texel. `u` runs along it from its start and `v` across, in
- * metres. Only scalars, so the tests can run this same text.
+ * metres. Only scalars, so the tests can run this same text. `seed` is its own for each mark.
  */
 export const stamp = /* glsl */ `
   // A mark thinner than a texel is drawn a texel wide and fainter.
@@ -54,27 +56,56 @@ export const stamp = /* glsl */ `
   float wall = max(.018,texel*.75);
   float outside = 0.;
   float hold = 1.;
+  float heap = 0.;
+  // Ground does not part along a line. It crumbles, by a few millimetres where the texels can show it.
+  float close = 1.-smoothstep(.008,.03,texel);
+  float crumb = sin(u*61.+seed*9.)*sin(v*73.+seed*5.)+.6*sin(u*143.+v*97.+seed*7.)+.4*sin(u*37.-v*211.+seed*3.);
+  float lump = sin(u*9.1+seed*6.)*sin(v*11.3+seed*4.)+.5*sin(u*21.+v*17.+seed*8.);
   if(shape<.5){
     // Runs overlap their neighbours, so a bend leaves no gap.
-    outside = max(abs(v)-reach,max(-.06-u,u-len-.06));
+    outside = max(abs(v)-reach,max(-.06-u,u-len-.06))+close*.0025*crumb;
   }else if(shape<1.5){
-    // A heel, a shallow arch and a broader sole.
+    // A round heel, a waist under the arch, and a sole that is widest at the ball and rounds off at the toe.
     float t = u/len;
-    outside = max(abs(v)-reach*(.8+.2*smoothstep(.4,.65,t)),max(-u,u-len));
-    hold = 1.-.65*smoothstep(.28,.36,t)*(1.-smoothstep(.42,.5,t));
-  }else{
+    float back = max(0.,(.13-t)/.13);
+    float toe = max(0.,(t-.72)/.28);
+    float half_ = (.74-.16*smoothstep(.2,.36,t)+.42*smoothstep(.4,.66,t))*sqrt(max(0.,1.-back*back))*sqrt(max(0.,1.-toe*toe));
+    outside = max(abs(v)-reach*half_,max(-u,u-len))+close*.0022*crumb;
+    // A light step does not press the arch down. In deep snow the whole sole goes in.
+    hold = 1.-.5*smoothstep(.27,.33,t)*(1.-smoothstep(.37,.45,t))*(1.-smoothstep(.02,.07,depth));
+    // The tread stands half a centimetre deep in bars across the sole and round the heel.
+    float bars = smoothstep(-.1,.45,sin((t<.35 ? sqrt((u-.1*len)*(u-.1*len)+v*v)*330. : (u+.35*abs(v))*300.)));
+    hold = hold*(1.-close*min(.34,.0045/max(depth,.001))*bars);
+    wall = max(.009,texel*.75);
+  }else if(shape<2.5){
     float a = (u-len*.5)/max(len*.5,texel*.5);
     float b = v/reach;
-    outside = (sqrt(a*a+b*b)-1.)*reach;
+    outside = (sqrt(a*a+b*b)-1.)*reach+close*.002*crumb;
+  }else if(shape<3.5){
+    // A shovel cuts three ragged bites side by side and leaves a floor that dips towards the end.
+    float a = max(0.,abs(u-len*.5)-(len*.5-.13));
+    float b = max(0.,abs(v)-(reach-.13));
+    float bite = abs(sin((v/reach*1.5+.5)*3.14159));
+    outside = sqrt(a*a+b*b)-.13+.035*lump+.022*(1.-bite)+close*.004*crumb;
+    hold = (.74+.2*smoothstep(0.,.5,u/len)+.06*bite)*(1.-.05*lump);
+    wall = max(.075,texel*.75);
+  }else{
+    // What the shovel threw aside: a lumpy heap that thins out into crumbs.
+    float a = (u-len*.5)/(len*.5);
+    float b = v/reach;
+    float d = a*a+b*b+.2*lump;
+    heap = max(0.,1.-d)*(.82+.14*lump+close*.09*crumb);
+    outside = 9.;
   }
   float press = hold*(1.-smoothstep(-.5*wall,.5*wall,outside));
   float spread = max(.5*reach,2.*texel);
   float lip = smoothstep(0.,.35*spread,outside)*(1.-smoothstep(.35*spread,spread,outside));
   float seen = press*cover*smoothstep(0.,.01,depth);
   float pressed = sqrt(press*cover*depth/${glsl(full)});
-  float raised = sqrt(lip*cover*rim*depth/${glsl(full)});
+  // The rim stands in lumps too.
+  float raised = sqrt(max(lip*cover*rim*(1.+close*.45*crumb),heap)*depth/${glsl(full)});
   float packed = seen*snow;
-  float darker = seen*tone;
+  float darker = max(seen,.75*smoothstep(0.,.25,heap))*tone;
 `
 
 export const vertexShader = /* glsl */ `
@@ -84,11 +115,13 @@ export const vertexShader = /* glsl */ `
   uniform vec4 ring; // corner from the anchor, 1/width, texel
   out vec2 at;
   flat out vec4 vForm, vLook;
+  flat out float vSeed;
   void main(){
     float pad = .1+.5*form.y+3.*ring.w;
     at = vec2(mix(-pad,form.x+pad,corner.x),(corner.y*2.-1.)*(.5*form.y+pad));
     vForm = form;
     vLook = look;
+    vSeed = fract(place.z*43.17+place.w*71.73+form.x*13.7)*6.283;
     vec2 p = place.xy+place.zw*at.x+vec2(place.w,-place.z)*at.y;
     gl_Position = vec4((p-ring.xy)*ring.z*2.-1.,0.,1.);
   }
@@ -97,12 +130,13 @@ export const fragmentShader = /* glsl */ `
   precision highp float;
   in vec2 at;
   flat in vec4 vForm, vLook;
+  flat in float vSeed;
   uniform vec4 ring;
   out vec4 mark;
   void main(){
     float u = at.x, v = at.y, texel = ring.w;
     float len = vForm.x, width = vForm.y, depth = vForm.z, shape = vForm.w;
-    float rim = vLook.x, snow = vLook.y, tone = vLook.z;
+    float rim = vLook.x, snow = vLook.y, tone = vLook.z, seed = vSeed;
     ${stamp}
     // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
     if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
@@ -172,10 +206,14 @@ export const trackGround = /* glsl */ `
   vec4 track = vec4(0.);
   vec3 trackShape = vec3(0.); // slope along x and z, height
   if(!submerged){
+    // The finest square takes over inside the first, and hands back to it a few steps away.
+    float trackFine = trackShare(trackRing[4],p);
     vec4 trackPart = vec4(trackShare(trackRing[0],p),trackShare(trackRing[1],p),trackShare(trackRing[2],p),trackShare(trackRing[3],p));
-    trackPart.y *= 1.-trackPart.x;
-    trackPart.z *= 1.-trackPart.x-trackPart.y;
-    trackPart.w *= 1.-trackPart.x-trackPart.y-trackPart.z;
+    trackPart.x *= 1.-trackFine;
+    trackPart.y *= 1.-trackFine-trackPart.x;
+    trackPart.z *= 1.-trackFine-trackPart.x-trackPart.y;
+    trackPart.w *= 1.-trackFine-trackPart.x-trackPart.y-trackPart.z;
+    trackRead(4.,trackRing[4],trackFine,p,pDx,pDy,track,trackShape);
     trackRead(0.,trackRing[0],trackPart.x,p,pDx,pDy,track,trackShape);
     trackRead(1.,trackRing[1],trackPart.y,p,pDx,pDy,track,trackShape);
     trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);
@@ -194,11 +232,11 @@ export const trackGround = /* glsl */ `
       surfaceRoughness = mix(surfaceRoughness,min(surfaceRoughness,.7),.5*track.b);
       // Rain stands in a rut before it stands beside it.
       rutDepth = max(rutDepth,smoothstep(0.,.03,sunk));
-      if(trackPart.x>0. && dist<24. && sunDir.y>.02){
+      if(trackFine+trackPart.x>0. && dist<24. && sunDir.y>.02){
         // Seven centimetres toward the sun, does the edge stand above the ray?
         float away = max(length(sunDir.xz),.001);
         float edge = trackHeight(trackTap(0.,trackRing[0],p+sunDir.xz*(.07/away),pDx,pDy));
-        microShade *= 1.-.6*trackPart.x*smoothstep(0.,.02,edge-trackShape.z-.07*sunDir.y/away);
+        microShade *= 1.-.6*(trackFine+trackPart.x)*smoothstep(0.,.02,edge-trackShape.z-.07*sunDir.y/away);
       }
     }
   }

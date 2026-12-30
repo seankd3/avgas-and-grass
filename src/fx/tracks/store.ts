@@ -4,7 +4,7 @@ import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../..
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
-export const shapes = ['strip', 'boot', 'pad'] as const
+export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil'] as const
 export type Shape = (typeof shapes)[number]
 export type Mark = {
   /** Where it begins. It runs `length` along `heading`, atan2(x, z). Metres. */
@@ -189,6 +189,8 @@ export class Store {
   under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }, slack = 0.05) {
     out.packed = out.rut = out.wallX = out.wallZ = 0
     for (const m of this.near(x, z)) {
+      // Thrown aside, it lies loose on top.
+      if (m.shape === 'spoil') continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
       const v = dx * cos - dz * sin, half = m.width / 2 + slack

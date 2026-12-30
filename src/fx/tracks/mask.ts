@@ -143,7 +143,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     const all = store.stale || changed()
     const redraw: Ring[] = [], extend: Ring[] = []
     for (const ring of state) {
-      const near = above < ring.ceiling && (ring.marks || !!worn)
+      const near = above < ring.ceiling && (ring.marks || !!worn) && !(ring.texel < 0.01 && pace > trenchPace[0])
       const i = corner(eye.x, ring.texel), j = corner(eye.z, ring.texel)
       const uniform = trackUniforms.trackRing.value[ring.layer]
       if (!near) {

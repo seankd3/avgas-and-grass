@@ -1,9 +1,10 @@
 import * as T from 'three'
 import { burning, feed, lay, light, readCampfire, stepCampfire, tick, type Burning, type Campfire } from '../engineering/campfire'
 import { altitude, random } from '../land'
-import { rod } from '../shapes'
 import { contact } from '../wilderness/water'
 import type { Season } from '../wilderness/seasons'
+import { turbulence } from '../fx/particles'
+import { hearth, hearthMaterial, limb } from './hearth'
 
 // The fires the pilot has built: where they are, how they burn in the weather over them, the heat
 // that reaches someone beside one, and the logs and stones. The flames, glow and smoke are drawn
@@ -11,7 +12,7 @@ import type { Season } from '../wilderness/seasons'
 export type Air = { rain: number; windX: number; windZ: number }
 export type FireView = Burning & { id: number; at: T.Vector3; wind: { x: number; z: number } }
 export type SavedFire = { x: number; z: number; fire: Campfire }
-type Fire = { fire: Campfire; view: FireView; group: T.Group; logs: T.Object3D[]; char: T.MeshStandardMaterial }
+type Fire = { fire: Campfire; view: FireView; group: T.Group; logs: T.Mesh[]; bed: T.Mesh; look: ReturnType<typeof hearthMaterial> }
 
 const most = 12 // fires kept; the oldest goes first
 const pile = 14 // logs drawn on a full one
@@ -20,10 +21,7 @@ const fullKg = 12
 export function fires(scene: T.Object3D, weather: (at: T.Vector3) => Air, season: () => Season) {
   const list: Fire[] = []
   const views: FireView[] = []
-  const stone = new T.MeshStandardMaterial({ color: 0x77736b, roughness: 0.95, flatShading: true })
-  const stoneShape = new T.IcosahedronGeometry(0.085, 1)
-  const wood = new T.Color(0x6b4c33),
-    coal = new T.Color(0x17130f)
+  const grain = turbulence()
   let serial = 0,
     lag = 0
 
@@ -35,28 +33,23 @@ export function fires(scene: T.Object3D, weather: (at: T.Vector3) => Air, season
     group.name = 'campfire'
     group.position.set(x, y, z)
     const rng = random(Math.imul(Math.floor(x * 100), 3643) ^ Math.imul(Math.floor(z * 100), 12289))
-    for (let i = 0; i < 9; i++) {
-      const a = ((i + 0.3 * rng()) / 9) * 2 * Math.PI
-      const o = new T.Mesh(stoneShape, stone)
-      const ox = 0.42 * Math.cos(a),
-        oz = 0.42 * Math.sin(a)
-      o.position.set(ox, altitude(x + ox, z + oz) - altitude(x, z) + 0.02, oz)
-      o.rotation.set(rng() * 6, rng() * 6, 0)
-      o.scale.set(1, 0.75 + 0.3 * rng(), 0.9 + 0.4 * rng())
+    const look = hearthMaterial(grain)
+    const solid = (shape: T.BufferGeometry) => {
+      const o = new T.Mesh(shape, look.material)
       o.castShadow = o.receiveShadow = true
       group.add(o)
+      return o
     }
+    const bed = solid(hearth(rng, (lx, lz) => altitude(x + lx, z + lz) - altitude(x, z)))
     // Limbs leaning together over the tinder, each layer on the last.
-    const char = new T.MeshStandardMaterial({ color: wood, roughness: 0.92 })
     const logs = Array.from({ length: pile }, (_, i) => {
-      const a = i * 2.4 + 0.4 * rng(),
-        r = 0.27 + 0.06 * rng(),
-        top = 0.16 + 0.022 * i
-      return rod(group, char, [r * Math.cos(a), 0.03, r * Math.sin(a)], [-0.07 * Math.cos(a), top, -0.07 * Math.sin(a)], 0.024, 0.016, 7)
+      const a = i * 2.4 + 0.7 * rng(), r = 0.24 + 0.13 * rng(), past = 0.05 + 0.06 * rng(), b = a + 0.5 * (rng() - 0.5)
+      return solid(limb(rng, new T.Vector3(r * Math.cos(a), 0.035, r * Math.sin(a)),
+        new T.Vector3(-past * Math.cos(b), 0.13 + 0.02 * i, -past * Math.sin(b)), 0.015 + 0.017 * rng()))
     })
     scene.add(group)
     const view: FireView = { id: ++serial, at: group.position, wind: { x: 0, z: 0 }, ...burning(fire) }
-    list.push({ fire, view, group, logs, char })
+    list.push({ fire, view, group, logs, bed, look })
     views.push(view)
     draw(list[list.length - 1])
     return view
@@ -64,14 +57,19 @@ export function fires(scene: T.Object3D, weather: (at: T.Vector3) => Air, season
   function draw(f: Fire) {
     const shown = f.view.fuelKg > 0 ? Math.max(2, Math.ceil(pile * Math.min(1, f.view.fuelKg / fullKg))) : 0
     f.logs.forEach((o, i) => (o.visible = i < shown))
-    if (f.view.lit) f.char.color.lerpColors(wood, coal, Math.min(1, 0.3 + f.view.flame))
+    const { heat, burnt, clock } = f.look
+    if (f.view.lit) burnt.value = Math.max(burnt.value, Math.min(1, 0.3 + f.view.flame))
+    // Coals are slower to redden and to die than the flames over them.
+    const glow = f.view.lit ? Math.min(1, 0.35 + f.view.flame) : 0
+    heat.value += (glow - heat.value) * (glow > heat.value ? 0.04 : 0.004)
+    clock.value += tick
   }
   function remove(i: number) {
     const [f] = list.splice(i, 1)
     views.splice(i, 1)
     f.group.removeFromParent()
-    for (const o of f.logs) (o as T.Mesh).geometry.dispose()
-    f.char.dispose()
+    for (const o of [f.bed, ...f.logs]) o.geometry.dispose()
+    f.look.material.dispose()
   }
   const find = (id: number) => list.find((f) => f.view.id === id)
 
@@ -134,8 +132,7 @@ export function fires(scene: T.Object3D, weather: (at: T.Vector3) => Air, season
     },
     dispose() {
       while (list.length) remove(0)
-      stone.dispose()
-      stoneShape.dispose()
+      grain.dispose()
     },
   }
 }

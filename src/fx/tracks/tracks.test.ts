@@ -30,7 +30,7 @@ const all = (s: Store) => [...s.cells.values()].flat()
 
 // The stamp is written in scalars so this runs the text that the GPU compiles.
 const paint = new Function('u', 'v', 'len', 'width', 'depth', 'shape', 'rim', 'snow', 'tone', 'texel', 'smoothstep',
-  `const { abs, max, min, sqrt } = Math; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
+  `const { abs, max, min, sqrt, sin } = Math, seed = 0; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
 /** A stand-in for the GPU: clears and blends into one array for each ring. */
 function screen() {
   const layers = rings.map(() => new Map<number, number[]>())

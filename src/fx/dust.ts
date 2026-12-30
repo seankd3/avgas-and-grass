@@ -3,9 +3,8 @@ import { altitude, bank, clamp, random, runway, smooth } from '../land'
 import { sampleSurface } from '../surface'
 import type { Atmosphere } from '../weather/atmosphere'
 import { particles, whirl } from './particles'
+import { sand, silt } from './soil'
 
-const silt = new T.Color(0xb5a48c),
-  sand = new T.Color(0xcbb189)
 // A dust devil keeps this far off when it starts, m.
 const clearOf = 45, farthest = 240
 
@@ -53,8 +52,6 @@ export function dustDevils(scene: T.Object3D, field: T.Texture) {
     if (last.distanceToSquared(eye) > 200 ** 2) reset()
     last.copy(eye)
     time += dt
-    // The puffs carry their own colour, so they dim with the day.
-    const light = 0.05 + 0.95 * smooth(-0.08, 0.3, sun) * (1 - 0.35 * air.conditions.cover)
     // One devil at a time. It starts over bare ground and starves when it wanders off it.
     if (devil.age >= devil.life) {
       devil.life = 0
@@ -80,7 +77,7 @@ export function dustDevils(scene: T.Object3D, field: T.Texture) {
       // It keeps turning for a while over grass, on the dust it already carries.
       devil.strength += (fed - devil.strength) * (1 - Math.exp(-dt / (fed > devil.strength ? 2 : 5)))
       if (!bare && devil.age > 3 && devil.strength < 0.03) devil.life = 0
-      shade.copy(bare?.shade ?? silt).multiplyScalar(light)
+      shade.copy(bare?.shade ?? silt)
       for (puffs += dt * 150 * devil.strength; puffs >= 1; puffs--) {
         const low = rng() < 0.35, { size, spin } = devil
         // A dirty skirt round the foot, and a thinner tube that climbs out of it.

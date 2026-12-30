@@ -4,42 +4,39 @@ import type { Plane } from '../flight'
 import { altitude, clamp, random, runway, smooth, stripDistance, stripsBy } from '../land'
 import { sampleSurface } from '../surface'
 import { contact as waterContact } from '../wilderness/water'
-import type { Atmosphere } from '../weather/atmosphere'
+import { air as light, type Weather } from './air'
 import { flush, grass } from './brush'
 import { dustDevils } from './dust'
 import { heat, outlet, rotation } from './engine'
 import { bootMud, clods, mire } from './mud'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { powder } from './powder'
+import { frost, muddy, sand, silt, thrown, water, type Thrown } from './soil'
 import { clear, probe, waterProbe } from './stream'
 import { puddles, trails } from './trails'
+import { strikes } from './wreck'
 
-const gravel = new T.Color(0xb9a48a),
-  sand = new T.Color(0xd3b589)
-const stone = new T.Color(0x625646),
-  frost = new T.Color(0xe1ebef)
-const smoke = new T.Color(0x969ba5),
-  water = new T.Color(0xd3edf5)
-const sunlit = new T.Color(0xf6f2e4),
-  crystal = new T.Color(0xeef6fb)
+const smoke = new T.Color(0.42, 0.45, 0.5), steam = new T.Color(0.85, 0.87, 0.9)
 const tips = [anchors.navLeft, anchors.navRight]
 
-export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere) {
+export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
+  light.weather = weather
   const axles = ['Left axle', 'Right axle'].map((name) => root.getObjectByName(name))
   const field = turbulence(),
     drift = new T.Vector3(),
-    spray = particles(scene, 1024, field, drift),
+    spray = particles(scene, 4096, field, drift),
     breath = particles(root, 32, field)
   const lines = trails(scene, field),
     rain = puddles(scene, field)
   const prop = rotation(root),
-    jet = heat(root, field),
+    jet = heat(scene, field),
     blades = grass(scene),
     devils = dustDevils(scene, field),
     flock = flush(scene),
     cloud = powder(scene, weather, field),
     mud = clods(scene),
-    boots = bootMud(root)
+    boots = bootMud(root),
+    wreck = strikes(spray)
   const point = new T.Vector3(),
     origin = new T.Vector3(),
     velocity = new T.Vector3()
@@ -56,6 +53,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const carry = new T.Vector3(),
     flat = new T.Vector3(),
     ring = new T.Vector3()
+  const flung = {} as Thrown
   const rng = random(813),
     spread = () => rng() * 2 - 1
   let time = 0,
@@ -104,6 +102,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     flock.reset()
     cloud.reset()
     mud.reset()
+    wreck.reset()
   }
 
   function world(local: T.Vector3) {
@@ -170,6 +169,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     if (!Number.isFinite(frameTravel.lengthSq())) frameTravel.set(0, 0, 0)
     previous = p.time
     last.copy(root.position)
+    light.update(root, view?.eye)
     if (view) devils.update(frameDt, view.eye, weather, view.sun)
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
@@ -179,8 +179,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     else if (frameDt) drift.lerp(weather.wind, 1 - Math.exp(-frameDt / 0.55))
     time += frameDt
     started = Math.max(0, started - frameDt)
-    prop?.update(frameDt, rpm, seated, walking, started)
-    jet.update(time, running ? rpm : 0, seated)
+    prop?.update(frameDt, rpm, seated, walking)
+    jet.update(root, time, running ? rpm : 0, seated)
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
     weather.sample(root.position, air)
     const cold = smooth(5, -8, air.temp)
@@ -224,7 +224,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       for (let j = count(slot.exhaust, started * 62 + cold * (10 + 19 * power)); j > 0; j--)
         emit(
           exhaust,
-          started > 0.25 ? smoke : frost,
+          started > 0.25 ? smoke : steam,
           cold * (0.1 + 0.21 * puff) + started * 0.33,
           0.048 + 0.038 * puff,
           0.24 + rng() * 0.25 + 0.15 * puff,
@@ -245,7 +245,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           0.066 + rng() * 0.08,
           -0.32,
           0.87,
-          frost,
+          steam,
           0.028 * cold,
           0.025,
           0.138,
@@ -311,35 +311,38 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         const force = skim || puddle
           ? (skim ? body : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
           : 0.32 * film
-        const burst = p.crash && skim ? 32 : 0
-        for (let j = count(slot.filmDrop + i, force * 221) + burst; j > 0; j--) {
-          // The lightest drops break away at the crest of the sheet.
-          const size = rng()
-          const v = force * (0.35 + 0.65 * rng()) * (1 - 0.64 * size)
+        // Off a clean bottom it is clear water. Off a wet strip it carries the strip's own silt.
+        const shade = skim ? water : muddy
+        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 3600); j > 0; j--) {
+          // Fine drops break away at the crest of the sheet and make up most of it. A few are fat.
+          const size = rng() ** 3
+          const v = (skim || puddle ? force : 0.24 + 0.4 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
           emit(
             drop,
-            water,
-            0.78,
-            0.006 + size * 0.015,
+            shade,
+            0.75,
+            0.0007 + size * 0.0034,
             0,
-            0.43 + v * 0.58,
-            sign * (0.58 + v * 5.6 + 2.4 * kick),
-            1 + v * 5.3 + 1.6 * kick,
-            1 + spread() * 2 - velocity * 0.29,
+            0.4 + v * 0.62,
+            sign * (0.35 + v * 6 * rng() + 2.4 * kick),
+            0.5 + v * 5.6 * rng() + 1.6 * kick,
+            1 + spread() * 2 - velocity * (0.1 + 0.55 * rng()),
             surfaceY,
           )
         }
-        for (let j = count(slot.filmMist + i, force * 88) + burst / 4; j > 0; j--)
+        // It takes speed to beat water to mist.
+        const beaten = smooth(4, 13, velocity)
+        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 0.6) * 110); j > 0; j--)
           emit(
             sprayMist,
-            water,
-            0.22 + 0.21 * force,
-            0.055 + 0.12 * rng(),
-            0.27 + force * (0.22 + rng() * 0.46),
-            0.53 + rng() * 0.65,
-            sign * (1 + rng() * 2.4 + 1.6 * kick),
-            force * (1.2 + 2.1 * rng()) + kick,
-            1 + rng() * 2 - velocity * 0.29,
+            shade,
+            0.13 + 0.2 * force,
+            0.09 + 0.14 * rng(),
+            0.5 + (0.4 + force) * rng(),
+            0.6 + rng() * 0.8,
+            sign * (0.5 + rng() * 2 + 1.6 * kick),
+            (0.3 + force) * (0.8 + 2.1 * rng()) + kick,
+            1 + rng() * 2 - velocity * (0.15 + 0.25 * rng()),
             point.y - 0.02,
           )
         if (skim) {
@@ -349,13 +352,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           const tail = smooth(3, 16, velocity) * body
           world(axle.position).addScaledVector(aft, p.gear.radius * 0.8)
           point.y = surfaceY + 0.03
-          for (let j = count(slot.skimSpray + i, tail * 170); j > 0; j--) {
+          for (let j = count(slot.skimSpray + i, tail * 1100); j > 0; j--) {
             const leave = 0.26 + 0.6 * rng()
             emit(
               drop,
               water,
               0.8,
-              0.007 + rng() * 0.014,
+              0.001 + 0.006 * rng() ** 3,
               0,
               0.6 + 0.5 * rng(),
               sign * (0.15 + 0.9 * rng()),
@@ -367,7 +370,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           for (let j = count(slot.skimMist + i, tail * 60); j > 0; j--)
             emit(
               sprayMist,
-              sunlit,
+              water,
               0.16 + 0.2 * tail,
               0.09 + 0.14 * rng(),
               0.5 + 0.9 * tail * rng(),
@@ -402,28 +405,28 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const roll = contact ? speed * (0.5 + load * 0.37 + p.rumble * 0.4 + skid * 0.45) : 0
       const wash = power * (1 - 0.42 * speed)
       const force = dry * scatter * (roll + wash)
-      const dust = powder ? frost : surface === 'sand' ? sand : gravel
+      const dust = powder ? frost : surface === 'sand' ? sand : silt
       const lift = 0.28 + 0.72 * clamp(speed + skid * 0.45 + p.rumble * 0.3)
-      for (let j = count(slot.dust + i, force * 59); j > 0; j--) {
+      // Enough of it that each puff is born inside the last one, however fast the wheel leaves it behind.
+      for (let j = count(slot.dust + i, force * (46 + 5 * velocity)); j > 0; j--) {
         world(axle.position)
         const blown = rng() * Math.max(0.001, roll + wash) < wash
         if (blown) point.addScaledVector(right, -sign * rng() * 0.91).addScaledVector(aft, spread() * 0.75)
-        point.y = groundY + 0.072
-        // Fine material rises and hangs, heavier grains stay in a tight,
-        // low fan. Prop wash keeps its own roll even at a standstill.
-        const fine = rng()
+        point.y = groundY + 0.05
+        // Most of it stays low and falls out. The finest hangs and trails away on the wind.
+        const fine = rng() ** 2
         const energy = blown ? power : lift + kick * scatter
         const size = (0.55 + 0.45 * energy) * (powder ? 1.08 : 1)
         emit(
           blown ? washDust : rollDust,
           dust,
-          (0.36 - 0.14 * fine) * (0.75 + 0.35 * energy),
-          size * (0.12 + rng() * 0.17),
-          size * (0.38 + 0.98 * fine + rng() * 0.24),
-          (0.68 + 1.32 * fine + rng() * 0.26) * (surface === 'sand' && !powder ? 0.76 : 1),
-          sign * energy * (0.8 + rng() * 2.8),
-          0.24 + energy * (0.32 + 1.36 * fine + rng() * 0.32),
-          blown ? 2.5 + power * (6 + rng() * 12) : 2 - velocity * 0.32,
+          (0.34 - 0.2 * fine) * (0.55 + 0.45 * energy),
+          size * (0.1 + rng() * 0.16),
+          size * (0.7 + 1.5 * fine + rng() * 0.4),
+          (1.1 + 3.6 * fine + rng() * 0.5) * (surface === 'sand' && !powder ? 0.76 : 1),
+          sign * energy * (0.2 + rng() * 1.5),
+          0.12 + energy * (0.2 + 1.1 * fine + rng() * 0.4),
+          blown ? 2.5 + power * (6 + rng() * 12) : 1 + 2.5 * power - velocity * (0.12 + 0.3 * rng()),
           groundY,
         )
       }
@@ -435,9 +438,9 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         for (let j = count(slot.iceSpray + i, shave * 90); j > 0; j--)
           emit(
             chip,
-            crystal,
+            frost,
             0.92,
-            0.005 + rng() * 0.011,
+            0.002 + rng() * 0.007,
             0,
             0.55 + 0.35 * rng(),
             sign * (0.2 + 1.6 * rng()),
@@ -462,12 +465,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       if (surface === 'gravel' && !powder) {
         world(axle.position)
         point.y = h + 0.045
+        const { grit } = thrown(point.x, point.z, p.season, h, flung)
         for (let j = count(slot.gravel + i, force * 58); j > 0; j--)
           emit(
             chip,
-            stone,
-            0.95,
-            0.009 + rng() * 0.017,
+            grit,
+            1,
+            0.004 + 0.014 * rng() ** 2,
             0,
             0.6,
             spread() * (2.2 + kick),
@@ -513,7 +517,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       for (let j = count(slot.washMist, blow * blow * 140); j > 0; j--)
         emit(
           sprayMist,
-          sunlit,
+          water,
           0.1 + 0.2 * blow,
           0.12 + 0.18 * rng(),
           0.7 + 1.2 * blow,
@@ -523,12 +527,12 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           (3 + 11 * thrust) * (0.5 + 0.5 * rng()),
           blast.top,
         )
-      for (let j = count(slot.washDrop, Math.max(0, blow - 0.45) * 80); j > 0; j--)
+      for (let j = count(slot.washDrop, Math.max(0, blow - 0.45) * 500); j > 0; j--)
         emit(
           drop,
           water,
           0.7,
-          0.005 + 0.01 * rng(),
+          0.0008 + 0.004 * rng() ** 3,
           0,
           0.5 + 0.4 * rng(),
           spread() * 1.5,
@@ -554,7 +558,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         point.y += 0.12
         emit(
           vapor,
-          frost,
+          steam,
           0.145 * strength,
           0.21,
           0.53,
@@ -566,6 +570,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
         )
       }
     }
+    wreck.update(time, frameDt, p, root)
     lines.update(time)
     spray.update(time)
     mud.update(time)

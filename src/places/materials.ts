@@ -50,12 +50,19 @@ export const finish = {
   frame: 42,
   // Corrugated tin on a wall that may face any way.
   clad: 43,
+  // Vehicle enamel, clean and splashed up from the foot of the panel, then bare aluminium.
+  body: 44,
+  muddy: 45,
+  alloy: 46,
+  // Blasted rock tipped in a heap.
+  spoil: 47,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
   if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
   if (id === finish.batten || id === finish.battenOld) id = finish.ply
   if (id === finish.shake) id = finish.plain
-  if (id === finish.frame) id = finish.paint
+  if (id === finish.frame || id === finish.body || id === finish.muddy || id === finish.alloy) id = finish.paint
+  if (id === finish.spoil) id = finish.gravel
   if (id === finish.clad) id = finish.tin
   if (id === finish.bayGlass) id = finish.glass
   if (id === finish.rubber) id = finish.plain

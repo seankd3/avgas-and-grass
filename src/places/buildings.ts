@@ -659,7 +659,7 @@ export function hangar(shell: Yard, near: Yard) {
       if (side === 1) near.box(iron, u, 6.25, z, 0.13, 0.17, 22.8)
       for (let j = 0; j < 5; j++) {
         const v = z + side * j * 2.17
-        near.rod(iron, [u, 6.25, v], [u, 8.85 - j * 0.51, v + side * 2.17], 0.058, 0.058, 5)
+        near.rod(iron, [u, 6.25, v], [u, 8.52 - j * 0.517, v + side * 2.17], 0.058, 0.058, 5)
       }
       if (i % 2 === 0) {
         const v = z + side * pendants.row

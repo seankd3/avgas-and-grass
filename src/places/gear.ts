@@ -27,6 +27,13 @@ export function tarp(y: Parts, x: number, top: number, z: number, w: number, d: 
   }
 }
 
+/** A salmon split and scored, hung by the tail over a pole that runs along Z. */
+export function salmon(y: Parts, rng: () => number, x: number, h: number, z: number) {
+  const long = 0.4 + rng() * 0.2, turn = (rng() - 0.5) * 0.9, meat = [0xb4553a, 0xa3452e, 0x8a3a28, 0xbd6a48][Math.floor(rng() * 4)]
+  // Two sides joined at the tail.
+  for (const k of sides) y.box(meat, x + k * 0.045, h - long / 2, z, 0.022, long, 0.1).rotation.set(0, turn, k * 0.07)
+}
+
 export function fuelLoad(y: Yard, x: number, z: number, covered = false, floor = 0) {
   y.place(0, floor, 0, 0, (parts) => pallet(parts, x, z, covered))
   y.solid(x, z, 1.12, covered ? 0.99 : 0.72, 1.18, floor)

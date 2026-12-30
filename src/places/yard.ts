@@ -198,8 +198,22 @@ export class Yard {
     }
   }
 
-  // Share the contact draw. Red above .5 distinguishes light from dark mud
-  // and shadow. The patch falls to zero before the edge of the quad.
+  /** Lime swept onto the stones by hand, thin where wheels have scattered it. */
+  lime(x: number, z: number, w: number, d: number, strength: number) {
+    const patch = new T.PlaneGeometry(w + 0.3, d + 0.3, 8, 24)
+    patch.rotateX(-Math.PI / 2).translate(x, 0.012, z)
+    const { uv } = patch.attributes
+    const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
+    for (let i = 0; i < uv.count; i++) {
+      const edge = Math.min((0.5 - Math.abs(uv.getX(i) - 0.5)) * w, (0.5 - Math.abs(uv.getY(i) - 0.5)) * d)
+      color.setXYZW(i, 0.6, 0.585, 0.54, strength * Math.min(1, edge / 0.2))
+    }
+    patch.setAttribute('color', color)
+    this.footprints.push(patch)
+  }
+
+  // Share the contact draw. Red above .5 without blue is light, and with
+  // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
     const patch = new T.PlaneGeometry(w, d)
     patch.rotateX(-Math.PI / 2).translate(x, y, z)
@@ -320,7 +334,19 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
         '#include <color_fragment>',
         `
       #include <color_fragment>
-    if(diffuseColor.r>.5){
+    if(diffuseColor.b>.4){
+      // It holds on the crowns of the stones and has washed out from between them.
+      vec4 broad=texture2D(wear,dirtUV*.31), close=texture2D(wear,vec2(.8*dirtUV.x-.6*dirtUV.y,.6*dirtUV.x+.8*dirtUV.y)*1.9);
+      vec4 stone=texture2D(wear,dirtUV*3.7+.2*close.rg);
+      float held=.36*broad.r+.24*broad.a+.24*close.b+.16*close.a+.34*(stone.b-.5);
+      float laid=diffuseColor.a;
+      diffuseColor.a=smoothstep(.4,.62,held+(laid-.52)*.62)*min(1.,laid*1.5)*.9;
+      diffuseColor.rgb*=.72+.34*close.b+.3*(stone.a-.5);
+      #ifdef WX_CLOUD_LIGHT
+        diffuseColor.rgb*=1.-.35*max(wxHaze.z,.85*wxLying.y);
+        diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
+      #endif
+    }else if(diffuseColor.r>.5){
       float falloff=1.-smoothstep(.04,.5,length(spillUV));
       diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
       // The weather pass multiplies unlit vertex colours by ambient sky.
@@ -337,15 +363,19 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
       diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
     }else if(diffuseColor.r>0.){
-      vec4 dirt=texture2D(wear,dirtUV*.29);
-      vec4 fleck=texture2D(wear,vec2(.81*dirtUV.x-.59*dirtUV.y,.59*dirtUV.x+.81*dirtUV.y)*1.42);
+      // Bent by slow swells and dealt from two turns of the field, so no patch shows its repeats.
+      vec4 swell=texture2D(wear,dirtUV*.037+.31);
+      vec2 bent=dirtUV+3.1*(swell.rb-.5);
+      vec4 dirt=texture2D(wear,bent*.23);
+      vec4 fleck=texture2D(wear,vec2(.81*bent.x-.59*bent.y,.59*bent.x+.81*bent.y)*1.13);
       // Stones as small as a fingertip, and between them the grass they lie in.
-      vec4 stone=texture2D(wear,vec2(.36*dirtUV.x+.93*dirtUV.y,.36*dirtUV.y-.93*dirtUV.x)*2.37+.13*fleck.ra);
+      vec4 stone=mix(texture2D(wear,vec2(.36*bent.x+.93*bent.y,.36*bent.y-.93*bent.x)*2.37+.13*fleck.ra),
+        texture2D(wear,vec2(.71*bent.x-.70*bent.y,.70*bent.x+.71*bent.y)*1.61+.17*fleck.ar),smoothstep(.42,.58,.6*dirt.b+.4*fleck.r));
       float held=.4*dirt.r+.25*dirt.a+.2*fleck.b+.15*fleck.a+.3*(stone.b-.5);
       float worn=diffuseColor.a;
       diffuseColor.a=smoothstep(.4,.6,held+(worn-.5)*.7)*min(1.,worn*1.3);
       diffuseColor.rgb*=(.5+.5*fleck.b+.45*dirt.a)*(.62+.76*stone.b);
-      diffuseColor.rgb*=1.+.8*smoothstep(.62,.74,stone.a)-.45*smoothstep(.44,.3,stone.a);
+      diffuseColor.rgb*=1.+.7*smoothstep(.6,.76,stone.a)-.28*smoothstep(.44,.26,stone.a);
       // Water stands in the hollows of trodden ground and holds the sky, more the lower the eye.
       vec4 low=texture2D(wear,dirtUV*.083);
       float rained=0.;

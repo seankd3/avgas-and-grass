@@ -93,12 +93,18 @@ export function lighting(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
 #ifdef USE_MAP
+  if(dull>0.) roughnessFactor=dull;
   if(coat==${f.tin} || coat==${f.roof}) roughnessFactor=mix(roughnessFactor,.91,oxide);
   if(coat>=${f.drum} && coat<=${f.lid}){
     roughnessFactor=clamp(roughnessFactor*(.76+.48*texture2D(wear,pos.xz*2.+pos.y).b),.2,.96);
   }
 #endif`,
           )
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+#ifdef USE_MAP
+  if(coat==${f.spoil}) normal=normalize(normal+(viewMatrix*vec4(stoneLean,0.)).xyz);
+  if(coat==${f.muddy}) normal=normalize(mix(normal,normalize(vNormal),.6));
+#endif`)
           .replace('#include <opaque_fragment>', illumination + '\n#include <opaque_fragment>')
     }
   }
@@ -136,6 +142,8 @@ uniform sampler2D wear;
 uniform float afterDark;
 uniform vec3 bayOrigin;
 varying vec3 laidAt, laidUp;
+// How each loose stone lies, set where the coat is painted.
+vec3 stoneLean=vec3(0.);
 // Metres along and up a flat wall, or across and down a roof, whichever way the house stands.
 vec2 onSheet(vec3 p,vec3 n){
   vec2 run=n.xz/max(.0001,length(n.xz));
@@ -144,6 +152,27 @@ vec2 onSheet(vec3 p,vec3 n){
 }
 #ifdef USE_MAP
   varying float coating;
+  uint lumpHash(ivec2 cell){
+    uvec2 q=uvec2(cell);
+    uint h=(q.x*1597334677u)^(q.y*3812015801u);
+    h=(h^(h>>15u))*2246822519u;
+    return h^(h>>13u);
+  }
+  // Broken stones packed together: the lean of the one here, its tone, and how near its edge.
+  vec4 lumps(vec2 p){
+    ivec2 cell=ivec2(floor(p));
+    vec2 f=fract(p);
+    float near=9.,next=9.;
+    uint one=0u;
+    for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+      uint h=lumpHash(cell+ivec2(i,j));
+      vec2 d=vec2(i,j)+.08+.84*vec2(h&65535u,h>>16u)/65535.-f;
+      float far=max(abs(d.x+.3*d.y),abs(d.y-.35*d.x))+.35*length(d);
+      if(far<near){ next=near; near=far; one=h; }else next=min(next,far);
+    }
+    one=(one^(one>>13u))*2246822519u;
+    return vec4(float(one&1023u)/1023.-.5,float((one>>10u)&1023u)/1023.-.5,float(one>>24u)/255.,next-near);
+  }
 #endif
 // Intersect the finite camera-to-surface segment with a sheared aperture.
 // The near and far bounds clip dust at solid objects and when walking through it.
@@ -181,7 +210,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   int coat=int(coating+.5);
   bool clad=coat==${f.clad};
   if(clad) coat=${f.tin};
-  float oxide=0., mossy=0.;
+  float oxide=0., mossy=0., dull=0.;
   // Rot and moss belong to the wet coast and the forest, not to the far north.
   float mild=smoothstep(-175000.,-60000.,pos.z);
   float farOff=length(sight);
@@ -259,6 +288,56 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     }
     mossy*=smoothstep(.3,.7,up);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.085,.105,.026)*(.45+1.1*chips.b),mossy);
+  }
+  if(coat==${f.spoil}){
+    vec2 st=laidAt.xz+.35*laidAt.y;
+    float texel=length(fwidth(st));
+    vec4 broad=texture2D(wear,st*.11), grit=texture2D(wear,st*.9);
+    float seenBig=1.-smoothstep(.25,.8,texel*2.1), seenSmall=1.-smoothstep(.25,.8,texel*7.7);
+    vec4 big=seenBig>0. ? lumps(st*2.1+.35*(grit.rg-.5)) : vec4(0.,0.,.5,.5);
+    vec4 small=seenSmall>0. ? lumps(st*7.7+.5*(grit.ba-.5)) : vec4(0.,0.,.5,.5);
+    // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
+    float blocks=smoothstep(.38,.56,broad.r+.22*(grit.r-.5)+.12*(1.-smoothstep(0.,2.5,laidAt.y)));
+    vec4 one=mix(small,big,blocks);
+    float seen=mix(seenSmall,seenBig,blocks);
+    stoneLean=vec3(one.x,0.,one.y)*mix(1.5,1.9,blocks)*seen+vec3(small.x,0.,small.y)*.5*blocks*seenSmall;
+    diffuseColor.rgb*=(.72+.56*one.z)*mix(.8,mix(.34,1.,smoothstep(.0,.2,one.w)),seen);
+    diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.105,.05)*(.5+one.z),.55*smoothstep(.56,.72,broad.g+.2*(one.z-.5)));
+  }
+  if(coat==${f.body} || coat==${f.muddy} || coat==${f.alloy}){
+    vec2 st=abs(face.y)>.7 ? laidAt.xz : vec2(laidAt.x+laidAt.z,laidAt.y);
+    vec4 grit=texture2D(wear,st*.47), chips=texture2D(wear,st*2.1), fine=texture2D(wear,st*7.3+.2*chips.rg);
+    float close=1.-smoothstep(6.,20.,farOff), v=fract(vMapUv.y*4.);
+    float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
+    if(coat==${f.alloy}){
+      // Skins lap with a line of rivets, dull with oxide and stained below the laps.
+      vec2 sheet=fract(vMapUv*vec2(6.,4.))*vec2(9.,6.), lap=abs(fract(sheet)-.5), wide=fwidth(sheet);
+      float line=max(smoothstep(.485-wide.x,.495,lap.x),smoothstep(.485-wide.y,.495,lap.y))*(1.-smoothstep(.1,.35,max(wide.x,wide.y)));
+      diffuseColor.rgb*=(.9+.4*(grit.r-.5)+.22*(chips.g-.5)+.16*close*(fine.b-.5))*(1.-.5*line);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.105,.08),.45*smoothstep(.55,.8,grit.a+.2*(chips.g-.5)));
+      dull=.42+.4*grit.g;
+    }else{
+      // Sun takes the red and the shine out of whatever faces up. Chips go to primer, then rust.
+      float up=max(0.,face.y);
+      diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(lum),diffuseColor.rgb,.72)*1.18+.012,smoothstep(.35,.75,grit.b)*(.3+.6*up));
+      diffuseColor.rgb*=.95+.16*(grit.r-.5)+.08*close*(fine.b-.5);
+      float worn=.42*grit.a+.3*chips.a+.28*mix(.5,fine.b,close);
+      float chip=smoothstep(.665,.69,worn), rim=smoothstep(.62,.665,worn);
+      diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),vec3(.2,.085,.035)*(.5+chips.b),chip);
+      dull=.27+.2*grit.b+.55*chip;
+    }
+    if(coat==${f.muddy}){
+      // Thick and wet along the sill, then thrown spots that thin out up the panel, streaked by the last rain.
+      float height=v+.14*(grit.g-.5)+.1*(chips.r-.5);
+      float cake=smoothstep(.0,.1,.3-height+.16*(chips.b-.5));
+      float thrown=smoothstep(.0,.05,.47*chips.a+.53*mix(.5,fine.a,close)-(.36+.62*height));
+      float film=.5*(1.-smoothstep(.1,.75,height))*(.5+grit.r);
+      vec3 mudTone=mix(vec3(.105,.078,.052),vec3(.225,.182,.132),smoothstep(.12,.5,height+.3*(grit.b-.5)));
+      float laid=max(max(cake,.9*thrown*(1.-smoothstep(.5,.8,height))),film);
+      diffuseColor.rgb=mix(diffuseColor.rgb,mudTone*(.75+.5*chips.b+.3*close*(fine.b-.5)),laid);
+      dull=mix(dull,.93,laid);
+    }
   }
   if(wood || tin){
     vec2 st=sheeted ? onSheet(laidAt,laidUp) : abs(face.y)>.7 ? laidAt.xz : vec2(laidAt.x+laidAt.z,laidAt.y);
@@ -341,7 +420,8 @@ float night=afterDark;
     vec3 ray=normalize(sight), r=reflect(ray,face);
     // Hand-set panes never sit quite flat. Each one tips its reflection.
     vec2 lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.23).rg-.5;
-    r=normalize(r+vec3(lay.x,lay.y*.6,-lay.x)*.13);
+    // Pressed car glass does.
+    r=normalize(r+vec3(lay.x,lay.y*.6,-lay.x)*(coat==${f.glass} ? .02 : .13));
     float fresnel=pow(1.-abs(dot(ray,face)),4.);
     float h=max(0.,r.y);
     vec3 sky=mix(skyTint*.52,skyTint*vec3(.046,.106,.21),1.-exp(-4.*h));
@@ -361,6 +441,7 @@ float night=afterDark;
     vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
     vec2 d=min(pane,1.-pane);
     vec4 film=texture2D(wear,vec2(pos.x+pos.z,pos.y)*1.8);
+    if(coat==${f.glass}) film.g=film.b;
     float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
     dirty+=.27*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
@@ -415,6 +496,12 @@ float night=afterDark;
       outgoingLight+=directionalLights[0].color*open*clean*smoothstep(0.,.1,dot(face,beam))*(.3*pow(aim,70.)+.035*pow(aim,9.));
     #endif
   }
+  if(dull>0.){
+    // Enamel and bare metal hold the sky too, less where they are dull.
+    vec3 ray=normalize(sight), r=reflect(ray,face);
+    float graze=pow(1.-abs(dot(ray,face)),4.), metal=coat==${f.alloy} ? 1. : 0.;
+    outgoingLight+=mix(vec3(.05,.045,.035),skyTint,smoothstep(-.12,.22,r.y))*day*(1.-dull)*(.05+.14*metal+.5*graze);
+  }
   if(coat==${f.chrome} || coat==${f.lens}) {
     vec3 r=reflect(normalize(sight),face);
     float shine=smoothstep(-.08,.07,r.y);
@@ -444,6 +531,14 @@ if(abs(face.y)<.5 && bay.y>-.2 && bay.y<12. && all(lessThan(abs(bay.xz),vec2(16.
     foot*=1.-.42*smoothstep(4.9,6.3,bay.y)*step(9.3,abs(bay.z))*step(abs(bay.x),9.6);
   }
   outgoingLight*=foot;
+  if(outside && night>.001 && bay.x>9.3){
+    // The three goosenecks over the sign wash the front, and die out down the doors.
+    for(int i=-1;i<=1;i++){
+      vec3 down=vec3(10.34,8.09,4.34*float(i))-bay;
+      float gap=dot(down,down);
+      outgoingLight+=night*vec3(2.1,1.2,.5)*diffuseColor.rgb*max(0.,dot(face,down)/sqrt(gap))*smoothstep(-.35,.25,down.y/sqrt(gap))/(.25+gap);
+    }
+  }
 }
 if(all(lessThan(abs(bay-vec3(0.,4.6,0.)),vec3(9.46,4.61,11.4)))){
   vec3 eye=cameraPosition-bayOrigin;

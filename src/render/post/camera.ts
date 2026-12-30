@@ -11,6 +11,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
   uniform vec2 texel;
   ${temporal ? 'uniform vec2 jitter, outputTexel;' : ''}
   float luma(vec3 c) { return dot(c, vec3(.25,.625,.125)); }
+  float speck(vec2 p) { vec3 h = fract(p.xyx * .1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
 ` + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
   uniform sampler2D closeBloom, wideBloom, wxSceneCloud, wxSkyCloud;
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
@@ -32,15 +33,22 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // sky nor that land can be darker than the lit cloud before the land beside it. Texels of the sky hold none.
     if (z >= skyCut && wxMinBound < 1.) {
       ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
-      vec3 lit = vec3(0.);
-      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
-        lit = max(lit, texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0).rgb);
-      return lit.g > 0. ? max(c, min(lit, textureLod(wxSkyCloud, skyUV, 0.).rgb)) : c;
+      vec4 lit = vec4(0., 0., 0., 1.);
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec4 there = texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0);
+        lit = vec4(max(lit.rgb, there.rgb), min(lit.a, there.a));
+      }
+      if (lit.g <= 0.) return c;
+      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+      // Cloud thick enough to hide both the sky and the land hides the edge between them.
+      return mix(max(c, min(lit.rgb, sky.rgb)), sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, lit.a)));
     }
     if (z >= skyCut || z <= wxMinBound) return c;
     float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
     float dy = z * worldY;
-    if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
+    // Clouds sink towards the horizon (wxDeckRay in fog.ts), so far land meets them lower down.
+    float sunk = z / ${(0.6 * drawnGround).toFixed(1)};
+    if (max(0., dy) + max(0., wxSlabRel.x) * sunk * sunk <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
     float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
     vec2 zdt = wxSlabRel / swy;
     vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., ${drawnGround.toExponential(6)});
@@ -248,4 +256,6 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     ${once ? 'gl_FragColor = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.));' : `
     #include <tonemapping_fragment>
     #include <colorspace_fragment>`}
+    // Smooth cloud changes by less than one step of the screen in many pixels. Hide the steps.
+    gl_FragColor.rgb += (speck(gl_FragCoord.xy) + speck(gl_FragCoord.yx + 57.) - 1.) / 255.;
   }`

@@ -296,7 +296,7 @@ it('integrates mirrored aerial legs accurately, eliminates whiteout wind leak, a
   sky.material.dispose()
 })
 
-it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse past slab exit, and pre-sharpen cloud compositing', () => {
+it('uses half-res cloud buffers, clipped grazing march steps, one ray for land and sky, and pre-sharpen cloud compositing', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system, clouds } = weather(scene, new T.Texture())
   const volume = clouds.volumetric
@@ -337,9 +337,9 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   const clippedSpan = Math.min(16000, 1200)
   expect(clippedSpan / evalSteps(smooth, clippedSpan)).toBeLessThan(100)
 
-  // sceneFrag reuses wxSkyCloud whenever terrain lies past the cloud slab exit.
-  expect(sceneShader).toContain('limit>=bound.y')
-  expect(sceneShader).toContain('textureLod(wxSkyCloud,skyUv,0.)')
+  // Land and the sky beside it look for a cloud along the same ray, or a hidden ridge shows in it.
+  expect(sceneShader).toContain('wxMarch(eye,toDeck,limit')
+  expect(skyShader).toContain('wxMarch(eye,toDeck,wxReach')
 
   // cameraImage composites terrain clouds before resolveImage(sharpness),
   // skips already-clouded sky (z >= skyCut), leaves land past the slab to the scene's

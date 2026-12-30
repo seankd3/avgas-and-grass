@@ -2,7 +2,7 @@ import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { fullscreen } from '../render/upscale'
 import { depth } from '../render/post/occlusion'
-import { air } from './fog'
+import { air, sunReached } from './fog'
 import { cloudShadow, shadowSampling } from './cloudShadow'
 import { bows } from '../sky/optics'
 import { landShade } from './landShade'
@@ -14,6 +14,7 @@ const curtainSteps = 10
 // transform works over both sky radiance and the depth-clipped scene.
 const valley = /* glsl */ `
   ${shadowSampling}
+  ${sunReached}
   ${bows}
   vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans){
     float forwardLight=wxFall.w*smoothstep(.50,.97,mu);
@@ -100,7 +101,7 @@ const skyRay = /* glsl */ `
     hitT=wxReach;
     vec4 cloud=vec4(0.,0.,0.,1.);
     if(hitSlab) cloud=wxMarch(eye,toDeck,wxReach,mu,sunward,deck,path,hitT);
-    if(cloud.a<1.) cloud.rgb*=wxCloudBow(d);
+    if(cloud.a<1.) cloud.rgb*=wxCloudBow(d,cloud.a,hitT);
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
@@ -142,7 +143,12 @@ const history = /* glsl */ `
       +textureLod(wxPrevCloud,clamp(vec2(center.x,corner.y-1.)*wxSkyTexel,lo,hi),0.)*(w0.y*w12.x)
       +textureLod(wxPrevCloud,clamp(vec2(center.x,corner.y+2.)*wxSkyTexel,lo,hi),0.)*(w3.y*w12.x);
     vec4 outC=s/max(w12.x+w12.y-wc,1e-5);
-    return vec4(max(vec3(0.),outC.rgb),clamp(outC.a,0.,1.));
+    // Hold it between the four texels it stands among. The filter overshoots, and a sky that drifts
+    // a tenth of a pixel a frame would feed the overshoot back until it stood out as crumbs.
+    ivec2 at=ivec2(corner), end=textureSize(wxPrevCloud,0)-1;
+    vec4 a=texelFetch(wxPrevCloud,clamp(at,ivec2(0),end),0), b=texelFetch(wxPrevCloud,clamp(at+ivec2(1,0),ivec2(0),end),0);
+    vec4 c=texelFetch(wxPrevCloud,clamp(at+ivec2(0,1),ivec2(0),end),0), d=texelFetch(wxPrevCloud,clamp(at+1,ivec2(0),end),0);
+    return clamp(outC,min(min(a,b),min(c,d)),max(max(a,b),max(c,d)));
   }
   // Where this ray's cloud stood in the last frame. z is 1 if that was on screen.
   vec3 wxLastSeen(vec3 d,float hitT){
@@ -153,8 +159,7 @@ const history = /* glsl */ `
       (dot(rel,wxPrevRight)/pz-wxPrevFrustum.z)/wxPrevFrustum.x,
       (dot(rel,wxPrevUp)/pz-wxPrevFrustum.w)/wxPrevFrustum.y
     );
-    vec2 lo=.5*wxSkyTexel, hi=1.-lo;
-    return vec3(uv,uv.x>=lo.x && uv.x<=hi.x && uv.y>=lo.y && uv.y<=hi.y ? 1. : 0.);
+    return vec3(uv,uv.x>=0. && uv.x<=1. && uv.y>=0. && uv.y<=1. ? 1. : 0.);
   }
   vec4 wxRemember(vec2 uv,float movePx){
     return movePx<.05 ? textureLod(wxPrevCloud,uv,0.) : wxHistorySample(uv,.5*wxSkyTexel,1.-.5*wxSkyTexel);
@@ -204,11 +209,12 @@ const rebuildFrag = /* glsl */ `
       gl_FragColor=marched ? fresh : around;
       return;
     }
-    vec4 lo=fresh, hi=fresh;
+    vec4 lo=fresh, hi=fresh, soft=vec4(0.);
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
       vec4 near=texelFetch(wxSparse,clamp(block+ivec2(x,y),ivec2(0),size-1),0);
       lo=min(lo,near);
       hi=max(hi,near);
+      soft+=near/float(4<<(x*x+y*y));
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
     float moving=smoothstep(.25,3.,movePx);
@@ -217,7 +223,8 @@ const rebuildFrag = /* glsl */ `
     hi+=.25*(1.-moving);
     vec4 old=wxRemember(last.xy,movePx);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
-    gl_FragColor=marched ? mix(old,fresh,wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
+    // On the move there is no time to average the grain of single rays away. Share it out instead.
+    gl_FragColor=marched ? mix(old,mix(fresh,soft,.7*moving),wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
   }
 `
 
@@ -227,9 +234,8 @@ const sceneFrag = /* glsl */ `
   // WX_VOL_PASS
   uniform vec3 wxCamPos, wxCamRight, wxCamUp, wxCamFwd;
   uniform vec4 wxFrustum;
-  uniform vec2 wxSlabRel, wxSceneJitter;
-  uniform float wxMinBound, wxHasSky;
-  uniform sampler2D wxSkyCloud;
+  uniform vec2 wxSlabRel;
+  uniform float wxMinBound;
   varying vec2 vUv;
   ${depth}
   #define cameraPosition wxCamPos
@@ -250,7 +256,8 @@ const sceneFrag = /* glsl */ `
     float rayLen=length(viewRay);
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
     float limit=z*rayLen;
-    float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
+    vec3 toDeck=wxDeckRay(d);
+    float sdy=abs(toDeck.y)<1e-6 ? 1e-6 : toDeck.y;
     vec2 dt=wxSlabRel/sdy;
     vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     float mu=max(0.,dot(d,wxSun));
@@ -262,26 +269,12 @@ const sceneFrag = /* glsl */ `
     float rim=wxRim();
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
     float sunward=pow(mu,5.);
-    vec3 haze=wxAirColor(sunward);
+    vec3 haze=wxAirColor(sunward*mix(1.,wxSunReach(d,limit),wxDrawnLand(limit)));
     vec2 low0;
     float tau0=wxLowTau(eye,d,base,rim,bound.x,low0);
-    // Terrain completely beyond the cloud slab exit reuses the temporally
-    // accumulated sky cloud buffer directly instead of re-marching unjittered.
-    if(wxHasSky>.5 && limit>=bound.y && wxSnow<=.001 && (wxSpan.w<=0. || d.y>=0. || limit>=23000.)){
-      vec2 skyUv=clamp(vUv+wxSceneJitter,vec2(0.),vec2(1.));
-      vec4 sc=textureLod(wxSkyCloud,skyUv,0.);
-      float denom=wxAerial(wxReach,d.y)*exp(-tau0);
-      if(denom>.05){
-        float trans=clamp(sc.a/denom,0.,1.);
-        vec3 inscatter=max(vec3(0.),sc.rgb-wxLight*haze*(trans-sc.a));
-        float blend=smoothstep(4.,9.,limit);
-        gl_FragColor=vec4(inscatter*blend,mix(1.,trans,blend));
-        return;
-      }
-    }
     vec2 deck;
     float path, hitT;
-    vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
+    vec4 cloud=wxMarch(eye,toDeck,limit,mu,sunward,deck,path,hitT);
     wxWhere.r=min(hitT,limit);
     vec2 lowFull;
     float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);
@@ -291,7 +284,7 @@ const sceneFrag = /* glsl */ `
     float t0=exp(-tau0);
     float tFull=exp(-tauFull);
     float t1=clamp(t0>1e-6 ? tFull/t0 : 0.,0.,1.);
-    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d),wxAerial(deck.x,d.y)) : vec3(0.);
+    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(deck.x,d.y)) : vec3(0.);
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
     float blend=smoothstep(4.,9.,limit);
@@ -317,7 +310,23 @@ const settleFrag = /* glsl */ `
     vec2 at=texelFetch(wxFreshAt,px,0).rg;
     wxWhere=vec4(at,0.,1.);
     gl_FragColor=fresh;
-    if(wxHistoryValid<.5 || at.x<0.) return;
+    if(at.x<0.) return;
+    vec4 lo=fresh, hi=fresh, soft=.25*fresh;
+    float weight=.25;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+      ivec2 q=clamp(px+ivec2(x,y),ivec2(0),end);
+      if((x==0 && y==0) || abs(texelFetch(wxFreshAt,q,0).g-at.y)>.12*at.y+12.) continue;
+      vec4 near=texelFetch(wxFresh,q,0);
+      lo=min(lo,near);
+      hi=max(hi,near);
+      float w=1./float(4<<(x*x+y*y));
+      soft+=w*near;
+      weight+=w;
+    }
+    soft/=weight;
+    // Land new to the view has nothing to settle with. Bare grain would stay fixed on the screen.
+    gl_FragColor=soft;
+    if(wxHistoryValid<.5) return;
     vec3 ray=wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd;
     vec3 last=wxLastSeen(normalize(ray),at.x);
     if(last.z<.5) return;
@@ -325,20 +334,12 @@ const settleFrag = /* glsl */ `
     float land=dot(ray*at.y+wxCamDelta,wxPrevFwd);
     float was=texelFetch(wxPrevAt,ivec2(last.xy/wxSkyTexel),0).g;
     if(abs(was-land)>.06*land+12.) return;
-    vec4 lo=fresh, hi=fresh;
-    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
-      ivec2 q=clamp(px+ivec2(x,y),ivec2(0),end);
-      if(abs(texelFetch(wxFreshAt,q,0).g-at.y)>.12*at.y+12.) continue;
-      vec4 near=texelFetch(wxFresh,q,0);
-      lo=min(lo,near);
-      hi=max(hi,near);
-    }
     float movePx=length((last.xy-vUv)/wxSkyTexel), moving=smoothstep(.25,3.,movePx);
     lo-=.25*(1.-moving);
     hi+=.25*(1.-moving);
     vec4 old=wxRemember(last.xy,movePx);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
-    gl_FragColor=mix(old,fresh,.07+.23*moving);
+    gl_FragColor=mix(old,mix(fresh,soft,.7*moving),.07+.23*moving);
   }
 `
 
@@ -374,7 +375,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   const prevFrustum = new T.Vector4(), skyFrustum = new T.Vector4()
   const camDelta = new T.Vector3()
   const prevDrift = new T.Vector2(), driftDelta = new T.Vector2()
-  const skyTexel = new T.Vector2(), slabRel = new T.Vector2(), sceneJitter = new T.Vector2()
+  const skyTexel = new T.Vector2(), slabRel = new T.Vector2()
   const clipPlanes = new T.Vector2()
   let minBound = 0
 
@@ -437,16 +438,14 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       wxCamFwd: { value: camFwd },
       wxFrustum: { value: frustum },
       wxSlabRel: { value: slabRel },
-      wxSceneJitter: { value: sceneJitter },
       wxMinBound: { value: 0 },
-      wxHasSky: { value: 0 },
       sceneDepth: sceneDepthUniform,
       clipPlanes: { value: clipPlanes },
       contactRange: { value: 130 },
     },
   })
 
-  let qW = 0, qH = 0, frame = 0, hasHistory = false
+  let qW = 0, qH = 0, frame = 0, hasHistory = false, kept = 0, still = 0
   let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
 
   function ensureSize(worldW: number, worldH: number) {
@@ -521,10 +520,12 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       camDelta.subVectors(camPos, prevPos)
       driftDelta.subVectors(drift, prevDrift)
       const turn = 1 - Math.max(0, camFwd.dot(prevFwd))
-      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(0.12, 0.42, T.MathUtils.smoothstep(turn, 0.0005, 0.008))
-    } else {
-      skyUniforms.wxHistoryBlend.value = 0.12
-    }
+      kept++
+      still = turn < 1e-7 && camDelta.lengthSq() < 0.01 ? Math.min(still + 1, 80) : 0
+      // Average plainly after a cut, then remember longer the longer the eye rests.
+      const settled = Math.max(1 / (2 + (kept >> 2)), T.MathUtils.lerp(0.12, 0.05, still / 80))
+      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(settled, 0.42, T.MathUtils.smoothstep(turn, 0.0005, 0.008))
+    } else kept = still = 0
     skyUniforms.wxHistoryValid.value = valid ? 1 : 0
     skyUniforms.wxPrevCloud.value = skyRead.texture
 
@@ -564,7 +565,6 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     uniforms.wxInvRes.value.set(1 / Math.max(1, worldW), 1 / Math.max(1, worldH))
     uniforms.wxUseCloudMap.value = 1
     uniforms.wxPostCloud.value = deck.z > 0.001 || deck.w > 0.001 ? 1 : 0
-    sceneMat.uniforms.wxHasSky.value = 1
   }
 
   function renderScene(
@@ -580,7 +580,6 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     if (deck.z <= 0.001 && deck.w <= 0.001) return false
     ensureSize(worldW, worldH)
     loadCamera(camera, jitter)
-    sceneJitter.set(jitter?.x ?? 0, jitter?.y ?? 0)
     sceneDepthUniform.value = depthTexture
     uniforms.wxJitter.value = (frame * 0.61803398875) % 1
     const { uniforms: settle } = settleMat
@@ -612,7 +611,6 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   function resetFlags() {
     uniforms.wxUseCloudMap.value = 0
     uniforms.wxPostCloud.value = 0
-    sceneMat.uniforms.wxHasSky.value = 0
   }
 
   function dispose() {

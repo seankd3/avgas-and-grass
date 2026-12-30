@@ -4,15 +4,24 @@ import { haloes } from './optics'
 // Sample the same smooth background along a dome or a distant surface ray.
 // The lookup is single-level and may run inside a distance branch.
 export const scattering = /* glsl */ `
+  #ifndef SKY_SCATTER
+  #define SKY_SCATTER
   uniform sampler2D skyView;
   uniform vec3 solar;
   uniform float gain;
   ${skyBend}
-  vec3 skyScatter(vec3 d){
+  // Cosine of the bearing off the sun. Below the horizon the angle off the sun grows with the angle
+  // down as well, so the glow fades towards the feet instead of drawing in to a point there.
+  float skyBearing(vec3 d){
     float az=dot(d.xz,solar.xz)*inversesqrt(max(1.e-8,dot(d.xz,d.xz)*dot(solar.xz,solar.xz)));
+    return d.y<0. ? az*length(d.xz) : az;
+  }
+  vec3 skyAt(vec3 d,float az){
     vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,wxBend(d.y,abs(cameraPosition.y)/${drawnGround.toFixed(1)}))));
     return textureLod(skyView,uv*(31./32.)+.5/32.,0.).rgb;
   }
+  vec3 skyScatter(vec3 d){ return skyAt(d,skyBearing(d)); }
+  #endif
 `
 
 // The sky table contains only the smooth scattering terms. Resolve the

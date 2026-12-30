@@ -1,5 +1,6 @@
 import { scattering } from '../sky/dome'
-import { clearHaze, drawnGround, skyBend } from '../sky/haze'
+import { clearHaze, drawnGround } from '../sky/haze'
+import { coverWidth } from '../worldsim'
 import { cloudField } from './cloudField'
 import { cumulus } from './clouds'
 import { regionField } from './weatherMap'
@@ -27,7 +28,16 @@ const sharedUniforms = /* glsl */ `
   }
 
   float wxRim(){
-    return min(min(240.,wxDeck.y*.55),max(16.+48.*wxHaze.y*wxHaze.y,.28*wxDeck.x));
+    return min(min(120.,wxDeck.y*.4),max(16.+48.*wxHaze.y*wxHaze.y,.15*wxDeck.x));
+  }
+
+  // The deck is flat and its last clouds fade out short of its range, above eye level. From below,
+  // let it sink with distance down to the edge of the drawn ground, as a deck over a round Earth
+  // does. The ray that meets the sunken deck is a straight one, a little steeper. It depends on the
+  // direction alone, so land and sky beside it find the same cloud.
+  vec3 wxDeckRay(vec3 d){
+    float sink=max(0.,wxDeck.x-cameraPosition.y)/(.9*wxReach);
+    return vec3(d.x,sink>0. ? .5*(d.y+sqrt(d.y*d.y+4.*sink*sink)) : d.y,d.z);
   }
 
   // Analytic integral of exponentially thinning mountain air along one leg
@@ -62,7 +72,7 @@ const sharedUniforms = /* glsl */ `
     return smoothstep(.0,.09,wxSun.y)*(1.-smoothstep(.15,.36,wxSun.y))*(1.-wxHaze.w);
   }
   vec3 wxAirColor(float sunward){
-    vec3 warm=vec3(.16,.115,.062)+vec3(.84,.43,.12)*wxGrazing();
+    vec3 warm=vec3(.15,.118,.08)+vec3(.60,.37,.18)*wxGrazing();
     // Water droplets scatter every wavelength alike. Only clear air is blue.
     return wxAir*mix(vec3(.75,.88,1.08),vec3(.93,.97,1.02),wxHaze.w)+warm*sunward;
   }
@@ -130,6 +140,17 @@ const sharedUniforms = /* glsl */ `
   }
 `
 
+const sunReach = /* glsl */ `
+  float wxSunReach(vec3 d,float limit);
+  // The light of the clear air in front of land. Where no sun reaches it, it has only the plain sky
+  // to scatter, as air off to the side of the sun does.
+  vec3 wxAirBefore(vec3 d,float lit){
+    float az=skyBearing(d);
+    vec3 sky=skyAt(d,az);
+    return lit<1. && az>0. ? mix(skyAt(d,0.),sky,lit) : sky;
+  }
+`
+
 // Lightweight aerial perspective, low-altitude mist/shower and snow scud for
 // opaque and foliage surfaces. Never compiles 3D cloud raymarching into surfaces.
 export const airSurface = /* glsl */ `
@@ -137,11 +158,14 @@ export const airSurface = /* glsl */ `
   uniform highp sampler3D wxVolume;
   ${sharedUniforms}
   ${scattering}
+  ${sunReach}
 
   vec4 wxIntegrate(vec3 surface,vec3 d,float limit){
     vec3 eye=cameraPosition-vec3(wxDrift.x,0.,wxDrift.y);
     float mu=max(0.,dot(d,wxSun));
-    float sunward=pow(mu,5.);
+    float land=wxDrawnLand(limit);
+    float lit=mix(1.,wxSunReach(d,limit),land);
+    float sunward=pow(mu,5.)*lit;
     float base=wxDeck.x;
     float rim=wxRim();
     vec3 haze=wxAirColor(sunward);
@@ -149,7 +173,7 @@ export const airSurface = /* glsl */ `
     // Clear air borrows the light of the sky behind it. Under a deck the
     // same air is lit by the grey field that also hides the sky.
     vec3 clearAir=wxClearAir(limit,d.y);
-    vec3 backdrop=mix(skyScatter(d)*gain,wxLight*haze,wxHaze.w);
+    vec3 backdrop=mix(wxAirBefore(d,lit)*gain,wxLight*haze,wxHaze.w);
     vec3 airlight=backdrop*wxClearShare(clearAir,d.y);
     #ifdef WX_TERRAIN
       // At dusk no ridge may outshine the sky behind it. Limit only the
@@ -157,7 +181,6 @@ export const airSurface = /* glsl */ `
       float dusk=(1.-smoothstep(.015,.12,solar.y))*smoothstep(2500.,4000.,limit);
       surface=mix(surface,min(surface,max((backdrop-airlight)/clearAir,0.)),dusk);
     #endif
-    float land=wxDrawnLand(limit);
     airlight=mix(backdrop,airlight,land);
     vec3 scatter=wxLight*haze*(1.-aerial)+airlight*aerial;
     vec3 through=aerial*land*clearAir;
@@ -166,7 +189,7 @@ export const airSurface = /* glsl */ `
     // volumetric pass contributes the remaining cloud + intra-slab tau.
     float tauEnd=limit;
     if(wxPostCloud>.5 && (wxDeck.z>.001 || wxDeck.w>.001)){
-      vec2 bound=wxInterval(wxSpan.x,wxSpan.y,d.y,wxReach);
+      vec2 bound=wxInterval(wxSpan.x,wxSpan.y,wxDeckRay(d).y,wxReach);
       if(min(limit,bound.y)>bound.x) tauEnd=bound.x;
     }
     vec2 low;
@@ -184,21 +207,46 @@ export const airSurface = /* glsl */ `
   }
 `
 
+/** What `sunReach` promises. It reads the shadow of the land, so it goes after `shadowSampling`. */
+export const sunReached = /* glsl */ `
+  // How much of the air on the way to a piece of land the sun shines on. A hill's own shadow lies
+  // in the air before it, and air in shadow does not glow.
+  float wxSunReach(vec3 d,float limit){
+    if(wxSun.y>.4 || dot(d.xz,wxSun.xz)<=0.) return 1.;
+    float low=0.;
+    for(int i=0;i<3;i++){
+      vec3 p=cameraPosition+d*(limit*(.2+.33*float(i)));
+      vec2 uv=(p.xz-wxLandMiddle)*wxLandScale+.5;
+      vec2 edge=abs(uv-.5);
+      low+=smoothstep(60.,-60.,p.y-textureLod(wxLandShade,uv,2.).r)*step(max(edge.x,edge.y),.49);
+    }
+    return mix((1.-low/3.)*smoothstep(-.03,.03,wxSun.y),1.,smoothstep(.25,.4,wxSun.y));
+  }
+`.replace('wxLandScale', `${1 / (coverWidth * 20)}`)
+
 // Shared by the dedicated quarter-res volumetric cloud passes and the sky dome
 // fallback (reflections, low quality, fog debug).
 export const air = /* glsl */ `
   ${sharedUniforms}
+  ${scattering}
   ${cloudField}
   // How far a cloud has paled into the horizon, in step with the ridges under it.
   float wxFarCloud(float t){ return 1.-exp(-t*t/(4.e8+2.4e4*t)); }
+  // The sky that far cloud pales into, in the units of the cloud's own light.
+  vec3 wxHorizon(vec3 d){ return skyScatter(vec3(d.x,max(d.y,.01),d.z))*gain/max(wxLight,vec3(1e-4)); }
   ${cumulus}
 
   // Where a ray first enters and last leaves the deck, which rises and falls with the weather
   // under it. kinds holds how much loose cumulus and closed sheet stand along the way.
   void wxDeckSpan(vec3 d,out vec2 span,out vec2 kinds){
-    span=wxInterval(wxSpan.x,wxSpan.y,d.y,wxReach);
     kinds=vec2(1.-wxDeck.w,wxDeck.w);
-    if(wxMapFrame.w<.5 || span.y<=span.x) return;
+    if(wxMapFrame.w<.5){
+      float pad=1.25*wxRim()*step(1e-4,wxDeck.w);
+      span=wxInterval(wxDeck.x-pad,wxDeck.x+wxDeck.y+pad,d.y,wxReach);
+      return;
+    }
+    span=wxInterval(wxSpan.x,wxSpan.y,d.y,wxReach);
+    if(span.y<=span.x) return;
     float a=span.x, len=span.y-span.x, first=-1., last=a;
     vec2 before=vec2(0.);
     float sheetBefore=0.;
@@ -208,7 +256,7 @@ export const air = /* glsl */ `
       vec3 p=cameraPosition+d*t;
       vec4 here=wxHere(p.xz);
       float depth=wxDepthOver(here.r), sheet=wxSheetWeight(here.g);
-      float pad=1.8*wxDeckRim(here.r,depth,wxHaze.y)*step(1e-4,sheet);
+      float pad=1.25*wxDeckRim(here.r,depth,wxHaze.y)*step(1e-4,sheet);
       vec2 now=vec2(p.y-here.r+pad,here.r+depth+pad-p.y);
       if(i>0){
         // Both faces are nearly straight between probes, so clip the leg against each.
@@ -238,20 +286,18 @@ export const air = /* glsl */ `
     float trans=1.;
     float tWeight=0., tAccum=0.;
     float extinction=wxSheetExtinction(wxHaze.y);
-    // Anchor spacing to the near face so grazing rays stay coherent across pixels.
     float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
-    float jitter=.5+(g-.5)*.062;
-    const float scale=1480.;
-    // One native volume texel per near step in low fog. The final
-    // step still clips to the actual surface, even for very short rays.
-    float width=clamp(.32*wxRim(),scale/64.,72.);
+    // Cross the ragged face in a few steps, however shallow the ray, but never outrun what the eye
+    // can tell apart close by. Range over the whole step, or every ray cuts the same shells and
+    // draws their edges as combed lines.
+    float width=min(clamp(.3*wxRim()/max(.12,abs(d.y)),23.,280.),36.+.2*span.x);
     float start=span.x;
     float stop=min(span.y,limit);
-    for(int i=0;i<16 && start<stop;i++){
+    for(int i=0;i<18 && start<stop;i++){
       float end=min(stop,start+width);
-      width*=1.27+.20*smoothstep(220.,1100.,start-span.x);
+      width*=1.25+.20*smoothstep(400.,1600.,start-span.x);
       float stride=end-start;
-      float t=start+jitter*stride;
+      float t=start+g*stride;
       path+=trans*stride;
       start=end;
       vec3 p=eye+d*t;
@@ -261,17 +307,21 @@ export const air = /* glsl */ `
       p.y-=here.r;
       float thickness=wxDepthOver(here.r);
       float rim=wxDeckRim(here.r,thickness,wxHaze.y);
-      float lod=log2(max(1.,stride*36./scale));
+      float lod=log2(max(1.,stride)/92.);
       float rank=wxRank(p.xz,max(0.,lod-1.));
-      float puff, curl;
-      float density=wxSheet(p.x,p.y,p.z,thickness,rim,rank,here.g,lod,puff,curl);
+      float relief, curl;
+      float density=wxSheet(p.x,p.y,p.z,thickness,rim,rank,here.g,lod,relief,curl);
       if(density<=0.) continue;
       float cell=.4*(rank-.5);
       float h=(p.y-1.32*rim*cell)/thickness;
       float top=smoothstep(-.18,.96,h);
-      float shade=billows(p/scale+wxSun*.055,lod)-.54;
-      float light=clamp(.36+.13*top+.81*(puff-shade)+.87*curl+.62*cell+.17*sunward,0.,1.);
-      vec3 baseCol=mix(wxAir*vec3(.38,.45,.55),vec3(.18,.27,.41),top);
+      // Below, light soaks down through the cloud: a hollow is thin and bright, a sagging lump
+      // thick and dark. On top it comes from the sun. Either way a lump shades what lies behind it.
+      vec3 q=(p+mix(vec3(0.,70.,0.),70.*wxBeam.xyz,top*wxBeam.w))/1480.;
+      float shade=.62*(billows(q,max(0.,lod))-.54)+.34*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
+      float swell=mix(clamp(p.y/rim,-1.,1.2),clamp((p.y-thickness)/rim,-1.2,1.),top);
+      float light=clamp(.38+.16*top+1.15*(relief-shade)+.2*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
+      vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.18,.27,.41),top);
       vec3 litCol=mix(wxAir*1.38,vec3(.97,.95,.93),top);
       vec3 color=mix(baseCol,litCol,light);
       // Rain ahead that is not falling here stands as a dark bank in lighter air. Its far end
@@ -290,15 +340,7 @@ export const air = /* glsl */ `
     }
     if(trans>=.012) path+=trans*(limit-start);
     if(tWeight>1e-4) hitT=tAccum/tWeight;
-    return vec4(scatter,trans);
-  }
-
-  ${skyBend}
-  // The deck is flat and its last clouds fade out short of its range, above eye level. From below,
-  // bring them down to the edge of the drawn ground, as a deck over a round Earth comes down.
-  vec3 wxDeckRay(vec3 d){
-    float y=abs(cameraPosition.y);
-    return vec3(d.x,wxBend(d.y,wxDeck.x/(.9*wxReach)*smoothstep(0.,40.,wxDeck.x-y)),d.z);
+    return wxShut(scatter,trans);
   }
 
   vec4 wxMarch(vec3 eye,vec3 d,float limit,float mu,float sunward,out vec2 deck,out float path,out float hitT){
@@ -307,7 +349,7 @@ export const air = /* glsl */ `
     path=limit;
     hitT=clamp(.5*(deck.x+min(deck.y,limit)),100.,wxReach);
     if(min(limit,deck.y)<=deck.x) return vec4(0.,0.,0.,1.);
-    vec3 horizon=mix(vec3(.68,.72,.76),vec3(1.,.66,.37),.35+.65*mu);
+    vec3 horizon=wxHorizon(d);
     vec4 sheet=vec4(0.,0.,0.,1.), broken=sheet;
     float sHit=hitT, bHit=hitT;
     if(kinds.y>0.) sheet=wxStratus(eye,d,deck,sunward,horizon,limit,path,sHit);
@@ -319,7 +361,7 @@ export const air = /* glsl */ `
     if(a+b>1e-4) hitT=(a*sHit+b*bHit)/(a+b);
     // Lay the nearer family over the farther one.
     vec3 lit=sHit<bHit ? sheet.rgb+sheet.a*broken.rgb : broken.rgb+broken.a*sheet.rgb;
-    return vec4(lit,sheet.a*broken.a);
+    return vec4(lit*wxFill,sheet.a*broken.a);
   }
 
   void wxApplySnow(vec3 eye,vec3 d,vec2 low,inout vec3 haze,inout float tau){
@@ -342,11 +384,7 @@ export const air = /* glsl */ `
     float rim=wxRim();
     vec2 deck;
     float path, hitT;
-    #ifdef WX_SKY
-      vec4 cloud=wxMarch(eye,wxDeckRay(d),limit,mu,sunward,deck,path,hitT);
-    #else
-      vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
-    #endif
+    vec4 cloud=wxMarch(eye,wxDeckRay(d),limit,mu,sunward,deck,path,hitT);
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;

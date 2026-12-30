@@ -1,11 +1,13 @@
 import { clamp, smooth } from '../land'
+import type { Bird } from './flight'
 import { aware, finite, perceive, settle, uneasy, type Sense } from './senses'
 
 export type Mammal = 'bear' | 'moose' | 'caribou' | 'sheep' | 'fox'
 export type Species = Mammal | 'eagle' | 'raven'
 export type Action = 'graze' | 'walk' | 'listen' | 'stand' | 'warn' | 'bluff' | 'charge' | 'search' | 'flee' | 'dead'
 export type Call = 'huff' | 'snap' | 'roar' | 'grunt' | 'croak'
-export const bird = (s: Species) => s === 'raven' || s === 'eagle'
+export const flying = ['eagle', 'raven'] as const
+export const bird = (s: Species): s is (typeof flying)[number] => s === 'raven' || s === 'eagle'
 export const stature = {
   bear: 1.35,
   moose: 2.25,
@@ -15,6 +17,8 @@ export const stature = {
   eagle: 0.32,
   raven: 0.2,
 }
+/** The same measure for every bird. The span is about seven times it. */
+export const wingUnit: Record<Bird, number> = { eagle: stature.eagle, raven: stature.raven, gull: 0.2, duck: 0.135, goose: 0.225, swan: 0.32, crane: 0.29 }
 const run = { bear: 12, moose: 13, caribou: 15, sheep: 10, fox: 9, eagle: 17, raven: 12 }
 
 export class Behavior {

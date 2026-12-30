@@ -112,7 +112,7 @@ export function skeleton(species: Mammal, frame: Frame) {
   const legUnits = legLength(frame), at = [0, 0, 0], to = [0, 0, 0]
   const bear = species === 'bear'
   // How far forward the shoulders dip to feed, then how far the neck must bend for the lips to touch.
-  const dip = bear ? 0.05 : 0.17
+  const dip = bear ? 0.05 : 0.12
   const down = (bend: number, reach = 0) => {
     turn(C, identity, 0, ...chest, 0, ...chest, dip)
     turn(N, C, 0, ...neck, 0, neck[0] - 0.8 * reach, neck[1] + 0.6 * reach, bend / 2)

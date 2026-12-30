@@ -6,6 +6,7 @@ import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
 import { livery, skinUV } from './livery'
 import { doorHardware, jamb, type Clamshell } from './door'
+import { skinned } from './finish'
 import { feather, insignia } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
@@ -146,7 +147,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     oil.fillStyle = j % 3 ? '#512f190e' : '#33210a14'
     oil.fillRect(x, y, 0.4 + rng() * 2, rng() ** 6 * 190 + 1)
   }
-  const belly = m.linen.clone()
+  const belly = skinned(m.linen.clone(), true)
   belly.map = texture(oil)
   for (const s of [-1, 1]) {
     loft(body, m.yellow, 2, profile.length, (i, j) => {
@@ -192,6 +193,9 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       rod(body, m.yellow, shoulder(i), shoulder(i + 1), 0.014)
     }
     for (const i of [3, 5]) rod(body, m.yellow, sill(i), shoulder(i), 0.014)
+    // The tubes round the glass are welded and faired at every corner.
+    for (const i of [3, 4, 5])
+      for (const at of [sill(i), shoulder(i)]) sphere(body, m.yellow, ...at, 0.0144, 0.0144, 0.0144)
     // Fabric fillet over the rear bulkhead, under the skylight.
     loft(body, m.yellow, 2, deck.length, (i, j) => {
       const [x, y, z] = roof(3, j)

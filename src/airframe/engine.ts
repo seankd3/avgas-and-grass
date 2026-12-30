@@ -5,7 +5,7 @@ import { random } from '../land'
 import { loft, type Point } from './skin'
 import { along } from './tail'
 import { firewall } from './fuselage'
-import { baseRelief } from './finish'
+import { baseRelief, skinned } from './finish'
 import { propeller } from '../sim/gear'
 
 // The nose is one barrel. It leaves the firewall on the fuselage's own
@@ -180,7 +180,7 @@ function enamel(m: Finishes) {
     c.fillStyle = '#5a40240e'
     c.fillRect(X(exit) + rng() * 20, Math.abs(side - rng() ** 1.4 * h * 0.16), 20 + rng() * 90, 1 + rng() * 5)
   }
-  const paint = m.yellow.clone()
+  const paint = skinned(m.yellow.clone())
   paint.map = texture(c)
   paint.map.anisotropy = 8
   paint.roughnessMap = paint.clearcoatRoughnessMap = null

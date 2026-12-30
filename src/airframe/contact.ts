@@ -24,8 +24,8 @@ export function contactPatch(g: T.BufferGeometry, radius: number, threePoint: nu
     last = load
     for (const { i, x, y, z, height } of lower) {
       const flex = load * (1 - T.MathUtils.smoothstep(height / radius, 0.07, 0.42))
-      const drop = Math.min(height, 0.073 * radius * flex)
-      vertices.setXYZ(i, x * (1 + 0.095 * flex), y - drop * cos, z + drop * sin)
+      const drop = Math.min(height, 0.078 * radius * flex)
+      vertices.setXYZ(i, x * (1 + 0.13 * flex), y - drop * cos, z + drop * sin)
     }
     vertices.needsUpdate = true
     g.computeVertexNormals()

@@ -2,8 +2,9 @@ import * as T from 'three'
 import { block, box, group, knob, mesh, rod, sphere } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
-import { baseRelief } from './finish'
-import { hinge, loft } from './skin'
+import { baseRelief, skinned } from './finish'
+import { hinge, loft, type Point } from './skin'
+import { turtledeck } from './fuselage'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
 import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
@@ -112,7 +113,7 @@ export function ribFinish(m: Finishes) {
     gloss.fillStyle = 'rgba(128,200,0,0.7)'
     gloss.fillRect(0, y, 64, h)
   }
-  const paint = m.linen.clone()
+  const paint = skinned(m.linen.clone())
   paint.roughnessMap = new T.CanvasTexture(gloss.canvas)
   paint.roughnessMap.wrapS = paint.roughnessMap.wrapT = T.RepeatWrapping
   paint.map = texture(c)
@@ -199,7 +200,7 @@ function tankLid(m: Finishes) {
     c.setTransform(-side, 0, 0, 1, center, high + (side > 0 ? 512 : 0))
     c.fillText('AVGAS', 0, -63)
   }
-  const paint = m.linen.clone()
+  const paint = skinned(m.linen.clone())
   paint.map = texture(c)
   paint.normalMap = m.yellow.normalMap
   return paint
@@ -228,7 +229,7 @@ export function fairing(
 
 // The front of a sealed-beam lamp: a shallow dish of glass pressed into vertical flutes over the
 // silvered bowl, with the filament's shield in the middle.
-function lens() {
+export function sealedBeam() {
   const rings = 10, around = 48, pos: number[] = [], uv: number[] = [], index: number[] = []
   for (let i = 0; i <= rings; i++)
     for (let j = 0; j <= around; j++) {
@@ -247,9 +248,84 @@ function lens() {
   return g
 }
 
+// Where the wing root meets the cabin. One formed sheet runs from the curb of the skylight, over
+// the end rib and on to the first bay. Behind the trailing edge it draws down on to the turtledeck.
+// Between the skylight and the deck the same surface carries on across the roof.
+const edge = { curb: 0.3045, outer: 0.445 }
+const roofEnd = 1.16, trailing = section(edge.outer, 1, 1), smoothstep = T.MathUtils.smoothstep, lerp = T.MathUtils.lerp
+const deckAt = (x: number, z: number) => {
+  // The deck is widest at its rails, so find the place across it that stands at x.
+  let low = 0, high = 1
+  for (let k = 0; k < 14; k++) {
+    const mid = (low + high) / 2
+    if (turtledeck(z, mid)[0] < x) low = mid
+    else high = mid
+  }
+  return turtledeck(z, low)[1]
+}
+function roofAt(x: number, z: number) {
+  const flat = 1.0655
+  if (z < 0.83) return flat
+  const t = (z - 0.83) / (roofEnd - 0.83)
+  return lerp(flat, deckAt(Math.min(Math.abs(x), 0.36), z) + 0.0012, t * t * (3 - 2 * t))
+}
+function rootFairing(body: T.Group, paint: T.Material, s: number) {
+  // Down the chord, then the run-out behind the trailing edge.
+  const chord = Array.from({ length: 33 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 32))
+  const tail = Array.from({ length: 10 }, (_, i) => (i + 1) / 10)
+  const across = [0.3045, 0.308, 0.33, 0.355, 0.363, 0.37, 0.378, 0.386, 0.394, 0.402, 0.41, 0.419, 0.432, 0.445].map((x) => (x - edge.curb) / (edge.outer - edge.curb))
+  const reach = (t: number) => lerp(edge.outer, 0.335, t * t * (3 - 2 * t))
+  function top(row: number, f: number): Point {
+    const t = row < chord.length ? chord[row] : 1, past = row < chord.length ? 0 : tail[row - chord.length]
+    const x = lerp(edge.curb, reach(past), f)
+    const wing = section(Math.max(x, 0.397), t, 1)
+    const z = past ? lerp(trailing.z, roofEnd, past) : wing.z
+    // The rolled lip stands proud of the rib and beds down at the flange.
+    const proud = 0.001 + 0.0065 * (1 - smoothstep(x, 0.419, 0.445)), roof = roofAt(x, z)
+    const over = past ? lerp(trailing.y + proud, deckAt(Math.min(x, 0.36), z) + 0.0012, past * past * (3 - 2 * past)) : wing.y + proud
+    // It climbs to the wing inboard of the end rib, or falls to it outboard.
+    const high = smoothstep(over - roof, -0.008, 0.012)
+    const w = smoothstep(x, lerp(0.392, 0.36, high), lerp(0.42, 0.394, high))
+    // The curb's front edge is folded down over the windshield header.
+    const front = row === 0 ? 0.036 : 0
+    return [s * x, lerp(roof - front, over, w), z - 0.007 * (1 - w) * (row === 0 ? 1 : 0)]
+  }
+  const rows = chord.length + tail.length
+  loft(body, paint, rows, across.length + 1, (i, j) => {
+    const [x, y, z] = top(i, across[Math.max(0, j - 1)])
+    // First a turned-down edge on the glass of the skylight.
+    return [x, j ? y : y - 0.024, z, z * 1.3, Math.abs(x) * 2]
+  }, s < 0)
+  // The lower half laps the bottom of the rib and the door's header tube.
+  loft(body, paint, chord.length, 6, (i, j) => {
+    const x = [0.384, 0.392, 0.401, 0.411, 0.428, 0.445][j], down = [-0.012, 0.001, 0.008, 0.009, 0.006, 0.001][j]
+    const { y, z } = section(Math.max(x, 0.397), chord[i], -1)
+    return [s * x, y - down, z, z * 1.3, x * 2]
+  }, s > 0)
+  // Behind the rear bulkhead it closes against the side of the turtledeck.
+  const closing = Array.from({ length: 13 }, (_, i) => lerp(0.836, roofEnd, i / 12))
+  loft(body, paint, closing.length, 7, (i, j) => {
+    const z = closing[i], past = Math.max(0, (z - trailing.z) / (roofEnd - trailing.z)), x = reach(past)
+    const y = past ? lerp(trailing.y + 0.001, deckAt(x, z) + 0.0012, past * past * (3 - 2 * past)) : section(x, (z - leadingZ) / (trailing.z - leadingZ), -1).y - 0.001
+    const [ax, ay] = turtledeck(z, lerp(0.95, 0.88, past)), f = j / 6
+    // Drawn in a little between its two edges, as sheet stretched over a corner is.
+    return [s * (lerp(x, ax - 0.003, f) - 0.012 * Math.sin(Math.PI * f) * (1 - past)), lerp(y, ay - 0.002, f), z, z * 1.3, f * 0.2]
+  }, s < 0)
+}
+function rearRoof(body: T.Group, paint: T.Material) {
+  const rows = [0.664, 0.665, 0.72, 0.785, 0.83, 0.87, 0.905, 0.94, 0.975, 1.01, 1.045, 1.08, 1.12, roofEnd]
+  loft(body, paint, rows.length, 25, (i, j) => {
+    const x = edge.curb * (1 - j / 12), z = rows[i]
+    return [x, roofAt(x, z) - (i ? 0 : 0.026), z, z * 1.3, x * 2]
+  }, true)
+  for (const x of [-0.27, -0.16, -0.05, 0.05, 0.16, 0.27])
+    for (const z of [0.683, 1.128]) rod(body, paint, [x, roofAt(x, z) - 0.002, z], [x, roofAt(x, z) + 0.0018, z], 0.0046, 0.0038, 8)
+}
+
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
+  rearRoof(body, m.yellow)
   for (const s of [-1, 1]) {
     const stations: number[] = []
     for (let i = 0; i < 14; i++)
@@ -284,18 +360,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
       })
     }
-    // Rolled strips seal the curved wing root to the skylight. The removable
-    // tank panel rests on the ribs, with its screws following the local camber.
-    for (const side of [1, -1])
-      loft(body, m.yellow, 33, 6, (i, j) => {
-        const t = 0.5 - 0.5 * Math.cos((i * Math.PI) / 32)
-        const x = [0.354, 0.375, 0.395, 0.409, 0.429, 0.445][j]
-        const { y, z } = section(Math.max(x, 0.397), t, side)
-        const lip = [0.001, 0.006, 0.011, 0.01, 0.006, 0.001][j]
-        const base = 1.036 + side * 0.018
-        return [s * x, T.MathUtils.lerp(base, y, Math.min(1, j / 3)) + side * lip, z, t, j / 5]
-      }, s !== side)
-    // The outer flange is screwed to the first rib, clear of the tank lid.
+    rootFairing(body, m.yellow, s)
+    // The tank panel rests on the ribs, with its screws following the local camber. The outer
+    // flange of the root fairing is screwed to the first rib, clear of the lid.
     for (let i = 0; i < 11; i++) {
       const { y, z } = section(0.429, 0.045 + i * 0.09, 1)
       rod(body, m.metal, [s * 0.429, y + 0.003, z], [s * 0.429, y + 0.008, z], 0.004, 0.003, 6)
@@ -456,7 +523,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         // The bowl, its frosted reflector and the ribbed lens.
         const bowl = [[0.047, -0.016], [0.0475, 0.001], [0.0462, 0.0036], [0.0435, 0.0036]]
         mesh(body, new T.LatheGeometry(bowl.map(([r, d]) => new T.Vector2(r, d)), 32).rotateX(-Math.PI / 2), m.metal, x, h, face + 0.012)
-        mesh(body, lens(), m.polish, x, h, face + 0.0125)
+        mesh(body, sealedBeam(), m.polish, x, h, face + 0.0125)
         for (const a of [0.8, 2.34, 3.94, 5.48])
           knob(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.027], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.021], 0.0042)
       }

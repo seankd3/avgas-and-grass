@@ -49,6 +49,9 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     )
     // Own material clone so BatchedMesh never flips materialProperties.batching on shared static paints.
     const ownMaterial = depth ? material : material.clone()
+    // A clone leaves its shader edits behind.
+    ownMaterial.onBeforeCompile = material.onBeforeCompile
+    ownMaterial.customProgramCacheKey = material.customProgramCacheKey
     const batch = new T.BatchedMesh(set.length, count, 0, ownMaterial)
     batch.frustumCulled = false
     batch.perObjectFrustumCulled = false

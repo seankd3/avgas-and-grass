@@ -302,7 +302,7 @@ it('rounds the edge of the sea and gives it bays, without holes, islets or a ste
     }
     shores++
     if (crossings <= 1) kept++
-    if (Math.abs(seaWander(x, z)) > 2) moved++
+    if (Math.abs(seaWander(x, z) - 9) > 2) moved++
     // How sharply the way to the sea turns within three metres.
     const way = (u: number, v: number) => Math.atan2(shoreDistance(land, u, v + 1) - shoreDistance(land, u, v - 1), shoreDistance(land, u + 1, v) - shoreDistance(land, u - 1, v))
     const turned = Math.abs(way(x + 1.5, z) - way(x - 1.5, z))

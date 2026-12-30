@@ -445,6 +445,7 @@ function cover(plane: ArrayLike<number>, x: number, z: number) {
 /**
  * How far the sea's edge strays from the survey, in metres. Swell cuts bays and leaves points,
  * and on a beach the backwash sorts the shingle into cusps, all smaller than the nodes can hold.
+ * It only lays land on, for houses, trails and roads stand by the old line.
  */
 export function seaWander(x: number, z: number) {
   const u = 0.83 * x + 0.56 * z, v = 0.83 * z - 0.56 * x
@@ -454,7 +455,7 @@ export function seaWander(x: number, z: number) {
   // Some reaches are ragged and some are swept clean.
   const ragged = 0.55 + 0.45 * Math.sin(x * 0.0043 + 1.4 * Math.sin(z * 0.0051))
   const cusps = Math.abs(Math.sin(x * 0.173 + z * 0.127 + bend)) * Math.abs(Math.sin(z * 0.181 - x * 0.113 + turn)) - 0.4
-  return (0.35 + 0.65 * ragged) * (9 * bays + 3 * small) + 1.5 * (1 - 0.6 * ragged) * cusps
+  return 9 + (0.35 + 0.65 * ragged) * (9 * bays + 3 * small) + 1.5 * (1 - 0.6 * ragged) * cusps
 }
 
 /** Metres to the sea, negative in it. Holds at 300 m inland and out. */
@@ -467,10 +468,10 @@ export function shoreDistance(data: Region, x: number, z: number) {
   const i = (b - 1) * wide + a, t = u - a
   const line = (k: number) => coverage(plane[k - 1], plane[k], plane[k + 1], plane[k + 2], t)
   const round = coverage(line(i), line(i + wide), line(i + 2 * wide), line(i + 3 * wide), v - b) * 0.1
-  // It all fades away from the edge, and beside whatever people have laid by the water.
+  // It all fades away from the edge, and beside the roads people have laid by the water.
   const fade = 1 - Math.max(0, Math.abs(d) - 30) / 45, near = fade * fade * (3 - 2 * fade), gap = wayGap(x, z)
   const free = gap > 55 ? 1 : gap < 15 ? 0 : (gap - 15) / 40
-  return d + near * (round - d + free * seaWander(x, z))
+  return d + near * free * Math.max(0, round - d + seaWander(x, z))
 }
 export const glacierCover = (data: Region, x: number, z: number) => cover(data.glacier, x - data.left, z - data.top) / 255
 

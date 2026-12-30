@@ -367,7 +367,8 @@ export function crownsMaterial(
       float airy=clamp((sampleColor.a+.8*(rawAlpha-solid)-.26)*2.+.5,0.,1.)*smoothstep(0.,.6,visibility);
       coverage=mix(coverage,airy,openness);
       coverage=floor(4.*coverage+.5)*.25;
-      if(visibility<.03 || coverage<.1) discard;
+      // Magnified, a single sample is the haze around a shoot and hangs in the sky as a fleck.
+      if(visibility<.03 || coverage<mix(.1,.3,magnified)) discard;
       diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
       surface/=max(.02,covered);
       // Leaves carry the season and the tree's own hue. Bark carries neither.

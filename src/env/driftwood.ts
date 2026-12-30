@@ -166,12 +166,12 @@ export function driftwood(
       // The butt broke along the grain. Thin splinters of every length stand
       // round the torn rim, and shorter ones out of the recessed heart.
       const cy = centers[0][1]
-      for (let k = 0; k < 3 * n; k++) {
-        const heartwood = k >= 2 * n, i = heartwood ? k - 2 * n : k >> 1
+      for (let k = 0; k < 7 * n; k++) {
+        const heartwood = k >= 5 * n, i = heartwood ? k % n : Math.floor(k / 5)
         const a = rings[0][i], b = rings[0][(i + 1) % n]
         // Most splinters are short. A few reach most of the way to the old end.
-        const f = heartwood ? rng() : .25 + .5 * (k & 1) + .16 * (rng() - .5), tall = rng() ** 1.7, deep = heartwood ? .25 + .55 * rng() : 1
-        const half = heartwood ? .1 + .1 * rng() : .1 + .16 * rng(), wear = rng(), skew = f + .5 * (rng() - .5)
+        const f = heartwood ? rng() : .1 + .2 * (k % 5) + .12 * (rng() - .5), tall = rng() ** 1.7, deep = heartwood ? .25 + .55 * rng() : 1
+        const half = heartwood ? .07 + .08 * rng() : .05 + .07 * rng(), wear = rng(), skew = f + .2 * (rng() - .5)
         if (!out.fits(4, 4)) break
         const at = (g: number) => {
           const mix = (key: 'u' | 'v' | 'arc' | 'nx' | 'ny' | 'nz' | 'px' | 'pz') => a[key] + (b[key] - a[key]) * g

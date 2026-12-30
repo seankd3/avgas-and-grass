@@ -47,6 +47,31 @@ it('draws the sky as sharp as the land from a quarter of the rays, and forgets i
   expect(forgets()).toBe(true)
 })
 
+it('settles at once only for a cut or an eye at rest, so weather that turns in flight costs no hitch', () => {
+  const { system, camera, draw, passes } = setup()
+  const drawn = () => {
+    passes.length = 0
+    draw()
+    return [passes[0].valid, passes.length / 2]
+  }
+  draw()
+  draw()
+  system.set('rain', 0)
+  system.update(camera)
+  camera.position.x += 1
+  expect(drawn()).toEqual([0, 1])
+  expect(drawn()).toEqual([1, 1])
+  // Zooming at rest forgets on every frame. Only the first may settle.
+  const zoom = () => {
+    camera.fov -= 12
+    camera.updateProjectionMatrix()
+    return drawn()
+  }
+  expect(zoom()).toEqual([0, settlePasses])
+  camera.position.x += 500
+  expect(drawn()).toEqual([0, settlePasses])
+})
+
 it('follows the eye from the last frame to this one', () => {
   const { camera, draw, passes } = setup()
   draw()

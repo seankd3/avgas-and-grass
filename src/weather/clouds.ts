@@ -180,18 +180,22 @@ export const cumulus = /* glsl */ `
         float nearMass=max(0.,body+nWeight*(closeN-.54)+erode*(closeD-.54));
         float farMass=max(0.,body+nWeight*(farN-.54)-.08);
         float direct=exp(-reach*(.027*nearMass+.015*farMass));
+        // The open sky lights the dark side too: a lump's crown more than the hollow under it.
+        float skyD=billows(q+vec3(0.,0.,.044),max(0.,lod-.24));
+        float skyward=exp(-5.*max(0.,body+nWeight*(closeN-.54)+erode*(skyD-.54)));
         // Past that, ask the map of cloud groups whether another stands between here and the sun.
         // Without it a loose lobe on a cloud's dark side shines like one on the sunny side.
         float beyond=min(1100.,open);
         if(beyond>reach){
           float over=wxRank(at.xz+wxBeam.xz*(.5*(reach+beyond)),1.5), high=h+.5*(reach+beyond)*climb/depth;
           float wall=1.5*(over-1.+here.g)+.2-mix(.34,.6,wxTower(over))*high*high;
-          direct*=exp(-(beyond-reach)*.02*max(0.,wall));
+          // Some light always finds its way round through the cloud, and shows the lumps there.
+          direct*=mix(.08,1.,exp(-(beyond-reach)*.02*max(0.,wall)));
         }
         direct*=wxBeam.w;
         float rim=exp(-density*4.)*direct;
         float under=(1.-smoothstep(.0,.45,h))*core;
-        vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade);
+        vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade)*(.72+.7*skyward);
         vec3 lit=mix(vec3(1.42,1.22,1.01),wxAir*1.24,shade);
         // Thin cloud has little in it to throw light back. Without this a loose shred outshines the
         // solid face behind it.

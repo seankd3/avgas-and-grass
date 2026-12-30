@@ -164,8 +164,13 @@ const history = /* glsl */ `
   vec4 wxRemember(vec2 uv,float movePx){
     return movePx<.05 ? textureLod(wxPrevCloud,uv,0.) : wxHistorySample(uv,.5*wxSkyTexel,1.-.5*wxSkyTexel);
   }
+  // 0 in a still view, 1 on the move. Straight ahead nothing shifts, yet the eye still nears the
+  // cloud there. Count its step as if seen from the side, or old light hangs ahead as a pale disc.
+  float wxMoving(float movePx,float far){
+    return smoothstep(.25,3.,max(movePx,length(wxCamDelta)/(max(far,1.)*wxSkyTexel.y*wxFrustum.y)));
+  }
 `
-/** Passes drawn at once after a cut. The title and a paused game may show that one frame for minutes. */
+/** Passes drawn at once after a cut, or a sudden change seen by an eye at rest. The title and a paused game may show that one frame for minutes. */
 export const settlePasses = 12
 // The sky is as sharp as the land. One pixel of every 2 by 2 block is marched each frame, in an
 // order that jumps across the block, and the rest are carried forward from where they last stood.
@@ -205,7 +210,8 @@ const rebuildFrag = /* glsl */ `
     bool marched=px==2*block+ivec2(wxTurn);
     vec4 around=textureLod(wxSparse,(.5*(vec2(px)-wxTurn)+.5)/vec2(size),0.);
     vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
-    vec3 last=wxLastSeen(d,texelFetch(wxSparseAt,min(block,size-1),0).r);
+    float far=texelFetch(wxSparseAt,min(block,size-1),0).r;
+    vec3 last=wxLastSeen(d,far);
     // A cut or a jump in the light has nothing to carry forward.
     if(wxHistoryValid<.5 || last.z<.5){
       gl_FragColor=marched ? fresh : around;
@@ -219,7 +225,10 @@ const rebuildFrag = /* glsl */ `
       soft+=near/float(4<<(x*x+y*y));
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
-    float moving=smoothstep(.25,3.,movePx);
+    float moving=wxMoving(movePx,far);
+    // Where neighbours differ by a few hundredths there is no shape to blur, only grain.
+    vec4 spread=hi-lo;
+    float quiet=moving*(1.-smoothstep(.04,.14,max(spread.g/(hi.g+.05),spread.a)));
     // In a still view nothing can trail, and a thin edge may slip between all nine rays at once.
     lo-=.25*(1.-moving);
     hi+=.25*(1.-moving);
@@ -227,7 +236,8 @@ const rebuildFrag = /* glsl */ `
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
     // Share the grain of single rays out among neighbours, most on the move, when there is no time
     // to average it away.
-    gl_FragColor=marched ? mix(old,mix(fresh,soft,.4+.4*moving),wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
+    gl_FragColor=marched ? mix(old,mix(fresh,soft,.4+.4*moving+.2*quiet),wxHistoryBlend+.24*moving)
+      : mix(old,mix(around,soft,.7*quiet),.12*moving+.24*quiet);
   }
 `
 
@@ -344,7 +354,7 @@ const settleFrag = /* glsl */ `
     bool inside=true;
     for(int i=0;i<4;i++)
       inside=inside && abs(texelFetch(wxPrevAt,clamp(ivec2(floor(corner))+ivec2(i&1,i>>1),ivec2(0),end),0).g-land)<=room;
-    float movePx=length((last.xy-vUv)/wxSkyTexel), moving=smoothstep(.25,3.,movePx);
+    float movePx=length((last.xy-vUv)/wxSkyTexel), moving=wxMoving(movePx,at.x);
     lo-=.25*(1.-moving);
     hi+=.25*(1.-moving);
     vec4 old=inside ? wxRemember(last.xy,movePx) : texelFetch(wxPrevCloud,there,0);
@@ -455,7 +465,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     },
   })
 
-  let qW = 0, qH = 0, frame = 0, hasHistory = false, still = 0
+  let qW = 0, qH = 0, frame = 0, drawn = false, hasHistory = false, still = 0
   let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
 
   function ensureSize(worldW: number, worldH: number) {
@@ -526,6 +536,11 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       Math.abs(snow - prevSnow) < 0.05 &&
       Math.abs(lightG - prevLightG) < 0.05 &&
       Math.abs(frustum.y - prevFrustum.y) < 0.08
+    // On the move, a jump in the light or the lens settles over the next frames, hidden by the
+    // movement. Nor may a zoom at rest settle anew on every frame.
+    const moved = camPos.distanceToSquared(prevPos)
+    const atOnce = !drawn || moved >= 2500 || (skyUniforms.wxHistoryValid.value > 0 && moved < 1e-4 && camFwd.dot(prevFwd) > 1 - 1e-7)
+    drawn = true
     if (valid) {
       camDelta.subVectors(camPos, prevPos)
       driftDelta.subVectors(drift, prevDrift)
@@ -540,8 +555,8 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
-      for (let pass = valid ? settlePasses - 1 : 0; pass < settlePasses; pass++) {
-        if (!valid && pass) {
+      for (let pass = !valid && atOnce ? 0 : settlePasses - 1; pass < settlePasses; pass++) {
+        if (!valid && atOnce && pass) {
           // The same view again, averaged plainly with what is there.
           camDelta.setScalar(0)
           driftDelta.set(0, 0)

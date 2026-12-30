@@ -25,6 +25,14 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     float toe = .045 / (.045 + max(0., y));
     return 1. + recovery * toe * toe;
   }
+  // Cloud that hides the land hides its edges and its distance too. There, before every ridge alike,
+  // take the cloud of the sky: it is settled everywhere, also where land has only just come into view.
+  vec3 behindCloud(vec3 c, vec4 cloud, vec2 skyUV) {
+    vec3 seen = c * cloud.a + cloud.rgb;
+    if (cloud.a >= .2) return seen;
+    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+    return mix(seen, sky.rgb + sky.a * c, 1. - smoothstep(.02, .2, max(sky.a, cloud.a)));
+  }
   vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
     if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
@@ -74,8 +82,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // On smooth terrain interiors all four bilateral weights are ~1, so one
     // hardware bilinear tap replaces four RGBA16F fetches.
     if (zMax < skyCut && dMax < .25 * tol) {
-      vec4 sc = textureLod(wxSceneCloud, uv, 0.);
-      return c * sc.a + sc.rgb;
+      return behindCloud(c, textureLod(wxSceneCloud, uv, 0.), skyUV);
     }
     float invTol = 1. / tol;
     float reject = 3.5 * tol;
@@ -123,10 +130,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
-    vec4 sc = sum / wSum;
-    // As above, cloud that hides both sides of an edge hides the edge.
-    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-    return mix(c * sc.a + sc.rgb, sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, sc.a)));
+    return behindCloud(c, sum / wSum, skyUV);
   }
   // At an opaque snow horizon the reconstruction filter can mix sky
   // and terrain before the bilateral pass rejects all four depth taps.

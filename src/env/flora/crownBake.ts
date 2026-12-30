@@ -114,7 +114,7 @@ function subjectMaterial(map: T.Texture) {
         // Needles crowd the upper bole of a spruce from every side. Drawn as
         // bark it reads from afar as a pole nailed to the front of the crown.
         tone=mix(tone,vec3(.045,.075,.03),.8*clad);
-        facet=normalize(facet+vec3(0.,.8*clad,0.));
+        facet=normalize(facet+vec3(0.,2.5*clad,0.));
         albedo=vec4(tone*shade,1.);
         relief=vec4(facet*.5+.5,leaf);
       }

@@ -583,6 +583,8 @@ export function branchMaterial(
       hem = max(0.,-limb.w);
       // Snow comes down on the outer boughs. The inner ones lie under a roof.
       lodge = max(smoothstep(.72,.98,crownShelter(position,limb.x<7.5)),smoothstep(.5,.75,position.y));
+      // Needles clothe the upper bole of a spruce, and hold snow as the boughs do.
+      if(flex<0.) lodge = limb.x<7.5 && reach<.03 ? smoothstep(.3,.55,position.y) : 0.;
       held = ${shoots ? '1.' : `flex==0. ? smoothstep(${span(boughsIn)},distance(cameraPosition,root+offset)) : 1.`};
       ${shoots ? `
         // An old tree carries wide fans of shoots, a young one single sprays.
@@ -690,7 +692,8 @@ export function branchMaterial(
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
               snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,vMapUv*${shoots ? 'vec2(28.,14.)' : '110.'},lodge);
               diffuseColor.a=max(diffuseColor.a,smoothstep(.35,.8,snowSeat)*mix(1.,spray,.5));
-            } else if(load>0.) snowSeat=load*.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y);
+            } else if(load>0.) snowSeat=load*max(.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y),
+              lodge*.8*smoothstep(.2,.6,snowClump(vec2(vMapUv.x*40.,barkHeight*4.))));
           #endif
         `,
         )

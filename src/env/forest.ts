@@ -454,12 +454,21 @@ const wholeSamples = 'floor(4.*diffuseColor.a+.5)*.25'
 
 // Snow on a leafy surface: it lodges on what faces the sky, bridges the gaps
 // between shoots and ends in soft clumps. From below the bough stays dark.
-// \`mass\` is the coverage of the shoots over about a hand's breadth.
+// `mass` is the coverage of the shoots over about a hand's breadth.
 const boughSnow = /* glsl */ `
-  float boughSnow(float load, vec3 plane, vec3 toward, float mass, float clump) {
-    float above=dot(toward,plane)*sign(plane.y);
+  float snowClump(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    f*=f*(3.-2.*f);
+    vec4 h=fract(sin(dot(i,vec2(12.99,78.23))+vec4(0.,12.99,78.23,91.22))*437.585);
+    return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
+  }
+  // \`p\` counts clumps along the card.
+  float boughSnow(float load, vec3 plane, vec3 toward, float mass, vec2 p) {
+    // Shoots of one bough lie every way. Judge from below or above by the bough.
+    float above=dot(toward,mix(plane*sign(plane.y),vec3(0.,1.,0.),.75));
+    float clump=.62*snowClump(p)+.38*snowClump(p*2.7+7.);
     return load*smoothstep(.12,.72,abs(plane.y))*smoothstep(-.12,.2,above)
-      *smoothstep(.3,.62,mass-.42*clump+.1);
+      *smoothstep(.3,.55,mass-.7*clump+.12);
   }
 `
 
@@ -671,9 +680,8 @@ export function branchMaterial(
             float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
             if(load>0. && leaf>.01) {
               float mass=texture2D(map,vMapUv,${shoots ? '2.5' : '1.5'}).a;
-              float clump=texture2D(map,vMapUv,${shoots ? '1.' : '.5'}).g*5.;
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
-              snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,min(1.,clump));
+              snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,vMapUv*${shoots ? 'vec2(56.,28.)' : '150.'});
               diffuseColor.a=max(diffuseColor.a,snowSeat*mix(1.,spray,.5));
             } else if(load>0.) snowSeat=load*.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y);
           #endif

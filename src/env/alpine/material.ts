@@ -234,7 +234,7 @@ export const highCountry = /* glsl */ `
     float spots = .55*rough.b+.45*grain.b+.55*(midPbr.a-.669);
     float grown = crusted*smoothstep(.50,.62,spots+.10*dampSlope-.08*south);
     float black = (1.-broke)*smoothstep(.54,.68,.6*(1.-rough.b)+.4*grain.b+.16*dampSlope+.3*(.62-rockCav));
-    colour = mix(colour,vec3(.062,.060,.056),.62*black*wallRock);
+    colour = mix(colour,min(colour,vec3(.085,.082,.077)),.5*black*wallRock);
     colour = mix(colour,mix(vec3(.142,.150,.104),vec3(.205,.208,.165),grain.a),.58*grown);
     colour = mix(colour,vec3(.33,.150,.045),.55*grown*smoothstep(.64,.72,spots)*smoothstep(.56,.64,broad.b+.3*(grain.a-.5)));
     colour *= 1.+.42*broke;
@@ -294,7 +294,8 @@ export const highCountry = /* glsl */ `
     float facets = 1.-smoothstep(.65,.94,slope);
     float bedding = smoothstep(.43,.78,rockCav+.24*(midPbr.a-.66));
     float reliefGain = mix(1.,.68+.52*bedding,facets);
-    stone *= creviceAO*reliefGain*(1.-.14*dampSlope+.22*crest);
+    // The light finds the hollows dark as well (terrain.ts), so the stone itself takes only part of it.
+    stone *= mix(1.,creviceAO,.5)*reliefGain*(1.-.14*dampSlope+.22*crest);
     stone *= 1.-.62*cleft*(1.-fan);
     float pocketAO = clamp(.64*cleft+.42*fault+.56*(.68-rockCav),0.,1.);
 

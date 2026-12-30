@@ -994,7 +994,7 @@ export function terrain(
         float skyAO = lightResponse.x*(1.-.50*recess)*(1.-.61*skyCover);
         // A wall in shade still faces a whole sunlit valley. However many hollows it has, each only
         // dims it a little further, and never to black.
-        skyAO = mix(skyAO,max(skyAO,.42+.30*skyAO),rock);
+        skyAO = mix(skyAO,max(skyAO,.62+.25*skyAO),rock);
         float wall = rock*(1.-sunlit*.84);
         vec3 bounce = mix(vec3(1.),vec3(.86,.92,1.02)*(.52+.77*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce

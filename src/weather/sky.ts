@@ -420,8 +420,8 @@ export function skyDome(
   sky.layers.enable(reflectLayer)
   scene.add(sky)
   const clear = tint.clone(),
-    grey = new T.Color(0xafbdc6),
-    dark = new T.Color(0x92a0aa)
+    grey = new T.Color(0xb4bcc2),
+    dark = new T.Color(0x979fa6)
   const white = new T.Color(0xe3e9e9)
   let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {

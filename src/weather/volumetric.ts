@@ -223,8 +223,9 @@ const rebuildFrag = /* glsl */ `
     hi+=.25*(1.-moving);
     vec4 old=wxRemember(last.xy,movePx);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
-    // On the move there is no time to average the grain of single rays away. Share it out instead.
-    gl_FragColor=marched ? mix(old,mix(fresh,soft,.7*moving),wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
+    // Share the grain of single rays out among neighbours, most on the move, when there is no time
+    // to average it away.
+    gl_FragColor=marched ? mix(old,mix(fresh,soft,.4+.4*moving),wxHistoryBlend+.24*moving) : mix(old,around,.12*moving);
   }
 `
 
@@ -339,7 +340,7 @@ const settleFrag = /* glsl */ `
     hi+=.25*(1.-moving);
     vec4 old=wxRemember(last.xy,movePx);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
-    gl_FragColor=mix(old,mix(fresh,soft,.7*moving),.07+.23*moving);
+    gl_FragColor=mix(old,mix(fresh,soft,.4+.4*moving),.07+.23*moving);
   }
 `
 

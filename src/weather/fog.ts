@@ -74,7 +74,7 @@ const sharedUniforms = /* glsl */ `
   vec3 wxAirColor(float sunward){
     vec3 warm=vec3(.15,.118,.08)+vec3(.60,.37,.18)*wxGrazing();
     // Water droplets scatter every wavelength alike. Only clear air is blue.
-    return wxAir*mix(vec3(.75,.88,1.08),vec3(.93,.97,1.02),wxHaze.w)+warm*sunward;
+    return wxAir*mix(vec3(.75,.88,1.08),vec3(.955,.98,1.005),wxHaze.w)+warm*sunward;
   }
   // Exact overflow-free integral of exp(-y/scaleH) along a monotonic leg [ya, yb] >= 0.
   float wxExpLeg(float ya,float yb,float len,float scaleH){
@@ -318,10 +318,10 @@ export const air = /* glsl */ `
       // Below, light soaks down through the cloud: a hollow is thin and bright, a sagging lump
       // thick and dark. On top it comes from the sun. Either way a lump shades what lies behind it.
       vec3 q=(p+mix(vec3(0.,70.,0.),70.*wxBeam.xyz,top*wxBeam.w))/1480.;
-      float shade=.62*(billows(q,max(0.,lod))-.54)+.34*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
+      float shade=.62*(billows(q,max(0.,lod))-.54)+.42*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
       float swell=mix(clamp(p.y/rim,-1.,1.2),clamp((p.y-thickness)/rim,-1.2,1.),top);
-      float light=clamp(.38+.16*top+1.15*(relief-shade)+.2*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
-      vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.18,.27,.41),top);
+      float light=clamp(.4+.08*top+1.4*(relief-shade)+.24*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
+      vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.27,.34,.44),top);
       vec3 litCol=mix(wxAir*1.38,vec3(.97,.95,.93),top);
       vec3 color=mix(baseCol,litCol,light);
       // Rain ahead that is not falling here stands as a dark bank in lighter air. Its far end

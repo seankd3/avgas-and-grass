@@ -75,47 +75,80 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         a+=dot(a,a.yzx+33.33);
         return fract((a.xxy+a.yzz)*a.zyx);
       }
-      // Return reflected light, coverage and the thin wake separately.
-      // Small pinned drops stay round. Running drops pull out a narrow neck
-      // along their trajectory, with the heavy end leading the flow.
-      vec3 beads(vec2 st, vec2 motion, vec2 sky, float strength, float size){
-        vec2 cell=fract(st)-.5;
-        vec3 seed=hash(floor(st));
-        float aa=clamp(.48*length(fwidth(st)),.012,.11);
-        float mask=smoothstep(seed.x*.91,seed.x*.91+.09,strength);
-        if(mask<=0.) return vec3(0.);
-        float phase=fract(flow.x*(.13+.29*seed.y)+seed.z);
-        float capacity=seed.y*seed.y;
-        float mass=capacity*smoothstep(.0,.36,phase);
-        float fade=smoothstep(.0,.06,phase)*(1.-smoothstep(.82,1.,phase));
-        float radius=(.044+.119*mass)*size;
-        vec2 centre=fract(seed.xz*vec2(7.17,11.19))-.5;
-        vec2 p=cell-centre*(.66-.38*capacity);
-        float speed=length(motion);
-        vec2 axis=motion/max(speed,.001);
-        float along=dot(p,axis);
-        float across=dot(p,vec2(axis.y,-axis.x));
-        float run=smoothstep(.012,.42,speed)*mass;
-        float tail=0.;
-        if(run>.001 && along<0.){
-          float taper=1.-smoothstep(0.,.48,-along);
-          float width=(.011+.023*taper)*size;
-          tail=(1.-smoothstep(0.,width+aa,abs(across)))*taper*run;
-          tail*=1.-smoothstep(.38,.5,max(abs(cell.x),abs(cell.y)));
-        }
-        p-=axis*along*run*(.29-.15*clamp(along/radius,-1.,1.));
-        float d=length(p);
-        if(d>radius+aa) return vec3(0.,0.,tail*fade*mask);
-        vec2 lens=p/radius;
-        float coverage=1.-smoothstep(radius-aa,radius+aa,d);
-        // An inverted sky crescent under a dark cap, with a much smaller
-        // reflection opposite it. Bank and door movement tilt the highlight.
+      // An inverted sky crescent under a dark cap, with a much smaller
+      // reflection opposite it. Bank and door movement tilt the highlight.
+      float dropLight(vec2 lens, float dNorm, vec2 sky){
         float h=dot(lens,sky);
-        float rim=smoothstep(.52,.94,d/radius);
+        float rim=smoothstep(.52,.94,dNorm);
         vec2 spec=lens-.42*sky+.24*vec2(sky.y,-sky.x);
         float glint=1.-smoothstep(.012,.135,dot(spec,spec));
-        float light=.06+.47*(1.-smoothstep(-.52,.08,h))+.58*rim*max(0.,-h)+1.36*glint;
-        return vec3(light,coverage*fade*mask,tail*fade*mask);
+        return .06+.47*(1.-smoothstep(-.52,.08,h))+.58*rim*max(0.,-h)+1.36*glint;
+      }
+      // Small pinned drops stay round with no wake. Reject outside the cell's
+      // maximum radius before computing phase, fade, sqrt, or drop optics.
+      vec2 staticBeads(vec2 st, float aa, vec2 sky, float strength, float size){
+        vec3 seed=hash(floor(st));
+        float mask=smoothstep(seed.x*.91,seed.x*.91+.09,strength);
+        if(mask<=0.) return vec2(0.);
+        float capacity=seed.y*seed.y;
+        vec2 centre=fract(seed.xz*vec2(7.17,11.19))-.5;
+        vec2 p=(fract(st)-.5)-centre*(.66-.38*capacity);
+        float d2=dot(p,p);
+        float maxR=(.044+.119*capacity)*size+aa;
+        if(d2>maxR*maxR) return vec2(0.);
+        float phase=fract(flow.x*(.13+.29*seed.y)+seed.z);
+        float mass=capacity*smoothstep(.0,.36,phase);
+        float radius=(.044+.119*mass)*size;
+        float rAa=radius+aa;
+        if(d2>rAa*rAa) return vec2(0.);
+        float fade=smoothstep(.0,.06,phase)*(1.-smoothstep(.82,1.,phase));
+        float d=sqrt(d2);
+        float invR=1./radius;
+        float coverage=1.-smoothstep(radius-aa,rAa,d);
+        return vec2(dropLight(p*invR,d*invR,sky),coverage*fade*mask);
+      }
+      // Running drops pull out a narrow neck along their trajectory, with the
+      // heavy end leading the flow. Reject pixels outside the transverse bound
+      // before computing phase, tail, sqrt, or drop optics.
+      vec3 movingBeads(vec2 st, float aa, vec2 axis, float runBase, vec2 sky, float strength, float size){
+        vec3 seed=hash(floor(st));
+        float mask=smoothstep(seed.x*.91,seed.x*.91+.09,strength);
+        if(mask<=0.) return vec3(0.);
+        float capacity=seed.y*seed.y;
+        vec2 cell=fract(st)-.5;
+        vec2 centre=fract(seed.xz*vec2(7.17,11.19))-.5;
+        vec2 p=cell-centre*(.66-.38*capacity);
+        float across=dot(p,vec2(axis.y,-axis.x));
+        float maxR=(.044+.119*capacity)*size+aa;
+        if(abs(across)>maxR) return vec3(0.);
+        float along=dot(p,axis);
+        if(along>maxR*1.45) return vec3(0.);
+        float phase=fract(flow.x*(.13+.29*seed.y)+seed.z);
+        float mass=capacity*smoothstep(.0,.36,phase);
+        float radius=(.044+.119*mass)*size;
+        float run=runBase*mass;
+        float tail=0.;
+        if(run>.001 && along<0. && along>-.48){
+          float taper=1.-smoothstep(0.,.48,-along);
+          float width=(.011+.023*taper)*size;
+          if(abs(across)<width+aa){
+            tail=(1.-smoothstep(0.,width+aa,abs(across)))*taper*run;
+            tail*=1.-smoothstep(.38,.5,max(abs(cell.x),abs(cell.y)));
+          }
+        }
+        p-=axis*along*run*(.29-.15*clamp(along/radius,-1.,1.));
+        float d2=dot(p,p);
+        float rAa=radius+aa;
+        if(d2>rAa*rAa){
+          if(tail<=0.) return vec3(0.);
+          float fade=smoothstep(.0,.06,phase)*(1.-smoothstep(.82,1.,phase));
+          return vec3(0.,0.,tail*fade*mask);
+        }
+        float fade=smoothstep(.0,.06,phase)*(1.-smoothstep(.82,1.,phase));
+        float d=sqrt(d2);
+        float invR=1./radius;
+        float coverage=1.-smoothstep(radius-aa,rAa,d);
+        return vec3(dropLight(p*invR,d*invR,sky),coverage*fade*mask,tail*fade*mask);
       }
       void main(){
         bool side=abs(face.x)>.8;
@@ -173,7 +206,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             path=vec2(st.x-flow.w,st.y+.048*flow.x+warp);
           }else{
             float spread=roof ? 0. : .78*ram;
-            path.x=st.x*exp(-spread*(st.y-.55))+streak.y+warp;
+            path.x=(spread>0. ? st.x*exp(-spread*(st.y-.55)) : st.x)+streak.y+warp;
             path.y-=roof ? flow.w : flow.y;
             motion.x+=spread*st.x*motion.y;
           }
@@ -182,16 +215,30 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           float strength=min(1.,water*exposure*(.68+.7*damp)*(.89+.26*streak.x));
           float size=.83+.33*damp;
           // Pinned spray and the larger droplets coalescing into streams.
-          vec3 drops=beads(st*(side ? 43. : 55.),vec2(0.),sky,strength,size);
-          vec3 moving=beads(path*(side ? 21. : 26.),motion,sky,.81*strength,size);
-          vec2 run=(side ? path.yx : path)*vec2(3.8,.29);
-          float streams=texture2D(grain,run).b;
+          float dropScale=side ? 43. : 55.;
+          float moveScale=side ? 21. : 26.;
+          float aaDrops=clamp(.48*dropScale*length(fwidth(st)),.012,.11);
+          float aaMove=clamp(.48*length(fwidth(path*moveScale)),.012,.11);
+          vec2 drops=staticBeads(st*dropScale,aaDrops,sky,strength,size);
+          float speed=length(motion);
+          vec2 axis=motion/max(speed,.001);
+          float runBase=smoothstep(.012,.42,speed);
+          vec3 moving=movingBeads(path*moveScale,aaMove,axis,runBase,sky,.81*strength,size);
           // A dark lip and a thin bright edge on the opposite bank.
           float gather=.7*coarse.b+.3*coarse.a;
+          float bead=max(drops.y,moving.y);
+          float rivulet=0.;
+          float streams=0.;
           float width=(.008+.054*gather)*strength;
-          float ridge=streams-.61;
-          float rivulet=(1.-smoothstep(width*.32,width+.012,abs(ridge)))*smoothstep(.46,.68,gather);
-          rivulet*=strength*(.2+.8*ram);
+          bool needStreams=gather>.46 || wet.y>.001 || (bead<.2 && (bead>0. || moving.z>0.));
+          if(needStreams){
+            vec2 run=(side ? path.yx : path)*vec2(3.8,.29);
+            streams=texture2D(grain,run).b;
+            if(gather>.46){
+              rivulet=(1.-smoothstep(width*.32,width+.012,abs(streams-.61)))*smoothstep(.46,.68,gather);
+              rivulet*=strength*(.2+.8*ram);
+            }
+          }
           if(wet.y>.001){
             // Slush packs at the frame and sags milky towards the bottom of each pane.
             float low=1.-smoothstep(.05,.62,pane.y+.18*(coarse.b-.5));
@@ -200,14 +247,15 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             float milk=wet.y*low*(.35+.3*fine.a)*(1.-.4*ram);
             crust+=packed+slush+milk;
           }
-          float bead=max(drops.y,moving.y);
-          float meniscus=.06+.74*smoothstep(-.002,.006+.5*width,ridge);
-          float light=mix(meniscus,drops.y>moving.y ? drops.x : moving.x,smoothstep(0.,.2,bead));
-          float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
           float wake=.36*moving.z+.25*rivulet;
-          vec3 reflection=vec3(.84,.94,1.)*light*mix(.76,1.,skyOpen);
-          liquid=bead*(.61+.19*min(light,1.))+wake*mix(.59,1.,skyOpen);
-          tint=mix(tint,reflection,liquid/max(.001,liquid+crust+.29*fog));
+          if(bead>0. || wake>0.){
+            float meniscus=.06+.74*smoothstep(-.002,.006+.5*width,streams-.61);
+            float light=mix(meniscus,drops.y>moving.y ? drops.x : moving.x,smoothstep(0.,.2,bead));
+            float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
+            vec3 reflection=vec3(.84,.94,1.)*light*mix(.76,1.,skyOpen);
+            liquid=bead*(.61+.19*min(light,1.))+wake*mix(.59,1.,skyOpen);
+            tint=mix(tint,reflection,liquid/max(.001,liquid+crust+.29*fog));
+          }
         }
         float opacity=.29*fog+.89*clamp(crust,0.,1.)+liquid;
         if(mud>.004){
@@ -226,6 +274,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           opacity=max(opacity,brown);
         }
         // This layer blends after the world tone curve, in display space.
+        if(opacity<=.0001) discard;
         tint*=sqrt(clamp(incident,vec3(.0),vec3(1.)));
         gl_FragColor=vec4(tint,clamp(opacity,0.,.96));
       }`,
@@ -290,6 +339,19 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     flow.set(weather.time, flow.y + dt * velocity.y, ram, flow.w + dt * velocity.z)
     streak.set(rain, streak.y - dt * velocity.x)
   }
+  async function precompile(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+    if (!renderer.compileAsync) return
+    const prevTarget = renderer.getRenderTarget?.() ?? null
+    const geom = new T.PlaneGeometry(1, 1)
+    const mesh = new T.Mesh(geom, material)
+    try {
+      renderer.setRenderTarget(null)
+      await renderer.compileAsync(mesh, camera)
+    } finally {
+      renderer.setRenderTarget(prevTarget)
+      geom.dispose()
+    }
+  }
   function dispose() {
     mask(false)
     opaque.clear()
@@ -301,5 +363,5 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     panes.length = 0
     material.dispose()
   }
-  return Object.assign(update, { dispose })
+  return Object.assign(update, { precompile, dispose })
 }

@@ -592,5 +592,29 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     get deck() { return uniforms.wxDeck.value as T.Vector4 },
     get solarElevation() { return (uniforms.wxSun.value as T.Vector3).y },
     get haze() { return uniforms.wxHaze.value as T.Vector4 },
+    async precompile(renderer: T.WebGLRenderer) {
+      if (disabled || !renderer.compileAsync) return
+      const prevTarget = renderer.getRenderTarget?.() ?? null
+      const plane = new T.PlaneGeometry(2, 2)
+      const mesh = new T.Mesh(plane, skyMat)
+      const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+      try {
+        const passes: [T.ShaderMaterial, T.WebGLRenderTarget][] = [
+          [skyMat, skyWrite],
+          [sceneMat, sceneTarget],
+        ]
+        if (quarter) {
+          passes.push([sparseMat ??= skyPass(sparseFrag), sparse], [rebuildMat ??= skyPass(rebuildFrag), skyWrite])
+        }
+        for (const [mat, target] of passes) {
+          mesh.material = mat
+          renderer.setRenderTarget(target)
+          await renderer.compileAsync(mesh, ortho)
+        }
+      } finally {
+        renderer.setRenderTarget(prevTarget)
+        plane.dispose()
+      }
+    },
   }
 }

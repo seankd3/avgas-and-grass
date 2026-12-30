@@ -179,3 +179,20 @@ it.skipIf(!canCompile)('compiles the capture, the drops and the splashes', () =>
   }
   expect(rainMapLib.match(/texture\w*\(/g)).toHaveLength(1)
 })
+
+it('precompiles rain-map capture shaders against its target without counting a capture', async () => {
+  const { scene, ground, river, crate, wing, renderer, state } = stage()
+  const compiled: { target: unknown; originals: unknown[] }[] = []
+  ;(renderer as unknown as { compileAsync: (s: T.Scene) => Promise<void> }).compileAsync = async (s: T.Scene) => {
+    compiled.push({ target: state.target, originals: s.children.map(d => Object.getPrototypeOf(d)) })
+  }
+  const map = new RainMap(scene)
+  await map.precompile(renderer)
+  expect(compiled).toHaveLength(1)
+  expect(compiled[0].target).toBe(map.target)
+  expect(compiled[0].originals.slice(0, 4)).toEqual([ground, river, crate, wing])
+  expect(state.target).toBeNull()
+  expect(map.captures).toBe(0)
+  expect(map.frame.w).toBe(0)
+  map.dispose()
+})

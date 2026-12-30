@@ -114,6 +114,11 @@ export function weather(scene: T.Scene, field: T.Texture) {
     volumetric: dome.volumetric,
     setDeferredPrecip: drops.layers.setDeferred,
     renderDeferredPrecip: drops.layers.renderDeferred,
+    async precompile(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+      await dome.precompile(renderer)
+      await drops.layers.precompile(renderer, camera)
+      await glass.precompile(renderer, camera)
+    },
   }
   return Object.assign(light, { system, clouds })
 }

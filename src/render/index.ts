@@ -34,6 +34,7 @@ export type CloudPipeline = {
   readonly volumetric: VolumetricClouds
   setDeferredPrecip(deferred: boolean): void
   renderDeferredPrecip(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture): void
+  precompile?(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera): Promise<void>
 }
 
 export function createPipeline(
@@ -62,6 +63,7 @@ export function createPipeline(
   const sharedLights = new Set<T.Light>()
   const shadowLights = new Set<T.Light>()
   const reflectedLights = new Set<T.Light>()
+  const cabinLights = new Set<T.Light>()
   function shareLight(o: T.Object3D) {
     if (
       o === sun ||
@@ -69,6 +71,7 @@ export function createPipeline(
       !(o instanceof T.HemisphereLight || o instanceof T.PointLight || o instanceof T.SpotLight)
     )
       return
+    cabinLights.add(o)
     if (!o.layers.isEnabled(cabin)) {
       o.layers.enable(cabin)
       sharedLights.add(o)
@@ -166,6 +169,33 @@ export function createPipeline(
       e[13] += offset.y * sign
       e[14] += offset.z * sign
     }
+  }
+
+  const cabinRoots = new Set<T.Object3D>()
+  const cabinChildren: T.Object3D[] = []
+  function includeRoot(o: T.Object3D | undefined) {
+    let cur = o
+    while (cur && cur.parent !== scene) cur = cur.parent ?? undefined
+    if (cur && !cabinRoots.has(cur)) {
+      cabinRoots.add(cur)
+      cabinChildren.push(cur)
+    }
+  }
+  // Cabin and airborne cockpit-shadow passes draw only the target rig plus cabin
+  // lights. Temporarily scoping scene.children skips walking unrelated world
+  // subtrees in Three.js projectObject (which cannot prune by layer).
+  function isolatedChildren(target: T.Object3D | undefined, includeSun: boolean) {
+    cabinRoots.clear()
+    cabinChildren.length = 0
+    includeRoot(target)
+    includeRoot(nearSun)
+    includeRoot(nearSun.target)
+    if (includeSun) {
+      includeRoot(sun)
+      includeRoot(sun.target)
+    }
+    for (const light of cabinLights) includeRoot(light)
+    return cabinChildren
   }
 
   type Foreground = T.Object3D & { viewFov?: number }
@@ -306,9 +336,12 @@ export function createPipeline(
         // Resolve post.world once while still in world phase.
         renderer.setRenderTarget(null)
         onPhase?.('cockpit')
+        const prevChildren = airborne ? scene.children : undefined
+        if (airborne) scene.children = isolatedChildren(aircraft, false)
         try {
           renderer.render(scene, shadowCam)
         } finally {
+          if (prevChildren) scene.children = prevChildren
           renderer.autoClear = prevAutoClear
           scene.background = background
           scene.matrixWorldAutoUpdate = prevUpdate
@@ -359,7 +392,19 @@ export function createPipeline(
       scene.matrixWorldAutoUpdate = false
       if (cockpitShadowDone && shadowMap) shadowMap.autoUpdate = false
       onPhase?.('cockpit')
-      renderer.render(scene, close)
+      const isolateClose =
+        Boolean(hands) ||
+        cockpitShadowDone ||
+        airborne ||
+        !shadowMap?.enabled ||
+        !nearSun.shadow.autoUpdate
+      const prevCloseChildren = isolateClose ? scene.children : undefined
+      if (isolateClose) scene.children = isolatedChildren(cockpit ? aircraft : foreground, Boolean(hands))
+      try {
+        renderer.render(scene, close)
+      } finally {
+        if (prevCloseChildren) scene.children = prevCloseChildren
+      }
       if (cockpit) {
         if (nearSun.shadow.autoUpdate) {
           lastNearPos.copy(nearSun.target.position)
@@ -409,6 +454,7 @@ export function createPipeline(
     sharedLights.clear()
     shadowLights.clear()
     reflectedLights.clear()
+    cabinLights.clear()
     sun.shadow.camera.layers.disable(cabin)
     sun.shadow.camera.layers.disable(casterLayer)
     sun.shadow.autoUpdate = true
@@ -452,8 +498,9 @@ export function createPipeline(
         await renderer.compileAsync(foreground, camera, scene)
       }
 
-      // 4. Post fullscreen quad shaders
+      // 4. Post fullscreen quad shaders and offscreen weather/cloud/rain-map shaders
       await post?.precompile?.()
+      await clouds?.precompile?.(renderer, camera)
     } finally {
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
       nodes.length = masks.length = 0

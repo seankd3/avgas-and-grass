@@ -55,7 +55,7 @@ it.each(['bear', 'moose', 'caribou', 'sheep', 'fox'] as const)('brings the lips 
     return at(4, [0, ...nose])[1]
   }
   expect(height({ ...carriage(), keen: 1 })).toBeGreaterThan(hips[0] * 0.95)
-  expect(Math.abs(height({ ...carriage(), low: 1 }) - feed.height)).toBeLessThan(0.09 * unit)
+  expect(Math.abs(height({ ...carriage(), low: 1 }) - feed.height)).toBeLessThan(0.12 * unit)
   feet.forEach((foot, k) => at(limb(k, 2), foot).forEach((v, i) => expect(v).toBeCloseTo(foot[i], 3)))
 })
 

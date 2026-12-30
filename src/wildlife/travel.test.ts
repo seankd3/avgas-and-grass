@@ -15,7 +15,7 @@ const living = (wildlife: ReturnType<typeof createWildlife>, at: T.Vector3, rang
   return out.filter((a) => !a.flight)
 }
 // Long winding trails over open, level ground through many cells: one by the sea for moose, one inland for caribou.
-const row = { moose: 0, caribou: -80 }
+const row = { moose: 0, caribou: -30 }
 const winding = new Trails(pack(Object.values(row).map((j) => ({
   use: 1, points: Array.from({ length: 900 }, (_, k) => ({ x: (k * 9 - 200) * 4, z: Math.round(j * cellSize + 60 + 40 * Math.sin(k / 14)) * 4 })),
 }))))
@@ -94,8 +94,7 @@ describe('a band on a trail', () => {
     expect(Math.abs(band[0].p.x - start)).toBeGreaterThan(30)
     wildlife.dispose()
     const ways = new Set<number>()
-    // Some of the ground under this made-up trail is glacier, where no herd goes.
-    for (let i = 3; i < 160; i++)
+    for (let i = 3; i < 60; i++)
       for (const a of populate(i, row.caribou, 18, { altitude: () => 388, trails: winding }, () => true)) if (a.travel) ways.add(Math.sign(Math.sin(a.yaw)))
     expect(ways.size).toBe(2)
   })

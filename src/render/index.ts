@@ -34,6 +34,7 @@ export type CloudPipeline = {
   readonly volumetric: VolumetricClouds
   setDeferredPrecip(deferred: boolean): void
   renderDeferredPrecip(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depthTex: T.DepthTexture): void
+  precompile?(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera): Promise<void>
 }
 
 export function createPipeline(
@@ -497,8 +498,9 @@ export function createPipeline(
         await renderer.compileAsync(foreground, camera, scene)
       }
 
-      // 4. Post fullscreen quad shaders
+      // 4. Post fullscreen quad shaders and offscreen weather/cloud/rain-map shaders
       await post?.precompile?.()
+      await clouds?.precompile?.(renderer, camera)
     } finally {
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
       nodes.length = masks.length = 0

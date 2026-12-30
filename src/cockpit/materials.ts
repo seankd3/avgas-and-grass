@@ -62,7 +62,9 @@ export function normalMapFromCanvas(
 
 // Broad strips of sky, sunlit windows and dark upholstery in the polished hardware.
 // Three prefilters this once, without a reflection camera or a scene-wide light change.
-function cabinLight() {
+let light: T.Texture | undefined
+export const cabinLight = () => (light ??= windows())
+function windows() {
   const c = canvas(256, 128)
   const sky = c.createLinearGradient(0, 0, 0, 128)
   for (const [at, color] of [
@@ -382,10 +384,10 @@ export function floorboards() {
         const lug = step(-0.1, 0.35, Math.sin(l * 330 + (l < 0.05 ? 90 * Math.abs(a) : 0))) * step(0.003, 0.007, Math.abs(a))
         mud = Math.max(mud, 0.85 * p.fresh * sole * lug * step(-0.45, 0.25, patch + 0.5 * fine + 0.4 * waves(v, u)))
       }
-      const silt = 124 + 12 * patch + 15 * fine
+      const silt = 112 + 12 * patch + 15 * fine
       r += (silt - r) * mud * 0.86
-      g += (silt * 0.9 - g) * mud * 0.86
-      b += (silt * 0.75 - b) * mud * 0.86
+      g += (silt * 0.85 - g) * mud * 0.86
+      b += (silt * 0.64 - b) * mud * 0.86
       const k = 4 * (j * w + i)
       image.data[k] = r
       image.data[k + 1] = g

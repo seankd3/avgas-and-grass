@@ -400,7 +400,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       }
       {
         const { y } = section(3.635, t, -1)
-        knob(body, m.rim, [s * 3.635, y + 0.03, z], [s * 3.605, y - 0.022, z], 0.0165, 0.0165, 0.005).scale.z = 0.42
+        knob(body, m.metal, [s * 3.632, y + 0.03, z], [s * 3.611, y - 0.012, z], 0.0145, 0.0135, 0.004).scale.z = 0.42
         const plate = block(body, m.yellow, s * 3.625, section(3.625, t, -1).y - 0.0005, z, 0.1, 0.005, 0.09, 0.002)
         plate.rotation.z = s * dihedral
       }
@@ -435,16 +435,17 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       // a sprung ring, behind a clear cover that carries on the pod's own curve.
       const face = leadingZ - 0.03
       const ring = (grow: number, z: number, j: number): [number, number] => {
-        const a = (j * Math.PI) / 24, c = Math.cos(a), d = Math.sin(a)
-        const w = 0.178 + grow, tall = 0.05 + grow
-        const r = ((Math.abs(c) / w) ** 5 + (Math.abs(d) / tall) ** 5) ** -0.2
-        return [-3.98 + r * c, h + r * d + 0.04 * Math.max(0, z - face)]
+        // Straight sides joined by quarter rounds, twelve steps to each.
+        const a = (j * Math.PI) / 24, turn = 0.036 + Math.max(-0.034, grow), k = j % 12 === 0 ? 0 : 1
+        const c = Math.cos(a), d = Math.sin(a)
+        const x = Math.sign(k ? c : Math.round(c)) * (0.142 + Math.min(0, grow + 0.034)), y = Math.sign(k ? d : Math.round(d)) * Math.max(0.0001, 0.014 + Math.min(0, grow + 0.034))
+        return [-3.98 + x + turn * c, h + y + turn * d + 0.04 * Math.max(0, z - face)]
       }
       const shell = [[0.022, 0.1], [0.018, 0.06], [0.012, 0.03], [0.007, 0.012], [0.003, 0.004], [0, 0], [-0.003, 0.0005]]
       loft(body, m.yellow, shell.length, 49, (i, j) => [...ring(shell[i][0], face + shell[i][1], j), face + shell[i][1], i / 6, j / 48])
       loft(body, m.rim, 3, 49, (i, j) => {
         const [x, y] = ring(-0.003, face, j), f = i === 2 ? 0 : 1
-        return [-3.98 + (x + 3.98) * f, h + (y - h) * f, i ? face + 0.034 : face, i / 2, j / 48]
+        return [-3.98 + (x + 3.98) * f, h + (y - h) * f, i ? face + 0.0265 : face, i / 2, j / 48]
       })
       const cover = [[-0.004, 0.001], [-0.007, -0.004], [-0.014, -0.0085], [-0.026, -0.011], [-0.05, -0.012]]
       loft(body, m.glass, cover.length, 49, (i, j) => {
@@ -454,10 +455,10 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       for (const { x } of anchors.landingLamps) {
         // The bowl, its frosted reflector and the ribbed lens.
         const bowl = [[0.047, -0.016], [0.0475, 0.001], [0.0462, 0.0036], [0.0435, 0.0036]]
-        mesh(body, new T.LatheGeometry(bowl.map(([r, d]) => new T.Vector2(r, d)), 32).rotateX(-Math.PI / 2), m.metal, x, h, face + 0.018)
-        mesh(body, lens(), m.polish, x, h, face + 0.02)
+        mesh(body, new T.LatheGeometry(bowl.map(([r, d]) => new T.Vector2(r, d)), 32).rotateX(-Math.PI / 2), m.metal, x, h, face + 0.012)
+        mesh(body, lens(), m.polish, x, h, face + 0.0125)
         for (const a of [0.8, 2.34, 3.94, 5.48])
-          knob(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.033], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.026], 0.0042)
+          knob(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.027], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.021], 0.0042)
       }
       for (const j of [3, 9, 15, 21, 27, 33, 39, 45]) {
         const [x, y] = ring(0.0016, face, j)

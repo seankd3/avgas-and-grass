@@ -53,7 +53,7 @@ it('keeps the assembled Cub batched with reachable controls', () => {
       const cost = budget(model.root)
       console.log(p.wheels, cost)
       expect(cost.calls).toBeLessThanOrEqual(51)
-      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 225000 : 230000)
+      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 230000 : 235000)
       p.swap()
     }
     model.pose(p, panel, 0, false, true)

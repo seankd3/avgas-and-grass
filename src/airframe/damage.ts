@@ -20,11 +20,11 @@ function ductTape() {
   c.fillStyle = '#c3c5c5'
   c.fillRect(0, 0, 256, 128)
   for (let x = 0; x < 256; x += 4) {
-    c.fillStyle = x % 8 ? '#7f838526' : '#ffffff2c'
+    c.fillStyle = x % 8 ? '#7f838514' : '#ffffff16'
     c.fillRect(x, 0, 1.5, 128)
   }
   for (let y = 0; y < 128; y += 6) {
-    c.fillStyle = '#7f83851c'
+    c.fillStyle = '#7f838512'
     c.fillRect(0, y, 256, 1.5)
   }
   for (let i = 0; i < 26; i++) {
@@ -270,6 +270,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         const k = i * rows + j
         if (i && j) index.push(k - rows - 1, k - 1, k, k - rows - 1, k, k - rows)
       }
+    // A wing is looked down on and a side looked in on, so the strip may be wound either way: face it out.
+    const [p, q, r] = index.slice(0, 3).map((k) => new T.Vector3().fromArray(position, 3 * k))
+    if (q.sub(p).cross(r.sub(p)).dot(new T.Vector3().fromArray(normal)) < 0) index.reverse()
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(position, 3))
     g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))

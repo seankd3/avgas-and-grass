@@ -127,12 +127,13 @@ export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell,
   const { front, back, top, bottom, sill, x } = jamb
   // Steel strap hinges in the airframe's paint: five rolled knuckles on one pin, and thin leaves that
   // lie on the skin. Above the window the leaves stay on the frame tubes, clear of the glass.
-  const leaf = (parent: T.Group, z: number, from: number, to: number, long: number, screws: number) => {
-    const plate = 0.0026
-    block(parent, m.yellow, x + 0.0005 + plate / 2, (from + to) / 2, z, plate, Math.abs(to - from), long, 0.0011)
+  const leaf = (parent: T.Group, z: number, from: number, to: number, long: number, screws: number, face = x + 0.0004) => {
+    // `face` is the outside of the leaf; its back is let into what it lies on.
+    const plate = 0.0064
+    block(parent, m.yellow, face - plate / 2, (from + to) / 2, z, plate, Math.abs(to - from), long, 0.0011)
     for (let i = 0; i < screws; i++) {
       const y = T.MathUtils.lerp(from, to, 0.62), d = screws > 1 ? (i / (screws - 1) - 0.5) * (long - 0.017) : 0
-      knob(parent, m.metal, [x - 0.004, y, z + d], [x + 0.0046, y, z + d], 0.0042, 0.0038, 0.0009)
+      knob(parent, m.metal, [face - 0.004, y, z + d], [face + 0.0015, y, z + d], 0.0042, 0.0038, 0.0009)
     }
   }
   for (const [panel, y, sign] of [[doorUpper, top, -1], [doorLower, bottom, 1]] as const) {
@@ -146,7 +147,7 @@ export function doorHardware(body: T.Group, { doorUpper, doorLower }: Clamshell,
       if (sign > 0) {
         leaf(panel, z, y + 0.004, y + 0.05, 0.124, 3)
         leaf(body, z, y - 0.004, y - 0.016, 0.13, 2)
-      } else leaf(body, z, y + 0.008, y + 0.031, 0.13, 3)
+      } else leaf(body, z, y + 0.008, y + 0.031, 0.13, 3, x + 0.0165)
     }
   }
   for (const z of [front, back])

@@ -117,8 +117,8 @@ function faces() {
         10,
       )
       // Legends stand where no hand rests: here in the gap under the scale.
-      print('AIRSPEED', 0, 44, 11.5)
-      print('KNOTS', 0, 58, 11.5)
+      print('AIRSPEED', 0, 43, 10)
+      print('KNOTS', 0, 56, 10)
     } else if (i === 1) {
       ticks(
         49,
@@ -181,10 +181,10 @@ function faces() {
         (j) => String(j * 5),
         10,
       )
-      print('OIL TEMP', 0, -43, 11)
-      print('°F', 0, -30, 11)
-      print('PSI', 0, 31, 11)
-      print('OIL PRESS', 0, 44, 11)
+      // Between the two scales, where neither hand can reach.
+      print('TEMP °F', -72, -6.5, 10.5)
+      print('PRESS PSI', -70, 6.5, 10.5)
+      print('OIL', 74, 0, 15)
     } else {
       ticks(
         12,
@@ -256,7 +256,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     rod(fixed, m.metal, [x, 0, 0.013], [x, 0, 0.014], 0.002)
     if (i === 1 || i === 3) {
       knob(fixed, m.rim, [x - 0.039, -0.036, 0.008], [x - 0.039, -0.036, 0.026], 0.006, 0.007)
-      rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.0264], 0.004)
+      rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.0264], 0.004, 0.004, 20)
     }
   }
   // Each hand drops a thin shadow on its face, down and right of the windshield

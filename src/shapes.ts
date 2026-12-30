@@ -69,8 +69,13 @@ export function knob(p: Parent, c: Paint, a: number[], b: number[], r: number, r
   // The ring just inside each edge keeps the flat ends and the barrel flat up to the round.
   const half = (r: number) => (small ? [[0, 0], [r - e, 0], [r, e]] : [[0, 0], [r - 1.3 * e, 0], [r - 0.3 * e, 0.3 * e], [r, 1.3 * e]])
   const section = [...half(r).map(([x, y]) => [x, y - h]), ...half(r2).map(([x, y]) => [x, h - y]).reverse()]
-  const sides = Math.max(small ? 10 : 16, around(Math.max(r, r2), 0.00025))
-  return between(p, new T.LatheGeometry(section.map(([x, y]) => new T.Vector2(Math.max(0, x), y)), sides), c, a, b)
+  const sides = Math.max(small ? 14 : 16, around(Math.max(r, r2), 0.00025))
+  const g = new T.LatheGeometry(section.map(([x, y]) => new T.Vector2(Math.max(0, x), y)), sides)
+  // Unwrap it at true size, so the grain of the metal is not drawn out along the barrel.
+  const { uv } = g.attributes, round = Math.max(1, Math.round((2 * Math.PI * Math.max(r, r2)) / 0.05)) * 0.5
+  const run = section.map((_, i) => section.slice(1, i + 1).reduce((sum, q, k) => sum + Math.hypot(q[0] - section[k][0], q[1] - section[k][1]), 0) / 0.1)
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * round, run[i % section.length])
+  return between(p, g, c, a, b)
 }
 /** A small block with rounded edges, for a hand's own distance. */
 export function block(p: Parent, c: Paint, x: number, y: number, z: number, w: number, h: number, d: number, edge = 0.0015) {

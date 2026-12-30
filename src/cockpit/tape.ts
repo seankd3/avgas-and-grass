@@ -15,6 +15,7 @@ import { group, knob, mesh } from '../shapes'
 import { prompt } from '../ui/bindings'
 import { Deck, keys, wow, type DeckKey } from './deck'
 import type { CockpitControls } from './interaction'
+import { cabinLight } from './materials'
 
 // ── The machine ──
 
@@ -99,7 +100,7 @@ function finishes(shell: number) {
     c.fillRect(px + x, py + y, side < 2 ? 2 + rng() * 20 : 1.4, side < 2 ? 1.4 : 2 + rng() * 20)
   }
   const brushed = (name: Finish) => {
-    fill(name, '#b9b8b2', 0.34, 1)
+    fill(name, '#a3a29c', 0.38, 1)
     const [x, y, w, h] = sheet[name]
     for (let i = 0; i < 700; i++) {
       c.fillStyle = i % 2 ? '#ffffff26' : '#3a393522'
@@ -232,7 +233,7 @@ function finishes(shell: number) {
   const map = new T.CanvasTexture(surface), gloss = new T.CanvasTexture(response)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 8
-  return new T.MeshStandardMaterial({ map, roughnessMap: gloss, metalnessMap: gloss, metalness: 1, vertexColors: true })
+  return new T.MeshStandardMaterial({ map, roughnessMap: gloss, metalnessMap: gloss, metalness: 1, vertexColors: true, envMap: cabinLight(), envMapIntensity: 0.7 })
 }
 /** Lays a piece's own unwrap on its part of the sheet, in its own colour. */
 function wear(g: T.BufferGeometry, finish: Finish, color = 0xffffff) {
@@ -264,7 +265,7 @@ function fuse(part: T.Group, paint: T.Material) {
 function machine(shell: number) {
   const root = new T.Group()
   root.name = 'tape player'
-  const paint = finishes(shell), black = 0x3a3b3b, worn = 0xa79f8c
+  const paint = finishes(shell), black = 0x3a3b3b, worn = 0xd6cfbd
   const labels = Object.fromEntries(tapes.map((t) => [t.id, label(t.id)])) as Record<TapeId, T.MeshStandardMaterial>
   const solid = (parent: T.Group, finish: Finish, color: number, x: number, y: number, z: number, w: number, h: number, d: number, edge = 0.0015, steps = 1) =>
     mesh(parent, wear(new RoundedBoxGeometry(w, h, d, steps, Math.min(edge, w * 0.49, h * 0.49, d * 0.49)), finish, color), paint, x, y, z)

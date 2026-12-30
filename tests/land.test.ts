@@ -171,12 +171,13 @@ it('finds fresh water from its index at every seam and never wraps around an edg
 })
 
 it('hands the terrain its plants, gravel, snow and ice without shifting them', () => {
-  const { hydro, surface, relief, dispose } = createTerrainFields()!
+  const { cover, relief, dispose } = createTerrainFields()!
   let disposed = 0
-  for (const texture of [hydro, surface, relief]) texture.addEventListener('dispose', () => disposed++)
-  expect(hydro.image.width).toBe(coverWidth)
+  for (const texture of [cover, relief]) texture.addEventListener('dispose', () => disposed++)
+  expect(cover.image.width).toBe(coverWidth)
   expect(relief.image.width).toBe(surveyWidth)
-  const h = hydro.image.data as Uint8Array, s = surface.image.data as Uint8Array
+  const layer = 4 * coverWidth * coverWidth, bytes = cover.image.data as Uint8Array
+  const h = bytes.subarray(0, layer), s = bytes.subarray(layer, 2 * layer)
   const peak = Array(8).fill(0)
   for (let j = 0; j < coverWidth; j += 22)
     for (let i = 0; i < coverWidth; i += 22) {
@@ -194,8 +195,11 @@ it('hands the terrain its plants, gravel, snow and ice without shifting them', (
     }
   // The last is burnt ground, which a wet coast may lack.
   expect(Math.min(...peak.slice(0, 7))).toBeGreaterThan(60)
+  // The roads lie in the third, as the game reads them from the survey.
+  const w = bytes.subarray(2 * layer), n = coverWidth * coverWidth
+  for (let i = 0; i < n; i += 97) if (w[4 * i] !== data.ways![i] || w[4 * i + 1] !== data.ways![n + i]) throw Error(`Misplaced road at ${i}`)
   dispose()
-  expect(disposed).toBe(3)
+  expect(disposed).toBe(2)
 })
 
 it('runs on past the close survey without a cliff, across the whole of the map', () => {

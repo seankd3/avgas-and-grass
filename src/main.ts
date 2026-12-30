@@ -4,24 +4,48 @@ import * as T from 'three'
 import { createPipeline, defaultQuality, quality } from './render'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
+import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
-import { createGpuTimer, createPerfTelemetry } from './render/telemetry'
-import { Plane, heelBrakes, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldReady } from './land'
+import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
+import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
+import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
+import { createTracks } from './fx/tracks'
+import { Drifts } from './sim/drifts'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
+import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
+import { arrivals } from './env/arrival'
 import { loadPlants } from './env/flora/atlas'
-import { createDog } from './dog'
-import { createWildlife } from './wildlife'
-import { collisions } from './collision'
+import { createDog, terrain } from './dog'
+import type { Footing } from './career/people'
+import { rooms } from './render/rooms'
+import { castShade } from './env/shade'
+import { sides } from './places/solid'
+import { fires } from './fx/flame'
+import { blaze } from './player/blaze'
+import { createWildlife, type Env as WildlifeEnv } from './wildlife'
+import { Against, collisions, standing } from './collision'
+import { walkMap } from './wildlife/paths'
+import { trails, trailsReady } from './wildlife/trails'
+import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
+import { country } from './audio/country'
+import { brokenStems } from './trees/broken'
+import { fallenTrees } from './trees/fallen'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
+import { bindings, prompt, type Place } from './ui/bindings'
+import { comfort, comfortSettings, textSizes } from './ui/comfort'
+import { createSettings } from './ui/settings'
+import { listControls } from './ui/tree'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { waveAt } from './env/water/seaWaves'
+import type { Swell } from './sim/floats'
+import { chaseView } from './player/chase'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
 import { createField } from './build'
@@ -29,17 +53,25 @@ import { orders } from './build/orders'
 import { bayFloor } from './build/outfit'
 import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
-import { hangarBay } from './places/hangar'
+import { hangarBay, hangarRoof, shopStations } from './places/hangar'
 import type { Live } from './live'
-import { presets, type Preset } from './weather/atmosphere'
-import { cloudDrift } from './weather/fronts'
+import { presets, type Preset, type Regional } from './weather/atmosphere'
+import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
+import { thunder } from './weather/thunder'
+import { creaky, quiet, softAudio, softSound } from './weather/softAudio'
+import { muddyBoots, soil } from './fx/mud'
 import { createCareer, type FuelPort } from './career'
 import { tankLimit } from './career/machine'
+import { saveKey } from './career/save'
 import { cargoJolt } from './career/loadsheet'
 import { aboard, changed } from './career/aboard'
 import * as Damage from './sim/damage'
+import { Jolts } from './sim/jolt'
 import { DamageSound } from './audio/damage'
+import { country as echoLand, snowHush } from './audio/echo'
+import { depthInside, hangarRoom, roomUnder, Surroundings, type Room } from './audio/rooms'
+import { snowLoadPa } from './build/machines'
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -49,7 +81,6 @@ type Carry = {
   pad: Xbox
   sound: Sound
   live: Live
-  game: Snapshot
   // The world and the airplane are rebuilt only when their own code changed, since building the
   // forest and terrain takes seconds. These identify which build functions made the carried ones.
   scene: T.Scene
@@ -94,7 +125,7 @@ const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
 if (worldReady) {
   try {
-    await worldReady
+    await Promise.all([worldReady, trailsReady])
   } catch (error) {
     $('loading').textContent = 'Could not load the simulated world. Reload to try again.'
     throw error
@@ -117,6 +148,7 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
+const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), { scene, soil: world.soil })
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -135,10 +167,11 @@ const pipeline = createPipeline(
   scene,
   aircraftModel.root,
   world.weather.sun,
-  { ...activeQuality, temporal: temporalAA },
+  { ...activeQuality, temporal: temporalAA, fsr: fsrUpscale },
   world.prepareReflection,
   world.clouds,
 )
+arrivals(scene, camera, p)
 // The career: jobs on the office corkboard, the kneeboard, cargo, the radio and the logbook.
 // The wing tanks are owned by the on-foot module (src/player), which is created below; until then
 // they read empty. The career's load sheet, fuel stands and gauge all go through this port.
@@ -160,6 +193,11 @@ let stageLock: StageLock | null = null
 let preLockWeather: { mode: ReturnType<typeof world.weather.snapshotMode>; preset: string } | null = null
 const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
+// What people on foot walk on and around, once there is a world to collide with.
+let footing: Footing | undefined
+const wayOn = { x: 0, z: 0 }
+/** Standing on the land or on lake ice. */
+const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -171,21 +209,31 @@ const career = createCareer(scene, {
     return {
       ...p.balance, grossKg: p.mass, companionKg: p.load.passenger,
       baggageKg: onFoot.stowed().reduce((sum, item) => sum + item.kg, 0),
-      wx, wz, wetness: p.surfaceWetness, temperatureC: temp - 0.0065 * Math.max(0, p.y),
-      power: faults.power * faults.thrust, grounded: faults.seized,
+      wx, wz, wetness: p.surfaceWetness, going: tracks.at(p.x, p.z, false), temperatureC: temp - 0.0065 * Math.max(0, p.y),
+      skis: p.skis, power: faults.power * faults.thrust, grounded: faults.seized,
     }
   },
   strips,
   altitude,
+  going: (x, z, reach) => tracks.at(x, z, true, reach),
   obstacles: world.obstacles,
   storage: localStorage,
+  // A wreck or a mauling is not somewhere to come back to.
+  parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
   muted: () => sound.muted,
-  radioOut: () => sound.mixer?.input,
-  // People beside the player: on the intercom in the cabin, or in the open air.
+  radioOut: () => sound.mixer?.voices,
+  // People: on the intercom when aboard, or out in the air, which the cabin muffles.
   people: () => {
     const intercom = sound.bus('radio'),
-      room = sound.bus('effects')
-    return intercom && room ? { intercom, room } : undefined
+      outside = sound.bus('people')
+    return intercom && outside ? { intercom, outside } : undefined
+  },
+  footing: () => footing,
+  // Those coming to the pilot share the dog's and the bears' way round things.
+  guide: (from, to) => {
+    const me = mode === 'walk' ? onFoot.feet() : undefined
+    if (!me || Math.hypot(to.x - me.x, to.z - me.z) > 3) return
+    return ways.toward(from.x, altitude(from.x, from.z), from.z, wayOn) ? wayOn : undefined
   },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
@@ -194,6 +242,8 @@ const career = createCareer(scene, {
   quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
+  cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
+  wind: (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out),
   // The weather the pilot is flying in: fares and story scenes read it.
   weather: () => {
     const c = world.weather.conditions
@@ -208,7 +258,14 @@ const career = createCareer(scene, {
 })
 career.attachCockpit(aircraftModel.root)
 if (carried.career) career.restore(carried.career)
-const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles)
+tracks.restore(career.model().state.tracks)
+// Marks age by the weather over the airplane, including any the pilot slept through.
+const trackAir = (minutes: number) =>
+  career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) }, minutes).conditions
+const collision = keepWorld ? carried.collision! : await collisions(world.obstacles, career.obstacles, brokenStems)
+brokenStems.restore(career.model().state.brokenTrees)
+scene.getObjectByName('broken trees')?.removeFromParent()
+const timber = fallenTrees(scene, brokenStems, altitude, world.prototypes)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
 world.weather.stripWind = (strip) => {
@@ -218,14 +275,20 @@ world.weather.stripWind = (strip) => {
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
 function weatherDirector() {
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
-  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg, w.drift)
+  world.weather.followFront(w.conditions, !!stageLock, sky.next ? 0.5 : 0, w.altimeterInHg)
   sky.preset = w.preset
   sky.next = now + 0.5
 }
+if (!keepWorld) {
+  const origin = cloudOrigin(career.model().state.seed, career.time().minutes)
+  world.weather.driftX = origin.x
+  world.weather.driftZ = origin.z
+}
+const overhead: Regional = (x, z, elevationM, out) => career.model().frontOver(x, z, elevationM, out)
+world.weather.regional = () => autoWeather() ? overhead : undefined
 weatherDirector()
 // Frees GPU memory and physics for a world or model that is being replaced.
 function release(root: T.Object3D, physics?: { dispose(): void }) {
@@ -265,17 +328,65 @@ const damageSound = new DamageSound(() => {
     bus = sound.bus('environment')
   return ctx && bus ? { ctx, bus } : undefined
 })
+// The land's echoes and the rooms, built with the sound's context.
+let surroundings: Surroundings | undefined, surroundingsOn: BaseAudioContext | undefined
+const hushAt = (y: number) => {
+  const c = world.weather.conditions
+  return snowHush(snowLoadPa({ snow: c.snow, tempC: c.temp - 0.0065 * Math.max(0, y), y }, world.season()))
+}
+const listening = { ear: camera.position, right: { x: 1, z: 0 }, room: undefined as Room | undefined, inside: 0, hush: 0 }
+let lookAgain = 0 // which room and how much snow, ten times a second
+function hearPlace() {
+  const ctx = sound.context, mix = sound.mixer
+  if (ctx !== surroundingsOn) {
+    surroundings?.dispose()
+    surroundings = ctx && mix ? new Surroundings(ctx, mix, echoLand(hushAt)) : undefined
+    surroundingsOn = ctx
+    surroundings?.prepare(hangarRoom)
+  }
+  const at = camera.position, e = camera.matrixWorld.elements, level = Math.hypot(e[0], e[2]) || 1
+  listening.right.x = e[0] / level
+  listening.right.z = e[2] / level
+  if (ctx && ctx.currentTime < lookAgain && ctx.currentTime > lookAgain - 1) return surroundings?.update(listening)
+  lookAgain = (ctx?.currentTime ?? 0) + 0.1
+  const roof = world.weather.shelters.at(at)
+  listening.room = roof && roomUnder(roof)
+  listening.inside = roof ? depthInside(roof, at) : 0
+  listening.hush = hushAt(at.y)
+  surroundings?.update(listening)
+}
 // Window listeners are removed when this module is swapped out.
 const off: (() => void)[] = []
 function on<K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) {
   addEventListener(type, fn)
   off.push(() => removeEventListener(type, fn))
 }
+// What stands in the way of anyone on foot but the pilot, and the one walking map they share.
+const solids = standing(world.obstacles, career.obstacles, aircraftModel.root, brokenStems)
+const ways = walkMap({
+  height: altitude, clear: solids.clear, open: solids.open,
+  depth: (x, z, y) => { const w = contact(x, z, world.season(), y); return w.ice ? 0 : w.top - y },
+})
+off.push(
+  comfortSettings.watch((c) => {
+    document.documentElement.style.setProperty('--text', String(textSizes[c.text]))
+    sound.levels = c
+  }),
+)
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
-const wildlife = createWildlife(scene, { altitude, obstacles: world.obstacles, sound })
+const wildlife = createWildlife(scene, {
+  altitude, obstacles: world.obstacles, sound, solids, ways, trails, kills: () => (career.model().state.kills ??= []),
+  print: tracks.print,
+})
+// Loons, wolves, mosquitoes and the rest that are heard and not seen.
+const wild = soundscape(sound, career.model().state.seed, country)
+footing = terrain(aircraftModel.root, {
+  season: world.season, blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, standing: solids,
+})
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
-  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound,
+  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound, standing: solids, ways,
+  print: (x, z, dx, dz) => tracks.print('dog', x, z, dx, dz),
 })
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
@@ -313,24 +424,56 @@ const onFoot = await walkAround({
   // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
   // is carried and loaded on foot.
   // Before them, what the pilot has built: a switch to throw or a stove to stoke (src/build).
-  use: () => field.use() ?? fieldRepair() ?? career.interact(),
-  usable: () => field.usable() || canFieldRepair() || !!career.hovered(),
+  use: () => tapePlayers.use() ?? field.use() ?? fieldRepair() ?? career.interact(),
+  usable: () => tapePlayers.usable() || field.usable() || canFieldRepair() || !!career.hovered(),
   exposure: (feet, seated) => exposure(feet, seated),
   busy: () => field.busy(),
+  floats: () => career.model().state.upgrades.includes('floats'),
+  skis: () => career.model().state.upgrades.includes('skis'),
+  moved: () => aircraftModel.place(p),
+  snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
+  ground: tracks,
+  tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
+  footfall: (feet, facing, kg, speed, shod) => {
+    // Not on a floor, a porch or a wing.
+    const water = contact(feet.x, feet.z, world.season())
+    const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
+    if (onGround(feet)) {
+      if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
+      else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+      muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg, shod).depth, wading)
+    } else if (wading) muddyBoots(world.weather, { soak: 0, fresh: 0 }, 0, wading)
+  },
   // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
   fueled: (liters) => career.notify({ type: 'refueled', liters }),
   // The gascolator drain under the cowl: sumping on foot clears the systems' water.
   sump: () => drainSump(systems),
   freight: career.freight,
+  weatherAt: (at) => {
+    if (world.weather.shelters.at(at)) return { rain: 0, windX: 0, windZ: 0 }
+    const { rain, wx, wz } = world.weather.conditions
+    return { rain, windX: wx, windZ: wz }
+  },
+  timber: (x, z) => treesNear(x, z, 9) > 0,
+  woodWet: () => world.weather.wetness,
 })
 pipeline.setViewModel(onFoot.viewRig)
+rooms.lightAll(onFoot.viewRig)
+rooms.lightAll(dog.mesh)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
 // and the report of the gun startles nearby wildlife even on a warning shot.
 onFoot.addTarget(wildlife.target)
 onFoot.onHit(wildlife.onHit)
 onFoot.onShot(wildlife.notifyShot)
+onFoot.onShot(() => wild.hush.startle())
 fuelPort = onFoot.tanks
 // ── end on foot ──
+function treesNear(x: number, z: number, r: number) {
+  let n = 0
+  for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
+  if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
+  return n
+}
 // ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
 const outfit = {
@@ -350,6 +493,8 @@ const outfit = {
     }
   },
 }
+// The settlements' walls shade the ground beyond the live shadow map. Trees have their own stamp there.
+castShade('places', world.obstacles.filter((o) => o.h > 1.8 && !(o.w === o.d && o.w < 4.5 && o.h > 4)).map(sides))
 const field = createField({
   outfit,
   shopAudio: () => {
@@ -376,43 +521,47 @@ const field = createField({
   walking: () => mode === 'walk' && !modal,
   feet: () => onFoot.feet(),
   yaw: () => onFoot.yaw(),
-  solids: (list) => onFoot.solids(list),
-  built: (list) => (collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list),
+  solids: (list) => (onFoot.solids(list), solids.setParts(list)),
+  built: (list) => {
+    ;(collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list)
+    castShade('builds', list.map(sides))
+  },
   stakes: (list) => nav.stakes(list),
   // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
-  timber: (x, z, r) => {
-    let n = 0
-    for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
-    if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
-    return n
-  },
+  timber: treesNear,
   keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
   // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
   workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
 })
+// The cassette players (src/cockpit/tape.ts): one on the dash, one on the hangar workbench.
+const [, benchX, benchZ] = shopStations.find(([id]) => id === 'workbench')!
+const benchTop = outfit.hangarPose(benchX + 0.12, benchZ - 0.05, 0)
+const tapePlayers = createTapes({
+  aircraft: aircraftModel.root, scene, controls: cockpitControls, sound,
+  bench: { ...benchTop, y: benchTop.y + 0.92 },
+  indoors: (at) => world.weather.shelters.at(at)?.kind === 'hangar',
+})
+const tapeFrame: TapeFrame = { run: false, seated: false, door: 0, volts: 0, camera }
 // A drawing saved in the Workshop in another tab is in the build list at once.
 on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock())
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
 // built shelter's air, the hangar, or the open weather; water to wade in; radiant heat from stoves
-// and heaters that are really burning and powered.
+// and heaters that are really burning and powered. Falling rain asks the same roofs.
+const { shelters } = world.weather
+shelters.fixed = [
+  hangarRoof(strips[0]),
+  ...career.obstacles.map(o => ({ kind: 'cabin' as const, x: o.x, z: o.z, yaw: 0, halfX: o.w / 2, halfZ: o.d / 2, floor: o.y - 0.3, top: o.y + o.h })),
+]
+shelters.built = field.roofs
+const peal = thunder(world.weather.lightning)
+// Blowing snow, and what the wheels are rolling through.
+const softBeds = softAudio(), softLevels = quiet()
 const chest = new T.Vector3()
-// A built shelter or the hangar over a 3D point (including roof height).
-function coverAt(point: T.Vector3) {
-  const shelter = field.shelterAt(point)
-  if (shelter) return shelter
-  if (
-    Math.abs(point.x - hangarAt.x) < hangarBay.width / 2 &&
-    Math.abs(point.z - hangarAt.z) < hangarBay.depth / 2 &&
-    point.y >= strips[0].y - 0.5 &&
-    point.y <= strips[0].y + 6.5
-  )
-    return 'hangar' as const
-}
-// A built shelter or the hangar over someone standing at `feet`, shared by the body and the ears.
+// The roof over someone standing at `feet`, shared by the body and the ears.
 // Leaves `chest` at their chest.
 function cover(feet: T.Vector3) {
   chest.set(feet.x, feet.y + 1.1, feet.z)
-  return coverAt(chest)
+  return shelters.at(chest)
 }
 function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> {
   const c = world.weather.conditions
@@ -424,12 +573,12 @@ function exposure(feet: T.Vector3, seated: boolean): Omit<Exposure, 'activity'> 
     return { airTempC: air + 3 + 26 * systems.read.defrost, windMs: 0.3, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: 0 }
   }
   const roof = cover(feet)
-  const radiant = field.radiantAt(chest)
+  const radiant = Math.min(1500, field.radiantAt(chest) + onFoot.fireHeatAt(chest))
   const w = contact(feet.x, feet.z, world.season(), altitude(feet.x, feet.z))
   const immersion = w.ice ? 0 : clamp((w.top - feet.y) / 1.7)
-  if (roof === 'hangar')
-    return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
-  if (roof) return { airTempC: roof.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
+  if (roof?.airTempC !== undefined)
+    return { airTempC: roof.airTempC, windMs: 0, rain: 0, snow: 0, immersion, waterTempC: water, radiantWm2: radiant }
+  if (roof) return { airTempC: air + 2, windMs: 0.4, rain: 0, snow: 0, immersion: 0, waterTempC: water, radiantWm2: radiant }
   const sun = 1000 * Math.max(0, world.weather.clock.sun.y) * (1 - 0.75 * Math.min(1, c.cover))
   return { airTempC: air, windMs: Math.hypot(c.wx, c.wz), rain: c.rain, snow: c.snow, immersion, waterTempC: water, radiantWm2: radiant + 0.35 * sun }
 }
@@ -456,8 +605,8 @@ const hint =
   document.getElementById('aim-hint') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'aim-hint' })
 hint.style.cssText =
-  'position:absolute;left:50%;top:calc(50% + 16px);transform:translateX(-50%);white-space:nowrap;pointer-events:none;' +
-  'z-index:2;font:500 13px/1.4 var(--mono, monospace);color:rgba(255,248,230,0.82);text-shadow:0 1px 2px #000,0 0 6px #000;'
+  'position:absolute;left:50%;top:calc(50% + 16px);transform:translateX(-50%);width:max-content;max-width:min(90vw,60em);text-align:center;overflow-wrap:anywhere;pointer-events:none;' +
+  'z-index:2;font:500 calc(13px * var(--text, 1))/1.4 var(--mono, monospace);color:rgba(255,248,230,0.82);text-shadow:0 1px 2px #000,0 0 6px #000;'
 // A subtle dark vignette while the binoculars are up, like squinting through them.
 const glasses =
   document.getElementById('binoculars') ??
@@ -465,7 +614,7 @@ const glasses =
 glasses.style.cssText =
   'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
   'background:radial-gradient(ellipse 72% 78% at 50% 50%, transparent 66%, rgba(2,3,4,0.28) 86%, rgba(2,3,4,0.5) 100%);'
-// D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
+// Y with D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
 let recentre: { orbit: number; tilt: number; t: number } | undefined
 let tilt = 0,
   orbit = 0,
@@ -476,23 +625,29 @@ const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefi
 if (carried.live && !(radio && carried.live instanceof radio))
   (carried.live as { dispose?: () => void }).dispose?.()
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
+// Lightning crackles on every radio that is on and near enough.
+world.weather.lightning.onStrike = (s) => {
+  career.strike(s)
+  live?.radio.strike(s, sound.context, sound.bus('effects'))
+}
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
-if (import.meta.env.VITE_LIVE)
-  (await import('./record/recorder')).track(() => ({
-    p,
-    mode,
-    modal,
-    cockpit,
-    orbit,
-    tilt,
-    lens,
-    binoculars,
-  }))
+const recorder = import.meta.env.VITE_LIVE
+  ? (await import('./record/recorder')).track(() => ({
+      p,
+      mode,
+      modal,
+      cockpit,
+      orbit,
+      tilt,
+      lens,
+      binoculars,
+    }))
+  : undefined
 if (live)
   // The crew radio's voice: over VHF into the headset in the cockpit, from the set on the glove outside.
   live.output = () => {
     const ctx = sound.context,
-      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'effects')
+      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'people')
     return ctx && node ? { ctx, node } : undefined
   }
 if (live)
@@ -514,7 +669,7 @@ if (live)
     pitchDeg: Math.round(p.pitch / rad),
     bankDeg: Math.round(p.bank / rad),
     ground: p.ground,
-    wheels: p.wheels,
+    wheels: p.footing,
     crash: p.crash,
     damage: Object.fromEntries(Object.entries(p.damage.parts).filter(([, v]) => v > 0.01).map(([k, v]) => [k, Math.round(v * 100) / 100])),
     distanceM: Math.round(p.distance),
@@ -596,9 +751,13 @@ on('resize', resize)
 function visible(id: string, show: boolean) {
   $(id).hidden = !show
 }
+// Knocks on their way to the player: the airplane struck, freight breaking loose.
+const jolts = new Jolts()
+const campfires = blaze(scene, (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out))
 let interpolate = false,
   lag = 0
 function setMode(next: Mode) {
+  jolts.clear()
   world.resetReadiness?.()
   frozen = false
   interpolate = false
@@ -617,7 +776,7 @@ function setMode(next: Mode) {
   visible('crosshair', mode === 'walk')
   visible('instruments', mode === 'flight')
   visible('bearing', mode === 'flight')
-  $('tire').textContent = p.wheels + ' tires'
+  $('tire').textContent = p.footing
   selectButton()
   if (next !== 'home') sound.start()
 }
@@ -632,11 +791,15 @@ function footer() {
 }
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
-  if (mode !== 'home') saveField()
+  if (mode !== 'home') field.flush()
+  career.leave()
+  career.catchUp()
   onFoot.body.reset()
   effects.reset()
   world.weather.resetAircraft()
   career.resetFlight()
+  p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
+  p.skis &&= career.model().state.upgrades.includes('skis')
   p.reset()
   aircraftModel.place(p)
   dog.reset()
@@ -645,6 +808,23 @@ function home() {
   practice = false
   from = 0
   setMode('home')
+  title()
+  const news = career.news()
+  if (strayed) news.push(`N72AK could not be set down where you left it. It is parked at ${strips[0].name}.`)
+  strayed = false
+  if (news.length)
+    dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
+      news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Understood', resume]])
+}
+function title() {
+  visible('resume', !!career.model().state.parked)
+}
+// Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
+function carryOn() {
+  career.catchUp(true)
+  if (!goOn()) return home()
+  career.play()
+  if (!p.ground) pause()
 }
 function resetSystems(how: Start, ensureFuel = false) {
   const savedCharge = systems.electrics.charge
@@ -669,6 +849,8 @@ function resetSystems(how: Start, ensureFuel = false) {
   }
 }
 function launch(origin = 0, approach = false, how = start) {
+  career.play()
+  resting = undefined
   onFoot.body.reset()
   from = strips[origin] ? origin : 0
   practice = approach
@@ -689,14 +871,14 @@ function launch(origin = 0, approach = false, how = start) {
 }
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
-  if (!p.ground || p.groundSpeed > 0.1) return
-  p.throttle = 0
+  if (!p.parked) return
   const seated = mode === 'flight' && cockpit
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
 }
 function startWalk() {
   home()
+  career.play()
   // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
   start = 'cold'
   Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
@@ -716,17 +898,18 @@ function dialog(
   title: string,
   detail: string,
   choices: [string, () => void][],
+  at = 0, // the choice to select, or -1 for none
 ) {
   modal = name
   if (name === 'orders' && document.pointerLockElement === canvas) document.exitPointerLock()
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').classList.toggle('orders', name === 'orders')
+  $('overlay').classList.toggle('orders', name === 'orders' || name === 'settings')
   keys.clear()
   drag = false
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  if (name === 'orders') $('detail').textContent = detail
+  if (name === 'orders' || name === 'settings') $('detail').textContent = detail
   else $('detail').innerHTML = detail
   $('options').replaceChildren(
     ...choices.map(([caption, action], i) => {
@@ -739,16 +922,22 @@ function dialog(
   )
   // A hidden article has no scroll box. Reset it after showing the new contents.
   $('overlay').querySelector('article')!.scrollTop = 0
-  selectButton()
+  selectButton(0, at)
+  // A page that comes back to one of its choices keeps the keyboard there too.
+  if (name === 'settings' && !usingPad && at >= 0) $('options').querySelectorAll('button')[at]?.focus()
 }
 let backToPause = false
 function dismiss() {
-  if (modal === 'orders' && ordersBack) return ordersBack()
+  if ((modal === 'orders' || modal === 'settings') && pageBack) return pageBack()
   const paused = modal === 'help' && backToPause
   resume()
   if (paused) pause()
 }
 function help() {
+  // Each action by the player's own keys and buttons, flying (f, fx) and on foot (w, wx).
+  const named = (device: 'keys' | 'pad', at: Place) => (...slots: string[]) =>
+    slots.map((s) => bindings.name(device, at, s).replace('<', '&lt;')).join(' / ')
+  const f = named('keys', 'flight'), fx = named('pad', 'flight'), w = named('keys', 'foot'), wx = named('pad', 'foot')
   backToPause = modal === 'pause'
   dialog(
     'help',
@@ -756,61 +945,80 @@ function help() {
     'Controls',
     [
       ['Action', 'Keyboard', 'Xbox'],
-      ['Throttle up / down', 'W / S', 'RT / LT'],
-      ['Nose up / down', '↓ / ↑', 'Left stick ↓ / ↑'],
-      ['Bank or steer', 'A / D or ← / →', 'Left stick ← / →'],
-      ['Rudder: tap to nudge, hold for full', 'Q / E', 'LB / RB'],
-      ['Brakes (with rudder, more on that side)', 'Space', 'A'],
-      ['Flaps down / up a notch', '. / ,', 'Hold Y + D-pad ↓ / ↑'],
-      ['Trim nose down / up', '[ / ]', 'D-pad ↑ / ↓'],
+      ['Throttle up / down', f('KeyW', 'KeyS'), fx('rt', 'lt')],
+      ['Nose up / down', f('ArrowDown', 'ArrowUp'), 'Left stick ↓ / ↑'],
+      ['Bank or steer', f('KeyA', 'KeyD') + ' or ' + f('ArrowLeft', 'ArrowRight'), 'Left stick ← / →'],
+      ['Rudder: tap to nudge, hold for full', f('KeyQ', 'KeyE'), fx('lb', 'rb')],
+      ['Brakes (with rudder, more on that side)', f('Space'), fx('a')],
+      ['Flaps down / up a notch', f('Period', 'Comma'), fx('right', 'left')],
+      ['Trim nose down / up', f('BracketLeft', 'BracketRight'), fx('up', 'down')],
       ['Look around', 'Drag mouse', 'Right stick'],
-      ['Recentre the view', '—', 'D-pad → (flying)'],
-      ['Cockpit / chase', 'C', '—'],
-      ['Stow / mount GPS', '—', 'Tap Y'],
+      ['Recentre the view', '—', 'Hold ' + fx('y') + ' + ' + fx('right')],
+      ['Binoculars', f('KeyZ'), fx('rightStick')],
+      ['Cockpit / chase', f('KeyC'), '—'],
+      ['Stow / mount GPS', '—', 'Tap ' + fx('y')],
       ['Chase zoom', 'Wheel', '—'],
-      ['Climb out', 'F', 'X, or A on the door'],
-      ['On foot: walk / sprint', 'WASD / Shift', 'Left stick / click'],
-      ['Use what the dot is on', 'E', 'A'],
-      ['Jump / crouch', 'Space / C', 'LB / B'],
-      ['Aim / fire', 'Right / left mouse', 'LT / RT'],
-      ['Reload or pour / drop', 'R / Q', 'X / D-pad ↓'],
-      ['Switch what you hold', '1 – 3', 'Y'],
-      ['On foot: field workshop', 'O', 'Menu → Field workshop'],
-      ['On foot: build / multimeter', 'V / M', 'Tap / hold D-pad →'],
-      ['Building: put down / turn', 'Click or Enter / Q E', 'A or RT / LB RB'],
-      ['Building: previous / next thing', '[ / ]', 'LT / Y'],
-      ['Building: stake strip / take down', 'X / Backspace', 'X / D-pad ↓'],
-      ['Building: save build to Workshop', 'K', '—'],
-      ['Pause / restart', 'Esc / R', 'Menu → Restart'],
-      ['Raise / lower chart', 'K', 'B'],
-      ['Work the control under the dot', 'Enter / click', 'A or click LS'],
-      ['Starter (key held on START)', 'Hold Enter on the key', 'Hold A on the key'],
-      ['Prime one stroke', 'Enter to pull, again to push', 'A to pull, A to push'],
-      ['Flap lever by hand: down / up', 'Tap / hold Enter', 'Tap / hold A'],
-      ['Mixture / friction', 'Tap Enter', 'Hold LS + left stick ↑ / ↓'],
-      ['GPS page', 'G', 'A on PAGE'],
-      ['Next waypoint', 'N', 'A on WPT'],
-      ['Plot / erase job', 'P', 'A on ENT / raised chart'],
-      ['Flight Service at GPS waypoint', 'J', '—'],
-      ['Parked: hold / divert freight for waypoint', 'Shift + J', '—'],
-      ['At origin: return waypoint freight', 'Shift + U', '—'],
-      ['Crew radio microphone', 'V', 'D-pad ←'],
-      ['Controls', 'H', 'View'],
+      ['Climb out', f('KeyF'), fx('x') + ', or ' + fx('a') + ' on the door'],
+      ['On foot: walk / sprint', ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((k) => w(k)).join(' ') + ' / ' + w('ShiftLeft'), 'Left stick / ' + wx('leftStick')],
+      ['Use what the dot is on', w('KeyE'), wx('a')],
+      ['Jump / crouch', w('Space', 'KeyC'), wx('lb', 'b')],
+      ['Aim / fire', 'Right / left mouse', wx('lt', 'rt')],
+      ['Dig, lay a board or push (empty hands)', 'Left mouse', wx('rt')],
+      ['Reload or pour / drop', w('KeyR', 'KeyQ'), wx('x', 'down')],
+      ['Switch what you hold', w('Digit1') + ', ' + w('Digit2') + ', ' + w('Digit3'), wx('y')],
+      ['On foot: field workshop', w('KeyO'), 'Menu → Field workshop'],
+      ['On foot: build / multimeter', w('KeyV', 'KeyM'), 'Tap / hold ' + wx('right')],
+      ['Building: put down / turn', 'Click or ' + w('Enter') + ' / ' + w('KeyQ') + ' ' + w('KeyE'), wx('a') + ' or ' + wx('rt') + ' / ' + wx('lb') + ' ' + wx('rb')],
+      ['Building: previous / next thing', w('BracketLeft', 'BracketRight'), wx('lt', 'y')],
+      ['Building: stake strip / take down', w('KeyX', 'Backspace'), wx('x', 'down')],
+      ['Building: save build to Workshop', w('KeyK'), '—'],
+      ['Pause / restart', 'Esc / ' + f('KeyR'), 'Menu → Restart'],
+      ['Raise / lower chart', f('KeyK'), fx('b')],
+      ['Work the control under the dot', f('Enter') + ' / click', fx('a') + ' or ' + fx('leftStick')],
+      ['Starter (key held on START)', 'Hold ' + f('Enter') + ' on the key', 'Hold ' + fx('a') + ' on the key'],
+      ['Prime one stroke', f('Enter') + ' to pull, again to push', fx('a') + ' to pull, ' + fx('a') + ' to push'],
+      ['Flap lever by hand: down / up', 'Tap / hold ' + f('Enter'), 'Tap / hold ' + fx('a')],
+      ['Mixture / friction', 'Tap ' + f('Enter'), 'Hold ' + fx('leftStick') + ' + left stick ↑ / ↓'],
+      ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
+      ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
+      ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
+      ['Flight Service at GPS waypoint', f('KeyJ'), '—'],
+      ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), '—'],
+      ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), '—'],
+      ['Crew radio microphone', f('KeyV'), fx('left')],
+      ['Controls', f('KeyH'), fx('view')],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
       .join(''),
     [['Back', dismiss]],
   )
 }
-// Where B or Escape goes from the work order page on show: one page up, or out from the first page.
-let ordersBack: (() => void) | undefined
+// Where B or Escape goes from the work order or settings page on show: one page up, or out from the
+// first page.
+let pageBack: (() => void) | undefined
+const settings = createSettings(
+  (title, detail, choices, back, at) => {
+    dialog('settings', 'Spruce Creek Air Service', title, detail, choices, at)
+    pageBack = back
+  },
+  () => {
+    resume()
+    if (backToPause) pause()
+  },
+  bindings,
+  comfortSettings,
+)
+function openSettings() {
+  backToPause = modal === 'pause'
+  settings.open()
+}
 function workOrders() {
   orders(
     field,
     outfit,
     (title, detail, choices, back) => {
       dialog('orders', 'Workshop  /  Work orders', title, detail, choices)
-      ordersBack = back
+      pageBack = back
     },
     resume,
   )
@@ -819,13 +1027,14 @@ function pause() {
   if (modal || mode === 'home') return
   dialog(
     'pause',
-    'N72AK  /  ' + p.wheels + ' tires',
+    'N72AK  /  ' + p.footing,
     'Paused',
     'Land on the gravel and brake to a full stop. Walk up to the main gear to try a different set of tires.',
     [
       ['Resume', resume],
       ...(mode === 'walk' ? [['Field workshop', workOrders] as [string, () => void]] : []),
       ['Controls', help],
+      ['Settings', openSettings],
       ['Restart', () => launch(from, practice)],
       ['Restart cold and dark', () => launch(from, false, 'cold')],
       ['Main menu', home],
@@ -861,22 +1070,42 @@ function finish() {
     nav.setJob(from, p.destination)
   }
 }
+// Progress that is not being kept is said at once, not found out later.
+let told: ReturnType<typeof career.trouble>
+function saveTrouble() {
+  const trouble = career.trouble()
+  if (trouble === told) return
+  told = trouble
+  if (trouble === 'superseded')
+    dialog('result', 'Career', 'You are playing in another tab',
+      'This career has moved on there, so nothing more is saved here. That tab has the latest progress.',
+      [['Open the latest career here', home]])
+  else if (trouble)
+    dialog('notice', 'Career', 'Your progress is not being saved',
+      'The browser has no room left to save the career. Your last save is safe. Free some space for this site, and saving starts again by itself.',
+      [['Keep playing', resume]])
+}
 function mauled() {
+  const [title, advice] = wildlife.attacker === 'moose'
+    ? ['Trampled by a moose', 'Give a moose room. If its ears go back or it walks at you, leave, and get behind a tree.']
+    : ['Mauled by a bear', 'Back away slowly from a bear that stands or huffs. Carry the shotgun loaded, and stand your ground if it charges.']
   dialog(
     'result',
     'On foot',
-    'Mauled by a bear',
-    'Back away slowly from a bear that stands or huffs. Carry the shotgun loaded, and stand your ground if it charges.',
+    title,
+    advice,
     [
       ['Walk again', startWalk],
       ['Main menu', home],
     ],
   )
 }
+$('resume').onclick = carryOn
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
 $('practice').onclick = () => launch(0, true)
 $('walk').onclick = startWalk
+$('settings').onclick = openSettings
 $('workshop').onclick = () => location.assign('./workshop.html')
 $('pause').onclick = pause
 document.querySelectorAll<HTMLButtonElement>('.help').forEach((btn) => (btn.onclick = help))
@@ -904,14 +1133,16 @@ function boardOrExit() {
 }
 
 let selected: HTMLButtonElement | undefined
-function selectButton(delta = 0) {
-  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button')
+function selectButton(delta = 0, at = 0) {
+  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button:not([hidden])')
   const last = selected ? Array.from(options).indexOf(selected) : -1
   selected?.classList.remove('pad-selected')
   selected = undefined
   if (!usingPad || (!modal && mode !== 'home')) return
-  const index = delta === 0 ? 0 : ((last < 0 ? 0 : last) + delta + options.length) % options.length
+  if (at < 0) return
+  const index = delta === 0 ? at : ((last < 0 ? 0 : last) + delta + options.length) % options.length
   selected = options[index]
+  if (!selected) return
   selected.classList.add('pad-selected')
   if (modal && modal !== 'help') selected.scrollIntoView({ block: 'nearest' })
 }
@@ -920,7 +1151,7 @@ function inputDevice(controller: boolean) {
   usingPad = controller
   document.body.classList.toggle('xbox', controller)
   $('pause').textContent = controller ? 'Menu · Pause' : 'Esc · Pause'
-  $('hudHelp').querySelector('button')!.textContent = controller ? 'View · Controls' : 'H · Controls'
+  $('hudHelp').querySelector('button')!.textContent = prompt('flight', controller, 'view', 'KeyH') + ' · Controls'
   selectButton()
 }
 let chartUp = false
@@ -928,8 +1159,11 @@ function toggleChart() {
   chartUp = nav.toggleBoard()
   if (chartUp) binoculars = false
 }
-let flapChord = false // Y has worked the flaps since it went down, so its release isn't a GPS tap
+let chord = false // Y has been used with the D-pad since it went down, so its release isn't a GPS tap
+// Whose buttons count now. Menus keep the printed ones.
+const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
 function pollController(dt: number) {
+  pad.layout = bindings.layout(modal || mode === 'home' ? 'menu' : place())
   pad.read(controllers())
   if (pad.disconnected && usingPad) {
     inputDevice(false)
@@ -941,8 +1175,15 @@ function pollController(dt: number) {
   if (mode === 'walk' && !modal) field.pad(pad, dt)
   if (!pad.active) return
   inputDevice(true)
-  if (pad.pressed(button.left)) live?.toggleMic()
-  if (pad.pressed(button.right) && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
+  if (settings.pad(pad)) return
+  // Flying, the D-pad's sides work the flap lever a notch at a time (→ lowers, ← raises), the hand
+  // going to it without the eyes. With Y held they are the crew radio and look straight ahead.
+  const seated = !modal && mode === 'flight'
+  const side = Number(pad.pressed(button.right)) - Number(pad.pressed(button.left))
+  if (seated && side && !pad.down(button.y)) cockpitControls.stepFlaps(side as 1 | -1)
+  else if (side < 0) live?.toggleMic()
+  else if (side > 0 && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
+  if (seated && side && pad.down(button.y)) chord = true
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -975,18 +1216,12 @@ function pollController(dt: number) {
     return boardOrExit()
   }
   if (pad.pressed(button.x)) return boardOrExit()
-  // Y held with the D-pad works the flap lever a notch at a time (↓ lowers, ↑ raises), the hand going
-  // to it without the eyes. Y tapped alone stows or unclips the GPS, on its release. First person
-  // only on the controller; C on the keyboard keeps the chase view.
-  const notch = pad.down(button.y) ? Number(pad.pressed(button.down)) - Number(pad.pressed(button.up)) : 0
-  if (notch && mode === 'flight') {
-    cockpitControls.stepFlaps(notch as 1 | -1)
-    flapChord = true
-  }
+  // Y tapped alone stows or unclips the GPS, on its release. First person only on the controller; C
+  // on the keyboard keeps the chase view.
   if (pad.released(button.y)) {
-    if (!flapChord && mode === 'flight' && cockpit) nav.toggleGps()
-    else if (!flapChord && mode === 'flight') changeView()
-    flapChord = false
+    if (!chord && mode === 'flight' && cockpit) nav.toggleGps()
+    else if (!chord && mode === 'flight') changeView()
+    chord = false
   }
 }
 on('pointerdown', () => inputDevice(false))
@@ -998,9 +1233,10 @@ if (live) {
 }
 on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
-  const k = e.code
-  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault()
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
+  if (settings.key(e.code)) return e.preventDefault()
+  const k = modal || mode === 'home' ? e.code : bindings.key(place(), e.code)
   inputDevice(false)
   // On foot, V builds and M takes out the multimeter (src/build); in the air they mute and talk.
   if (mode === 'walk' && !modal && field.key(k)) return e.preventDefault()
@@ -1016,7 +1252,7 @@ on('keydown', (e) => {
   if (mode === 'walk' && k === 'KeyO') return workOrders()
   if (k === 'KeyH') return help()
   if (mode === 'home') {
-    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) launch()
+    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) $('resume').hidden ? launch() : carryOn()
     return
   }
   if (k === 'Escape') return pause()
@@ -1045,8 +1281,9 @@ on('keydown', (e) => {
   keys.add(k)
 })
 on('keyup', (e) => {
-  if (e.code === 'Enter') cockpitControls.release('key', !canInteract())
-  keys.delete(e.code)
+  const k = bindings.key(place(), e.code)
+  if (k === 'Enter') cockpitControls.release('key', !canInteract())
+  keys.delete(k)
 })
 on('blur', () => {
   keys.clear()
@@ -1091,6 +1328,10 @@ function syncLoad() {
   p.vgs = career.model().kit.vgs
   if (changed(loaded, load)) p.setLoad((loaded = load))
 }
+// The waves the water is drawn with, at the moment each physics step stands for.
+let seaTime = 0
+const swell = (x: number, z: number, out: Swell) => void waveAt(x, z, seaTime, out)
+let tape: import('./record/tape').TapeRecorder | undefined // an exact replay being taped (__gg.tape)
 function tick() {
   // The airplane flies with the career's record of its damage; the engine and tanks feel it, and
   // a crash no one survived leaves the engine dead.
@@ -1103,7 +1344,6 @@ function tick() {
     water: faults.drowned,
     leak: faults.leak,
   })
-  world.weather.syncDrift(cloudDrift(career.model().state.seed, career.time().minutes))
   world.weather.advance(step, p)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
@@ -1111,15 +1351,24 @@ function tick() {
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
   // temperature where the airplane is, and the ice on the airframe.
-  p.weather.wind = world.weather.wind
+  p.weather.wind = parkedInside ? undefined : world.weather.wind
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
-  p.surfaceWetness = world.weather.wetness
-  if (mode === 'walk') return onFoot.step(step)
-  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
-  // works the flaps instead.
-  const trimPad = pad.down(button.y) ? 0 : Number(pad.down(button.down)) - Number(pad.down(button.up))
+  p.surfaceWetness = Math.max(world.weather.wetness, tracks.soak())
+  p.weather.waves = swell
+  p.weather.minutes = career.time().minutes
+  const afoot = mode === 'walk'
+  if (afoot) {
+    onFoot.step(step)
+    // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
+    const shove = onFoot.shove(step)
+    if (!systems.rpm && p.asleep && !shove) return
+    fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true, ...(shove && { shove }) })
+    return
+  }
+  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
+  const trimPad = Number(pad.down(button.down)) - Number(pad.down(button.up))
   p.trim = clamp(
     p.trim +
       step *
@@ -1145,12 +1394,20 @@ function tick() {
   // Heel brakes: A alone brakes both wheels; with a bumper held, only that side's, and switching
   // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
   Object.assign(input, heelBrakes(Number(input.brake), bumper))
+  fly(input)
+  if (p.completed || p.crash === edgeOfMap) finish()
+}
+// One step of the airplane, flown or left to stand.
+function fly(input: Controls) {
   ;(p as Plane & { flaps?: number }).flaps = cockpitControls.state.flaps
   const was = { x: p.x, y: p.y, z: p.z, heading: p.heading, pitch: p.pitch, bank: p.bank }
   const speed = p.groundSpeed, vertical = p.vy
+  tape?.before(p, input)
   p.tick(input)
+  tape?.after(p)
+  cockpitControls.hanging.step(p)
   if (cargoJolt(speed, p.pitch, (speed - p.groundSpeed) / step, (p.vy - vertical) / step) && career.shiftFreight()) {
-    onFoot.cargoThud()
+    jolts.emit(p, 0.35, 8, (gain) => onFoot.cargoThud(gain))
     syncLoad()
   }
   // A blade dug into the ground stopped the crank.
@@ -1162,30 +1419,43 @@ function tick() {
   // round the wing that caught; while it stays pressed against it, it stays where it was.
   // (A world carried over a live code swap may have been built before `struck` existed.)
   const root = aircraftModel.root
-  const struck =
+  const strike = () =>
     typeof collision.struck === 'function'
       ? collision.struck(root.position, root.quaternion)
       : collision.hits(root.position, root.quaternion)
         ? 'cabin'
         : undefined
-  if (struck) {
+  const struck = strike(), pressing = against.pressing
+  if (against.stops(!!struck) && struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
-    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * stop * 1.2
-    Object.assign(p, was)
-    p.vx *= 1 - stop
-    p.vy *= 1 - stop
-    p.vz *= 1 - stop
-    p.rollRate *= 1 - stop
-    p.pitchRate *= 1 - stop
+    // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
+    const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
+    const lost = kept === undefined ? stop : 1 - kept
+    if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
+    if (kept === undefined) Object.assign(p, was)
+    p.vx *= 1 - lost
+    p.vy *= 1 - lost
+    p.vz *= 1 - lost
+    p.rollRate *= 1 - lost
+    p.pitchRate *= 1 - lost
     aircraftModel.place(p)
+    against.settle(kept === undefined, () => !!strike())
   }
-  pressing = !!struck
-  if (p.completed || p.crash === edgeOfMap) finish()
+  // Into a moose or a caribou: it is thrown, and the airplane pays for it.
+  const met = wildlife.ram(root, p, p.mass)
+  if (met) {
+    if (met.wheel === undefined) Damage.obstacle(p.damage, p.impacts, met.what, met.speed, met.mass)
+    else Damage.waterLoad(p.damage, met.wheel, met.impulse / 0.1, 0.1)
+    if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
+  }
+  tracks.wheels(p, root)
+  soil(world.weather, p, p.speed, step)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
 const edgeOfMap = 'Beyond the map'
-let pressing = false // against a tree or building since the last step
+let parkedInside = false // out of the wind, on foot, with the airplane in the hangar or a shelter
+const against = new Against() // a tree or building it touches
 const blackout =
   document.getElementById('blackout') ??
   Object.assign(document.body.appendChild(document.createElement('div')), { id: 'blackout' })
@@ -1206,16 +1476,16 @@ function wreckStep(dt: number) {
   if (darkening > 3.5) home()
 }
 // What hit the airplane this frame: its sounds, a jolt through the seat, the pilot's injuries.
-let jolt = 0,
-  injured = 0
+let injured = 0
 function impacts(freeze: boolean) {
   const t = p.impacts
   for (const e of t.events) {
-    damageSound.play(e, p.rpm)
-    if (e.kind !== 'scrape' && e.kind !== 'tear') jolt = Math.max(jolt, e.strength)
+    const quiet = e.kind === 'scrape' || e.kind === 'tear'
+    jolts.emit(p, quiet ? 1e-3 : e.strength, 12, (gain) => damageSound.play({ ...e, strength: e.strength * gain }, p.rpm))
   }
   t.events.length = 0
-  damageSound.update(freeze ? 0 : t.scraping, freeze ? 0 : t.wet * clamp(p.speed / 8))
+  const near = mode === 'walk' ? 1 / (1 + camera.position.distanceTo(aircraftModel.root.position) / 15) : 1
+  damageSound.update(freeze ? 0 : t.scraping * near, freeze ? 0 : t.wet * clamp(p.speed / 8) * near)
   if (t.injury < injured) injured = 0
   if (t.injury > injured + 0.5) {
     if (onFoot.hurt(t.injury - injured) <= 0 && !p.crash) p.crash = 'Fatal crash'
@@ -1242,7 +1512,7 @@ function fieldRepair() {
   if (work === 'shop') return 'Needs Hank at Spruce Creek · sign the squawk sheet'
   return career.fieldRepair(work) ? fieldDone[work] : 'The toolbox has nothing for that'
 }
-// The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
+// The right stick turns the view at a rate and leaves it where it was looking. Y with D-pad → recenters.
 // Shooter-style right stick: a radial dead zone, the same rate on both axes, a response curve that
 // keeps small pushes precise, and a turn boost after the stick has been held at its edge.
 const lookRate = 3.7 // rad/s at full deflection, about 210°/s
@@ -1469,7 +1739,7 @@ function moveHead(dt: number) {
   // the number of physics steps per frame varies.
   vel.set(p.vx, p.vy, p.vz)
   // Clicked in on something inside the airplane, the head braces and the view stays rigidly with it.
-  if (!headPrimed || mode !== 'flight' || (binoculars && !lock)) {
+  if (!headPrimed || mode !== 'flight' || (binoculars && !lock) || comfort.reducedMotion) {
     headPrimed = true
     lastVel.copy(vel)
     accel.set(0, 0, 0)
@@ -1491,10 +1761,10 @@ function moveHead(dt: number) {
     push.x += Math.sin(t * 29 + 1) * 0.003 * rumble
   }
   // A blow knocks the head down and aside; a bent propeller shakes the whole cabin with the rpm.
-  if (jolt > 0) {
-    headSpeed.y -= jolt * 0.9
-    headSpeed.x += (Math.random() - 0.5) * jolt * 0.6
-    jolt = 0
+  const { hit } = jolts.felt
+  if (hit > 0) {
+    headSpeed.y -= hit * 0.9
+    headSpeed.x += (Math.random() - 0.5) * hit * 0.6
   }
   const shake = p.faults.vibration * clamp(systems.rpm / 2400)
   if (shake > 0) {
@@ -1624,7 +1894,7 @@ function updateCamera() {
       innerHeight,
     )
   } else if (mode === 'walk') {
-    onFoot.view(camera, spot)
+    onFoot.view(camera, spot, jolts.felt)
   } else if (cockpit) {
     camera.fov = lens / spot
     camera.position
@@ -1640,17 +1910,7 @@ function updateCamera() {
     // with the airplane, since a half-leveled panel is disorienting.
     levelHead(level)
   } else {
-    camera.fov = 56
-    const a = p.heading + look,
-      d = 15.2 * zoom,
-      b = clamp(0.245 - elevation - p.pitch * 0.5, -0.95, 1.37)
-    camera.position.set(
-      p.x - d * Math.sin(a) * Math.cos(b),
-      p.y + d * Math.sin(b),
-      p.z + d * Math.cos(a) * Math.cos(b),
-    )
-    camera.position.y = Math.max(camera.position.y, altitude(camera.position.x, camera.position.z) + 1)
-    camera.lookAt(p.x + 2 * Math.sin(p.heading), p.y + 0.78, p.z - 2 * Math.cos(p.heading))
+    chaseView(camera, root, look, elevation, zoom, altitude)
   }
   camera.updateProjectionMatrix()
 }
@@ -1673,9 +1933,10 @@ function hud() {
           ? 'Landing practice'
           : strips[from].name + ' → ' + p.target.name) +
       '</small>N72AK &nbsp; / &nbsp; ' +
-      p.wheels,
+      p.footing,
   )
   const label = (key: string, xbox: string) => '<b>' + (usingPad ? xbox : key) + '</b>'
+  const own = (key: string, xbox: keyof typeof button) => '<b>' + prompt('flight', usingPad, xbox, key) + '</b>'
   if (mode === 'walk') {
     html('tip', onFoot.tip(usingPad))
     return
@@ -1702,25 +1963,25 @@ function hud() {
       gauge('Heading', (360 + ((p.heading / rad) % 360)) % 360, '°') +
       gauge('Trim', Math.abs(p.trim) * 100, p.trim > 0.005 ? '% up' : p.trim < -0.005 ? '% down' : '%'),
   )
-  const power = label('W', 'RT')
-  const steer = label('A / D', 'LS ← / →')
-  const pull = label('↓', 'LS ↓')
+  const power = own('KeyW', 'rt')
+  const steer = label(prompt('flight', false, 'a', 'KeyA') + ' / ' + prompt('flight', false, 'a', 'KeyD'), 'LS ← / →')
+  const pull = label(prompt('flight', false, 'a', 'ArrowDown'), 'LS ↓')
   let tip = ''
   if (p.ground) {
-    if (runway(p.x, p.z) === p.target) tip = label('Space', 'A') + ' Hold brakes to stop on the strip'
+    if (runway(p.x, p.z) === p.target) tip = own('Space', 'a') + ' Hold brakes to stop on the strip'
     else if (p.distance < 320) tip = power + ' Taxi onto the gravel · ' + steer + ' Steer'
-    else if (p.groundSpeed < 0.1) tip = power + ' Hold to throttle up · ' + label('F', 'X') + ' Exit plane'
+    else if (p.parked) tip = power + ' Hold to throttle up · ' + own('KeyF', 'x') + ' Exit plane'
     else tip = p.speed < 19 ? power + ' Full power · ' + steer + ' Steer' : pull + ' Pull up to take off'
   } else if (p.speed < 18) tip = '<b>Low airspeed</b> · Add power and lower the nose'
   else if (p.distance < 850)
     tip =
-      label('S', 'LT') +
+      own('KeyS', 'lt') +
       ' Reduce power · Aim for 45–50 kt · ' +
       (usingPad ? 'Ease the left stick back' : 'Ease back with <b>↓</b>') +
       ' to flare'
   else if (p.time < 20)
     tip =
-      label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + label('C', 'Y') + ' Cockpit'
+      label('↓ / ↑', 'LS ↓ / ↑') + ' Nose up / down · ' + steer + ' Bank · ' + own('KeyC', 'y') + ' Cockpit'
   html('tip', tip)
 }
 const gpu = (() => {
@@ -1733,8 +1994,9 @@ let fps = 60,
   cpuMs = 0 // time spent in frame() on the main thread, to tell CPU-bound from GPU-bound
 const prevRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() },
   physRoot = { position: new T.Vector3(), quaternion: new T.Quaternion() }
-let last = performance.now(),
-  hudTimer = 0
+const frameClock = createFrameClock()
+off.push(frameClock.dispose)
+let hudTimer = 0
 // The sound follows the systems' engine: its rpm, firing, starter and warmth.
 const engineOut: EngineOutput = {
   phase: 'off',
@@ -1761,7 +2023,9 @@ const audioState: AudioState = {
 }
 const wildlifeWind = { x: 0, z: 0 }
 const wildlifeDog = { x: 0, z: 0, alert: false }
-const wildlifeEnv: { wind: typeof wildlifeWind; dog?: typeof wildlifeDog } = { wind: wildlifeWind }
+const wildlifeEnv: WildlifeEnv = { wind: wildlifeWind }
+const wildEar = { position: camera.position, quaternion: new T.Quaternion(), cabin: false }
+const wildScene: WildScene = { season: 'autumn', hour: 0, wind: 0, rain: 0, temp: 0, ear: wildEar, bear: 0, engine: 0 }
 const heard: Ambience = { rain: 0, snow: 0, wind: 0, river: 0, altitudeAgl: 0 }
 function engineSound(): EngineOutput {
   const r = systems.read
@@ -1779,11 +2043,11 @@ function frame(now: number) {
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
-  const rawRafMs = now - last
+  const rawRafMs = frameClock.tick(now)
   const dt = stageLock?.fixedDt ?? Math.min(0.1, rawRafMs / 1000)
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
-  last = now
+  if (mode !== 'home') saveTrouble()
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
@@ -1815,16 +2079,20 @@ function frame(now: number) {
     } else {
       // Sync aircraft weight & balance once per rendered frame rather than at 120 Hz.
       syncLoad()
+      rest()
+      parkedInside = mode === 'walk' && !!cover(aircraftModel.root.position)
       lag += dt
+      const drawn = simStart / 1000
       while (lag >= step && !modal) {
+        seaTime = drawn - (lag - step)
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
-        const flying = mode === 'flight'
-        if (flying) {
-          prevRoot.position.copy(physRoot.position)
-          prevRoot.quaternion.copy(physRoot.quaternion)
-        }
+        const before: Mode = mode
+        prevRoot.position.copy(physRoot.position)
+        prevRoot.quaternion.copy(physRoot.quaternion)
+        aircraftModel.place(p)
         tick()
-        if (flying && mode === 'flight') {
+        recorder?.step()
+        if (before === mode) {
           physRoot.position.copy(aircraftModel.root.position)
           physRoot.quaternion.copy(aircraftModel.root.quaternion)
           if (!interpolate) {
@@ -1841,11 +2109,11 @@ function frame(now: number) {
     stageLock.holdPlane(p)
     aircraftModel.place(p)
   }
-  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit)
+  aircraftModel.pose(p, systems.read, modal ? 0 : dt, mode === 'flight', cockpit, mode !== 'home')
   systems.pose()
   // Physics runs in fixed 120 Hz steps, and a frame can hold 2 or 4 of them. Draw the airplane
   // between its last two physics states so its motion on screen is even every frame.
-  if (interpolate && mode === 'flight' && !modal) {
+  if (interpolate && !modal) {
     const root = aircraftModel.root
     const a = clamp(lag / step)
     root.position.lerpVectors(prevRoot.position, physRoot.position, a)
@@ -1858,14 +2126,19 @@ function frame(now: number) {
   if (legStrip >= 0) p.destination = legStrip
   // ── end career routing ──
   nav.update(modal ? 0 : dt, p, from, seated)
+  if (!modal && mode !== 'home') {
+    const { hit } = jolts.update(dt, camera.position)
+    if (comfort.reducedMotion) jolts.felt.pitch = jolts.felt.yaw = jolts.felt.roll = 0
+    if (hit && !(mode === 'walk' && onFoot.aiming)) pad.knock(hit, now)
+  }
   if (!modal) moveHead(dt)
   dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
-  const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || field.hint(usingPad)) : ''
+  const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || tapePlayers.hint(usingPad) || field.hint(usingPad)) : ''
   if (hint.textContent !== words) hint.textContent = words
   weatherDirector()
   if (mode !== 'home' && !modal) binocularStep(dt)
   if (mode !== 'home' && !modal) lookAround(dt)
-  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot)
+  if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot, lag)
   if (stageLock?.gaze) {
     orbit = stageLock.gaze[0]
     tilt = stageLock.gaze[1]
@@ -1903,7 +2176,12 @@ function frame(now: number) {
   const simMs = worldStart - simStart
   // The local shadow map covers only 36 m either side of its focus.
   // Take it with the pilot when the parked Cub is left behind.
+  world.plantWind.blast(aircraftModel.root, mode !== 'home' && systems.running ? systems.rpm : 0)
   world.update(camera, mode === 'walk' ? camera.position : aircraftModel.root.position)
+  rooms.follow(scene, world.weather.sun, world.weather.incident)
+  campfires.update(modal ? 0 : dt, onFoot.fires)
+  fires.update(scene, modal ? 0 : dt, camera.position, world.weather.incident.g, world.weather.conditions)
+  timber.update(freeze ? 0 : dt, camera.position)
   // The Super Cub's sound: engine, prop, wind, gear and stall warning, panned with the pilot's head.
   audioState.power = p.throttle
   audioState.speed = p.speed
@@ -1913,7 +2191,7 @@ function frame(now: number) {
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.wheels = p.wheelContacts
-  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now)
+  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : smooth(-0.04, 0.08, p.stallMargin))
   audioState.vy = p.vy
   audioState.pitch = p.pitch
   audioState.stallMargin = p.stallMargin
@@ -1928,10 +2206,21 @@ function frame(now: number) {
         ? p.ground
           ? cover(aircraftModel.root.position)
           : undefined
-        : coverAt(camera.position)
-  Object.assign(audioState, ambience(world.weather, world.season(), camera.position, !roof ? 'open' : roof === 'hangar' ? roof : 'shelter', heard))
+        : shelters.at(camera.position)
+  const overheadCover = !roof ? 'open' : roof.kind === 'hangar' ? 'hangar' : 'shelter'
+  Object.assign(audioState, ambience(world.weather, world.season(), camera.position, overheadCover, heard))
+  softSound(world.weather, p, heard.altitudeAgl, overheadCover, mode === 'flight' && cockpit, softLevels)
+  softBeds.update(freeze || sound.muted ? undefined : sound.bus('environment'), softLevels)
+  peal(freeze || sound.muted ? undefined : sound.bus('environment'), overheadCover)
   sound.headset = cockpitControls.state.headset
   sound.update(audioState)
+  hearPlace()
+  tapeFrame.run = !freeze
+  tapeFrame.seated = seated
+  tapeFrame.door = cockpitControls.state.doorLatched ? 0 : 1
+  tapeFrame.volts = systems.read.busPowered ? systems.read.busVolts : 0
+  tapePlayers.update(freeze ? 0 : dt, tapeFrame, mode === 'walk' && !modal && !field.building)
+  systems.tape = tapePlayers.drawing
   wildlifeWind.x = world.weather.conditions.wx
   wildlifeWind.z = world.weather.conditions.wz
   if (dog.brain.mode !== 'aboard') {
@@ -1942,6 +2231,9 @@ function frame(now: number) {
   } else {
     wildlifeEnv.dog = undefined
   }
+  wildlifeEnv.sun = world.weather.clock.sun.y
+  wildlifeEnv.day = career.time().minutes / 1440
+  if (mode === 'walk') ways.update(freeze ? 0 : dt, onFoot.feet())
   wildlife.update(
     freeze ? 0 : dt,
     camera,
@@ -1950,6 +2242,16 @@ function frame(now: number) {
     ((world.weather.clock.time % 24) + 24) % 24,
     wildlifeEnv,
   )
+  wildScene.season = world.season().name
+  wildScene.hour = world.weather.clock.time
+  wildScene.wind = Math.hypot(wildlifeWind.x, wildlifeWind.z)
+  wildScene.rain = world.weather.conditions.rain
+  wildScene.temp = world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)
+  wildScene.bear = wildlife.bearNear(camera.position, 90) ? 1 : 0
+  wildScene.engine = systems.read.running ? smooth(500, 60, camera.position.distanceTo(aircraftModel.root.position)) : 0
+  camera.getWorldQuaternion(wildEar.quaternion)
+  wildEar.cabin = mode === 'flight' && cockpit
+  wild.update(freeze || mode === 'home' ? 0 : dt, wildScene)
   const priorDogMass = dog.payload
   const known = career.model().state.discoveries
   const discovery = !stageLock && !freeze && mode === 'walk' && !cockpit
@@ -1959,7 +2261,7 @@ function frame(now: number) {
   dog.update(freeze ? 0 : dt, camera, p, mode === 'walk' && !cockpit, !cockpitControls.state.doorLatched,
     world.weather.conditions, world.weather.wetness, !!stageLock, discovery?.target ?? discovery?.lead)
   if (dog.payload !== priorDogMass || !loaded) syncLoad()
-  // ── A bear that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
+  // ── A bear or a moose that reaches the pilot on foot hits them (wildlife.threat); enough blows end the walk. ──
   if (mode === 'walk' && !modal && wildlife.threat > 0 && onFoot.hurt(wildlife.threat) <= 0) mauled()
   world.weather.update(
     camera,
@@ -1968,7 +2270,12 @@ function frame(now: number) {
   )
   impacts(freeze)
   if (!modal) wreckStep(dt)
-  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk')
+  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
+    { eye: camera.position, sun: world.weather.clock.sun.y })
+  tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
+  const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
+  world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)
+  world.weather.lain.set(crust, damp, glaze, tracks.exposure.frozen ? tracks.held() : 0)
   aircraftModel.illuminate(camera, world.weather, seated, systems.read.busPowered)
   const renderStart = performance.now()
   const worldMs = renderStart - worldStart
@@ -1995,17 +2302,18 @@ function frame(now: number) {
   if (!modal) flushPerf(dt)
   raf = requestAnimationFrame(frame)
 }
-// What carries across a code swap or a reload during a live session.
+// What the career keeps of a flight or a walk, and a code swap or reload carries on from.
 type Snapshot = ReturnType<typeof snapshot>
 function snapshot() {
   return {
-    at: Date.now(),
     mode,
     cockpit,
     practice,
     from,
-    paused: modal === 'pause' || modal === 'help' || modal === 'orders',
-    plane: { ...p },
+    paused: modal === 'pause' || modal === 'help' || modal === 'orders' || modal === 'settings',
+    plane: p.snapshot(),
+    ground: altitude(p.x, p.z),
+    air: world.weather.carry(),
     switches: { ...cockpitControls.state },
     start,
     systems: systems.snapshot(),
@@ -2019,66 +2327,129 @@ function snapshot() {
     usingPad,
   }
 }
-function restore(s: Snapshot | null | undefined) {
-  onFoot.restore(s?.onFoot)
-  if (!s || Date.now() - s.at > 60000 || s.mode === 'home') return false
+// Go on from where the career left the airplane and the pilot. False if there is nowhere to go on
+// from: the title, a crash, or land that is no longer as it was (see career/resurvey).
+function goOn() {
+  const s = career.model().state.parked as Snapshot | undefined
+  if (!s) return false
+  try {
+    if (setDown(s)) return true
+  } catch (error) {
+    console.error(error)
+  }
+  strayed = true
+  return false
+}
+let strayed = false // the career had a place to go on from, and it could not be used
+function setDown(s: Snapshot) {
+  const { x, z } = s.plane
+  if (!(x > worldBounds.minX && x < worldBounds.maxX && z > worldBounds.minZ && z < worldBounds.maxZ)) return false
+  if (!(Math.abs(altitude(x, z) - s.ground) < 2)) return false
+  onFoot.restore(s.onFoot)
   dog.restore(s.dog)
-  from = s.from
+  from = strips[s.from] ? s.from : 0
   practice = s.practice
-  Object.assign(p, s.plane)
+  p.restore(s.plane)
+  if (!strips[p.destination]) p.destination = from === 0 ? 1 : 0
   // Transient wheel-contact impact counters belong to the live session, not restored history.
   p.wheelContacts = p.wheelContacts.map((w) => ({ ...w, impacts: 0, touchdown: 0 }))
-  // Snapshots from before the gauges took `systems.read` directly carry the old run's readout.
-  delete (p as { systems?: unknown }).systems
+  world.weather.resume(s.air)
   Object.assign(cockpitControls.state, s.switches)
-  start = s.start ?? 'running'
-  if (s.systems) systems.restore(s.systems)
-  else resetSystems('running')
+  start = s.start
+  systems.restore(s.systems)
+  aircraftModel.place(p)
+  resting = p.ground && p.groundSpeed < 0.3 ? { ground: s.ground, until: performance.now() + 20000 } : undefined
   setMode(s.mode)
   // onFoot snapshots drop any in-flight climb transition, so a restored walk is always outside.
   cockpit = s.mode === 'walk' ? false : s.cockpit
   usingPad = s.usingPad
   orbit = s.orbit
   zoom = s.zoom
-  lens = s.lens ?? lens
-  binoculars = s.binoculars ?? false
+  lens = s.lens
+  binoculars = s.binoculars
   tilt = s.tilt
+  nav.setJob(from, p.destination)
   if (s.paused) pause()
   return true
 }
-// A full reload (an HTML or server change) still loses fullscreen, so keep those rare.
-const hotKey = 'gg-hot'
+// The finest ground is worked out again after a reload. Until it is all there, an airplane parked on
+// it is kept standing on whatever has arrived, rather than dropped or thrown by the change.
+let resting: { ground: number; until: number } | undefined
+function rest() {
+  if (!resting || mode !== 'flight') return
+  if (p.groundSpeed > 0.5 || performance.now() > resting.until) return void (resting = undefined)
+  const ground = altitude(p.x, p.z)
+  if (Math.abs(ground - resting.ground) > 0.005) {
+    p.place(p.x, p.z, p.heading)
+    resting.ground = ground
+  } else if (!world.ready || world.ready().settled) resting = undefined
+}
 function saveField() {
+  if (mode === 'home') return
   field.flush()
+  career.model().state.tracks = tracks.serialize()
+  career.model().state.brokenTrees = brokenStems.save()
   career.save()
 }
+// The flight and the career are one save, so a reload of any length picks both up together. A live
+// session goes straight back to it; otherwise the title offers it.
+const reloadKey = 'gg-reload'
 on('pagehide', () => {
-  if (mode !== 'home') saveField()
-})
-const saveForReload = () => {
+  if (mode === 'home') return
   saveField()
-  sessionStorage.setItem(hotKey, JSON.stringify(snapshot()))
-}
-function fromReload() {
   try {
-    const s = JSON.parse(sessionStorage.getItem(hotKey) ?? 'null') as Snapshot | null
-    sessionStorage.removeItem(hotKey)
-    return restore(s)
+    if (live) sessionStorage.setItem(reloadKey, career.model().state.stamp ?? '')
+  } catch {
+    /* The title still offers to carry on. */
+  }
+})
+function reloaded() {
+  try {
+    const stamp = sessionStorage.getItem(reloadKey)
+    sessionStorage.removeItem(reloadKey)
+    return !!stamp && stamp === career.model().state.stamp
   } catch {
     return false
   }
 }
+// Leaving the tab saves too, so another one opens on the latest progress.
+const hide = () => document.hidden && saveField()
+document.addEventListener('visibilitychange', hide)
+off.push(() => document.removeEventListener('visibilitychange', hide))
+on('storage', (e) => {
+  if (e.key !== null && !e.key.startsWith(saveKey)) return
+  career.check()
+  if (mode !== 'home') return
+  career.catchUp()
+  title()
+})
 let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
-    plane: p, scene, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
+    plane: p, tracks, scene, effects, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
     build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
     state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,
     home,
     collision,
+    controls: () => listControls(document, [...cockpitControls.list(), ...tapePlayers.list()]),
+    tapes: tapePlayers,
     perf: () => lastPerf,
+    frameTimes: () => perfTelemetry.last(),
+    land: { altitude, strips, bounds: worldBounds },
+    tape: {
+      async start() {
+        const { TapeRecorder } = await import('./record/tape')
+        tape = new TapeRecorder(p)
+      },
+      stop() {
+        const taped = tape?.tape
+        tape = undefined
+        return taped
+      },
+      replay: async (taped: import('./record/tape').Tape) => (await import('./record/tape')).replay(taped) ?? 'identical',
+    },
     ready: world.ready,
     water: world.waterControls,
     season: world.season,
@@ -2203,7 +2574,8 @@ if (import.meta.env.DEV)
     },
   }
 // ── end inspection handle ──
-if (!live || !(restore(carried.game) || fromReload())) home()
+if (live && (carried.career || reloaded()) && goOn()) career.play(!!carried.career)
+else home()
 nav.setJob(from, p.destination)
 if (!carried.scene) {
   aircraftModel.pose(p, systems.read, 0, false, false)
@@ -2221,36 +2593,40 @@ visible('loading', false)
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {
   const hot = import.meta.hot
-  hot.on('vite:beforeFullReload', saveForReload)
-  hot.on('vite:ws:disconnect', saveForReload)
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
     cancelAnimationFrame(raf)
     live.radio.detach()
     pipeline.dispose()
+    campfires.dispose()
+    fires.dispose()
     gpuTimer.dispose()
     perfTelemetry.dispose()
     nav.root.removeFromParent()
     effects.dispose()
+    softBeds.dispose()
     damageSound.dispose()
+    surroundings?.dispose()
     dog.dispose()
     wildlife.dispose()
+    wild.dispose()
     systems.dispose()
+    tapePlayers.dispose()
     release(nav.root)
     for (const remove of off) remove()
     field.flush()
     field.dispose()
+    career.model().state.tracks = tracks.serialize()
+    career.model().state.brokenTrees = brokenStems.save()
+    tracks.dispose()
     const careerState = career.snapshot()
     career.dispose()
-    hot.off('vite:beforeFullReload', saveForReload)
-    hot.off('vite:ws:disconnect', saveForReload)
     Object.assign(data, {
       renderer,
       pad,
       sound,
       live,
-      game: snapshot(),
       scene,
       landscape,
       world,

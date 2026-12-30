@@ -1,5 +1,7 @@
 import { inland, worldReady } from '../worldsim'
 import { altitude, clamp, random, strips } from '../land'
+import { nameSurvey } from '../names'
+import { layLabels, type Style } from '../names/labels'
 // Feet per meter; imported here instead of from the flight model so flight edits don't reload the page.
 const ft = 3.28084
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
@@ -126,6 +128,7 @@ function location(x: number, y: number, span: number) {
       return { side, offset }
     }
   }
+  occupied.push({ x: x + (45 + halfWidth) * sign, y, halfWidth, halfHeight: 47 })
   return { side: sign, offset: 0 }
 }
 
@@ -160,6 +163,53 @@ function airfield(field: Field) {
     c.strokeText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
     c.fillText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
   }
+}
+
+const type: Record<Style, { font: string; ink: string }> = {
+  water: { font: 'italic SIZEpx serif', ink: '#1f5680' },
+  ice: { font: 'italic SIZEpx serif', ink: '#3b6f94' },
+  land: { font: 'bold SIZEpx sans-serif', ink: '#4b3a2b' },
+  range: { font: 'SIZEpx sans-serif', ink: '#5a4636' },
+}
+function landNames() {
+  const font = (style: Style, size: number) => { c.font = type[style].font.replace('SIZE', String(size)) }
+  const labels = layLabels(names, {
+    project, scale, taken: occupied, printed: strips.map(s => s.name),
+    left: margin, right: width - margin, top, bottom,
+    measure(text, style, size) {
+      font(style, size)
+      return c.measureText(text).width
+    },
+  })
+  c.save()
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.lineJoin = 'round'
+  for (const { style, size, glyphs, symbol } of labels) {
+    font(style, size)
+    c.strokeStyle = '#f8f0d9b8'
+    c.fillStyle = type[style].ink
+    if (symbol) {
+      c.lineWidth = 3
+      if (symbol.kind === 'peak') c.fill(new Path2D(`M${symbol.x - 8} ${symbol.y + 6} L${symbol.x} ${symbol.y - 8} L${symbol.x + 8} ${symbol.y + 6} Z`))
+      else {
+        // The two walls of a pass.
+        c.strokeStyle = type[style].ink
+        c.stroke(new Path2D(`M${symbol.x - 8} ${symbol.y - 8} q7 8 0 16 M${symbol.x + 8} ${symbol.y - 8} q-7 8 0 16`))
+        c.strokeStyle = '#f8f0d9b8'
+      }
+    }
+    c.lineWidth = 6
+    for (const pass of ['stroke', 'fill'] as const) for (const g of glyphs) {
+      c.save()
+      c.translate(g.x, g.y)
+      c.rotate(g.angle)
+      if (pass === 'stroke') c.strokeText(g.text, 0, 0)
+      else c.fillText(g.text, 0, 0)
+      c.restore()
+    }
+  }
+  c.restore()
 }
 
 // Pencil strokes, independent of operating system script fonts.
@@ -216,12 +266,14 @@ function age() {
 }
 
 if (worldReady) await worldReady
+const names = nameSurvey()
 c.fillStyle = paper
 c.fillRect(0, 0, width, height)
 const water = relief()
 furniture()
 strips.forEach(airfield)
+landNames()
 notes()
 age()
 const bitmap = sheet.transferToImageBitmap()
-self.postMessage({ sheet: bitmap, water }, { transfer: [bitmap, water] })
+self.postMessage({ sheet: bitmap, water, names }, { transfer: [bitmap, water] })

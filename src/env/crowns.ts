@@ -33,12 +33,12 @@ export function crownGeometry() {
   return geometry.setIndex(indices)
 }
 
-// Four side views, a square top and a trunk-free branch layer. Both
+// Four side views and a trunk-free branch layer. Both
 // budgets share normalized UVs. Each cell starts on a block boundary at
 // the coarsest allowed mip and keeps half a texel clear on all sides.
 export const crownWidth = 96, crownHeight = 192, gutter = 8
 export const stride = crownWidth + 2 * gutter, row = crownHeight + 2 * gutter
-export const topRow = 4 * row, sprayRow = topRow + stride
+export const sprayRow = 4 * row
 export const atlasWidth = 16 * stride, atlasHeight = sprayRow + row
 export const crownUV = /* glsl */ `
   vec2 crownUV(float id, float y, vec2 uv, float height) {
@@ -48,15 +48,18 @@ export const crownUV = /* glsl */ `
 `
 
 export const crownSampling = /* glsl */ `
-  vec4 crown(sampler2D atlas, vec2 uv) {
-    // The atlas doubles in each dimension on high quality. Measure the
-    // uploaded image, including any hardware-imposed rescaling.
+  vec4 crownLevel(sampler2D atlas, vec2 uv, float maxMip) {
     vec2 scale=vec2(textureSize(atlas,0));
     vec2 dx=dFdx(uv)*scale, dy=dFdy(uv)*scale;
     vec2 span2=dx*dx+dy*dy;
-    float maxMip=scale.x==${2 * atlasWidth}. ? 5. : scale.x==${atlasWidth}. ? 4. : 3.;
     float lod=clamp(.5*log2(max(1.,max(span2.x,span2.y))),0.,maxMip);
     return textureLod(atlas,uv,lod);
+  }
+  vec4 crown(sampler2D atlas, vec2 uv) {
+    // The atlas doubles in each dimension on high quality. Measure the
+    // uploaded image, including any hardware-imposed rescaling.
+    float width=float(textureSize(atlas,0).x);
+    return crownLevel(atlas,uv,width==${2 * atlasWidth}. ? 5. : width==${atlasWidth}. ? 4. : 3.);
   }
   vec4 foliage(vec4 texel, float visibility) {
     // Mips contain area averages. Preserve thin branches instead of

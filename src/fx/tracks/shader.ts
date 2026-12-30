@@ -1,0 +1,205 @@
+import * as T from 'three'
+
+// Four squares around the eye, each a layer of one texture. Every texel is a
+// power of two, so a corner anywhere in the world is exact in a float.
+export const size = 1024
+export const rings = [
+  { texel: 1 / 32, ceiling: 30 },
+  { texel: 1 / 8, ceiling: 100 },
+  { texel: 1 / 2, ceiling: 350 },
+  { texel: 2, ceiling: 900 },
+] as const
+/** Texels that a square moves at a time. */
+export const stride = 32
+/** Depth and rim height held by a full channel, m. Kept as square roots, so a faint print still has steps to spare. */
+export const full = 0.4
+
+const blank = new T.DataArrayTexture(new Uint8Array(4 * rings.length), 1, 1, rings.length)
+blank.needsUpdate = true
+/** Read by the terrain. Empty until marks are drawn, and then it costs no reads. */
+export const trackUniforms = {
+  trackMask: { value: blank as T.Texture },
+  /** Corner x and z, one over the width, and 1 when it holds any marks. */
+  trackRing: { value: rings.map(() => new T.Vector4(0, 0, 1, 0)) },
+  /** How far deep marks are cut into the mesh: 1 walking or taxiing, and 0 on a fast roll. */
+  trackCut: { value: 1 },
+}
+export const release = () => {
+  trackUniforms.trackMask.value = blank
+  trackUniforms.trackCut.value = 1
+  for (const ring of trackUniforms.trackRing.value) ring.w = 0
+  trenches.cells = []
+  trenches.version++
+}
+
+/** Marks deeper than this are cut into the mesh near the eye, m, and shallower ones are only shaded. */
+export const trenched = 0.02
+/** Full depth in the mesh within the first distance, m, and none beyond the second. */
+export const trenchFade = [4.5, 6.5] as const
+/** The airplane's speed at which they start to flatten, and by which they are gone, m/s. Nobody can look into a hole going by faster. */
+export const trenchPace = [6, 9] as const
+/** The metre squares near the eye with a mark that deep, for the terrain's mesh to follow (src/env/tiles.ts). */
+export const trenches = { cells: [] as readonly (readonly [x: number, z: number])[], version: 0 }
+
+const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
+
+/**
+ * One mark at one texel. `u` runs along it from its start and `v` across, in
+ * metres. Only scalars, so the tests can run this same text.
+ */
+export const stamp = /* glsl */ `
+  // A mark thinner than a texel is drawn a texel wide and fainter.
+  float reach = max(width*.5,texel*.5);
+  float cover = width*.5/reach;
+  float wall = max(.018,texel*.75);
+  float outside = 0.;
+  float hold = 1.;
+  if(shape<.5){
+    // Runs overlap their neighbours, so a bend leaves no gap.
+    outside = max(abs(v)-reach,max(-.06-u,u-len-.06));
+  }else if(shape<1.5){
+    // A heel, a shallow arch and a broader sole.
+    float t = u/len;
+    outside = max(abs(v)-reach*(.8+.2*smoothstep(.4,.65,t)),max(-u,u-len));
+    hold = 1.-.65*smoothstep(.28,.36,t)*(1.-smoothstep(.42,.5,t));
+  }else{
+    float a = (u-len*.5)/max(len*.5,texel*.5);
+    float b = v/reach;
+    outside = (sqrt(a*a+b*b)-1.)*reach;
+  }
+  float press = hold*(1.-smoothstep(-.5*wall,.5*wall,outside));
+  float spread = max(.5*reach,2.*texel);
+  float lip = smoothstep(0.,.35*spread,outside)*(1.-smoothstep(.35*spread,spread,outside));
+  float seen = press*cover*smoothstep(0.,.01,depth);
+  float pressed = sqrt(press*cover*depth/${glsl(full)});
+  float raised = sqrt(lip*cover*rim*depth/${glsl(full)});
+  float packed = seen*snow;
+  float darker = seen*tone;
+`
+
+export const vertexShader = /* glsl */ `
+  precision highp float;
+  in vec2 corner;
+  in vec4 place, form, look;
+  uniform vec4 ring; // corner from the anchor, 1/width, texel
+  out vec2 at;
+  flat out vec4 vForm, vLook;
+  void main(){
+    float pad = .1+.5*form.y+3.*ring.w;
+    at = vec2(mix(-pad,form.x+pad,corner.x),(corner.y*2.-1.)*(.5*form.y+pad));
+    vForm = form;
+    vLook = look;
+    vec2 p = place.xy+place.zw*at.x+vec2(place.w,-place.z)*at.y;
+    gl_Position = vec4((p-ring.xy)*ring.z*2.-1.,0.,1.);
+  }
+`
+export const fragmentShader = /* glsl */ `
+  precision highp float;
+  in vec2 at;
+  flat in vec4 vForm, vLook;
+  uniform vec4 ring;
+  out vec4 mark;
+  void main(){
+    float u = at.x, v = at.y, texel = ring.w;
+    float len = vForm.x, width = vForm.y, depth = vForm.z, shape = vForm.w;
+    float rim = vLook.x, snow = vLook.y, tone = vLook.z;
+    ${stamp}
+    // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
+    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
+    mark = vec4(pressed,raised,packed,darker);
+  }
+`
+
+/** Metres above the untouched ground. A later rut cuts through an older rim. */
+const trackHeight = /* glsl */ `
+  float trackHeight(vec4 m){
+    return ${glsl(full)}*(m.g*m.g*(1.-smoothstep(0.,.32,m.r))-m.r*m.r);
+  }
+`
+/** For the vertex shader of whatever follows the marks near the eye. */
+export const trenchLib = /* glsl */ `
+  uniform highp sampler2DArray trackMask;
+  uniform vec4 trackRing[${rings.length}];
+  uniform float trackCut;
+  ${trackHeight}
+  // The mesh stands every two texels. Read a little blurred, or the edge of a rut comes out as saw teeth.
+  vec4 trackAt(vec2 p){
+    vec4 ring = trackRing[0];
+    vec2 uv = (p-ring.xy)*ring.z;
+    return ring.w==0. || any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.))) ? vec4(0.) : textureLod(trackMask,vec3(uv,0.),1.6);
+  }
+  float trenchLift(vec2 p, float range){
+    float share = trackCut*(1.-smoothstep(${trenchFade.map(glsl).join(',')},range));
+    return share>0. ? share*trackHeight(trackAt(p)) : 0.;
+  }
+`
+
+/** For the terrain's fragment shader, above main. */
+export const trackLib = /* glsl */ `
+  uniform highp sampler2DArray trackMask;
+  uniform vec4 trackRing[${rings.length}];
+  float trackShare(vec4 ring, vec2 p){
+    if(ring.w==0.) return 0.;
+    vec2 e = .5-abs((p-ring.xy)*ring.z-.5);
+    return smoothstep(0.,.08,min(e.x,e.y));
+  }
+  vec4 trackTap(float layer, vec4 ring, vec2 p, vec2 dx, vec2 dy){
+    return textureGrad(trackMask,vec3((p-ring.xy)*ring.z,layer),dx*ring.z,dy*ring.z);
+  }
+  ${trackHeight}
+  // How near a mark in bare soil lies, out to a couple of feet: the same marks, seen blurred.
+  float trackHalo(vec2 p){
+    float near = trackShare(trackRing[0],p), far = trackShare(trackRing[1],p)*(1.-near), halo = 0.;
+    if(near>0.) halo = near*textureLod(trackMask,vec3((p-trackRing[0].xy)*trackRing[0].z,0.),3.6).a;
+    if(far>0.) halo += far*textureLod(trackMask,vec3((p-trackRing[1].xy)*trackRing[1].z,1.),1.6).a;
+    return halo;
+  }
+  // One read on clean ground, and two more for the slope of a mark.
+  void trackRead(float layer, vec4 ring, float share, vec2 p, vec2 dx, vec2 dy, inout vec4 mark, inout vec3 shape){
+    if(share<=0.) return;
+    vec4 m = trackTap(layer,ring,p,dx,dy);
+    if(m==vec4(0.)) return;
+    float texel = 1./(ring.z*${glsl(size)}), h = trackHeight(m);
+    vec2 rise = vec2(trackHeight(trackTap(layer,ring,p+vec2(texel,0.),dx,dy)),
+      trackHeight(trackTap(layer,ring,p+vec2(0.,texel),dx,dy)))-h;
+    mark += share*m;
+    shape += share*vec3(clamp(rise/texel,-1.2,1.2),h);
+  }
+`
+
+/** For the terrain once its colour, normal axis and dusting are settled. */
+export const trackGround = /* glsl */ `
+  vec4 track = vec4(0.);
+  vec3 trackShape = vec3(0.); // slope along x and z, height
+  if(!submerged){
+    vec4 trackPart = vec4(trackShare(trackRing[0],p),trackShare(trackRing[1],p),trackShare(trackRing[2],p),trackShare(trackRing[3],p));
+    trackPart.y *= 1.-trackPart.x;
+    trackPart.z *= 1.-trackPart.x-trackPart.y;
+    trackPart.w *= 1.-trackPart.x-trackPart.y-trackPart.z;
+    trackRead(0.,trackRing[0],trackPart.x,p,pDx,pDy,track,trackShape);
+    trackRead(1.,trackRing[1],trackPart.y,p,pDx,pDy,track,trackShape);
+    trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);
+    trackRead(3.,trackRing[3],trackPart.w,p,pDx,pDy,track,trackShape);
+    if(track!=vec4(0.)){
+      float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z);
+      axis = normalize(vec3(axis.x-bare*trackShape.x*axis.y,axis.y,axis.z-bare*trackShape.y*axis.y));
+      // Packed snow is bluer than loose, packed soil darker, and a deep mark sees less sky.
+      diffuseColor.rgb *= mix(vec3(1.),vec3(.80,.86,.93)*(1.-.3*smoothstep(0.,.07,sunk)),bare*clamp(track.b,0.,1.))
+        * (1.-bare*(track.a+.18*(1.-track.b)*smoothstep(0.,.07,sunk)));
+      // Plants do not live under feet and wheels. What is left is their soil.
+      float earth = dot(diffuseColor.rgb,vec3(.3,.58,.12));
+      diffuseColor.rgb = mix(diffuseColor.rgb,earth*vec3(1.42,1.,.58),bare*(1.-clamp(track.b,0.,1.))*.75*smoothstep(.04,.26,track.a));
+      float flattened = bare*smoothstep(0.,.012,sunk);
+      grit.rg = mix(grit.rg,vec2(.5),.65*flattened);
+      surfaceRoughness = mix(surfaceRoughness,min(surfaceRoughness,.7),.5*track.b);
+      // Rain stands in a rut before it stands beside it.
+      rutDepth = max(rutDepth,smoothstep(0.,.03,sunk));
+      if(trackPart.x>0. && dist<24. && sunDir.y>.02){
+        // Seven centimetres toward the sun, does the edge stand above the ray?
+        float away = max(length(sunDir.xz),.001);
+        float edge = trackHeight(trackTap(0.,trackRing[0],p+sunDir.xz*(.07/away),pDx,pDy));
+        microShade *= 1.-.6*trackPart.x*smoothstep(0.,.02,edge-trackShape.z-.07*sunDir.y/away);
+      }
+    }
+  }
+`

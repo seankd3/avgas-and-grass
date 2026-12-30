@@ -1,6 +1,11 @@
+import { drawnGround } from '../../sky/haze'
 import { bilateral, depth } from './occlusion'
 
-export const cameraImage = (temporal: boolean) => /* glsl */ `
+/**
+ * The picture as the camera takes it. `once` samples the world a single time a pixel, and leaves it
+ * encoded for display for the upscaler (fsr.ts) to enlarge and sharpen.
+ */
+export const cameraImage = (temporal: boolean, once = false) => (once ? '#include <tonemapping_pars_fragment>\n' : '') + /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D frame;
   uniform vec2 texel;
@@ -11,7 +16,8 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
-  uniform float aspect, shadeRecovery;
+  uniform float aspect, shadeRecovery, burning;
+  uniform sampler2D flames;
   // Lift deep shade before the ACES toe. The
   // shoulder remains unchanged and zero radiance still maps to black.
   float shadeGain(float y, float recovery){
@@ -27,11 +33,8 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
     if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
     float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
     vec2 zdt = wxSlabRel / swy;
-    vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., 26000.);
-    if (z >= zBound.y && zBound.y < 25999.) {
-      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-      return c * sky.a + sky.rgb;
-    }
+    vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., ${drawnGround.toExponential(6)});
+    // Land past the clouds takes the scene's cloud too: the sky's holds all the haze to the horizon.
     ivec2 qSizeI = textureSize(wxSceneCloud, 0);
     vec2 qSize = vec2(qSizeI);
     vec2 px = uv * qSize - .5, f = fract(px);
@@ -129,9 +132,10 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
   vec3 sampleClouded(vec2 uv) {
     vec3 c = textureLod(frame, uv, 0.).rgb;
     float z = distanceAt(uv);
-    c *= 1. - obscurance(uv, z);
+    c *= 1. - obscurance(uv, z) * shaded(luma(c));
     return atmosphere(c, uv, uv, z);
   }
+  ${once ? 'vec3 resolveImage(float sharpness) { return sampleClouded(vUv); }' : /* glsl */ `
   vec3 tap(vec2 offset) { return sampleClouded(vUv + offset * texel); }
   vec3 resolveImage(float sharpness) {
     vec3 c = tap(vec2(0.));
@@ -163,7 +167,7 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
       }
     #endif
     return clamp(result,min(c,lo),max(c,hi));
-  }
+  }`}
   `}
   #ifdef MOTION
     uniform mat4 previousClip;
@@ -201,6 +205,10 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
     #ifdef MOTION
       c = expose(c);
     #endif
+    if (burning > .5) {
+      vec4 fire = texture2D(flames, vUv);
+      c = c * (1. - fire.a) + fire.rgb;
+    }
     vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
     vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
@@ -213,6 +221,7 @@ export const cameraImage = (temporal: boolean) => /* glsl */ `
     vec2 r = vUv-.5;
     c *= 1. - .5 * dot(r,r) * dot(r,r);
     gl_FragColor = vec4(c,1.);
+    ${once ? 'gl_FragColor = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.));' : `
     #include <tonemapping_fragment>
-    #include <colorspace_fragment>
+    #include <colorspace_fragment>`}
   }`

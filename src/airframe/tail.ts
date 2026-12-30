@@ -52,7 +52,7 @@ const rudderBow = [
   [41.75, 12.125],
   [48, 7.603],
 ]
-function along(points: number[][], r: number) {
+export function along(points: number[][], r: number) {
   // Cubic Hermite interpolation keeps the outer bows smooth through
   // measured stations and levels off at the widest part of each arc.
   const slope = (i: number) => (points[i + 1][1] - points[i][1]) / (points[i + 1][0] - points[i][0])
@@ -98,9 +98,10 @@ export function tailSection(part: Feather, r: number) {
       }
     }
     case 'fin': {
-      // Dorsal fillet meets the upper longerons just aft of the carry handle.
-      const base = saturate((r - 0.14) / 0.24)
-      const nose = 3.59 - 0.49 * base + 0.73 * Math.sqrt(saturate((r - 0.38) / 0.555))
+      // A straight, raked leading edge that leans into the rudder's horn, with
+      // a small fillet where it stands on the spine.
+      const t = saturate((r - 0.39) / 0.544)
+      const nose = 3.27 + 0.555 * t * (1.08 - 0.08 * t) - 0.13 * Math.exp((0.39 - Math.max(0.39, r)) / 0.05)
       return { nose, end: post - 0.012, depth: 0.049 - 0.018 * r }
     }
     case 'rudder': {

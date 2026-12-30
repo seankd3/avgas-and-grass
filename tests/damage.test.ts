@@ -355,7 +355,7 @@ describe('the damage persists', () => {
     expect(order.cost).toBeGreaterThan(1000)
     const money = c.money
     expect(c.repair('damage')).toBe(true)
-    // The bill, and hangar and insurance for the days it's in the shop.
+    // The bill, and hangar rent for the days it's in the shop.
     expect(money - c.money).toBeGreaterThanOrEqual(order.cost)
     expect(Damage.damaged(c.state.plane.damage)).toBe(false)
   })

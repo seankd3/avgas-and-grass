@@ -10,6 +10,7 @@ import {
 } from './audio/engine'
 import { Mixer, type Bus } from './audio/mixer'
 import { absorptionCutoff, directivity, seat, sources, type Pose, type Source } from './audio/space'
+import type { Levels } from './ui/comfort'
 import type { WheelContact } from './flight'
 import type { SurfaceKind } from './surface'
 import { controls, outputs, wheelSuffixes, processorName, workletSource, type Control } from './audio/synth'
@@ -58,6 +59,8 @@ const textures: Record<SurfaceKind, [number, number, number]> = {
   rock: [240, 2, 0.32],
   tundra: [115, 1, 0.4],
 }
+// A ski hisses over snow and ice, and its runners grind on anything bare.
+const hiss: [number, number, number] = [3400, 0.6, 0.13], scrape: [number, number, number] = [950, 1.6, 0.55]
 
 // Output levels for each synth bus into the mix, tuned so cruise sits near -17 dBFS RMS in the
 // cabin, idle about 13 dB lower, and only a hard landing reaches the limiter.
@@ -123,6 +126,7 @@ export class Sound {
   private _muted = false
   private _headset = false
   private _volume = 1
+  private _levels: Readonly<Levels> = { voices: 1, engine: 1, world: 1 }
   private readonly planeAt = new Vector3()
   private readonly planeTurn = new Quaternion()
   private readonly headAt = new Vector3()
@@ -180,6 +184,11 @@ export class Sound {
       this.mix.refresh()
     }
   }
+  /** The player's levels for voices, the engine and everything else (src/ui/comfort.ts). */
+  set levels({ voices, engine, world }: Readonly<Levels>) {
+    this._levels = { voices, engine, world }
+    this.mix?.balance(this._levels)
+  }
   /** Whether the pilot wears a headset in the cabin (off by default). Taken off outside. */
   get headset() {
     return this._headset
@@ -212,6 +221,7 @@ export class Sound {
     mix.muted = this._muted
     mix.volume = this._volume
     mix.refresh()
+    mix.balance(this._levels, true)
     this.last = ctx.currentTime
     const url = URL.createObjectURL(new Blob([workletSource()], { type: 'text/javascript' }))
     this.loading = ctx.audioWorklet
@@ -340,15 +350,17 @@ export class Sound {
     for (const [i, side] of wheelSuffixes.entries()) {
       const wheel = state.wheels?.[i]
       const surface = wheel?.surface
-      const kind = surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
-      const [hz, q, gain] = textures[kind]
+      // Snow under the tyre hisses like sand, whatever it covers.
+      const kind = (wheel?.snow ?? 0) > 0.03 ? 'sand' : surface?.kind ?? (state.surface === 'rough' ? 'tundra' : state.surface ?? 'gravel')
+      const slides = (wheel?.snow ?? 0) > 0.01 || kind === 'ice'
+      const [hz, q, gain] = !wheel?.ski ? textures[kind] : slides ? hiss : scrape
       const speed = wheel?.speed ?? (ground && i < 2 ? Math.max(0, state.groundSpeed ?? air) : 0)
       const pressure = wheel ? Math.sqrt(clamp01(wheel.load / 3400)) : 1
       const chatter = i === 2 && wheel ? clamp01(Math.abs(wheel.compressionVel)) * 0.5 : 0
       this.setParam(`wheel${side}`, speed, t, 0.02, 0.05)
       this.setParam(`pressure${side}`, pressure * 0.68, t, 0.02, 0.005)
-      this.setParam(`gravel${side}`, kind === 'gravel' ? 1 : 0, t, 0.03, 0.002)
-      this.setParam(`bumpy${side}`, clamp01((surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
+      this.setParam(`gravel${side}`, kind === 'gravel' && !wheel?.ski ? 1 : 0, t, 0.03, 0.002)
+      this.setParam(`bumpy${side}`, clamp01((wheel?.ski && slides ? 0.06 : surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
       this.setParam(`moisture${side}`, surface?.moisture ?? 0, t, 0.03, 0.005)
       this.setParam(`scrub${side}`, clamp01((wheel?.slip ?? 0) / 3), t, 0.02, 0.005)
       this.setParam(`textureHz${side}`, hz, t, 0.025, 1)

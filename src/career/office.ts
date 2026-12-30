@@ -5,6 +5,7 @@ import * as T from 'three'
 import { random } from '../land'
 import { bake, mesh } from '../shapes'
 import { hour } from './clock'
+import { forSale } from './economy'
 import type { Career } from './model'
 import { beside, type Place } from './places'
 import * as print from './paper'
@@ -266,6 +267,21 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const cat = sheet(counter, 0.2, 0.25, 512, 640)
   cat.mesh.position.set(0, 0.03, -1.82)
   onCounter(cat.mesh)
+  // Its lower edge, which turns to the next thing for sale.
+  const leaf = sheet(counter, 0.2, 0.05, 512, 128)
+  leaf.mesh.position.set(0.155, 0.031, -1.82)
+  onCounter(leaf.mesh)
+  leaf.draw((c) => {
+    print.paper(c, '#e9e2cf', 92, 0.02)
+    c.fillStyle = '#22252e'
+    c.font = `bold 40px ${print.type}`
+    c.fillText('turn the page >', 80, 78)
+  })
+  let leafAt = 0
+  const offer = (career: Career) => {
+    const sale = forSale(career.state.upgrades)
+    return sale[leafAt % sale.length]
+  }
   // Cash box with its lid open and the money inside in banded stacks.
   const cash = new T.Group()
   cash.position.set(-0.02, 0.02, -1.5)
@@ -359,6 +375,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   const fixed: Target[] = [
     { object: squawk.mesh, kind: 'squawk', id: 'squawk', reach: 2.4 },
     { object: cat.mesh, kind: 'catalog', id: 'catalog', reach: 2.4 },
+    { object: leaf.mesh, kind: 'leaf', id: 'leaf', reach: 2.4 },
     { object: restSign.mesh, kind: 'rest', id: 'rest', reach: 2.6 },
     { object: tray, kind: 'tray', id: 'tray', reach: 2.4 },
     { object: book.mesh, kind: 'logbook', id: 'logbook', reach: 2.4 },
@@ -389,7 +406,7 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
     if (all || what.log) book.draw((c) => print.logbook(c, career))
     if (all || what.money) {
       led.draw((c) => print.ledger(c, career))
-      cat.draw((c) => print.catalog(c, career.state.upgrades, career.money))
+      cat.draw((c) => print.catalog(c, career.state.upgrades, career.money, offer(career)))
       for (const child of [...bills.children]) (child as T.Mesh).geometry?.dispose()
       bills.clear()
       const stacks = Math.max(0, Math.min(12, Math.round(career.money / 400)))
@@ -447,6 +464,8 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
       else if (o && fixed.some((f) => f.object === o)) o.scale.setScalar(1.03)
     },
     refresh,
+    offer,
+    turnPage: () => void leafAt++,
     update(minutes: number, isDark: boolean, cameraPos?: T.Vector3) {
       let visible = true
       if (cameraPos) {

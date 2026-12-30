@@ -8,6 +8,7 @@
 // Local frame conventions: lengths, spin axes and beam axes run along local +X. Plates lie in the
 // X-Z plane with their face normal on +Y. The origin is the part's centre unless noted.
 
+import { type Cut, type Hole, ledger, readCuts, remaining, type Stock, type WeakSection, weakSections } from './cuts'
 import { clamp, cross, diag3, type Mat3, normalize, perpendicular, type Vec3 } from './math'
 import { isMaterialId, material, type MaterialFamily, type MaterialId } from './materials'
 
@@ -81,6 +82,8 @@ export type Section = {
   readonly izM4: number
   readonly yMaxM: number
   readonly zMaxM: number
+  /** What is left at each cut in the ledger. */
+  readonly weak?: readonly WeakSection[]
 }
 
 export type FastenerSpec = {
@@ -167,6 +170,9 @@ export type PartSpec = {
   /** J/(kg·K): the material's, or a catalogue figure for composite equipment. */
   readonly specificHeat: number
   readonly ports: readonly Port[]
+  /** The stock it was made from and every cut in it (cuts.ts). Mass, shape and strength follow from these. */
+  readonly stock?: Stock
+  readonly cuts?: readonly Cut[]
   readonly section?: Section
   readonly fastener?: FastenerSpec
   readonly electrical?: ElectricalSpec
@@ -197,13 +203,16 @@ type NumField = { readonly kind: 'num'; readonly min: number; readonly max: numb
 type MatField = { readonly kind: 'material'; readonly families?: readonly MaterialFamily[]; readonly default?: MaterialId }
 type EnumField = { readonly kind: 'enum'; readonly values: readonly string[]; readonly default?: string }
 type BoolField = { readonly kind: 'bool'; readonly default?: boolean }
-type Field = { kind: 'bores'; default: string } | NumField | MatField | EnumField | BoolField
+/** Workshop cuts, saved only when there are any: a part drawn before them keeps the same params. */
+type CutField = { readonly kind: 'cuts'; readonly default?: undefined }
+type Field = { kind: 'bores'; default: string } | CutField | NumField | MatField | EnumField | BoolField
 type Schema = Readonly<Record<string, Field>>
 
 const num = (min: number, max: number, def?: number): NumField => ({ kind: 'num', min, max, default: def })
 const int = (min: number, max: number, def?: number): NumField => ({ kind: 'num', min, max, int: true, default: def })
 const mat = (def?: MaterialId, ...families: MaterialFamily[]): MatField => ({ kind: 'material', families, default: def })
 const oneOf = (values: readonly string[], def?: string): EnumField => ({ kind: 'enum', values, default: def })
+const cutField: CutField = { kind: 'cuts' }
 const bool = (def?: boolean): BoolField => ({ kind: 'bool', default: def })
 
 function validate(type: string, schema: Schema, input: Readonly<Record<string, unknown>>): Record<string, ParamValue> {
@@ -214,6 +223,7 @@ function validate(type: string, schema: Schema, input: Readonly<Record<string, u
   }
   for (const [key, f] of Object.entries(schema)) {
     const v = (Object.hasOwn(input, key) ? input[key] : undefined) ?? f.default
+    if (f.kind === 'cuts' && (v === undefined || v === '')) continue
     if (v === undefined) throw new Error(`${type}: missing param "${key}"`)
     switch (f.kind) {
       case 'num':
@@ -227,7 +237,8 @@ function validate(type: string, schema: Schema, input: Readonly<Record<string, u
           throw new Error(`${type}.${key}: ${v} is not ${f.families.join(' or ')}`)
         break
       case 'bores':
-        if (typeof v !== 'string' || v.length > 4096) throw new Error('Invalid drill pattern')
+      case 'cuts':
+        if (typeof v !== 'string' || v.length > 4096) throw new Error(f.kind === 'bores' ? 'Invalid drill pattern' : 'Invalid list of cuts')
         break
       case 'enum':
         if (typeof v !== 'string' || !f.values.includes(v)) throw new Error(`${type}.${key}: expected one of ${f.values.join(', ')}`)
@@ -356,33 +367,57 @@ const UNC: readonly [number, number][] = [
 
 // ───────────────────────────────── structural stock ─────────────────────────────────
 
-/** Tube end faces, two cross holes near the ends and a mid mounting point. */
-/** Evenly spaced holes `hole-1` … `hole-n` along X, the first and last inset from the ends. */
-function holesAlong(lengthM: number, count: number, inset: number, normal: Vec3, extra: PortExtra): Port[] {
-  const h = lengthM / 2
-  return Array.from({ length: count }, (_, k) => {
-    const x = count === 1 ? 0 : -h + inset + ((lengthM - 2 * inset) * k) / (count - 1)
-    return port(`hole-${k + 1}`, 'bolt-hole', [x, 0, 0], normal, { tangent: X, ...extra })
-  })
+/**
+ * Holes `hole-1` … `hole-n` along X: evenly spaced, the first and last inset from the ends, until a saw
+ * cut has fixed where each one is.
+ */
+function holesAlong(lengthM: number, count: number, inset: number, holeMm: number, fixed?: readonly [number, number][]): Hole[] {
+  const hole = (n: number, xM: number): Hole => ({ kind: 'hole', port: `hole-${n}`, xM, zM: 0, diameterM: holeMm * MM, pilot: true })
+  if (fixed) return fixed.map(([n, x]) => hole(n, x * MM))
+  return Array.from({ length: count }, (_, k) => hole(k + 1, count === 1 ? 0 : -lengthM / 2 + inset + ((lengthM - 2 * inset) * k) / (count - 1)))
 }
 
-/** Tube end faces, cross holes along its length, and its top and bottom faces. */
-function beamPorts(lengthM: number, outerY: number, areaEnd: number, holeMm: number, holes: number, wallMm: number, faceZ: number): Port[] {
-  const h = lengthM / 2
-  const inset = Math.min(h * 0.5, Math.max(2.5 * holeMm * MM, 0.02))
-  return [
-    port('end-a', 'face', [-h, 0, 0], NX, { areaM2: areaEnd }),
-    port('end-b', 'face', [h, 0, 0], X, { areaM2: areaEnd }),
-    // A through-bolt crosses both walls (they bear on it) and the whole hollow between them (its grip).
-    ...holesAlong(lengthM, holes, inset, Y, { boltDiameterMm: holeMm, thicknessMm: 2 * wallMm, gripMm: 2 * outerY / MM, seatM: outerY }),
-    port('top', 'face', [0, outerY, 0], Y, { areaM2: lengthM * faceZ, tangent: X }),
-    port('bottom', 'face', [0, -outerY, 0], NY, { areaM2: lengthM * faceZ, tangent: X }),
-  ]
+type Gross = { readonly areaM2: number; readonly iyM4: number; readonly izM4: number }
+/**
+ * Everything a length of tube or timber owes to its cuts: ledger, mass, balance, end faces, holes and
+ * the section left at each cut.
+ */
+function worked(p: Record<string, ParamValue>, stock: Stock, gross: Gross, insetM: number, density: number, whole: Pick<Built, 'massKg' | 'inertia'>) {
+  const work = readCuts(p.cuts)
+  if (work.notches.length && stock.form !== 'timber') throw Error('Only timber takes a notch')
+  const cuts = ledger(stock, holesAlong(stock.lengthM, p.holes as number, insetM, p.holeMm as number, work.holes), work)
+  // Holes the stock came with leave its catalogue mass alone, so uncut stock keeps its own figures.
+  const body = cuts.some((c) => c.kind !== 'hole') ? remaining(density, stock, gross, cuts) : { ...whole, com: [0, 0, 0] as Vec3 }
+  const h = stock.lengthM / 2
+  const end = (id: 'a' | 'b') => {
+    const m = cuts.find((c) => c.kind === 'mitre' && c.end === id)
+    const slope = m?.kind === 'mitre' ? m.slope : 0
+    const side = id === 'a' ? -1 : 1
+    return port(`end-${id}`, 'face', [side * h, 0, 0], [side, slope ? -side * slope : 0, 0], { areaM2: gross.areaM2 * Math.hypot(1, slope) })
+  }
+  const timber = stock.form === 'timber'
+  const bolts = cuts.filter((c): c is Hole => c.kind === 'hole').map((c) =>
+    port(c.port, 'bolt-hole', [c.xM, 0, 0], timber ? Z : Y, {
+      tangent: X, boltDiameterMm: p.holeMm as number,
+      // A through-bolt crosses both walls of a tube (they bear on it) and the whole hollow between them (its grip).
+      ...(timber ? { thicknessMm: p.widthMm as number, seatM: stock.zM / 2 } : { thicknessMm: 2 * (p.wallMm as number), gripMm: stock.yM / MM, seatM: stock.yM / 2 }),
+    }))
+  return {
+    massKg: body.massKg, com: body.com, inertia: body.inertia, stock, cuts,
+    ends: [end('a'), end('b')], bolts,
+    section: { lengthM: stock.lengthM, ...gross, yMaxM: stock.yM / 2, zMaxM: stock.zM / 2, weak: weakSections(stock, gross, cuts) },
+  }
 }
+
+const faces = (lengthM: number, yM: number, zM: number): Port[] => [
+  port('top', 'face', [0, yM / 2, 0], Y, { areaM2: lengthM * zM, tangent: X }),
+  port('bottom', 'face', [0, -yM / 2, 0], NY, { areaM2: lengthM * zM, tangent: X }),
+]
+const tubeInset = (lengthM: number, holeMm: number) => Math.min((lengthM / 2) * 0.5, Math.max(2.5 * holeMm * MM, 0.02))
 
 export const roundTube = define<{ odMm: number; wallMm: number; lengthM: number; material: MaterialId; holeMm: number; holes: number }>(
   'round-tube',
-  { odMm: num(3, 600), wallMm: num(0.3, 60), lengthM: num(0.01, 20), material: mat(undefined, 'metal', 'polymer'), holeMm: num(2, 40, 6.35), holes: int(1, 50, 2) },
+  { odMm: num(3, 600), wallMm: num(0.3, 60), lengthM: num(0.01, 20), material: mat(undefined, 'metal', 'polymer'), holeMm: num(2, 40, 6.35), holes: int(1, 50, 2), cuts: cutField },
   (p) => {
     if (p.wallMm * 2 >= p.odMm) throw new Error('round-tube: wall too thick for the diameter')
     const ro = (p.odMm / 2) * MM
@@ -390,20 +425,24 @@ export const roundTube = define<{ odMm: number; wallMm: number; lengthM: number;
     const area = Math.PI * (ro * ro - ri * ri)
     const mass = material(p.material).density * area * p.lengthM
     const ii = (Math.PI / 4) * (ro ** 4 - ri ** 4)
+    const geometry = cylinder(mass, ro, ri, p.lengthM)
+    const { ends, bolts, ...made } = worked(
+      p, { form: 'round-tube', lengthM: p.lengthM, yM: 2 * ro, zM: 2 * ro, wallM: p.wallMm * MM }, { areaM2: area, iyM4: ii, izM4: ii },
+      tubeInset(p.lengthM, p.holeMm), material(p.material).density, { massKg: mass, inertia: geometry.inertia },
+    )
     return {
       name: `${p.odMm} × ${p.wallMm} mm ${material(p.material).name} tube, ${p.lengthM} m`,
-      material: p.material, bought: false, massKg: mass, com: [0, 0, 0],
-      ...cylinder(mass, ro, ri, p.lengthM),
+      material: p.material, bought: false,
+      ...geometry, ...made,
       specificHeat: material(p.material).specificHeat,
-      ports: beamPorts(p.lengthM, ro, area, p.holeMm, p.holes, p.wallMm, 2 * ro),
-      section: { lengthM: p.lengthM, areaM2: area, iyM4: ii, izM4: ii, yMaxM: ro, zMaxM: ro },
+      ports: [...ends, ...bolts, ...faces(p.lengthM, 2 * ro, 2 * ro)],
     }
   },
 )
 
 export const squareTube = define<{ sideMm: number; wallMm: number; lengthM: number; material: MaterialId; holeMm: number; holes: number }>(
   'square-tube',
-  { sideMm: num(5, 600), wallMm: num(0.3, 60), lengthM: num(0.01, 20), material: mat(undefined, 'metal', 'polymer'), holeMm: num(2, 40, 6.35), holes: int(1, 50, 2) },
+  { sideMm: num(5, 600), wallMm: num(0.3, 60), lengthM: num(0.01, 20), material: mat(undefined, 'metal', 'polymer'), holeMm: num(2, 40, 6.35), holes: int(1, 50, 2), cuts: cutField },
   (p) => {
     if (p.wallMm * 2 >= p.sideMm) throw new Error('square-tube: wall too thick for the side')
     const a = p.sideMm * MM
@@ -414,15 +453,17 @@ export const squareTube = define<{ sideMm: number; wallMm: number; lengthM: numb
     const mo = rho * a * a * p.lengthM, mi = rho * b * b * p.lengthM
     const L2 = p.lengthM ** 2
     const ii = (a ** 4 - b ** 4) / 12
+    const { ends, bolts, ...made } = worked(
+      p, { form: 'square-tube', lengthM: p.lengthM, yM: a, zM: a, wallM: p.wallMm * MM }, { areaM2: area, iyM4: ii, izM4: ii },
+      tubeInset(p.lengthM, p.holeMm), rho, { massKg: mass, inertia: diag3((mo * 2 * a * a - mi * 2 * b * b) / 12, (mo * (a * a + L2) - mi * (b * b + L2)) / 12, (mo * (a * a + L2) - mi * (b * b + L2)) / 12) },
+    )
     return {
       name: `${p.sideMm} mm square ${material(p.material).name} tube, ${p.lengthM} m`,
-      material: p.material, bought: false, massKg: mass, com: [0, 0, 0],
-      inertia: diag3((mo * 2 * a * a - mi * 2 * b * b) / 12, (mo * (a * a + L2) - mi * (b * b + L2)) / 12, (mo * (a * a + L2) - mi * (b * b + L2)) / 12),
+      material: p.material, bought: false, ...made,
       shape: { kind: 'box', size: [p.lengthM, a, a] },
       surfaceAreaM2: 4 * (a + b) * p.lengthM,
       specificHeat: material(p.material).specificHeat,
-      ports: beamPorts(p.lengthM, a / 2, area, p.holeMm, p.holes, p.wallMm, a),
-      section: { lengthM: p.lengthM, areaM2: area, iyM4: ii, izM4: ii, yMaxM: a / 2, zMaxM: a / 2 },
+      ports: [...ends, ...bolts, ...faces(p.lengthM, a, a)],
     }
   },
 )
@@ -452,15 +493,15 @@ export const sheetPlate = define<{ bores: string; widthM: number; heightM: numbe
     const inertia = geometry.inertia
     const com: Vec3 = [0, 0, 0]
     const inset = Math.min(w, h) * 0.25 > 2.5 * p.holeMm * MM ? 2.5 * p.holeMm * MM : Math.min(w, h) * 0.25
-    const holes = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz], i) =>
-      port(`hole-${i + 1}`, 'bolt-hole', [sx * (w / 2 - inset), 0, sz * (h / 2 - inset)], Y, { boltDiameterMm: p.holeMm, thicknessMm: p.thicknessMm, tangent: X }),
-    )
+    const cuts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz], i): Hole => (
+      { kind: 'hole', port: `hole-${i + 1}`, xM: sx * (w / 2 - inset), zM: sz * (h / 2 - inset), diameterM: p.holeMm * MM, pilot: true }
+    ))
     for (const [mmX, mmZ, diameter] of drillPattern(p.bores)) {
       const x = mmX * MM, z = mmZ * MM, r = diameter * MM / 2
       if (Math.abs(x) + r >= w / 2 || Math.abs(z) + r >= h / 2) throw Error('Drill breaks through plate edge')
-      if (holes.some(hole => Math.hypot(x - hole.position[0], z - hole.position[2]) <= r + hole.boltDiameterMm! * MM / 2))
+      if (cuts.some((hole) => Math.hypot(x - hole.xM, z - hole.zM) <= r + hole.diameterM / 2))
         throw Error('Drill overlaps an existing hole')
-      holes.push(port('drill-' + (holes.length - 3), 'bolt-hole', [x, 0, z], Y, { boltDiameterMm: diameter, thicknessMm: p.thicknessMm, tangent: X }))
+      cuts.push({ kind: 'hole', port: 'drill-' + (cuts.length - 3), xM: x, zM: z, diameterM: diameter * MM, pilot: false })
       const m = mat0.density * Math.PI * r * r * t
       mass -= m
       com[0] -= m * x
@@ -476,6 +517,8 @@ export const sheetPlate = define<{ bores: string; widthM: number; heightM: numbe
     inertia[4] -= mass * (com[0] ** 2 + com[2] ** 2)
     inertia[8] -= mass * com[0] ** 2
     inertia[6] = inertia[2] += mass * com[0] * com[2]
+    const stock: Stock = { form: 'plate', lengthM: w, yM: t, zM: h }
+    const gross = { areaM2: h * t, iyM4: (t * h ** 3) / 12, izM4: (h * t ** 3) / 12 }
     return {
       name: `${p.thicknessMm} mm ${mat0.name} plate, ${w} × ${h} m`,
       material: p.material, bought: false, massKg: mass, com,
@@ -486,9 +529,10 @@ export const sheetPlate = define<{ bores: string; widthM: number; heightM: numbe
         port('bottom', 'face', [0, -t / 2, 0], NY, { areaM2: w * h, tangent: X }),
         port('edge-a', 'face', [-w / 2, 0, 0], NX, { areaM2: h * t }),
         port('edge-b', 'face', [w / 2, 0, 0], X, { areaM2: h * t }),
-        ...holes,
+        ...cuts.map((c) => port(c.port, 'bolt-hole', [c.xM, 0, c.zM], Y, { boltDiameterMm: c.diameterM / MM, thicknessMm: p.thicknessMm, tangent: X })),
       ],
-      section: { lengthM: w, areaM2: h * t, iyM4: (t * h ** 3) / 12, izM4: (h * t ** 3) / 12, yMaxM: t / 2, zMaxM: h / 2 },
+      stock, cuts,
+      section: { lengthM: w, ...gross, yMaxM: t / 2, zMaxM: h / 2, weak: weakSections(stock, gross, cuts) },
       envelope: { areaM2: w * h, conductanceWPerM2K: mat0.thermalConductivity / t },
       snowAreaM2: w * h,
     }
@@ -498,28 +542,26 @@ export const sheetPlate = define<{ bores: string; widthM: number; heightM: numbe
 /** Sawn dimensional lumber along X: depth on Y (the strong way under vertical load), width on Z. */
 export const lumber = define<{ widthMm: number; depthMm: number; lengthM: number; material: MaterialId; holeMm: number; holes: number }>(
   'lumber',
-  { widthMm: num(5, 400), depthMm: num(5, 400), lengthM: num(0.05, 12), material: mat('sitka-spruce', 'wood'), holeMm: num(3, 30, 9.525), holes: int(1, 50, 2) },
+  { widthMm: num(5, 400), depthMm: num(5, 400), lengthM: num(0.05, 12), material: mat('sitka-spruce', 'wood'), holeMm: num(3, 30, 9.525), holes: int(1, 50, 2), cuts: cutField },
   (p) => {
     const b = p.widthMm * MM, d = p.depthMm * MM
     const mat0 = material(p.material)
     const mass = mat0.density * b * d * p.lengthM
-    const h = p.lengthM / 2
-    const inset = Math.min(h * 0.5, 0.05)
+    const geometry = box(mass, [p.lengthM, d, b])
+    const { ends, bolts, ...made } = worked(
+      p, { form: 'timber', lengthM: p.lengthM, yM: d, zM: b }, { areaM2: b * d, iyM4: (d * b ** 3) / 12, izM4: (b * d ** 3) / 12 },
+      Math.min(p.lengthM * 0.25, 0.05), mat0.density, { massKg: mass, inertia: geometry.inertia },
+    )
     return {
       name: `${p.widthMm} × ${p.depthMm} mm ${mat0.name}, ${p.lengthM} m`,
-      material: p.material, bought: false, massKg: mass, com: [0, 0, 0],
-      ...box(mass, [p.lengthM, d, b]),
+      material: p.material, bought: false,
+      ...geometry, ...made,
       specificHeat: mat0.specificHeat,
       ports: [
-        port('end-a', 'face', [-h, 0, 0], NX, { areaM2: b * d }),
-        port('end-b', 'face', [h, 0, 0], X, { areaM2: b * d }),
-        ...holesAlong(p.lengthM, p.holes, inset, Z, { boltDiameterMm: p.holeMm, thicknessMm: p.widthMm, seatM: b / 2 }),
-        port('top', 'face', [0, d / 2, 0], Y, { areaM2: p.lengthM * b, tangent: X }),
-        port('bottom', 'face', [0, -d / 2, 0], NY, { areaM2: p.lengthM * b, tangent: X }),
+        ...ends, ...bolts, ...faces(p.lengthM, d, b),
         port('side-a', 'face', [0, 0, -b / 2], [0, 0, -1], { areaM2: p.lengthM * d, tangent: X }),
         port('side-b', 'face', [0, 0, b / 2], Z, { areaM2: p.lengthM * d, tangent: X }),
       ],
-      section: { lengthM: p.lengthM, areaM2: b * d, iyM4: (d * b ** 3) / 12, izM4: (b * d ** 3) / 12, yMaxM: d / 2, zMaxM: b / 2 },
     }
   },
 )

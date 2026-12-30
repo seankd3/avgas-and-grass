@@ -4,6 +4,7 @@ import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as land from '../../land'
 import * as habitat from '../ecology'
+import { drawnRuns } from '../parts'
 import { stream } from '../tiles'
 import { weather } from '../weather'
 import {
@@ -288,9 +289,9 @@ it('streams groves forward even when synchronous updates exceed the frame budget
   expect(points).toBeDefined()
   const countBefore = () => {
     const pos = points.geometry.getAttribute('position') as T.BufferAttribute
-    const n = Math.min(points.geometry.drawRange.count, pos.count)
     let found = 0
-    for (let i = 0; i < n; i++) if (pos.getZ(i) <= -4096 && pos.getZ(i) > -6144) found++
+    for (const { start, count } of drawnRuns(points))
+      for (let i = start; i < start + count; i++) if (pos.getZ(i) <= -4096 && pos.getZ(i) > -6144) found++
     return found
   }
   expect(countBefore()).toBe(0)

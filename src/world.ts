@@ -1,12 +1,14 @@
 import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
+import { contact as waterContact } from './wilderness/water'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { sward } from './env/flora/sward'
 import { forest } from './env/forest'
+import { PlantWind } from './env/flora/wind'
 import { glacialRiver } from './env/river'
 import { terrain } from './env/terrain'
 import { closeGround } from './env/close'
@@ -24,7 +26,12 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const obstacles: Obstacles = []
   const detail = surfaceNoise()
   const light = weather(scene, detail)
-  const trees = forest(scene, obstacles, surveyAltitude, light.system.wind, highDetailCrowns, renderer)
+  light.system.bare = (x, z, ground) => {
+    const { top, bed, ice } = waterContact(x, z, current, ground)
+    return !ice && top > bed
+  }
+  const plantWind = new PlantWind(light.system)
+  const trees = forest(scene, obstacles, surveyAltitude, plantWind, highDetailCrowns, renderer)
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const close = closeGround(renderer)
@@ -33,10 +40,8 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
   const settled = towns(scene, obstacles, places, light.system.wind)
-  const submerged = wild.sites.find(s => s.kind === 'lake')!
-  river.submergedSite(submerged.x, submerged.z)
   const grass = shoulders(scene)
-  const meadow = sward(scene, trees.shadows, light.system)
+  const meadow = sward(scene, trees.shadows, plantWind)
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
   const inspection = readiness
     ? {
@@ -71,11 +76,15 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     },
     weather: light.system,
     clouds: light.clouds,
+    plantWind,
+    prototypes: trees.prototypes,
+    soil: ground.material,
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
+      plantWind.update()
       grass(camera.position)
       meadow(camera.position, current)
       close.update(camera.position)
@@ -85,7 +94,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       crossings(camera.position)
       settled(camera.position)
       light(focus)
-      trees.update(seconds, camera.position)
+      trees.update(camera.position)
       river(seconds, camera.position, light.system)
     },
   }

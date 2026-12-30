@@ -1,22 +1,21 @@
 // The projections on either cliff face have vertical V. Blend height
 // gradients in world space before projecting onto the actual tangent plane.
 export const slabs = /* glsl */ `
-  uniform sampler2D joints;
-  vec2 slabField(sampler2D relief, vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 gradient){
+  vec2 slabField(vec3 q, vec3 dqx, vec3 dqy, vec3 w, out vec3 gradient){
     gradient = vec3(0.);
     vec2 val = vec2(0.);
     if(w.x>0.){
-      vec4 side = textureGrad(relief,q.zy,dqx.zy,dqy.zy);
+      vec4 side = textureGrad(patterns,vec3(q.zy,1.),dqx.zy,dqy.zy);
       gradient += w.x*vec3(0.,side.g-.5,side.r-.5);
       val += w.x*side.ba;
     }
     if(w.y>0.){
-      vec4 top = textureGrad(relief,q.xz,dqx.xz,dqy.xz);
+      vec4 top = textureGrad(patterns,vec3(q.xz,1.),dqx.xz,dqy.xz);
       gradient += w.y*vec3(top.r-.5,0.,top.g-.5);
       val += w.y*top.ba;
     }
     if(w.z>0.){
-      vec4 front = textureGrad(relief,q.xy,dqx.xy,dqy.xy);
+      vec4 front = textureGrad(patterns,vec3(q.xy,1.),dqx.xy,dqy.xy);
       gradient += w.z*vec3(front.r-.5,front.g-.5,0.);
       val += w.z*front.ba;
     }
@@ -106,7 +105,7 @@ export const highCountry = /* glsl */ `
     // the wall into roughly 14 x 6 m blocks (12 cells per repeat). Scale
     // the footprint with the cells so distant joints filter away.
     vec2 jointsPerBed = vec2(2.9,2.55);
-    vec4 joint = textureGrad(joints,beds*jointsPerBed,
+    vec4 joint = textureGrad(patterns,vec3(beds*jointsPerBed,1.),
                              vec2(dot(strike,gDx),dot(dip,gDx))*jointsPerBed,
                              vec2(dot(strike,gDy),dot(dip,gDy))*jointsPerBed);
     vec3 macroGrad = strike*(487.*(joint.r-.5))+dip*(184.*(joint.g-.5));
@@ -362,7 +361,7 @@ export const highCountry = /* glsl */ `
       vec3 iceQ = vec3(flow.x,ground.y,flow.y)/iceScale + vec3(.026,.091,.058)*(rough.b-.5);
       vec3 iceDx = vec3(flowDx.x,yDx,flowDx.y)/iceScale;
       vec3 iceDy = vec3(flowDy.x,yDy,flowDy.y)/iceScale;
-      split = slabField(joints,iceQ,iceDx,iceDy,planes,frost);
+      split = slabField(iceQ,iceDx,iceDy,planes,frost);
       // Steep blue slot, chalky broken lip and asymmetric facets share one
       // filtered height sample. Soften subpixel edges on oblique approaches.
       // Melt undercuts one lip more than the other. Reuse the fine

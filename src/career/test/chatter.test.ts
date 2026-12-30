@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { strips } from '../../land'
 import { presets } from '../../weather/atmosphere'
 import { sampleFront, type Observation, type Observe } from '../../weather/fronts'
-import { chatter, type Chatter } from '../chatter'
+import { chatter, skyAt, type Chatter } from '../chatter'
 import { at, daylight } from '../clock'
 import type { Work } from '../economy'
 import { placesFrom, type Place } from '../places'
@@ -38,9 +38,11 @@ describe('weather on the radio', () => {
   })
 
   it('calls a crosswind across a strip in knots from the side it blows from', () => {
-    // Otter Bar runs along z: 8 m/s from the east is about sixteen knots straight across.
-    const said = texts(topic(calls(weather({ 'Otter Bar': { windX: -8, windZ: 0, gusts: 0 } })), 'wind'))
-    expect(said.some((t) => /^Otter Bar traffic, .+, on the ground at Otter Bar\. Wind's straight across out of the east, about sixteen\./.test(t))).toBe(true)
+    // 8 m/s square across the strip, whichever way the land laid it, is about sixteen knots.
+    const windX = -8 * Math.cos(lake.heading), windZ = -8 * Math.sin(lake.heading)
+    const said = texts(topic(calls(weather({ 'Loon Lake': { windX, windZ, gusts: 0 } })), 'wind'))
+    const { from } = skyAt(lake, { ...fair, windX, windZ })
+    expect(said.some((t) => t.startsWith('Loon Lake traffic, ') && t.includes(`on the ground at Loon Lake. Wind's straight across out of the ${from}, about sixteen.`))).toBe(true)
   })
 
   it('turns pilots back from fog on the lake and recommends against VFR', () => {

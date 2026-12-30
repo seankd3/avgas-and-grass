@@ -1,12 +1,16 @@
+import { drawnGround, skyBend } from './haze'
+import { haloes } from './optics'
+
 // Sample the same smooth background along a dome or a distant surface ray.
 // The lookup is single-level and may run inside a distance branch.
 export const scattering = /* glsl */ `
   uniform sampler2D skyView;
   uniform vec3 solar;
   uniform float gain;
+  ${skyBend}
   vec3 skyScatter(vec3 d){
     float az=dot(d.xz,solar.xz)*inversesqrt(max(1.e-8,dot(d.xz,d.xz)*dot(solar.xz,solar.xz)));
-    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,d.y)));
+    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,wxBend(d.y,abs(cameraPosition.y)/${drawnGround.toFixed(1)}))));
     return textureLod(skyView,uv*(31./32.)+.5/32.,0.).rgb;
   }
 `
@@ -17,6 +21,7 @@ export const dome = /* glsl */ `
   ${scattering}
   uniform vec3 lunar, pole, disc;
   uniform float sidereal, starLight, aurora, seconds;
+  ${haloes}
   varying vec3 ray;
 
   // Lambert equal-area disc about the celestial pole. Its singularity
@@ -75,7 +80,8 @@ export const dome = /* glsl */ `
   }
 
   vec3 radiance(vec3 d){
-    vec3 sky=skyScatter(d);
+    float veil=iceVeil(d);
+    vec3 sky=iceCloud(skyScatter(d),d,solar,veil);
     float pixel=length(dFdy(d));
     float edge=clamp(pixel*.6,.00004,.002);
     float angle=length(d-solar);
@@ -85,11 +91,13 @@ export const dome = /* glsl */ `
     vec3 delta=(d-lunar)/.00452;
     float r2=dot(delta,delta);
     if(starLight>0. && d.y>0. && r2>1.){
-      sky+=stars(d,pixel)*(.32*starLight);
+      sky+=stars(d,pixel)*(.32*starLight*(1.-.6*veil));
       if(aurora>0. && d.z<0. && d.y>.22) sky+=curtains(d)*aurora*.16;
     }
     float phase=.5-.5*dot(lunar,solar);
     sky+=vec3(.004,.006,.009)*phase*clear/(1.+r2*.002);
+    sky+=(4.4/12.566)*disc*iceSky(d,solar,veil);
+    if(disc.r<=0.) sky+=vec3(.0021,.0026,.0032)*phase*iceSky(d,lunar,veil);
     if(r2<2.5){
       vec3 normal=delta-lunar*sqrt(max(0.,1.-r2));
       float maria=textureLod(wxField,normal.xy*.1,1.).b;

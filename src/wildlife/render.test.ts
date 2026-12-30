@@ -134,10 +134,9 @@ it.each([
   const feet = new Set<string>()
   for (let i = 0; i < position.count; i++) {
     const y = position.getY(i)
-    if (y >= 0.55) expect(Math.abs(motion[i])).toBe(0)
     if (y !== 0) continue
     const side = Math.sign(position.getX(i)), end = Math.sign(position.getZ(i))
-    expect(motion[i]).toBeCloseTo(side * end * 0.55)
+    expect(motion[i]).toBe(1)
     feet.add([side, end].join())
   }
   expect(feet.size).toBe(4)
@@ -347,10 +346,10 @@ function expand(source: string): string {
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['coat', 'wing'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
+  .each(['coat', 'wing', 'hoof'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
     const coat = kind === 'coat'
     const texture = grainTexture()
-    const flock = batch(new T.Group(), 'eagle', 1, new T.BufferGeometry())
+    const flock = batch(new T.Group(), kind === 'hoof' ? 'moose' : 'eagle', 1, new T.BufferGeometry())
     const material = coat ? underfur(texture, new T.Vector4()) : flock.mesh.material
     const base = coat ? T.ShaderLib.phong : T.ShaderLib.lambert
     const shader = { ...base, uniforms: {} } as T.WebGLProgramParametersWithUniforms
@@ -359,7 +358,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
       expect(shader.fragmentShader.match(/texture2D\(peltNoise/g)).toHaveLength(3)
       // Wet catchlights must scale by available sky/ambient light so unlit scenes stay dark.
       expect(shader.fragmentShader).toContain('skyLight * vec3(')
-    } else expect(shader.vertexShader).toContain('wingOffset(')
+    } else expect(shader.vertexShader).toContain(kind === 'wing' ? 'wingOffset(' : 'limbOffset(')
     for (const stage of ['vert', 'frag']) {
       const vertex = stage === 'vert'
       const source = expand(vertex ? shader.vertexShader : shader.fragmentShader)

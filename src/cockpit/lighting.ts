@@ -28,6 +28,8 @@ const vertex = /* glsl */ `
   vec3 bounce = vec3(.26,.14,.036) * (.36+.64*abs(at.x)*2.) +
                 vec3(.055,.044,.034)*panel;
   cabinFill = mix(vec3(1.), cabinSky * (.29+.51*windowLight) + bounce*cabinBeam.y, inside);
+  // Baked occlusion (shade.ts) takes only the light that comes from all round.
+  cabinFill *= 1. - .85*shade*inside;
   cabinDirect = mix(1.,cabinBeam.x,inside);
   // The lamps sit under the coaming. Keep their return off the header,
   // roof, footwell and back seat even when the electrical bus is on.
@@ -137,7 +139,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
         varying vec3 cabinFill;
         varying float cabinDirect, lampSpill;
       `
-      shader.vertexShader = common + shader.vertexShader.replace(
+      shader.vertexShader = common + 'attribute float shade;\n' + shader.vertexShader.replace(
         '#include <project_vertex>', '#include <project_vertex>\n' + vertex)
       shader.fragmentShader = common + (trim || lens ? windows : '') + shader.fragmentShader
       if (pane) {

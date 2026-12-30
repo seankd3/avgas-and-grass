@@ -4,6 +4,7 @@ import * as E from '../engineering'
 import { chassis } from './chassis'
 import { ground, type Field } from './ground'
 import type { Course } from './design'
+import { hullPoints } from './sawn'
 
 export type Input = { power: boolean; steer: number; pitch: number; brake: boolean; valve?: number }
 export const step = 1 / 120
@@ -70,8 +71,11 @@ export class Trial {
       this.points = compiled.parts
         .filter((p) => p.massKg > 0)
         .map((p) => {
+          // Cuts move the balance point, not the stock's own frame, which its shape is drawn in.
+          const cut = !!p.spec.cuts && p.spec.com.some((v) => v !== 0)
           const plate = p.spec.type === 'sheet-plate'
-          const center = plate ? p.pose.position : p.com
+          const hull = p.spec.cuts && hullPoints(p.spec)
+          const center = cut || plate || hull ? p.pose.position : p.com
           const pos = v(center),
             q = new Quaternion(...p.pose.quaternion)
           const spec = p.spec,
@@ -82,24 +86,30 @@ export class Trial {
           const tire = spec.type === 'tire',
             disc = spec.type === 'wind-rotor'
           const desc =
-            spec.shape.kind === 'box'
+            (hull && R.ColliderDesc.convexHull(hull)) || (spec.shape.kind === 'box'
               ? R.ColliderDesc.cuboid(x / 2, y / 2, z / 2)
-              : R.ColliderDesc.cylinder(x / 2, y / 2)
+              : R.ColliderDesc.cylinder(x / 2, y / 2))
           const cq = q.clone()
-          if (spec.shape.kind === 'cylinder')
+          if (spec.shape.kind === 'cylinder' && !hull)
             cq.multiply(new Quaternion().setFromAxisAngle(axisZ, Math.PI / 2))
           desc
             .setTranslation(...center)
             .setRotation(cq)
             .setSensor(tire || disc)
-          if (plate) {
-            // Drill cuts change the mass frame, not the stock envelope. Through
-            // holes leave Y principal, so diagonalise just the XZ plane.
-            const [xx, , xz, , yy, , , , zz] = spec.inertia
-            const mean = (xx + zz) / 2,
-              spread = Math.hypot((xx - zz) / 2, xz)
-            const axes = new Quaternion().setFromAxisAngle(up, -Math.atan2(2 * xz, xx - zz) / 2)
-            desc.setMassProperties(p.massKg, v(spec.com), { x: mean + spread, y: yy, z: mean - spread }, axes)
+          if (cut || plate || hull) {
+            // Plates are cut through their faces and beams across their depth, so one axis stays
+            // principal (Y or Z): diagonalise the plane of the cuts and turn about that axis.
+            const [xx, xy, xz, , yy, , , , zz] = spec.inertia
+            const [other, off, about] = plate ? [zz, xz, up] : [yy, -xy, axisZ]
+            const mean = (xx + other) / 2,
+              spread = Math.hypot((xx - other) / 2, off)
+            const axes = new Quaternion().setFromAxisAngle(about, -Math.atan2(2 * off, xx - other) / 2)
+            desc.setMassProperties(
+              p.massKg,
+              v(spec.com),
+              plate ? { x: mean + spread, y: yy, z: mean - spread } : { x: mean + spread, y: mean - spread, z: zz },
+              axes,
+            )
           } else desc.setMass(p.massKg)
           this.world.createCollider(desc, this.rig.of(p.path))
           lowest = Math.min(

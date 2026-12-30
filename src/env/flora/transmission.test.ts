@@ -25,7 +25,7 @@ it('concentrates transmission toward the sun and wraps past grazing incidence', 
 
 it('clears a spray at the eye while keeping the trunk solid and the next branch intact', () => {
   const map = new T.CanvasTexture({} as HTMLCanvasElement)
-  const mat = branchMaterial({ map }, { value: 0 })
+  const mat = branchMaterial({ map })
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mat.onBeforeCompile(shader, {} as T.WebGLRenderer)
   const source = shader.fragmentShader
@@ -50,9 +50,8 @@ it('clears a spray at the eye while keeping the trunk solid and the next branch 
 
 it('sharpens alpha-to-coverage with screen-space derivatives on branches and crowns without positive mip bias', () => {
   const map = new T.CanvasTexture({} as HTMLCanvasElement)
-  const time = { value: 0 }
-  const branches = branchMaterial({ map }, time)
-  const crowns = crownsMaterial({ color: map, relief: map }, time, time, undefined, undefined, { value: map })
+  const branches = branchMaterial({ map })
+  const crowns = crownsMaterial({ color: map, relief: map, oblique: { color: map, relief: map } }, undefined, { value: map })
   const branchShader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   const crownShader = { ...T.ShaderLib.basic, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   branches.onBeforeCompile(branchShader, {} as T.WebGLRenderer)
@@ -69,8 +68,8 @@ it('sharpens alpha-to-coverage with screen-space derivatives on branches and cro
 it('dims brush and hardwood transmission with the direct beam under a full deck', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system } = weather(scene, new T.Texture())
-  const map = new T.Texture(), time = { value: 0 }
-  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial({ color: map, relief: map }, time, time)]
+  const map = new T.Texture()
+  const cards = [understory(map, map, { value: new T.DataArrayTexture() }), crownsMaterial({ color: map, relief: map, oblique: { color: map, relief: map } })]
   for (const mat of cards) scene.add(new T.Mesh(new T.BufferGeometry(), mat))
   system.clock.setTime(14)
   system.conditions.cover = 0
@@ -127,10 +126,10 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
   .each(['branches', 'ground', 'crowns', 'brush'])('compiles weather-patched %s with directional light and atlas UVs', kind => {
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
-    const time = { value: 0 }, map = new T.CanvasTexture({} as HTMLCanvasElement)
-    const material = kind === 'crowns' ? crownsMaterial({ color: map, relief: map }, time, time, undefined, undefined, { value: map })
+    const map = new T.CanvasTexture({} as HTMLCanvasElement)
+    const material = kind === 'crowns' ? crownsMaterial({ color: map, relief: map, oblique: { color: map, relief: map } }, undefined, { value: map })
       : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
-      : branchMaterial({ map }, time, kind === 'ground' ? map : undefined)
+      : branchMaterial({ map }, undefined, kind === 'ground' ? map : undefined)
     const mesh = new T.Mesh(new T.BufferGeometry(), material)
     scene.add(mesh)
     const base = material instanceof T.MeshLambertMaterial ? T.ShaderLib.lambert : T.ShaderLib.basic

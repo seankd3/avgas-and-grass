@@ -1,6 +1,7 @@
 import type * as T from 'three'
 import { message, scroll, type Message } from './display'
 import { transceiver, type Finishes } from './model'
+import { crackle, type Strike } from '../voice/fx'
 
 export type Pilot = { viewRig: T.Group; finishes: Finishes; handsFree: boolean }
 const standby = message('CREW   CH 07', 'STANDBY')
@@ -148,6 +149,11 @@ export class CrewRadio extends Inbox {
       model.root.rotation.set(-0.27 - down * 0.59, 0.48, 0.08 + down * 0.42, 'YXZ')
     }
     model.paint(this.line, this.row, this.brightness, this.led)
+  }
+
+  /** The handheld's speaker crackles too, while it is out: a small sound beside the aircraft's set. */
+  strike(s: Strike, audio?: AudioContext, dest: AudioNode | undefined = audio?.destination) {
+    if (this.available && dest && audio?.state === 'running') crackle(audio, dest, { ...s, power: s.power * 0.5 })
   }
 
   detach() {

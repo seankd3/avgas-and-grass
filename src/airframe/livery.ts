@@ -17,17 +17,14 @@ function markings(c: CanvasRenderingContext2D, s: number, ink: string) {
   c.fillStyle = ink
   c.fill(
     new Path2D(
-      'M -.94 .185 L 1.98 .07 L 1.64 .18 L 4.36 .078 L 1.16 .247 L 1.49 .157 L -.94 .303 Z',
+      'M -.94 .184 L 1.98 .07 L 1.64 .18 L 4.36 .078 L 1.16 .247 L 1.49 .157 L -.94 .303 Z',
     ),
   )
-  c.strokeStyle = ink
-  c.lineWidth = 0.009
-  c.stroke(new Path2D('M -.94 .157 L 2.16 .043 L 1.82 .147'))
   c.save()
-  c.translate(2.43, 0.26)
+  c.translate(1.99, 0.335)
   c.scale(-s, -1)
   c.rotate(s * 0.06)
-  c.scale(0.002, 0.002)
+  c.scale(0.0027, 0.0027)
   c.font = 'italic 900 98px sans-serif'
   c.textAlign = 'center'
   c.fillText('N72AK', 0, 0, 535)
@@ -46,8 +43,7 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
   relief.setTransform(ppm / 2, 0, 0, -ppm / 2, origin / 2, top / 2)
   for (const f of [0.025, 0.335, 0.697, 0.98]) {
     for (const [ctx, thickness, color] of [
-      [c, 0.065, '#8154280e'], [c, 0.055, '#95683225'], [c, 0.05, '#fff9e8'],
-      [relief, 0.051, '#b4bc00a0'], [relief, 0.015, '#bec00080'],
+      [c, 0.053, '#95683212'], [c, 0.05, '#fffdf8'], [relief, 0.051, '#94bc00a0'],
     ] as const) {
       ctx.lineWidth = thickness
       ctx.strokeStyle = color
@@ -61,13 +57,11 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
 
   // Worn edges, recessed joints and the dirt that gathers under the sill.
   for (const [z, y, w, h] of [
-    [-0.91, -0.32, 0, 0.649], [0.84, -0.32, 0, 0.666],
-    [-0.91, jamb.sill, 1.75, 0],
+    [0.84, -0.32, 0, 0.666],
     ...(s > 0 ? [[jamb.front, jamb.bottom, jamb.back - jamb.front, jamb.sill - jamb.bottom]] : []),
   ]) {
     for (const [ctx, thickness, color] of [
-      [c, 0.046, '#63431710'], [c, 0.025, '#57371626'], [c, 0.008, '#302015cc'],
-      [relief, 0.01, '#40ee00'],
+      [c, 0.02, '#57371614'], [c, 0.005, '#302015b0'], [relief, 0.007, '#40d000'],
     ] as const) {
       ctx.lineWidth = thickness
       ctx.strokeStyle = color
@@ -78,8 +72,8 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
   // Local grime behind each fitting, with a rubbed crescent at the lever.
   function seat(z: number, y: number, r: number) {
     const halo = c.createRadialGradient(z, y, r * 0.42, z, y, r)
-    halo.addColorStop(0, '#342310b0')
-    halo.addColorStop(0.35, '#60391840')
+    halo.addColorStop(0, '#34231030')
+    halo.addColorStop(0.35, '#60391814')
     halo.addColorStop(1, '#75411300')
     c.fillStyle = halo
     c.fillRect(z - r, y - r, 2 * r, 2 * r)
@@ -104,9 +98,8 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
   for (const [z, y, r] of [[1.46, -0.106, 0.073], [3.25, 0.027, 0.052]]) {
     seat(z, y, r * 1.72)
     for (const [scale, tint, data] of [
-      [1.26, '#dbbc86', '#9acc00'], [1.2, '#fff5e3', '#a8bc00'],
-      [1.03, '#513924', '#41eb00'], [0.97, '#fffaea', '#c89c00'],
-      [0.87, '#f5ebd6', '#98a500'],
+      [1.2, '#f3e4c8', '#8ccc00'], [1.18, '#fffdf8', '#94bc00'],
+      [1.02, '#6b5233', '#41d800'], [0.98, '#fffdf8', '#949c00'],
     ] as const) {
       for (const ctx of [c, relief]) {
         ctx.fillStyle = ctx === c ? tint : data
@@ -127,16 +120,16 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
 
   // Thin swept streaks instead of identical grime on port and starboard.
   const heel = c.createLinearGradient(0, -0.42, 0, 0.1)
-  heel.addColorStop(0, '#54301d6b')
-  heel.addColorStop(0.55, '#78462219')
+  heel.addColorStop(0, '#54301d20')
+  heel.addColorStop(0.55, '#78462208')
   heel.addColorStop(1, '#af703500')
   c.fillStyle = heel
   c.fillRect(-0.92, -0.43, 4.8, 0.54)
-  for (let i = 0; i < 3500; i++) {
+  for (let i = 0; i < 420; i++) {
     const z = rng() * 4.8 - 0.9
     const step = s > 0 && z > jamb.front && z < jamb.back
     const y = -0.371 + Math.max(0, z - 0.5) * 0.095 + rng() ** 4 * 0.37
-    c.fillStyle = step && y < -0.24 ? '#49331b77' : '#562e193b'
+    c.fillStyle = step && y < -0.24 ? '#49331b44' : '#562e1920'
     c.beginPath()
     c.ellipse(z, y, 0.001 + rng() ** 4 * 0.026, 0.0005 + rng() ** 3 * 0.003,
       (z > 0.5 ? 0.12 : 0) + (rng() - 0.5) * 0.15, 0, Math.PI * 2)
@@ -144,8 +137,8 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
   }
   const side = m.linen.clone()
   side.map = texture(c)
-  side.roughness = 0.695
+  side.roughness = 0.64
   side.roughnessMap = new T.CanvasTexture(relief.canvas)
-  side.normalMap = normalMapFromCanvas(relief, 0.63, false)
+  side.normalMap = normalMapFromCanvas(relief, 0.4, false)
   return side
 }

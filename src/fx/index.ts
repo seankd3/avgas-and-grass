@@ -6,8 +6,11 @@ import { sampleSurface } from '../surface'
 import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
+import { dustDevils } from './dust'
 import { heat, outlet, rotation } from './engine'
+import { bootMud, clods, mire } from './mud'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
+import { powder } from './powder'
 import { clear, probe, waterProbe } from './stream'
 import { puddles, trails } from './trails'
 
@@ -32,7 +35,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   const prop = rotation(root),
     jet = heat(root, field),
     blades = grass(scene),
-    flock = flush(scene)
+    devils = dustDevils(scene, field),
+    flock = flush(scene),
+    cloud = powder(scene, weather, field),
+    mud = clods(scene),
+    boots = bootMud(root)
   const point = new T.Vector3(),
     origin = new T.Vector3(),
     velocity = new T.Vector3()
@@ -72,6 +79,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     skimMist: alloc(2),
     dust: alloc(2),
     iceSpray: alloc(2),
+    mud: alloc(2),
     iceMist: alloc(2),
     gravel: alloc(2),
     washRing: alloc(),
@@ -94,6 +102,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     breath.reset()
     lines.reset()
     flock.reset()
+    cloud.reset()
+    mud.reset()
   }
 
   function world(local: T.Vector3) {
@@ -150,6 +160,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     engine: { rpm: number; running: boolean },
     seated: boolean,
     walking: boolean,
+    // Where the player looks from and how high the sun stands, as the sine of its elevation.
+    view?: { eye: T.Vector3; sun: number },
   ) {
     if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
     // A stalled or rewound clock emits nothing rather than poisoning the pools.
@@ -158,6 +170,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     if (!Number.isFinite(frameTravel.lengthSq())) frameTravel.set(0, 0, 0)
     previous = p.time
     last.copy(root.position)
+    if (view) devils.update(frameDt, view.eye, weather, view.sun)
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
     running = engine.running
@@ -189,7 +202,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     aft.set(0, 0, 1).applyQuaternion(root.quaternion)
     right.set(1, 0, 0).applyQuaternion(root.quaternion)
     blades?.update(root.position, aft, p.ground ? power : 0, time)
+    boots.update(weather.mudBoots)
+    const thrust = running ? smooth(700, 2300, rpm) * (0.3 + 0.7 * clamp(p.throttle)) : 0
+    cloud.update(time, frameDt, p, root, aft, right, thrust)
     if (frameDt === 0) {
+      mud.update(time)
       breath.update(time)
       breath.mesh.visible &&= seated
       lines.update(time)
@@ -240,11 +257,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     breath.update(time)
     breath.mesh.visible &&= seated
 
-    const snow = weather.slush > 0.21 || air.snow > 0.18
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1
       const axle = axles[i]
       const wheel = p.wheelContacts[i]
+      const snow = weather.slush > 0.21 || air.snow > 0.18 || wheel.snow > 0.02
       // Physics can take several steps between draws. Consume each impact
       // once and baseline the counters after repositioning.
       if (wheel.impacts !== impacts[i]) {
@@ -368,9 +385,18 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const loose = powder || surface === 'sand' || surface === 'gravel'
       const brake = wheel.brake
       const skid = clamp(brake * speed * 1.5 + wheel.slip * 0.34)
-      if (contact && (loose || surface === 'grass' || surface === 'tundra') && velocity > 0.15 && (surface === 'ice' || groundY > 0))
-        lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, snow ? 'snow' : surface === 'ice' ? 'ice' : 'soil')
+      // Snow lying on a glacier or a lake takes a real rut (./tracks). Bare ice only scratches.
+      if (contact && surface === 'ice' && velocity > 0.15 && wheel.snow <= 0.004 && (wheelWater!.ice || !snow))
+        lines.tire(i, point, time, p.gear.radius * 0.36, skid * scatter, snow ? 'snow' : 'ice')
       else lines.breakTrail(i)
+      // Mud leaves the tread in clods, more of it the deeper the tyre is in.
+      const deep = contact && !powder ? mire(p, i) : 0
+      if (deep > 0) {
+        world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)
+        point.y = groundY + 0.05
+        for (let j = count(slot.mud + i, deep * (speed + skid * 0.5) * 95); j > 0; j--)
+          mud.fling(point, time - rng() * frameDt, aft, right, sign, velocity, groundY)
+      }
       if (!loose || (surface !== 'ice' && groundY <= 0) || !p.ground) continue
       const dry = powder ? 1 : 1 - smooth(0.02, 0.48, patch.moisture)
       const roll = contact ? speed * (0.5 + load * 0.37 + p.rumble * 0.4 + skid * 0.45) : 0
@@ -401,7 +427,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           groundY,
         )
       }
-      if (surface === 'ice' && contact) {
+      if ((surface === 'ice' || wheel.snow > 0.02) && contact) {
         // Shaved crystals and a powder rooster tail behind the tyre.
         const shave = clamp(speed * (0.5 + 0.5 * load) + skid)
         world(axle.position).addScaledVector(aft, p.gear.radius * 0.7)
@@ -455,7 +481,6 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     // Prop blast on open water. The slipstream meets the surface aft of
     // the tail, nearer as the aircraft settles toward it; nothing reaches
     // ice, dry ground or water fourteen metres down.
-    const thrust = running ? smooth(700, 2300, rpm) * (0.3 + 0.7 * clamp(p.throttle)) : 0
     let blow = 0
     if (thrust > 0 && root.position.y - Math.max(0, altitude(root.position.x, root.position.z)) < 40) {
       flat.set(aft.x, 0, aft.z)
@@ -543,10 +568,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     }
     lines.update(time)
     spray.update(time)
+    mud.update(time)
   }
 
   function dispose() {
-    for (const effect of [prop, jet, blades, flock, spray, breath, rain, lines, field]) effect?.dispose()
+    for (const effect of [prop, jet, blades, devils, flock, cloud, mud, spray, breath, rain, lines, field]) effect?.dispose()
   }
-  return { update, reset, dispose }
+  return { update, reset, dispose, /** For captures. */ devil: devils.devil }
 }

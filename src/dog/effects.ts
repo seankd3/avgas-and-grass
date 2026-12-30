@@ -1,58 +1,6 @@
 import * as T from 'three'
 import { clamp } from '../land'
 
-const capacity = 96
-
-// One transparent draw for all four paws. Each instance is stamped once on
-// touchdown, with the same tangent frame as the foot that made it.
-export function tracks(scene: T.Scene) {
-  const vertices: number[] = []
-  function pad(x: number, z: number, w: number, d: number) {
-    for (let i = 0; i < 12; i++) {
-      vertices.push(x, 0, z)
-      for (let j = i; j <= i + 1; j++)
-        vertices.push(x + w * Math.sin(j * Math.PI / 6), 0, z + d * Math.cos(j * Math.PI / 6))
-    }
-  }
-  pad(0, 0.009, 0.026, 0.019)
-  for (let j = -1.5; j < 2; j++) pad(j * 0.019, 0.048 - 0.006 * j * j, 0.008, 0.012)
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
-  const mat = new T.MeshBasicMaterial({
-    color: 0x322b28, transparent: true, opacity: 0.36, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  })
-  const mesh = new T.InstancedMesh(g, mat, capacity)
-  mesh.name = 'Paw prints'
-  mesh.count = 0
-  mesh.frustumCulled = false
-  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-  scene.add(mesh)
-  let next = 0
-  const stamp = new T.Matrix4(), p = new T.Vector3()
-  return {
-    mesh,
-    mark(dog: T.Object3D, paw: T.Vector3, height: (x: number, z: number) => number) {
-      p.set(paw.x, 0, paw.z).applyMatrix4(dog.matrixWorld)
-      p.y = height(p.x, p.z) + 0.009
-      stamp.copy(dog.matrixWorld).setPosition(p)
-      mesh.setMatrixAt(next, stamp)
-      mesh.count = Math.min(mesh.count + 1, capacity)
-      mesh.instanceMatrix.needsUpdate = true
-      next = (next + 1) % capacity
-    },
-    clear() {
-      mesh.count = next = 0
-    },
-    dispose() {
-      mesh.removeFromParent()
-      mesh.dispose()
-      g.dispose()
-      mat.dispose()
-    },
-  }
-}
-
 export function breath(scene: T.Scene) {
   const rgba = new Uint8Array(64 * 64 * 4).fill(255)
   for (let i = 0; i < 4096; i++) {

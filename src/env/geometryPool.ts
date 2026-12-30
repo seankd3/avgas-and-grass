@@ -1,213 +1,153 @@
 import * as T from 'three'
+import { offsetAllocator } from './offsetAllocator'
+import { drawParts, emptyBox, fitBox, type Part, type Reach } from './parts'
 
-export type AttrSpec = readonly [name: string, itemSize: number]
+/** `short` keeps numbers from -1 to 1 in half the room. */
+export type AttrSpec = readonly [name: string, itemSize: number, short?: boolean]
 
-export type FixedTileHandle = {
+export type FixedTileHandle = Part & {
   slot: number
-  activePos: number
   localIndices: T.TypedArray
-  visible: boolean
+}
+
+function attribute(itemSize: number, array: T.TypedArray, old?: T.BufferAttribute, short = false) {
+  if (old) array.set(old.array)
+  const attr = new T.BufferAttribute(array, itemSize, short)
+  // The first upload sends everything, so ranges only matter after it.
+  let uploaded = false
+  attr.onUpload(() => { uploaded = true })
+  function touch(at: number, count: number) {
+    if (!uploaded || !count) return
+    attr.addUpdateRange(at * itemSize, count * itemSize)
+    attr.needsUpdate = true
+  }
+  return {
+    attr,
+    touch,
+    write(source: ArrayLike<number>, at: number) {
+      attr.array.set(source, at * itemSize)
+      touch(at, source.length / itemSize)
+    },
+  }
+}
+type Stream = ReturnType<typeof attribute>
+type Slab = { geometry: T.BufferGeometry; streams: Record<string, Stream>; index?: Stream }
+
+/** Buffers on the graphics card that receive only the stretches that changed. */
+function slab(attrs: readonly AttrSpec[], vertices: number, indices: number, previous?: Slab) {
+  const geometry = new T.BufferGeometry()
+  const streams: Record<string, Stream> = {}
+  for (const [name, itemSize, short] of attrs) {
+    streams[name] = attribute(itemSize, new (short ? Int16Array : Float32Array)(vertices * itemSize), previous?.streams[name].attr, short)
+    geometry.setAttribute(name, streams[name].attr)
+  }
+  const index = indices ? attribute(1, new Uint32Array(indices), previous?.index?.attr) : undefined
+  if (index) geometry.setIndex(index.attr)
+  // Nothing is drawn until a camera has chosen its parts.
+  geometry.setDrawRange(0, 0)
+  previous?.geometry.dispose()
+  return {
+    geometry, streams, index, vertices, indices,
+    writeIndex(source: ArrayLike<number>, at: number, base: number) {
+      const { array } = index!.attr
+      for (let k = 0; k < source.length; k++) array[at + k] = source[k] + base
+      index!.touch(at, source.length)
+    },
+  }
 }
 
 // Fixed-size slot pool for identical-topology world-space tiles (e.g. terrain).
-// Vertex attributes upload only the newly filled slot; visibility toggles do
-// O(1) swap-remove in the active index buffer with zero per-frame work when idle.
+// A tile uploads its own slot once. Showing, hiding and culling it only
+// changes which slots are drawn.
 export function fixedTilePool(
   material: T.Material,
   slotVerts: number,
   slotIndices: number,
   attrs: readonly AttrSpec[],
-  initialCapacity = 64,
-  boundingSphere?: T.Sphere,
+  initialCapacity: number,
+  reach: Reach,
 ) {
   let capacity = initialCapacity
-  let arrays: Record<string, Float32Array> = {}
-  let indexArray = new Uint32Array(capacity * slotIndices)
-  let attrObjs: Record<string, T.BufferAttribute> = {}
-  let attrUploaded: Record<string, boolean> = {}
-  let indexAttr: T.BufferAttribute
-  let indexUploaded = false
-  let geometry: T.BufferGeometry
-
-  function buildGeometry(fresh: boolean) {
-    const g = new T.BufferGeometry()
-    attrObjs = {}
-    attrUploaded = {}
-    indexUploaded = false
-    for (const [name, itemSize] of attrs) {
-      const a = new T.BufferAttribute(arrays[name], itemSize)
-      attrUploaded[name] = false
-      a.onUpload(() => {
-        attrUploaded[name] = true
-      })
-      attrObjs[name] = a
-      g.setAttribute(name, a)
-    }
-    indexAttr = new T.BufferAttribute(indexArray, 1)
-    indexAttr.onUpload(() => {
-      indexUploaded = true
-    })
-    g.setIndex(indexAttr)
-    g.setDrawRange(0, activeCount * slotIndices)
-    if (boundingSphere) g.boundingSphere = boundingSphere
-    if (!fresh && geometry) geometry.dispose()
-    geometry = g
-  }
-
-  for (const [name, itemSize] of attrs) {
-    arrays[name] = new Float32Array(capacity * slotVerts * itemSize)
-  }
-  let activeCount = 0
-  let residentCount = 0
-  let nextSlot = 0
+  let data = slab(attrs, capacity * slotVerts, capacity * slotIndices)
+  const slots: (FixedTileHandle | undefined)[] = []
   const freeSlots: number[] = []
-  const activeHandles: (FixedTileHandle | null)[] = new Array(capacity).fill(null)
-
-  buildGeometry(true)
-  const mesh = new T.Mesh(geometry!, material)
-  mesh.frustumCulled = !!boundingSphere
+  let residentCount = 0
+  const sphere = new T.Sphere(), low = new T.Vector3(), high = new T.Vector3()
+  const mesh = new T.Mesh(data.geometry, material)
+  data.geometry.boundingSphere = sphere
   mesh.matrixAutoUpdate = false
   mesh.matrixWorldAutoUpdate = false
   mesh.visible = false
+  drawParts(mesh, slots, reach)
 
-  let dirtyMin = Infinity
-  let dirtyMax = -1
-
-  function markIndexDirty(pos: number) {
-    if (pos < dirtyMin) dirtyMin = pos
-    if (pos > dirtyMax) dirtyMax = pos
-  }
-
-  function grow() {
-    const nextCap = capacity * 2
-    for (const [name, itemSize] of attrs) {
-      const next = new Float32Array(nextCap * slotVerts * itemSize)
-      next.set(arrays[name])
-      arrays[name] = next
+  function add(arrays: Record<string, Float32Array>, localIndices: T.TypedArray, visible = true): FixedTileHandle {
+    const slot = freeSlots.pop() ?? slots.length
+    if (slot >= capacity) {
+      capacity *= 2
+      data = slab(attrs, capacity * slotVerts, capacity * slotIndices, data)
+      data.geometry.boundingSphere = sphere
+      mesh.geometry = data.geometry
     }
-    const nextIdx = new Uint32Array(nextCap * slotIndices)
-    nextIdx.set(indexArray)
-    indexArray = nextIdx
-    activeHandles.length = nextCap
-    activeHandles.fill(null, capacity)
-    capacity = nextCap
-    buildGeometry(false)
-    mesh.geometry = geometry
-  }
-
-  function add(
-    data: Record<string, Float32Array>,
-    localIndices: T.TypedArray,
-    visible = true,
-  ): FixedTileHandle {
-    let slot: number
-    if (freeSlots.length) {
-      slot = freeSlots.pop()!
-    } else {
-      if (nextSlot >= capacity) grow()
-      slot = nextSlot++
+    for (const [name] of attrs) data.streams[name].write(arrays[name], slot * slotVerts)
+    data.writeIndex(localIndices, slot * slotIndices, slot * slotVerts)
+    const handle: FixedTileHandle = {
+      slot, localIndices, visible, box: emptyBox(), start: slot * slotIndices, count: slotIndices, first: 0,
     }
+    fitBox(handle.box, arrays.position)
+    slots[slot] = handle
     residentCount++
-    for (const [name, itemSize] of attrs) {
-      const dst = arrays[name]
-      const offset = slot * slotVerts * itemSize
-      dst.set(data[name], offset)
-      if (attrUploaded[name]) {
-        const a = attrObjs[name]
-        a.addUpdateRange(offset, slotVerts * itemSize)
-        a.needsUpdate = true
-      }
-    }
-    const handle: FixedTileHandle = { slot, activePos: -1, localIndices, visible: false }
-    if (visible) setVisible(handle, true)
     return handle
   }
 
   function setVisible(handle: FixedTileHandle, visible: boolean) {
-    if (handle.visible === visible) return
     handle.visible = visible
-    if (visible) {
-      const pos = activeCount++
-      activeHandles[pos] = handle
-      handle.activePos = pos
-      const base = handle.slot * slotVerts
-      const dst = pos * slotIndices
-      const src = handle.localIndices
-      for (let k = 0; k < slotIndices; k++) indexArray[dst + k] = src[k] + base
-      markIndexDirty(pos)
-    } else {
-      const pos = handle.activePos
-      const last = --activeCount
-      if (pos !== last) {
-        const moved = activeHandles[last]!
-        activeHandles[pos] = moved
-        moved.activePos = pos
-        indexArray.copyWithin(pos * slotIndices, last * slotIndices, (last + 1) * slotIndices)
-        markIndexDirty(pos)
-      }
-      activeHandles[last] = null
-      handle.activePos = -1
-      if (dirtyMin === Infinity) {
-        dirtyMin = activeCount
-        dirtyMax = activeCount - 1
-      }
-    }
   }
 
   function remove(handle: FixedTileHandle) {
-    if (handle.visible) setVisible(handle, false)
+    handle.visible = false
+    slots[handle.slot] = undefined
     freeSlots.push(handle.slot)
     residentCount--
   }
 
+  /** Settle the bounds after tiles were added, moved, shown or hidden. */
   function flush() {
-    if (dirtyMin === Infinity) {
-      geometry.setDrawRange(0, activeCount * slotIndices)
-      mesh.visible = activeCount > 0
-      return
+    low.setScalar(Infinity)
+    high.setScalar(-Infinity)
+    mesh.visible = false
+    for (const tile of slots) {
+      if (!tile?.visible) continue
+      const { x0, y0, z0, x1, y1, z1 } = tile.box
+      low.set(Math.min(low.x, x0), Math.min(low.y, y0), Math.min(low.z, z0))
+      high.set(Math.max(high.x, x1), Math.max(high.y, y1), Math.max(high.z, z1))
+      mesh.visible = true
     }
-    geometry.setDrawRange(0, activeCount * slotIndices)
-    mesh.visible = activeCount > 0
-    if (indexUploaded) {
-      const endPos = Math.min(dirtyMax, activeCount - 1)
-      if (dirtyMin <= endPos) {
-        indexAttr.addUpdateRange(dirtyMin * slotIndices, (endPos - dirtyMin + 1) * slotIndices)
-        indexAttr.needsUpdate = true
-      }
-    }
-    dirtyMin = Infinity
-    dirtyMax = -1
+    if (!mesh.visible) return
+    sphere.center.addVectors(low, high).multiplyScalar(0.5)
+    sphere.radius = high.distanceTo(sphere.center) + Math.hypot(reach.out, Math.max(reach.up, reach.down), reach.out)
   }
 
   function dispose() {
     mesh.removeFromParent()
-    geometry.dispose()
-    freeSlots.length = 0
-    activeHandles.fill(null)
-    activeCount = 0
+    data.geometry.dispose()
+    freeSlots.length = slots.length = 0
     residentCount = 0
-    nextSlot = 0
   }
 
   function readAttr(handle: FixedTileHandle, name: string) {
-    const itemSize = attrObjs[name].itemSize
+    const { itemSize, array } = data.streams[name].attr
     const offset = handle.slot * slotVerts * itemSize
-    return arrays[name].subarray(offset, offset + slotVerts * itemSize)
+    return (array as Float32Array).subarray(offset, offset + slotVerts * itemSize)
   }
 
   function writeAttr(handle: FixedTileHandle, name: string, src: Float32Array) {
-    const itemSize = attrObjs[name].itemSize
-    const offset = handle.slot * slotVerts * itemSize
-    arrays[name].set(src, offset)
-    if (attrUploaded[name]) {
-      const a = attrObjs[name]
-      a.addUpdateRange(offset, slotVerts * itemSize)
-      a.needsUpdate = true
-    }
+    data.streams[name].write(src, handle.slot * slotVerts)
+    if (name === 'position') fitBox(handle.box, src)
   }
 
   return {
     mesh,
+    slots: slots as readonly (FixedTileHandle | undefined)[],
     get resident() {
       return residentCount
     },
@@ -221,297 +161,129 @@ export function fixedTilePool(
   }
 }
 
-export type MergedChunk = {
+export type MergedChunk = Part & {
   arrays: Record<string, Float32Array>
   vertCount: number
   vOffset: number
   index?: ArrayLike<number>
-  // Optional split index: indices [0..splitAt) emit across all visible chunks
-  // before [splitAt..length), preserving gravel-before-water draw ordering.
-  splitAt?: number
-  visible: boolean
 }
 
-// Persistent-slab merged pool for variable-sized static world-space chunks
-// (brush, water, treeline).
-// - Indexed pools keep chunk vertices resident in a vertex slab and upload
-//   each chunk ONCE on add(); visibility toggles only rebuild the active index
-//   buffer (1 tiny upload, zero vertex copies or vertex bufferSubData calls).
-// - Non-indexed pools append directly on add() and compact only on remove().
+// Merged pool for variable-sized static world-space chunks (brush, water,
+// treeline). Each chunk uploads once, into the tightest free stretch. Only a
+// pool that has truly run out of room sends everything again.
 export function mergedGeometryPool(
   attrs: readonly AttrSpec[],
   indexed: boolean,
   initialVerts: number,
   initialIndices = 0,
+  reach: Reach = { up: 0, down: 0, out: 0 },
 ) {
-  let vCap = Math.max(16, initialVerts)
-  let iCap = indexed ? Math.max(16, initialIndices) : 0
-  let arrays: Record<string, Float32Array> = {}
-  let indexArray = indexed ? new Uint32Array(iCap) : null
-  let attrObjs: Record<string, T.BufferAttribute> = {}
-  let attrUploaded: Record<string, boolean> = {}
-  let indexAttr: T.BufferAttribute | null = null
-  let indexUploaded = false
-  let geometry: T.BufferGeometry
-
-  function allocate(fresh: boolean, preserveVerts = 0) {
-    const g = new T.BufferGeometry()
-    const nextArrays: Record<string, Float32Array> = {}
-    attrObjs = {}
-    attrUploaded = {}
-    indexUploaded = false
-    for (let i = 0; i < attrs.length; i++) {
-      const [name, itemSize] = attrs[i]
-      const buf = new Float32Array(vCap * itemSize)
-      if (preserveVerts > 0 && arrays[name]) {
-        buf.set(arrays[name].subarray(0, preserveVerts * itemSize))
-      }
-      nextArrays[name] = buf
-      const a = new T.BufferAttribute(buf, itemSize)
-      attrUploaded[name] = false
-      a.onUpload(() => {
-        attrUploaded[name] = true
-      })
-      attrObjs[name] = a
-      g.setAttribute(name, a)
-    }
-    arrays = nextArrays
-    if (indexed) {
-      indexArray = new Uint32Array(iCap)
-      indexAttr = new T.BufferAttribute(indexArray, 1)
-      indexAttr.onUpload(() => {
-        indexUploaded = true
-      })
-      g.setIndex(indexAttr)
-    }
-    g.setDrawRange(0, 0)
-    if (!fresh && geometry) geometry.dispose()
-    geometry = g
-  }
-
-  allocate(true)
+  let data = slab(attrs, Math.max(16, initialVerts), indexed ? Math.max(16, initialIndices) : 0)
+  let vertices = offsetAllocator(data.vertices), indices = offsetAllocator(data.indices)
   const chunks = new Set<MergedChunk>()
-  let vUsed = 0
-  let vLive = 0
-  let indexDirty = false
-  let needsCompact = false
-  let pendingAdd: MergedChunk[] = []
-  let drawCount = 0
+  let pending: MergedChunk[] = []
+  let shown = 0
+  const objects = new WeakSet<T.Object3D>()
 
-  function add(
-    data: Record<string, Float32Array>,
-    index?: ArrayLike<number>,
-    visible = true,
-    splitAt?: number,
-  ): MergedChunk {
-    const first = attrs[0]
-    const vertCount = data[first[0]].length / first[1]
-    const chunk: MergedChunk = { arrays: data, vertCount, vOffset: -1, index, splitAt, visible }
-    chunks.add(chunk)
-    if (vertCount > 0) {
-      vLive += vertCount
-      pendingAdd.push(chunk)
-      if (visible) indexDirty = true
+  /** `splitAt` indices come first and draw before any chunk's remainder, keeping gravel under water. */
+  function add(arrays: Record<string, Float32Array>, index?: ArrayLike<number>, visible = true, splitAt = 0): MergedChunk {
+    const vertCount = arrays[attrs[0][0]].length / attrs[0][1]
+    const chunk: MergedChunk = {
+      arrays, vertCount, vOffset: -1, index, visible, box: emptyBox(), start: -1, count: indexed ? index!.length : vertCount, first: splitAt,
     }
+    chunks.add(chunk)
+    if (vertCount) pending.push(chunk)
+    if (visible && chunk.count) shown++
     return chunk
   }
 
   function setVisible(chunk: MergedChunk, visible: boolean) {
     if (chunk.visible === visible) return
     chunk.visible = visible
-    if (chunk.vertCount > 0) {
-      if (indexed) indexDirty = true
-      else needsCompact = true
-    }
+    if (chunk.count && chunks.has(chunk)) shown += visible ? 1 : -1
   }
 
   function remove(chunk: MergedChunk) {
     if (!chunks.delete(chunk)) return
-    if (chunk.vertCount > 0) {
-      vLive -= chunk.vertCount
-      if (indexed) {
-        if (chunk.visible) indexDirty = true
-        // Reclaim dead vertex slab space only when fragmentation gets high.
-        if (vUsed > initialVerts && vLive * 2 < vUsed) needsCompact = true
-      } else {
-        needsCompact = true
-      }
+    if (chunk.visible && chunk.count) shown--
+    if (chunk.vOffset < 0) return
+    vertices.give(chunk.vOffset, chunk.vertCount)
+    if (indexed && chunk.count) indices.give(chunk.start, chunk.count)
+    chunk.vOffset = chunk.start = -1
+  }
+
+  function write(chunk: MergedChunk) {
+    for (const [name] of attrs) data.streams[name].write(chunk.arrays[name], chunk.vOffset)
+    fitBox(chunk.box, chunk.arrays.position)
+  }
+
+  function place(chunk: MergedChunk) {
+    const v = vertices.take(chunk.vertCount)
+    if (v < 0) return false
+    const i = !indexed ? v : chunk.count ? indices.take(chunk.count) : 0
+    if (i < 0) {
+      vertices.give(v, chunk.vertCount)
+      return false
     }
+    chunk.vOffset = v
+    chunk.start = i
+    write(chunk)
+    if (indexed) data.writeIndex(chunk.index!, i, v)
+    return true
+  }
+
+  /** Out of room: pack everything again, with at least a quarter to spare. */
+  function repack() {
+    let v = 0, i = 0
+    for (const chunk of chunks) {
+      v += chunk.vertCount
+      if (indexed) i += chunk.count
+    }
+    let vCap = data.vertices, iCap = data.indices
+    while (v > vCap * 0.75) vCap *= 2
+    while (i > iCap * 0.75) iCap *= 2
+    if (vCap > data.vertices || iCap > data.indices) {
+      data.geometry.dispose()
+      data = slab(attrs, vCap, iCap)
+    }
+    vertices = offsetAllocator(vCap)
+    indices = offsetAllocator(iCap)
+    for (const chunk of chunks) if (chunk.vertCount) place(chunk)
   }
 
   function flush(object: T.Mesh | T.Points) {
-    if (!pendingAdd.length && !indexDirty && !needsCompact) return
-
-    let recreated = false
-
-    // Compute whether pending additions fit in the tail without compacting/growing.
-    let addVerts = 0
-    for (let k = 0; k < pendingAdd.length; k++) {
-      const c = pendingAdd[k]
-      if (chunks.has(c) && c.vOffset < 0) addVerts += c.vertCount
+    if (!objects.has(object)) {
+      objects.add(object)
+      drawParts(object, chunks, reach)
     }
-
-    if (needsCompact || vUsed + addVerts > vCap) {
-      // Compact all live chunks (indexed: all resident chunks; non-indexed: all visible chunks).
-      let needed = 0
-      for (const c of chunks) {
-        if (c.vertCount === 0) continue
-        if (!indexed && !c.visible) continue
-        needed += c.vertCount
+    for (const chunk of pending)
+      if (chunks.has(chunk) && !place(chunk)) {
+        repack()
+        break
       }
-      if (needed > vCap) {
-        while (vCap < needed) vCap *= 2
-        allocate(false, 0)
-        object.geometry = geometry
-        recreated = true
-      }
-      let vOff = 0
-      for (const c of chunks) {
-        if (c.vertCount === 0 || (!indexed && !c.visible)) {
-          c.vOffset = -1
-          continue
-        }
-        c.vOffset = vOff
-        for (const [name, itemSize] of attrs) {
-          arrays[name].set(c.arrays[name], vOff * itemSize)
-        }
-        vOff += c.vertCount
-      }
-      vUsed = vOff
-      pendingAdd.length = 0
-      needsCompact = false
-      if (indexed) indexDirty = true
-      if (!recreated && vUsed > 0) {
-        for (const [name, itemSize] of attrs) {
-          if (!attrUploaded[name]) continue
-          const a = attrObjs[name]
-          a.clearUpdateRanges()
-          a.addUpdateRange(0, vUsed * itemSize)
-          a.needsUpdate = true
-        }
-      }
-    } else if (pendingAdd.length) {
-      const startVert = vUsed
-      for (let k = 0; k < pendingAdd.length; k++) {
-        const c = pendingAdd[k]
-        if (!chunks.has(c) || c.vOffset >= 0 || c.vertCount === 0) continue
-        if (!indexed && !c.visible) continue
-        c.vOffset = vUsed
-        for (const [name, itemSize] of attrs) {
-          arrays[name].set(c.arrays[name], vUsed * itemSize)
-        }
-        vUsed += c.vertCount
-      }
-      pendingAdd.length = 0
-      const added = vUsed - startVert
-      if (added > 0) {
-        for (const [name, itemSize] of attrs) {
-          if (!attrUploaded[name]) continue
-          const a = attrObjs[name]
-          a.addUpdateRange(startVert * itemSize, added * itemSize)
-          a.needsUpdate = true
-        }
-      }
-    }
-
-    if (!indexed) {
-      indexDirty = false
-      drawCount = vUsed
-      geometry.setDrawRange(0, drawCount)
-      object.visible = drawCount > 0
-      return
-    }
-
-    if (!indexDirty && !recreated) return
-    indexDirty = false
-
-    let iTotal = 0
-    let hasSplit = false
-    for (const c of chunks) {
-      if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-      iTotal += c.index.length
-      if (c.splitAt !== undefined && c.splitAt > 0) hasSplit = true
-    }
-    if (iTotal === 0) {
-      drawCount = 0
-      geometry.setDrawRange(0, 0)
-      object.visible = false
-      return
-    }
-    if (iTotal > iCap) {
-      while (iCap < iTotal) iCap *= 2
-      indexArray = new Uint32Array(iCap)
-      indexAttr = new T.BufferAttribute(indexArray, 1)
-      indexUploaded = false
-      indexAttr.onUpload(() => {
-        indexUploaded = true
-      })
-      geometry.setIndex(indexAttr)
-    }
-
-    let iOff = 0
-    if (hasSplit) {
-      for (const c of chunks) {
-        if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const end = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = 0; k < end; k++) indexArray![iOff++] = idx[k] + base
-      }
-      for (const c of chunks) {
-        if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const start = c.splitAt ?? 0
-        const idx = c.index
-        for (let k = start, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
-      }
-    } else {
-      for (const c of chunks) {
-        if (!c.visible || c.vertCount === 0 || c.vOffset < 0 || !c.index) continue
-        const base = c.vOffset
-        const idx = c.index
-        for (let k = 0, len = idx.length; k < len; k++) indexArray![iOff++] = idx[k] + base
-      }
-    }
-
-    drawCount = iTotal
-    geometry.setDrawRange(0, iTotal)
-    if (indexUploaded && indexAttr) {
-      indexAttr.clearUpdateRanges()
-      indexAttr.addUpdateRange(0, iTotal)
-      indexAttr.needsUpdate = true
-    }
-    object.visible = true
+    pending.length = 0
+    object.geometry = data.geometry
+    object.visible = shown > 0
   }
 
+  /** The chunk's arrays were changed in place. */
   function update(chunk: MergedChunk) {
-    if (!chunks.has(chunk) || chunk.vOffset < 0 || chunk.vertCount === 0) return
-    for (const [name, itemSize] of attrs) {
-      const offset = chunk.vOffset * itemSize
-      arrays[name].set(chunk.arrays[name], offset)
-      if (attrUploaded[name]) {
-        const a = attrObjs[name]
-        a.addUpdateRange(offset, chunk.vertCount * itemSize)
-        a.needsUpdate = true
-      }
-    }
+    if (chunks.has(chunk) && chunk.vOffset >= 0) write(chunk)
   }
 
   function dispose(object: T.Mesh | T.Points) {
     chunks.clear()
-    pendingAdd.length = 0
-    vUsed = 0
-    vLive = 0
-    indexDirty = false
-    needsCompact = false
+    pending = []
+    shown = 0
     object.removeFromParent()
-    geometry.dispose()
+    data.geometry.dispose()
   }
 
   return {
     get geometry() {
-      return geometry
+      return data.geometry
     },
+    chunks: chunks as ReadonlySet<MergedChunk>,
     add,
     setVisible,
     update,

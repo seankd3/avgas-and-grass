@@ -54,19 +54,6 @@ export const windSea = /* glsl */ `
   vec2 along(vec2 p,vec2 dir){
     return vec2(dot(p,vec2(dir.y,-dir.x)),dot(p,dir));
   }
-  vec4 swellTrain(vec2 p, vec2 dir){
-    vec4 h = textureLod(waves,along(p,dir)*vec2(.0047,.018),0.)-.5;
-    h.rg = h.r*vec2(dir.y,-dir.x)*.54 + h.g*dir;
-    return h;
-  }
-  vec4 breakers(vec2 p){
-    vec2 q = p-windDrift*.24;
-    // Refract the two periodic trains around longer, irregular swells.
-    q += (textureLod(field,(p-windDrift*.08)*.0028,0.).gb-.5)*6.;
-    if(sector<.01) return swellTrain(q,axes.xy);
-    if(sector>.99) return swellTrain(q,axes.zw);
-    return mix(swellTrain(q,axes.xy),swellTrain(q,axes.zw),sector);
-  }
   vec4 swellTrainGrad(vec2 p, vec2 dx, vec2 dy, vec2 dir){
     vec2 sc = vec2(.0047,.018);
     vec4 h = textureGrad(waves,along(p,dir)*sc,along(dx,dir)*sc,along(dy,dir)*sc)-.5;

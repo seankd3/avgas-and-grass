@@ -6,6 +6,12 @@ export type Point = [number, number, number]
 type Ring = [number, number, number, number, number]
 const v = (p: Point) => new T.Vector3(...p)
 
+/** A cupped antler plate. Each rim entry is an angle in degrees, how deep the web reaches there and how far its point does. */
+export type Palm = {
+  from: Point; out: Point; face: Point; cup: number; thick: number
+  rim: [number, number, number][]; base: number; blade: number; tip: number
+}
+
 // Bake all the surfaces and guard hairs on one moving part into a single draw.
 export class Coat {
   private positions: number[] = []
@@ -75,6 +81,7 @@ export class Coat {
     const curve = new T.CatmullRomCurve3(path.map(v), false, 'catmullrom')
     const frames = curve.computeFrenetFrames(steps, false)
     const axis = flatAxis && v(flatAxis).normalize()
+    const n = new T.Vector3(), p = new T.Vector3(), c = new T.Color()
     for (let i = 0; i <= steps; i++) {
       const t = i / steps,
         f = t * (path.length - 1)
@@ -86,12 +93,11 @@ export class Coat {
         base = this.positions.length / 3
       for (let k = 0; k < sides; k++) {
         const a = (k * 2 * Math.PI) / sides
-        const n = frames.normals[i]
-          .clone()
+        n.copy(frames.normals[i])
           .multiplyScalar(Math.cos(a))
           .addScaledVector(frames.binormals[i], Math.sin(a))
-        const c = new T.Color(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.4))
-        const p = center.clone().addScaledVector(n, radius)
+        c.setHex(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.4))
+        p.copy(center).addScaledVector(n, radius)
         if (ridges) n.addScaledVector(frames.tangents[i], [0, -0.28, 0, 0.36][i % 4]).normalize()
         if (axis) {
           // Flatten antler palms and feather vanes. Darken the thin margin
@@ -108,6 +114,48 @@ export class Coat {
         if (i < steps) this.indices.push(u, w, u + sides, w, w + sides, u + sides)
       }
     }
+  }
+  palm({ from, out, face, cup, thick, rim, base, blade, tip }: Palm, across = 4, along = [0.03, 0.3, 0.6, 0.84, 1]) {
+    const origin = v(from), up = v(face).normalize(), away = v(out).addScaledVector(up, -v(out).dot(up)).normalize()
+    // Points keep to the rear of the head on both sides.
+    const side = new T.Vector3().crossVectors(up, away)
+    if (from[0] < 0) side.negate()
+    const place = (angle: number, r: number, lift: number) => origin.clone()
+      .addScaledVector(away, r * Math.cos(angle)).addScaledVector(side, r * Math.sin(angle)).addScaledVector(up, cup * r * r + lift)
+    const columns: { angle: number; web: number; reach: number }[] = []
+    rim.forEach(([angle, web, reach], i) => {
+      const next = rim[i + 1]
+      for (let k = 0; k < (next ? across : 1); k++) {
+        const u = k / across, w = next ? next[1] : web
+        const deep = web + (w - web) * u, far = reach + (next ? next[2] - reach : 0) * u
+        // From one point down into the notch and up to the next.
+        const notch = (0.5 + 0.5 * Math.cos(2 * Math.PI * u)) ** 2.4
+        columns.push({ angle: (angle + (next ? next[0] - angle : 0) * u) * Math.PI / 180, web: deep, reach: deep + (far - deep) * notch })
+      }
+    })
+    const points: T.Vector3[] = [], colors: T.Color[] = [], index: number[] = []
+    const root = new T.Color(base), plate = new T.Color(blade), end = new T.Color(tip)
+    for (const face of [1, -1]) columns.forEach(({ angle, web, reach }) => along.forEach((f, j) => {
+      const r = f * reach, beyond = Math.max(0, (r - web) / Math.max(1e-6, reach - web))
+      // Both faces meet along the rim, and a point stays round for most of its length.
+      const half = j === along.length - 1 ? 0 : thick * (1 - 0.55 * smooth(0, 0.6, f)) * Math.sqrt(1 - beyond * 0.7)
+      points.push(place(angle, r, face * half))
+      const ridge = 0.93 + 0.14 * noise(angle * 9, r * 7)
+      colors.push(root.clone().lerp(plate, smooth(0.05, 0.5, f)).lerp(end, smooth(0.3, 1.2, beyond)).multiplyScalar(face > 0 ? ridge : 0.86 * ridge))
+    }))
+    const rows = along.length, count = columns.length, turned = from[0] < 0 ? -1 : 1
+    const quad = (a: number, b: number, c: number, d: number, flip: boolean) =>
+      index.push(...(flip ? [a, c, b, b, c, d] : [a, b, c, b, d, c]))
+    for (const sheet of [0, 1]) for (let i = 0; i < count - 1; i++) for (let j = 0; j < rows - 1; j++) {
+      const a = (sheet * count + i) * rows + j
+      quad(a, a + 1, a + rows, a + rows + 1, (sheet === 1) !== (turned < 0))
+    }
+    const g = new T.BufferGeometry().setFromPoints(points)
+    g.setIndex(index)
+    g.computeVertexNormals()
+    const start = this.positions.length / 3, n = new T.Vector3()
+    points.forEach((p, i) => this.vertex(p, n.fromBufferAttribute(g.attributes.normal, i), colors[i], 0.3))
+    for (const i of index) this.indices.push(start + i)
   }
   // Facing +Z. Vertical sections advance down a limb instead of along the spine.
   loft(
@@ -171,7 +219,10 @@ export class Coat {
     const p = new T.Vector3(),
       n = new T.Vector3(),
       tip = new T.Vector3(),
-      tangent = new T.Vector3()
+      tangent = new T.Vector3(),
+      c = new T.Color(),
+      c2 = new T.Color(),
+      frostTint = new T.Color(0xdac6a4)
     const random = this.rng
     for (let i = 0; i < sides * rows; i++) {
       const j = (i + 1) % sides ? i + 1 : i + 1 - sides
@@ -194,10 +245,9 @@ export class Coat {
         const ruff = mantle ? smooth(-0.84, 0.31, p.z) * smooth(0.94, 0.58, p.z) * smooth(-0.6, 0.15, n.y) : 0
         const guard = random() < 0.32 + 0.22 * ruff
         const h = length * (1 + 0.36 * ruff) * (0.42 + 0.47 * random() + 0.34 * clump) * (guard ? 1.43 : 1)
-        const c = colors[i]
-          .clone()
+        c.copy(colors[i])
           .lerp(colors[j], u)
-          .lerp(colors[i + sides].clone().lerp(colors[j + sides], u), w)
+          .lerp(c2.copy(colors[i + sides]).lerp(colors[j + sides], u), w)
           .multiplyScalar((0.58 + random() * 0.68) * (0.58 + clump))
         const b = this.positions.length / 3
         // Project the lay of the hair onto the local skin. Even on the nose
@@ -219,7 +269,7 @@ export class Coat {
           const frost = mantle
             ? ruff * (0.59 + 0.41 * smooth(-0.1, 0.74, n.y))
             : smooth(-0.4, 0.65, n.y) * smooth(-0.77, 0.36, p.z)
-          c.lerp(new T.Color(0xdac6a4), frost * (0.24 + random() * 0.64))
+          c.lerp(frostTint, frost * (0.24 + random() * 0.64))
         }
         this.vertex(tip, n, c, 0, Math.min(1, h * 10))
         this.fibres.push(b, b + 1, b + 2)
@@ -240,7 +290,11 @@ export class Coat {
     g.setAttribute('surface', new T.Uint8BufferAttribute(this.surface, 2, true))
     // Medium LOD shares the indexed skin but stops before the individual hairs.
     g.userData.skin = this.indices.length
-    g.setIndex(this.indices.concat(this.fibres))
+    const total = this.indices.length + this.fibres.length
+    const index = this.vertexCount > 65535 ? new Uint32Array(total) : new Uint16Array(total)
+    index.set(this.indices, 0)
+    index.set(this.fibres, this.indices.length)
+    g.setIndex(new T.BufferAttribute(index, 1))
     return g
   }
 }

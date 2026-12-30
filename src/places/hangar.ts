@@ -1,3 +1,6 @@
+import { localPoint, type Strip } from '../land'
+import type { Roof } from '../weather/shelter'
+
 // Spruce Creek, in strip-local metres. The roof covers the full raised slab.
 // Retracted door panels leave a 4.6 m central opening on the runway side (+x).
 export const hangarBay = { x: -36, z: 186, width: 19, depth: 23, doorWidth: 4.6, floor: 0.085 }
@@ -16,3 +19,10 @@ export const shopStations = [
 ] as const
 
 export const pendants = { pitch: 5.54, row: 4.9, height: 5.603 }
+
+/** The hangar's gable, for keeping the weather out. Its ridge runs across the bay, wall to door. */
+export const hangarRoof = (strip: Strip): Roof => ({
+  kind: 'hangar', ...localPoint(strip, hangarBay.x, hangarBay.z), yaw: -Math.atan2(strip.sin, strip.cos),
+  halfX: hangarBay.width / 2, halfZ: hangarBay.depth / 2,
+  floor: strip.y - 0.5, top: strip.y + 9.22, pitch: 2.74 / (hangarBay.depth / 2),
+})

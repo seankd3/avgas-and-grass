@@ -1,25 +1,52 @@
 import * as T from 'three'
 import { clamp, smooth } from '../land'
 import { calls } from './audio'
-import { bird, stature, type Action, type Mammal, type Sense, type Species } from './behavior'
+import { Behavior, bird, stature, type Action, type Mammal, type Species } from './behavior'
 import { batch } from './distance'
-import { cellSize, clearings, populate, type Animal, type Habitat } from './habitat'
-import { anatomy } from './rig'
+import { cellSize, populate, type Animal, type Habitat } from './habitat'
+import { gathering, run, shoulder } from './herd'
+import { blow, touching, tumble, weight } from './impact'
+import { carcassDays, expire, remember, type Kill } from './kills'
+import { footfall, lightFrom, type Sense } from './senses'
+import { follow, leave } from './travel'
+import { strike } from './wounds'
+import { standing, type Standing } from '../collision'
+import type { WalkMap } from './paths'
+import type { Ear } from '../audio/point'
+import { anatomy, cycle, footfalls } from './rig'
 import { unpackPart, type Part } from '../render/geometry'
 import { unpackCoat, type CoatPart } from './parts'
 
-type Options = Habitat & { sound?: { readonly context?: AudioContext; muted: boolean } }
+type Options = Habitat & {
+  sound?: { readonly context?: AudioContext; muted: boolean; bus(name: 'environment'): AudioNode | undefined }
+  /** What stands in the way. Left out, the habitat's own obstacles. */
+  solids?: Pick<Standing, 'clear' | 'open'>
+  /** The way round things to the pilot. */
+  ways?: Pick<WalkMap, 'toward'>
+  /** The career's list of kills, added to in place. */
+  kills?: () => Kill[]
+  /** A foot coming down near the pilot, facing (dx, dz). */
+  print?(species: Mammal, x: number, z: number, dx: number, dz: number): void
+}
 type Plane = { x: number; y: number; z: number; throttle: number }
 /** Optional surroundings for a pedestrian encounter. */
 export type Env = {
   /** Air velocity, m/s, toward +x/+z. */
   wind?: { x: number; z: number }
   dog?: { x: number; z: number; alert?: boolean }
+  /** Sine of the sun's height. Full daylight when left out. */
+  sun?: number
+  /** Career day, for how long carcasses lie. */
+  day?: number
 }
 type Model = ReturnType<typeof anatomy>
 type Rig = ReturnType<Model['rig']>
 const radius = 5,
+  berth = 16, // m of clear ground around a pilot who has only just arrived
   nearLimit = 4
+// Lines of sight checked per update, and how often each animal needs its own.
+const glances = 4,
+  glanceEvery = 0.25
 const capacity = (radius * 2 + 1) ** 2 * 19
 
 export function createWildlife(scene: T.Scene, options: Options) {
@@ -60,12 +87,15 @@ export function createWildlife(scene: T.Scene, options: Options) {
     requested.add(species)
     worker.postMessage(species)
   }
-  const clear = clearings(options.obstacles),
+  const solids = options.solids ?? standing(options.obstacles),
+    clear = (p: T.Vector3) => solids.clear(p),
     height = options.surface ?? options.altitude
   const voices = calls()
   const plane = new T.Vector3(),
     next = new T.Vector3(),
-    right = new T.Vector3()
+    from = new T.Vector3(),
+    to = new T.Vector3(),
+    waypoint = { x: 0, z: 0 }
   const bounds = new T.Sphere(),
     frustum = new T.Frustum(),
     clip = new T.Matrix4()
@@ -73,27 +103,86 @@ export function createWildlife(scene: T.Scene, options: Options) {
     lastZ = Infinity,
     time = 0,
     threat = 0,
+    attacker: Species | undefined,
+    looks = 0,
+    light = 1,
+    noise = 0,
+    low = false,
     surroundings: Env = {}
+  const unsaved: Kill[] = []
+  let kills = options.kills?.() ?? unsaved
   // Pilot ground velocity between updates, for reading approach against retreat.
   const last = new T.Vector3(NaN, NaN, NaN),
     walk = { x: 0, z: 0 }
   const offset = { x: 0, z: 0 },
     sense: Sense = { offset }
+  const ear: Ear = { position: last, quaternion: new T.Quaternion(), cabin: false }
   const carcasses: T.Vector3[] = []
+  /** Takes one out of its band, and off the trail so nobody waits for it. */
+  function remove(animals: Animal[], k: number) {
+    animals.splice(k, 1)[0].travel = undefined
+  }
+  // The animals grown in a cell, less those the pilot has killed there, whose carcasses lie where they fell.
+  function grow(i: number, j: number, hour: number) {
+    const animals = populate(i, j, hour, options, clear)
+    const day = surroundings.day ?? 0
+    for (const kill of kills) {
+      if (kill.i !== i || kill.j !== j) continue
+      const at = animals.findIndex((a) => a.id.k === kill.k && a.brain.species === kill.species)
+      if (at >= 0) remove(animals, at)
+      if (day - kill.day > carcassDays) continue
+      const brain = new Behavior(kill.species, kill.nerve)
+      brain.hp = 0
+      brain.action = 'dead'
+      brain.age = 10
+      const { x, z, yaw, scale, k } = kill
+      animals.push({
+        p: new T.Vector3(x, height(x, z), z), flight: 0, yaw, course: yaw, scale, brain, elapsed: 0,
+        id: { i, j, k }, band: animals, view: 0, looked: -Infinity, kill,
+      })
+    }
+    return animals
+  }
+  function died(a: Animal) {
+    if (a.kill || a.brain.hp) return
+    a.kill = {
+      ...a.id, species: a.brain.species, x: a.p.x, z: a.p.z, yaw: a.yaw, scale: a.scale, nerve: a.brain.nerve,
+      day: surroundings.day ?? 0,
+    }
+    remember(kills, a.kill)
+  }
   function stream(player: T.Vector3, hour: number) {
+    const record = options.kills?.() ?? unsaved
+    if (record !== kills) {
+      // Another career: its own dead, and none of the last one's.
+      kills = record
+      plots.clear()
+      lastX = Infinity
+    }
     const x = Math.floor(player.x / cellSize),
       z = Math.floor(player.z / cellSize)
     if (x === lastX && z === lastZ) return
     lastX = x
     lastZ = z
+    expire(kills, surroundings.day ?? 0)
     const keep = new Set<number>()
     for (let i = x - radius; i <= x + radius; i++)
       for (let j = z - radius; j <= z + radius; j++) {
         const id = i * 65536 + j
         keep.add(id)
-        if (!plots.has(id)) plots.set(id, populate(i, j, hour, options, clear))
+        if (!plots.has(id)) {
+          const animals = grow(i, j, hour)
+          for (let k = animals.length - 1; k >= 0; k--) {
+            const { p, flight, kill } = animals[k]
+            if (!flight && !kill && Math.hypot(p.x - player.x, p.z - player.z) < berth) remove(animals, k)
+          }
+          plots.set(id, animals)
+        }
       }
-    for (const id of plots.keys()) if (!keep.has(id)) plots.delete(id)
+    // Whoever has walked in from a cell that is now out of range stays until they are too.
+    for (const [id, animals] of plots)
+      if (!keep.has(id) && !animals.some((a) => !a.flight && Math.max(Math.abs(a.p.x - player.x), Math.abs(a.p.z - player.z)) < radius * cellSize))
+        plots.delete(id)
   }
 
   // 0..1 commotion when the dog is working the ground between the pilot and an animal.
@@ -132,9 +221,34 @@ export function createWildlife(scene: T.Scene, options: Options) {
   function react(a: Animal, before: Action) {
     if (before !== 'flee') spread(a)
   }
+  // How open the line from an animal's eyes to the pilot's is.
+  function glance(a: Animal, player: T.Vector3) {
+    const { p, brain } = a
+    from.set(p.x, p.y + stature[brain.species] * a.scale * (0.85 + brain.rise * 0.8), p.z)
+    const n = Math.ceil(Math.hypot(player.x - p.x, player.z - p.z) / 5)
+    for (let k = 1; k < n; k++) {
+      const t = k / n
+      if (height(from.x + (player.x - from.x) * t, from.z + (player.z - from.z) * t) > from.y + (player.y - from.y) * t) return 0
+    }
+    return solids.open(from, player)
+  }
+  // Whether something solid keeps a blow from landing, at the shoulders and at the waist alike.
+  function barred(p: T.Vector3, player: T.Vector3) {
+    from.set(p.x, p.y + 1, p.z)
+    return !solids.open(from, player, true) && !solids.open(from, to.copy(player).setY(player.y - 0.7), true)
+  }
 
   function animate(a: Animal, dt: number, player: T.Vector3, onFoot: boolean, noiseRange: number) {
     const { brain: b, p, flight } = a
+    if (a.loose) {
+      b.age += dt
+      if (tumble(a, dt, height) && a.kill) {
+        a.kill.x = p.x
+        a.kill.z = p.z
+        a.kill.yaw = a.yaw
+      }
+      return
+    }
     const dx = player.x - p.x,
       dz = player.z - p.z
     const distance = Math.hypot(dx, dz),
@@ -146,21 +260,36 @@ export function createWildlife(scene: T.Scene, options: Options) {
     offset.z = -dz
     sense.wind = surroundings.wind
     sense.approach = distance > 0 ? -(walk.x * dx + walk.z * dz) / distance : 0
+    if (contact && b.hp && !flight) {
+      if (distance < 135 && looks > 0 && time - a.looked > glanceEvery) {
+        looks--
+        a.looked = time
+        a.view = glance(a, player)
+      }
+      sense.view = a.view
+      sense.light = light
+      sense.noise = noise
+      sense.low = low
+      sense.facing = distance > 0 ? (Math.sin(a.yaw) * dx + Math.cos(a.yaw) * dz) / distance : 1
+      sense.barred = b.action === 'charge' && distance < 1.65 && barred(p, player)
+    } else sense.barred = false
     const dog = contact && b.species === 'bear' ? commotion(p, player) : 0
     sense.dog = dog
     sense.carcass = feed ? Math.hypot(feed.x - p.x, feed.z - p.z) : undefined
-    const before = b.action
-    threat += b.step(dt, contact ? distance : Infinity, engine, sense)
+    const before = b.action, stride = b.stride
+    const blow = b.step(dt, contact ? distance : Infinity, engine, sense)
+    if (blow) attacker = b.species
+    threat += blow
     react(a, before)
+    if (contact && !b.blind) {
+      a.seen ??= { x: 0, z: 0 }
+      a.seen.x = player.x
+      a.seen.z = player.z
+    }
     if (b.call) {
-      const sound = options.sound
-      if (sound?.context && !sound.muted)
-        voices.play(
-          sound.context,
-          b.call,
-          player.distanceTo(p),
-          -(dx * right.x + dz * right.z) / Math.max(1, distance),
-        )
+      const sound = options.sound,
+        bus = sound?.bus('environment')
+      if (sound?.context && bus && !sound.muted) voices.play(sound.context, bus, b.call, p, b.alert, ear)
       b.call = undefined
     }
     if (!b.hp) {
@@ -173,21 +302,52 @@ export function createWildlife(scene: T.Scene, options: Options) {
       reach = feed ? Math.hypot(feed.x - p.x, feed.z - p.z) : Infinity
     if (feed && b.action !== 'flee')
       a.course = Math.atan2(feed.x - p.x, feed.z - p.z) + (Math.PI / 2) * (1 - clamp((reach - ring) / ring, -0.5, 1))
-    let target = a.course + 0.27 * Math.sin(time * 0.34 + b.nerve * 2)
+    const band = flight || b.action === 'flee' ? undefined : gathering(a)
+    if (!flight && b.action !== 'flee') b.effort = 1
+    let trail: number | undefined
+    if (options.trails && !flight) {
+      if (b.action === 'graze' || b.action === 'walk') trail = follow(a, dt, options.trails)
+      // A raised head only stops it. Anything more takes it off the trail.
+      else if (a.travel && b.action !== 'listen') leave(a, 40 + 40 * b.nerve)
+    }
+    if (band && !a.travel) {
+      // Drift back to the band, at a trot from far off.
+      const x = band.x - p.x,
+        z = band.z - p.z,
+        stray = Math.hypot(x, z)
+      if (stray > band.spread) {
+        b.follow()
+        b.effort = 1 + 2.5 * smooth(band.spread, band.spread * 2, stray)
+        a.course = Math.atan2(x, z)
+      }
+    }
+    let target = trail ?? a.course + 0.27 * Math.sin(time * 0.34 + b.nerve * 2)
     // A bear standing off a dog watches the dog.
     if (b.alert && dog && surroundings.dog && (b.action === 'stand' || b.action === 'warn'))
       target = Math.atan2(surroundings.dog.x - p.x, surroundings.dog.z - p.z)
-    else if (b.alert) target = Math.atan2(dx, dz)
-    else if (b.action === 'flee') {
-      if (engine || b.age < 0.4)
-        a.course =
-          Math.atan2(p.x - (engine ? plane.x : player.x), p.z - (engine ? plane.z : player.z)) +
-          (b.nerve - 0.5) * 1.4
-      target = a.course
+    else if (b.alert) {
+      // At where it knows the pilot to be, and round a building rather than into it.
+      const round = b.action === 'charge' && !b.blind && options.ways?.toward(p.x, p.y, p.z, waypoint)
+      const at = round ? waypoint : (a.seen ?? player)
+      target = Math.atan2(at.x - p.x, at.z - p.z)
+    } else if (b.action === 'listen') target = Math.atan2(dx, dz)
+    else if (b.action === 'search' && a.seen) {
+      // Straight to where it last had the pilot, then round about in a widening ring.
+      const reach = Math.max(0, b.age - 3) * 0.9,
+        at = b.age * 0.9 + b.nerve * 6
+      target = Math.atan2(a.seen.x + Math.sin(at) * reach - p.x, a.seen.z + Math.cos(at) * reach - p.z)
+    } else if (b.action === 'flee') {
+      if (engine || b.age < 0.4) {
+        // The band leaves as one, from wherever its middle is. A loner picks its own line.
+        const all = flight ? undefined : gathering(a),
+          threat = engine ? plane : player
+        a.course = Math.atan2((all ?? p).x - threat.x, (all ?? p).z - threat.z) + (all ? 0 : (b.nerve - 0.5) * 1.4)
+      }
+      target = flight ? a.course : run(a, a.course)
     }
     const turn = target - a.yaw,
       // Big wings wheel away from an aircraft through a banked arc, not a snap turn.
-      rate = b.species === 'eagle' ? 1.1 : flight ? 2.4 : 4.8
+      rate = b.species === 'eagle' ? 1.1 : flight ? 2.4 : b.action === 'listen' ? 0.9 : 4.8
     a.yaw += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -dt * rate, dt * rate)
     if (!b.speed || (b.action === 'charge' && distance < 1.22)) return
     const x = p.x + Math.sin(a.yaw) * b.speed * dt,
@@ -210,11 +370,22 @@ export function createWildlife(scene: T.Scene, options: Options) {
         !(Math.abs(x - p.x) > 0.001 && valid(x, p.z))
       ) {
         a.course = a.yaw + 1.8
+        if (a.travel) a.travel.skirt = 1
         a.yaw += dt * 5
         return
       }
     }
     p.copy(next)
+    // No two of a band stand in the same place.
+    if (a.band.length > 1 && !flight && shoulder(a, to.copy(p))) {
+      const y = height(to.x, to.z)
+      if (y >= 0.34 && Math.abs(y - p.y) < 0.6 && clear(to.setY(y))) p.copy(to)
+    }
+    if (options.print && !flight && distance < 60) {
+      const sin = Math.sin(a.yaw), cos = Math.cos(a.yaw)
+      footfalls(b, stride, a.scale, (right, ahead) =>
+        options.print!(b.species as Mammal, p.x + cos * right + sin * ahead, p.z - sin * right + cos * ahead, sin, cos))
+    }
   }
 
   function show(a: Animal, close: boolean, playerPosition: T.Vector3) {
@@ -252,8 +423,9 @@ export function createWildlife(scene: T.Scene, options: Options) {
         const group = detailed ?? batches.get(s)
         group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0)
       } else {
-        const step = Math.sin(b.stride) * Math.min(0.61, b.speed * 0.23)
-        batches.get(s)?.add(p, yaw, scale, b.hp ? step : 0, !b.hp)
+        // Whole turns are dropped so that the GPU keeps the fraction.
+        const place = cycle(s, b.stride, scale) % (2 * Math.PI)
+        batches.get(s)?.add(p, yaw, scale, place, !b.hp, b.hp ? b.speed : 0)
       }
     }
   }
@@ -265,7 +437,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
     surroundings = env
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    right.setFromMatrixColumn(camera.matrixWorld, 0)
+    camera.getWorldQuaternion(ear.quaternion as T.Quaternion)
+    ear.cabin = !onFoot
     const player = camera.position
     // A teleport or boarding reads as standing still.
     const vx = (player.x - last.x) / dt,
@@ -274,10 +447,15 @@ export function createWildlife(scene: T.Scene, options: Options) {
     walk.x = paced ? vx : 0
     walk.z = paced ? vz : 0
     last.copy(player)
+    noise = footfall(Math.hypot(walk.x, walk.z))
+    low = onFoot && player.y - height(player.x, player.z) < 1.35
+    light = env.sun === undefined ? 1 : lightFrom(env.sun)
+    looks = glances
     plane.copy(aircraft)
     const noiseRange = aircraft.throttle > 0.01 ? 27 + aircraft.throttle * 112 : 0
     stream(player, hour)
     if (options.sound?.muted || !dt) voices.stop()
+    else voices.update(ear)
     for (const pool of rigs.values()) for (const r of pool) r.root.visible = false
     for (const batch of batches.values()) batch.mesh.count = 0
     for (const batch of feathered.values()) batch.mesh.count = 0
@@ -307,30 +485,14 @@ export function createWildlife(scene: T.Scene, options: Options) {
   }
 
   function trace(ray: T.Ray, maxDistance: number) {
-    let victim: Animal | undefined,
-      nearest = maxDistance
+    let hit: { victim: Animal; distance: number; damage: number } | null = null
     for (const animals of plots.values())
-      for (const a of animals) {
-        if (!a.brain.hp) continue
-        const h = stature[a.brain.species] * a.scale
-        const rise = a.brain.rise
-        for (const head of [false, true]) {
-          const z = head ? h * (0.75 - rise * 0.92) : -rise * 0.32
-          bounds.center.set(
-            a.p.x + Math.sin(a.yaw) * z,
-            a.p.y + (a.flight ? 0 : h * ((head ? 0.83 : 0.64) + rise * (head ? 0.88 : 0.41))),
-            a.p.z + Math.cos(a.yaw) * z,
-          )
-          bounds.radius = h * (head ? 0.218 : 0.39)
-          if (!ray.intersectSphere(bounds, next)) continue
-          const d = ray.origin.distanceTo(next)
-          if (d < nearest) {
-            nearest = d
-            victim = a
-          }
-        }
+      for (const victim of animals) {
+        if (!victim.brain.hp) continue
+        const wound = strike(ray, victim)
+        if (wound && wound.distance < (hit?.distance ?? maxDistance)) hit = { victim, ...wound }
       }
-    return victim ? { victim, distance: nearest } : null
+    return hit
   }
   // A gunshot at (x, z). Wounds are applied separately, through `shot`.
   function startle(x: number, z: number) {
@@ -346,26 +508,27 @@ export function createWildlife(scene: T.Scene, options: Options) {
     const before = a.brain.action
     a.brain.shot(Math.max(0, damage))
     react(a, before)
+    died(a)
   }
   // Standalone ray API. Bound the ray at the first world obstruction.
   function hit(ray: T.Ray, damage: number, maxDistance = 160) {
     const result = trace(ray, maxDistance)
     startle(ray.origin.x, ray.origin.z)
-    wound(result?.victim, damage)
+    wound(result?.victim, damage * (result?.damage ?? 0))
     return result?.distance ?? null
   }
 
   // On foot, each ray is tested before physics decides which surface was first.
   // Damage applies on confirmed wildlife impact, then onFoot fires notifyShot once per discharge.
   const shot = new T.Ray()
-  const candidates = new WeakMap<T.Vector3, Animal>()
+  const candidates = new WeakMap<T.Vector3, NonNullable<ReturnType<typeof trace>>>()
   const target = {
     id: 'wildlife',
     test(origin: T.Vector3, direction: T.Vector3, range: number) {
       const result = trace(shot.set(origin, direction), range)
       // onFoot emits the same direction object per pellet. Retain the pre-reaction
       // match, since a startled bear can drop from standing to all fours.
-      if (result) candidates.set(direction, result.victim)
+      if (result) candidates.set(direction, result)
       else candidates.delete(direction)
       return result?.distance ?? null
     },
@@ -402,10 +565,50 @@ export function createWildlife(scene: T.Scene, options: Options) {
   function onHit(h: { target?: string; direction: T.Vector3; damage: number }) {
     const candidate = candidates.get(h.direction)
     candidates.delete(h.direction)
-    if (h.target === target.id) wound(candidate, h.damage)
+    if (h.target === target.id) wound(candidate?.victim, h.damage * (candidate?.damage ?? 0))
   }
+  const turned = new T.Quaternion()
+  /**
+   * The airplane, moving at `v` and weighing `mass` kg, against every animal it might meet this
+   * step. A hit throws the animal once, slows the airplane by the same momentum, and returns the
+   * part that took the blow with its closing speed, m/s, the mass behind it, kg, and its impulse, N s.
+   */
+  function ram(craft: { position: T.Vector3; quaternion: T.Quaternion }, v: { vx: number; vy: number; vz: number }, mass: number) {
+    turned.copy(craft.quaternion).invert()
+    for (const animals of plots.values())
+      for (const a of animals) {
+        if (!a.brain.hp || a.flight || a.p.distanceToSquared(craft.position) > 144) continue
+        const part = touching(craft, turned, a)
+        if (!part) continue
+        const { brain } = a,
+          own = { vx: Math.sin(a.yaw) * brain.speed, vy: 0, vz: Math.cos(a.yaw) * brain.speed }
+        const closing = Math.hypot(v.vx - own.vx, v.vy, v.vz - own.vz)
+        if (closing < 2.5) {
+          // Nudged at a taxi: it gets out of the way.
+          const before = brain.action
+          if (brain.alarm()) react(a, before)
+          continue
+        }
+        const hit = blow(v, mass, own, weight[brain.species as Mammal] * a.scale ** 3)
+        // Legs go from under it, so part of the blow turns to lift.
+        own.vy = Math.max(own.vy, 0.12 * hit.speed)
+        a.loose = { ...own, spin: clamp(hit.speed * (brain.nerve - 0.5), -4, 4), still: false, rest: 0 }
+        brain.shot(Infinity)
+        died(a)
+        return { what: part.what, wheel: part.wheel, ...hit }
+      }
+  }
+
   return {
     update,
+    ram,
+    /** Whether a living bear is within `range` of a point. */
+    bearNear(origin: T.Vector3, range: number) {
+      for (const animals of plots.values())
+        for (const { brain, p } of animals)
+          if (brain.hp && brain.species === 'bear' && origin.distanceToSquared(p) < range * range) return true
+      return false
+    },
     // Include living animals behind the camera, independently of visual LOD.
     nearestDanger(origin: T.Vector3, range: number): Readonly<T.Vector3> | undefined {
       let nearest = range * range, result: T.Vector3 | undefined
@@ -428,6 +631,10 @@ export function createWildlife(scene: T.Scene, options: Options) {
     /** Damage points for this update only. Consume once, after update. */
     get threat() {
       return threat
+    },
+    /** Who struck the pilot last. */
+    get attacker() {
+      return attacker
     },
     dispose() {
       worker?.terminate()

@@ -90,6 +90,7 @@ export function siding(): T.MeshStandardMaterial {
     metalness: 1,
     metalnessMap: orm,
   })
+  material.userData.snowCap = 'true'
   const bitmaps: ImageBitmap[] = []
   let disposed = false
   material.addEventListener('dispose', () => {

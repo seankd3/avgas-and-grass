@@ -1,17 +1,20 @@
 import * as T from 'three'
 import type { Plane } from '../flight'
 import type { Xbox } from '../gamepad'
-import { altitude, apron, runway } from '../land'
+import { prompt } from '../ui/bindings'
+import { altitude, apron, runway, strips } from '../land'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
+import type { Tread } from '../sim/soft'
 import { anchors, drums } from './anchors'
 import { climbTime, cues, inKeys, outKeys, sample, type Key, type Pose } from './climb'
 import { body, physics, type Surface } from './body'
+import { Drawn, stance } from './drawn'
 import { catalog } from './catalog'
 import { particles, sounds } from './effects'
-import { fittings, type Doors } from './fittings'
+import { fittings, slotsFor, type Doors } from './fittings'
 import { shiftIn, type Station } from '../career/loadsheet'
-import { kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
+import { fits, kitAboard, layout, reconcile, type FreightPort, type Load } from './freight'
 import { avgasKgPerL, canCapacity, fill, fillTanks, gallon, pour, pourRate, tankCapacity, type Tanks } from './fuel'
 import { busy, newGun, rounds, specs, update as updateGun, type Gun, type GunKind } from './guns'
 import { Controls, type Intent } from './input'
@@ -20,12 +23,17 @@ import * as H from './health'
 import * as S from './survival'
 import { breath } from './breath'
 import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
-import { itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
+import { firewood, itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
 import { oneShots } from './oneshots'
+import { moorings } from './moorings'
+import { fires, type Air, type FireView, type SavedFire } from './fires'
 import { flightSuit } from './pilot'
+import type { Board } from '../fx/tracks'
+import { drift } from './push'
+import { bed, boardAt, rescue, type Ground } from './rescue'
 import { spotter, type Sighting } from './spotter'
 import type { CockpitControls } from '../cockpit/interaction'
-import { viewModel } from './viewmodel'
+import { asFreight, viewModel } from './viewmodel'
 
 // The on-foot game: walking, looking, carrying, shooting, fueling, loading the aircraft and
 // climbing in and out of it. main.ts creates one per module instance and disposes it on a live
@@ -53,16 +61,32 @@ export type Deps = {
   pourTarget?: (eye: T.Vector3, dir: T.Vector3) => { id: string; name: string; distance: number; add(litres: number): number; blocked?: string } | undefined
   use?: () => string | null | void // the use button when nothing here is under the dot; a reason when it fails
   usable?: () => boolean // whether `use` has something under the dot (the career's slips and loads)
+  /** How far a boot goes into snow or mud here, and the share of the pace left. */
+  tread?: (feet: T.Vector3, carriedKg: number, snowshoes: boolean) => Tread | undefined
+  /** How far the snow is cold enough to creak, 0 to 1. */
+  snowCold?: () => number
+  footfall?: (feet: T.Vector3, facing: T.Vector3, carriedKg: number, speed: number, snowshoes: boolean) => void // each step on the ground
+  ground?: Ground // the snow and mud a shovel clears and a board bridges (src/fx/tracks)
   fueled?: (liters: number) => void // avgas drawn from a drum into a can, to be paid for
   sump?: () => string // drains the gascolator and the wing sumps; says what ran out (./sump)
   freight?: FreightPort // the career's job freight, carried, loaded and set down by hand
   // What the pilot's body is exposed to where it is: the weather, a shelter's air, the cabin, water
   // and radiant heat from what has been built (src/build). Seated: the airplane's cabin.
   exposure?: (feet: T.Vector3, seated: boolean) => Omit<S.Exposure, 'activity'> | undefined
+  // The rain and wind over a fire standing at a point: none under a roof.
+  weatherAt?: (at: T.Vector3) => Air
+  // Whether there is dead wood to gather at a spot, and how wet it lies, 0 to 1.
+  timber?: (x: number, z: number) => boolean
+  woodWet?: () => number
   // The hands are on the field-build tool (src/build): Q, E, the fire and use buttons, and the
   // controller's bumpers, B and Y are its. True too on the frame a controller press put the tool away.
   busy?: () => boolean
+  floats?: () => boolean // whether the career owns a set of floats
+  skis?: () => boolean // and a pair of skis
+  moved?: () => void // the airplane was towed somewhere else: put its model there
 }
+
+const stuck = 0.1 // skis frozen down harder than this are worth a kick
 
 export type Hit = {
   point: T.Vector3
@@ -80,7 +104,7 @@ export type Hit = {
 export type Target = { id: string; test(origin: T.Vector3, direction: T.Vector3, range: number): number | null } & Partial<Sighting>
 
 type Place = 'world' | 'cargo' | 'carried'
-type Spec = { half: [number, number, number]; mass: number; name: string }
+type Spec = { half: [number, number, number]; mass: number; name: string; displaces?: number }
 type Item = {
   id: string
   kind: I.Kind
@@ -88,6 +112,9 @@ type Item = {
   place: Place
   slot: number // cargo slot while stowed; for freight, the order it went aboard
   fuel: number // litres, jerry cans only
+  wet?: number // firewood only: 0 dry to 1 soaked
+  boards?: number // planks only: one, or the pair
+  laid?: boolean // planks only: bedded on the ground for a wheel, and out of the physics
   gun: Gun | null
   mesh: T.Group
   glow: T.MeshStandardMaterial[]
@@ -101,6 +128,9 @@ type SavedItem = {
   place: Place
   slot: number
   fuel: number
+  wet?: number
+  boards?: number
+  laid?: boolean
   gun: Gun | null
   pos: number[]
   quat: number[]
@@ -117,6 +147,7 @@ export type Saved = {
   serial: number
   health?: number
   body?: S.Survival
+  fires?: SavedFire[]
 }
 
 type Focus =
@@ -128,15 +159,20 @@ type Focus =
   | { kind: 'cap'; tank: 0 | 1 }
   | { kind: 'pourTarget'; name: string; blocked?: string; add: (litres: number) => number }
   | { kind: 'drum' }
-  | { kind: 'wheel' }
+  | { kind: 'wheel'; wheel: number }
+  | { kind: 'ring'; ring: number }
   | { kind: 'sump' }
+  | { kind: 'gather' }
+  | { kind: 'lay'; x: number; z: number }
+  | { kind: 'fire'; id: number }
+  | { kind: 'straps' }
 
 const fov = { base: 62, shotgun: 50, revolver: 46 }
 const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity: 9.81 }
 
 export async function onFoot(d: Deps) {
   const mats = materials()
-  const phys = await physics(d.obstacles, d.root, () => d.plane.season)
+  const phys = await physics(d.obstacles, d.root, () => d.plane.season, () => d.plane.floats)
   const fit = fittings(d.root, mats, d.doors)
   // Opening the door works the cockpit latch too: unlatched while open, latched once shut.
   const setDoor = (open: boolean) => {
@@ -144,10 +180,14 @@ export async function onFoot(d: Deps) {
     d.latch?.(!open)
   }
   const view = viewModel(d.scene, mats)
+  const ties = moorings(d.scene, d.root, d.plane)
+  const camp = fires(d.scene, d.weatherAt ?? (() => ({ rain: 0, windX: 0, windZ: 0 })), () => d.plane.season)
+  let gathered = 0 // how far through an armful, 0 to 1
+  let copse = { x: NaN, z: NaN, wood: false } // the last spot looked at for wood
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
   const fx = particles(d.scene)
   const audio = oneShots(d.audio)
-  const sfx = sounds(audio.context, d.muted)
+  const sfx = sounds(audio.context, d.muted, d.snowCold)
   const controls = new Controls(d.canvas, d.walking, d.pause)
   const look = new StickLook()
   const world = new T.Group()
@@ -173,6 +213,7 @@ export async function onFoot(d: Deps) {
     sprinting = false,
     aim = 0,
     sprintBlend = 0,
+    tread: Tread | undefined,
     reach = 0,
     pourBlend = 0,
     stride = 0,
@@ -190,6 +231,7 @@ export async function onFoot(d: Deps) {
   const vel = new T.Vector3(),
     horizontal = new T.Vector3()
   let inv = I.empty()
+  const trod = new T.Vector3(NaN, 0, 0) // where the ground was last felt
   let health = H.fresh()
   // The body against the cold and the work (src/player/survival.ts), and what it shows.
   let survival = S.fresh()
@@ -251,16 +293,48 @@ export async function onFoot(d: Deps) {
     up = new T.Vector3(0, 1, 0)
   const walkStep = 1 / 60
   let physLag = 0
+  const walked = new Drawn(),
+    drawnAt = stance() // where the eye is drawn this frame
+  // Digging, laying boards and pushing (./rescue).
+  const dig = rescue({
+    root: d.root,
+    plane: d.plane,
+    ground: d.ground,
+    ray: phys.ray,
+    dug(what, at) {
+      sfx.dig(what)
+      fx.spade(what, at.x, at.z, tmp.set(-Math.cos(yaw), 0, -Math.sin(yaw)))
+    },
+    lay: layBoard,
+    strap() {
+      inv = I.strapOn(inv)
+      trod.x = NaN
+      sfx.strap()
+    },
+  })
+  const shod = () => !!inv.feet
+  let braced = 0, // how far the hands are against the airplane, 0 to 1
+    noseWas = 0
   let lastGlowId: string | null = null
   let lastDotOpacity = '',
     lastDotTransform = '',
     lastDotTransition = ''
 
   // Items.
-  function makeItem(kind: I.Kit, id = 'i' + ++serial): Item {
-    const model = itemModel(kind, mats)
+  const greenAt = 0.7 // boughs cut green are wetter than any dead wood
+  function makeItem(kind: I.Kit, id = 'i' + ++serial, wet?: number, boards = 2): Item {
+    const green = kind === 'firewood' && (wet ?? 0) >= greenAt
+    const model = green ? firewood(mats, true) : itemModel(kind, mats, boards)
+    if (kind === 'planks') {
+      const { half: [x, y, z], mass, displaces, name } = catalog.planks
+      const pair = register(id, kind, { half: [x, y * boards, z], mass: mass * boards, displaces: displaces * boards, name: boards > 1 ? 'boards' : name }, model)
+      pair.boards = boards
+      return pair
+    }
     model.position.set(...modelOffset[kind])
-    return register(id, kind, catalog[kind], model)
+    const item = register(id, kind, green ? { ...catalog.firewood, mass: 5, name: 'green boughs' } : catalog[kind], model)
+    if (kind === 'firewood') item.wet = wet ?? 0.2
+    return item
   }
   // A job's freight looks like the career's prop for it, tag and all; its box is measured from it.
   function makeFreight(id: string): Item | null {
@@ -319,8 +393,9 @@ export async function onFoot(d: Deps) {
   function putInWorld(item: Item, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3) {
     item.place = 'world'
     item.slot = -1
+    if (item.laid) item.laid = false
     world.add(item.mesh)
-    phys.addItem(item.id, item.spec.half, item.spec.mass, pos, quat, velocity, spin)
+    phys.addItem(item.id, item.spec.half, item.spec.mass + item.fuel * avgasKgPerL, pos, quat, velocity, spin, item.spec.displaces)
     item.mesh.position.copy(pos)
     item.mesh.quaternion.copy(quat)
   }
@@ -349,14 +424,18 @@ export async function onFoot(d: Deps) {
     item.mesh.position.x = Math.max(-room, Math.min(room, item.mesh.position.x))
     item.mesh.quaternion.setFromEuler(new T.Euler(0, turn ? Math.PI / 2 : 0, roll ? Math.PI / 2 : 0))
   }
-  // Cargo slots 0–3 are on the baggage floor; the shotgun goes in slot 4, lengthwise into the tail.
   function freeSlot(kind: I.Kind) {
     const used = new Set([...items.values()].filter((it) => it.place === 'cargo' && it.kind !== 'freight').map((it) => it.slot))
-    if (kind === 'shotgun') return used.has(4) ? -1 : 4
-    return anchors.cargo.slots.findIndex((_, i) => !used.has(i))
+    return slotsFor(kind).find((i) => !used.has(i)) ?? -1
   }
   const forward = (out: T.Vector3) => out.set(Math.sin(yaw), 0, -Math.cos(yaw))
-  const eyePos = (out: T.Vector3) => out.copy(phys.feet).setY(phys.feet.y + eye)
+  const eyePos = (out: T.Vector3) => out.set(drawnAt.x, drawnAt.y + drawnAt.eye, drawnAt.z)
+  // Puts the body somewhere at once, and the eye with it.
+  function stand(at: T.Vector3) {
+    phys.place(at)
+    walked.reset(phys.feet, eye, dip, bob)
+    walked.at(1, drawnAt)
+  }
   function lookDir(out: T.Vector3) {
     return lookForward(out, yaw + kickYaw, pitch + kickPitch)
   }
@@ -389,12 +468,38 @@ export async function onFoot(d: Deps) {
   let selected: Station | undefined
   function pickUp(item: Item) {
     selected = loads.get(item.id)?.station
+    // One board onto the other makes the pair again.
+    const other = held()
+    if (item.boards === 1 && other?.boards === 1) {
+      inv = I.remove(inv, other.id)
+      discard(other)
+      discard(item)
+      item = makeItem('planks')
+    }
     item.mesh.visible = true
     take(item)
     const r = I.pickUp(inv, { id: item.id, kind: item.kind })
     inv = r.inv
     for (const c of r.dropped) release(c, false)
     sfx.handle()
+  }
+  // Lays one board down to roll on, and keeps the other in hand.
+  function layBoard(at: Parameters<typeof bed>[0]) {
+    let board = held()
+    if (!board?.boards) return
+    inv = I.remove(inv, board.id)
+    if (board.boards > 1) {
+      discard(board)
+      board = makeItem('planks', undefined, undefined, 1)
+      pickUp(makeItem('planks', undefined, undefined, 1))
+    }
+    take(board)
+    board.place = 'world'
+    board.laid = true
+    board.mesh.visible = true
+    world.add(board.mesh)
+    bed(at, board.mesh.position, board.mesh.quaternion)
+    sfx.board()
   }
   const held = () => {
     const c = I.heldItem(inv)
@@ -447,14 +552,16 @@ export async function onFoot(d: Deps) {
     fit.cargo.add(it.mesh)
     arrange()
   }
+  const freightAboard = () => [...items.values()].filter((it) => it.kind === 'freight' && it.place === 'cargo').sort((a, b) => a.slot - b.slot)
+  const stowedAs = (it: Item) => ({ id: it.id, station: loads.get(it.id)?.station ?? ('rear' as Station), half: it.spec.half })
   function arrange() {
-    const aboard = [...items.values()].filter((it) => it.kind === 'freight' && it.place === 'cargo').sort((a, b) => a.slot - b.slot)
-    const spots = layout(aboard.map((it) => ({ id: it.id, station: loads.get(it.id)?.station ?? 'rear', half: it.spec.half })))
+    const aboard = freightAboard()
+    const spots = layout(aboard.map(stowedAs))
     for (const it of aboard) {
       const spot = spots.get(it.id)!
       it.mesh.position.set(...spot.at)
       if (loads.get(it.id)?.shifted) it.mesh.position.z += shiftIn * 0.0254
-      it.mesh.rotation.set(0, spot.turn ? Math.PI / 2 : 0, 0)
+      it.mesh.rotation.set(spot.lay === 'z' ? Math.PI / 2 : 0, spot.turn ? Math.PI / 2 : 0, spot.lay === 'x' ? Math.PI / 2 : 0, 'YXZ')
       it.mesh.visible = !spot.hidden
     }
   }
@@ -470,7 +577,12 @@ export async function onFoot(d: Deps) {
   function stowHeld(h: Item): true | string {
     if (h.kind === 'freight') {
       if (loads.get(h.id)?.at !== 'aboard' || selected) {
-        const r = d.freight?.load(h.id, selected) ?? 'Not here'
+        // The first station, or the one picked, where the pile stays under the roof.
+        const others = freightAboard().map(stowedAs)
+        const open = selected ? [selected] : (d.freight?.stations(h.id) ?? [])
+        const station = open.find((s) => fits(others, { id: h.id, station: s, half: h.spec.half }))
+        if (open.length && !station) return 'It won’t go in under the roof'
+        const r = d.freight?.load(h.id, station) ?? 'Not here'
         if (r !== true) return r
       }
       selected = undefined
@@ -523,6 +635,7 @@ export async function onFoot(d: Deps) {
   // The pilot's kit on the tarp; the career's freight follows on the next frame (sync).
   function layOut() {
     clearItems()
+    camp.clear()
     inv = I.empty()
     seen = -1
     setDoor(false)
@@ -535,9 +648,13 @@ export async function onFoot(d: Deps) {
     putInWorld(makeItem('jerrycan'), at(3.95, 15.6, 0.25), e(0, 0.35, 0))
     putInWorld(makeItem('toolbox'), at(2.35, 16.85, 0.13), e(0, -0.3, 0))
     putInWorld(makeItem('jerrycan'), at(-23.1, 10.6, 0.25), e(0, 1.2, 0))
+    putInWorld(makeItem('shovel'), at(1.95, 16.45, 0.08), e(0, 0.15, 0))
+    putInWorld(makeItem('snowshoes'), at(2.95, 15.65, 0.06), e(0, 1.4, 0))
+    putInWorld(makeItem('planks'), at(2.9, 17.45, 0.06), e(0, 1.6, 0))
   }
   layOut()
 
+  const lightable = (v: FireView) => v.fuelKg > 0 && !v.lit && !camp.lighting(v.id)
   // Interaction: what the player is looking at and can reach.
   function pick(): Focus | null {
     const e = eyePos(new T.Vector3()),
@@ -568,7 +685,7 @@ export async function onFoot(d: Deps) {
       if (it.place === 'world') {
         // Delivered freight stays where it was set down, signed for.
         if (it.collected || (freight && loads.get(it.id)?.at !== 'ground')) continue
-        consider({ kind: 'item', id: it.id }, it.mesh.position, Math.max(...it.spec.half) + 0.1, 2.4, 'item')
+        consider({ kind: 'item', id: it.id }, it.mesh.position, Math.min(0.45, Math.max(...it.spec.half)) + 0.1, 2.4, it.laid ? 'plane' : 'item')
       } else if (it.place === 'cargo' && fit.open > 0.8 && (!h || I.isGun(h.kind))) {
         // A pod load is hidden under the fuselage. Reach it just below the sill.
         if (loads.get(it.id)?.station === 'pod') {
@@ -604,7 +721,9 @@ export async function onFoot(d: Deps) {
       }
       for (const drum of drums) consider({ kind: 'drum' }, tmp2.set(...drum).clone(), 0.45, 2.2, 'obstacle')
     }
-    for (const w of anchors.wheels) consider({ kind: 'wheel' }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane')
+    anchors.wheels.forEach((w, wheel) => consider({ kind: 'wheel', wheel }, d.root.localToWorld(tmp2.set(...w)).clone(), 0.42, 2.2, 'plane'))
+    // The tie-down rings take a free pair of hands.
+    if (!h) for (const ring of [0, 1, 2]) consider({ kind: 'ring', ring }, ties.ring(ring, new T.Vector3()), 0.3, 2.4, 'plane')
     // The gascolator drain, low under the cowl: arms full of a load can't reach it.
     if (d.sump && h?.kind !== 'freight') consider({ kind: 'sump' }, d.root.localToWorld(tmp2.set(...anchors.sump)).clone(), 0.25, 2.2, 'plane')
     if (h?.kind === 'jerrycan' && h.fuel > 0) {
@@ -618,6 +737,21 @@ export async function onFoot(d: Deps) {
             best = { kind: 'pourTarget', name: pt.name, blocked: pt.blocked, add: pt.add }
             score = s
           }
+        }
+      }
+    }
+    // Fires already laid, and with nothing else in reach, the ground: wood to gather or a place for it.
+    if (!h || h.kind === 'firewood')
+      for (const v of camp.views) if (h || lightable(v)) consider({ kind: 'fire', id: v.id }, new T.Vector3(v.at.x, v.at.y + 0.2, v.at.z), 0.55, 2.8)
+    if (!best && shod() && dir.y < -0.9 && (!h || I.isGun(h.kind))) return { kind: 'straps' }
+    if (!best && dir.y < -0.35 && !d.usable?.() && (!h || h.kind === 'firewood')) {
+      const hit = phys.ray(e, dir, 2.8)
+      if (hit?.what === 'terrain') {
+        const { x, z } = hit.point
+        if (h) best = { kind: 'lay', x, z }
+        else {
+          if (!(Math.hypot(x - copse.x, z - copse.z) < 1)) copse = { x, z, wood: !!d.timber?.(x, z) }
+          if (copse.wood) best = { kind: 'gather' }
         }
       }
     }
@@ -659,9 +793,45 @@ export async function onFoot(d: Deps) {
       if (r === true) sfx.thud(0.8)
       else say(r)
     } else if (f.kind === 'wheel') {
-      const before = d.plane.wheels
-      d.plane.swap()
-      if (d.plane.wheels !== before) sfx.thud(1)
+      if (ties.any()) return say('Untie it and pull the chocks first')
+      const next = d.plane.next(d.floats?.(), d.skis?.()), afloat = d.plane.floats
+      const off = afloat ? 'floats' : d.plane.skis && d.plane.parked && 'skis'
+      if (!next) return say(off ? 'The ' + off + ' come off at ' + strips[0].name : 'Bring the airplane to a stop first')
+      d.plane.swap(d.floats?.(), d.skis?.())
+      sfx.thud(1)
+      if (d.plane.floats === afloat) return
+      // Hank tows it to the water or back to the strip, and the pilot rides along.
+      d.moved?.()
+      phys.syncPlane(true)
+      stand(outsidePose(new T.Vector3()))
+      say(d.plane.floats ? 'On floats, afloat off the beach' : 'Back on wheels, on the strip')
+    } else if (f.kind === 'lay' || f.kind === 'fire') {
+      const h = held()
+      if (h?.kind === 'firewood') {
+        if (f.kind === 'fire') camp.feed(f.id, h.spec.mass, h.wet ?? 0.2)
+        else {
+          if (Math.hypot(f.x - d.plane.x, f.z - d.plane.z) < 6) return say('Too close to the airplane')
+          const r = camp.build(f.x, f.z, h.spec.mass, h.wet ?? 0.2)
+          if (r !== true) return say(r)
+        }
+        inv = I.remove(inv, h.id)
+        discard(h)
+        sfx.thud(0.5)
+      } else if (f.kind === 'fire') {
+        const v = camp.views.find((v) => v.id === f.id)
+        if (!v || !lightable(v)) return
+        camp.light(f.id)
+        sfx.handle()
+        if (v.wet > 0.55) say('Too wet to catch')
+      }
+    } else if (f.kind === 'ring') {
+      const r = ties.tie(f.ring)
+      if (r === true) sfx.handle()
+      else say(r)
+    } else if (f.kind === 'straps') {
+      inv = I.strapOff(inv)
+      trod.x = NaN
+      sfx.strap()
     } else if (f.kind === 'sump' && d.sump) {
       say(d.sump())
       sfx.drain()
@@ -672,9 +842,9 @@ export async function onFoot(d: Deps) {
       [...loads.values()].some(l => l.at === 'aboard' && l.secured === false)
   }
   const label = (f: Focus | null, pad: boolean) => {
-    const x = pad ? 'A' : 'E'
+    const x = prompt('foot', pad, 'a', 'KeyE')
     if (!f) return ''
-    const alt = pad ? 'X' : 'R'
+    const alt = prompt('foot', pad, 'x', 'KeyR')
     const strap = canStrap(f) ? ' · ' + alt + ' Tie down' : ''
     switch (f.kind) {
       // Focus is refreshed each frame, but the tip can be read between an action and the next frame.
@@ -705,11 +875,45 @@ export async function onFoot(d: Deps) {
       case 'drum':
         return 'Hold ' + x + ' Fill can'
       case 'wheel':
-        return x + ' Swap tires'
+        if (d.plane.floats) return ties.any() ? '' : d.plane.next() ? x + ' Put the wheels back on' : ''
+        if (d.plane.skis) {
+          const next = ties.any() ? undefined : d.plane.next(d.floats?.(), true)
+          return [next && x + (next === 'Floats' ? ' Fit the floats' : ' Put the wheels back on'), d.plane.frozen > stuck && alt + ' Rock the frozen skis loose'].filter(Boolean).join(' · ')
+        }
+        return (ties.any() ? '' : x + ({ Floats: ' Fit the floats · ', Skis: ' Fit the skis · ' }[d.plane.next(d.floats?.(), d.skis?.()) as string] ?? ' Swap tires · ')) + alt + (ties.chock(f.wheel) ? ' Pull the chocks' : ' Chock the wheel')
+      case 'ring':
+        return x + (ties.rope(f.ring) ? ' Untie the ' : ' Tie down the ') + ties.names[f.ring]
+      case 'gather':
+        return 'Hold ' + x + ' Gather firewood · Hold ' + (pad ? 'X' : 'R') + ' Cut green boughs'
+      case 'lay':
+        return x + ' Lay a fire'
+      case 'fire': {
+        const h = held()
+        return x + (!h ? ' Light it' : h.wet! >= greenAt ? ' Heap the boughs on for smoke' : ' Put it on the fire')
+      }
       case 'sump':
         return x + ' Drain gascolator sump'
+      case 'straps':
+        return x + ' Take off the snowshoes'
     }
   }
+  // What the fire button does with what is in the hands.
+  const task = (pad: boolean) => {
+    const x = prompt('foot', pad, 'rt', 'Left mouse')
+    if (dig.grip) return pad ? 'Left stick: push, pull or swing it' : ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((k) => prompt('foot', false, 'a', k)).join(' ') + ' Push, pull or swing it'
+    switch (dig.task?.kind) {
+      case 'dig':
+        return 'Hold ' + x + (dig.task.what === 'snow' ? ' Dig' : ' Scrape off the mud')
+      case 'lay':
+        return x + ' Lay a board'
+      case 'strap':
+        return x + ' Strap on the snowshoes'
+      case 'push':
+        return 'Hold ' + x + ' Push'
+    }
+    return ''
+  }
+  const words = (pad: boolean) => [dig.grip ? '' : label(focus, pad), task(pad)].filter(Boolean).join(' · ')
 
   // Boarding and climbing out: one continuous first-person move along the climb keyframes.
   const rootQ = new T.Quaternion(),
@@ -732,7 +936,7 @@ export async function onFoot(d: Deps) {
   // The ground (or frozen lake ice) below the door, in the aircraft's frame.
   function groundBelowDoor() {
     d.root.updateWorldMatrix(true, false)
-    const at = d.root.localToWorld(new T.Vector3(...anchors.outside))
+    const at = d.root.localToWorld(new T.Vector3(...(d.plane.floats ? anchors.offFloat : anchors.outside)))
     const surface = contact(at.x, at.z, d.plane.season)
     at.y = surface.ice ? surface.bed : altitude(at.x, at.z)
     return d.root.worldToLocal(at).y
@@ -751,7 +955,7 @@ export async function onFoot(d: Deps) {
     const hit = new T.Ray(o, dir).intersectBox(doorBox, new T.Vector3())
     return !!hit && hit.distanceTo(o) < 1.2
   }
-  const stopped = () => d.plane.ground && d.plane.groundSpeed < 0.1
+  const stopped = () => d.plane.parked
   function climbIn() {
     // Whatever is in both hands goes in first, or is set down by the door if there is no room.
     const h = held()
@@ -759,6 +963,14 @@ export async function onFoot(d: Deps) {
       inv = I.remove(inv, h.id)
       release({ id: h.id, kind: h.kind }, false)
     }
+    // The snowshoes come off at the door.
+    if (inv.feet) {
+      const shoes = inv.feet, slot = freeSlot('snowshoes')
+      inv = I.remove(inv, shoes.id)
+      if (slot >= 0) putInCargo(items.get(shoes.id)!, slot)
+      else release(shoes, false)
+    }
+    dig.release()
     inv = { ...inv, held: null }
     const cam = eyePos(new T.Vector3())
     const start = localPose(cam, new T.Quaternion().setFromEuler(new T.Euler(pitch, -yaw, 0, 'YXZ')))
@@ -768,7 +980,7 @@ export async function onFoot(d: Deps) {
   }
   function outsidePose(pos: T.Vector3) {
     d.root.updateWorldMatrix(true, false)
-    d.root.localToWorld(pos.set(...anchors.outside))
+    d.root.localToWorld(pos.set(...(d.plane.floats ? anchors.offFloat : anchors.outside)))
     pos.y = altitude(pos.x, pos.z)
     return pos
   }
@@ -779,8 +991,8 @@ export async function onFoot(d: Deps) {
     const speed = grounded ? Math.min(1.5, horizontal.length() / move.walk) : 0
     const motion = speed * (1 - 0.85 * aim)
     eyePos(out)
-    out.y += (0.014 - Math.abs(Math.cos(bob)) * 0.028) * motion + dip * 0.1
-    return Math.sin(bob) * 0.006 * motion
+    out.y += (0.014 - Math.abs(Math.cos(drawnAt.bob)) * 0.028) * motion + drawnAt.dip * 0.1
+    return Math.sin(drawnAt.bob) * 0.006 * motion
   }
 
   // Shooting.
@@ -810,6 +1022,7 @@ export async function onFoot(d: Deps) {
       }
     }
     view.fire(kind)
+    d.pad.knock(kind === 'shotgun' ? 0.95 : 0.7, performance.now())
     for (const fn of shotListeners) fn(e.x, e.z)
     // The muzzle flips the view up on the frame of the shot; it peaks within about 40 ms and is
     // back on target in about a fifth of a second.
@@ -890,13 +1103,15 @@ export async function onFoot(d: Deps) {
   }
 
   // Per render frame: input, look, interaction, items, guns, the view model and the aircraft fittings.
-  function frame(dt: number, walking: boolean, zoom: number) {
+  // `ahead` is the time main.ts has yet to step, so the walk is drawn exactly where it should be by now.
+  function frame(dt: number, walking: boolean, zoom: number, ahead = 0) {
     clock += dt
+    walked.at((physLag + ahead) / walkStep, drawnAt)
     tend()
     const exposed = d.exposure?.(phys.feet, !walking)
     // The work of getting about: the pace, what is in the arms, the climb and the water.
     const afoot = walking && !transition
-    const activity = afoot ? S.effort(horizontal.length() / move.walk, handLoad(), grounded ? grade : 0, exposed?.immersion ?? 0) : 0
+    const activity = afoot ? Math.min(2, dig.work + S.effort(horizontal.length() / move.walk / (tread?.pace ?? 1), handLoad(), grounded ? grade : 0, exposed?.immersion ?? 0)) : 0
     if (exposed) {
       const e = { ...exposed, activity }
       survival = S.stepSurvival(survival, e, dt)
@@ -910,6 +1125,8 @@ export async function onFoot(d: Deps) {
     else puffs.hide()
     fit.update(dt)
     fx.update(dt)
+    ties.update()
+    camp.update(dt, d.camera.position)
     // Game time only. A paused or hot-swapped scene cannot emit a late case.
     if (hullDelay > 0) {
       hullDelay = walking ? Math.max(0, hullDelay - dt) : 0
@@ -920,9 +1137,13 @@ export async function onFoot(d: Deps) {
     }
     const cam = d.camera.position
     tarp.visible = cam.distanceToSquared(tarp.position) < 400 ** 2
+    let boards: Board[] | undefined
     for (const it of items.values()) {
       if (it.place === 'world') it.mesh.visible = cam.distanceToSquared(it.mesh.position) < 140 ** 2
+      const board = it.kind === 'planks' && it.place === 'world' && boardAt(it.mesh.position, it.mesh.quaternion)
+      if (board) (boards ??= []).push(board)
     }
+    dig.boards(boards)
     if (!walking) {
       fx.setArmed(false)
       if (walkingBefore) {
@@ -934,6 +1155,8 @@ export async function onFoot(d: Deps) {
       jumpBuffer = 0
       forget()
       spot.release()
+      dig.release()
+      braced = 0
       physLag = 0
       view.rig.visible = false
       // The latch worked from inside opens or shuts the door.
@@ -996,7 +1219,7 @@ export async function onFoot(d: Deps) {
     }
     // Movement intents consumed by the fixed step.
     if (i.crouch) crouched = !crouched
-    sprinting = i.sprint && burden().sprint && aim < 0.3
+    sprinting = i.sprint && burden().sprint && !shod() && !dig.grip && aim < 0.3
     if (sprinting && crouched) crouched = false
     // Inventory.
     if (i.cycle) {
@@ -1021,6 +1244,11 @@ export async function onFoot(d: Deps) {
     }
     // Interaction.
     focus = pick()
+    if (i.reload && focus?.kind === 'wheel' && !d.plane.floats && !held()?.gun) {
+      if (!d.plane.skis) ties.block(focus.wheel)
+      else if (d.plane.frozen > stuck) say(d.plane.rock() > stuck ? 'Still frozen. Rock her again' : 'The skis are loose')
+      sfx.thud(0.4)
+    }
     if (i.reload && focus && d.freight) {
       const cargo = held()
       if (focus.kind === 'stow' && cargo?.kind === 'freight') {
@@ -1041,6 +1269,14 @@ export async function onFoot(d: Deps) {
       interact()
       focus = pick() // what is in reach has changed
     }
+    // The view turns with the airplane while the hands are on it.
+    if (dig.grip) yaw += d.plane.heading - noseWas
+    noseWas = d.plane.heading
+    const free = d.busy?.() || binoculars || !grounded || held()?.gun
+    if (dig.frame(dt, { eye: eyePos(rayOrigin), dir: lookDir(rayDir), kind: free ? undefined : (held()?.kind ?? null), fire: i.fire, held: i.fireHeld, pace: cue.pace * (1 - 0.35 * cue.stiffness) }) && ties.any())
+      say('Untie it and pull the chocks first')
+    braced += ((dig.grip ? 1 : 0) - braced) * Math.min(1, dt * 8)
+    if (braced < 0.01) braced = 0
     const h2 = held()
     // Hold to pour or fill.
     let pouring: number | null = null
@@ -1059,6 +1295,17 @@ export async function onFoot(d: Deps) {
         h2.fuel = Math.max(0, h2.fuel - added)
       }
     }
+    // Breaking an armful of dead limbs takes a few seconds, and cutting boughs about as long.
+    const cutting = i.useHeld || i.reloadHeld
+    if (focus?.kind === 'gather' && !h2 && (i.interactHeld || cutting)) {
+      const was = Math.floor(gathered * 4)
+      gathered += dt / 3
+      if (Math.floor(gathered * 4) > was) sfx.step('grass', 0.9)
+      if (gathered >= 1) {
+        gathered = 0
+        pickUp(makeItem('firewood', undefined, cutting ? 0.85 : Math.min(greenAt - 0.05, 0.12 + 0.55 * (d.woodWet?.() ?? 0))))
+      }
+    } else gathered = 0
     const filling = (i.interactHeld || i.useHeld) && h2?.kind === 'jerrycan' && focus?.kind === 'drum' && h2.fuel < canCapacity
     if (filling && h2) {
       const before = h2.fuel
@@ -1103,7 +1350,7 @@ export async function onFoot(d: Deps) {
     recoil(dt)
     sprintBlend += ((sprinting && horizontal.length() > 2 ? 1 : 0) - sprintBlend) * Math.min(1, dt * 8)
     // The empty hand reaches toward what can be grabbed.
-    reach += ((focus && !h2 ? 1 : 0) - reach) * Math.min(1, dt * 7)
+    reach += ((focus && !h2 && !dig.grip ? 1 : 0) - reach) * Math.min(1, dt * 7)
     highlight(lockable || spot.locked)
     syncItems()
     // Wall in front, for lowering the gun.
@@ -1113,14 +1360,15 @@ export async function onFoot(d: Deps) {
   let carrying = ''
   function updateView(dt: number, gun: Gun | null, hidden: boolean) {
     const h = held()
-    if (h?.kind === 'freight' && h.id !== carrying) {
+    const load = h && asFreight.find((k) => k === h.kind) ? 'freight' : (h?.kind as Exclude<I.Kind, (typeof asFreight)[number]> | undefined)
+    if (h && load === 'freight' && h.id !== carrying) {
       carrying = h.id
       view.carry(h.mesh, h.spec.half)
     }
     // A camera is needed for the rig; it follows the pose computed in view().
     view.update(dt, {
       camera: cameraProxy,
-      kind: h?.kind ?? null,
+      kind: load ?? null,
       gun,
       aim,
       sprint: sprintBlend,
@@ -1133,6 +1381,8 @@ export async function onFoot(d: Deps) {
       reach: transition ? 0 : reach,
       pour: pourBlend,
       hidden: hidden || !!transition,
+      stroke: dig.stroke,
+      push: braced,
       fuel: h?.kind === 'jerrycan' ? h.fuel / canCapacity : 0,
     })
   }
@@ -1170,7 +1420,7 @@ export async function onFoot(d: Deps) {
     // over something that can be used.
     if (dot) {
       const op = String(1 - 0.85 * aim)
-      const tr = f || sighted || d.usable?.() ? 'scale(1.5)' : ''
+      const tr = f || dig.task || sighted || d.usable?.() ? 'scale(1.5)' : ''
       if (op !== lastDotOpacity) {
         dot.style.opacity = op
         lastDotOpacity = op
@@ -1240,11 +1490,15 @@ export async function onFoot(d: Deps) {
     const stepDt = walkStep
     physLag -= walkStep
     const b = burden()
+    if (d.tread && !(phys.feet.distanceToSquared(trod) < 0.01)) {
+      trod.copy(phys.feet)
+      tread = d.tread(phys.feet, handLoad(), shod())
+    }
     // Standing up fails under a wing or the tail; stay crouched until there is room.
     if (!phys.resize(crouched ? body.crouching : body.standing)) crouched = true
     // Winded or deeply cold, the legs are heavy: the run shortens toward a walk and the walk slows.
     const run = move.walk + (move.sprint - move.walk) * cue.sprint
-    const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (1 - 0.45 * aim)
+    const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (grounded ? tread?.pace ?? 1 : 1) * (shod() ? (tread?.on === 'snow' ? 0.9 : 0.65) : 1) * (1 - 0.45 * aim)
     const f = forward(tmp)
     const r = tmp2.set(Math.cos(yaw), 0, Math.sin(yaw))
     const wish = wishScratch.set(0, 0, 0).addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
@@ -1261,6 +1515,12 @@ export async function onFoot(d: Deps) {
     const most = accel * stepDt
     if (dv.length() > most) dv.setLength(most)
     vel.add(dv)
+    if (dig.grip) {
+      // Hands on the airplane: the feet go where it goes.
+      const v = drift(d.plane, phys.feet.x, phys.feet.z)
+      vel.set(v.x, 0, v.z)
+      jumpBuffer = 0
+    }
     coyote = grounded ? 0.1 : coyote - stepDt
     jumpBuffer -= stepDt
     if (jumpBuffer > 0 && coyote > 0 && !crouched && b.jump) {
@@ -1271,7 +1531,9 @@ export async function onFoot(d: Deps) {
     } else if (grounded) vy = -0.3 // a gentle push down; snap-to-ground follows slopes and a harder one defeats autostep
     else vy -= move.gravity * stepDt
     const before = vy
+    const under = altitude(phys.feet.x, phys.feet.z)
     const result = phys.move(moveScratch.set(vel.x * stepDt, vy * stepDt, vel.z * stepDt))
+    const slope = altitude(phys.feet.x, phys.feet.z) - under
     // Hitting a wing from below ends the jump.
     if (vy > 0 && result.moved.y < vy * stepDt * 0.5) vy = 0
     const wasGrounded = grounded
@@ -1294,22 +1556,27 @@ export async function onFoot(d: Deps) {
       const speed = horizontal.length()
       stride += speed * stepDt
       bob += stepDt * speed * (Math.PI / (sprinting ? 0.95 : 0.72))
-      const length = sprinting ? 0.95 : crouched ? 0.55 : 0.72
+      const length = shod() ? 0.6 : sprinting ? 0.95 : crouched ? 0.55 : 0.72
       if (stride > length) {
         stride = 0
         sfx.step(surface(), Math.min(1.2, 0.35 + speed / 5) * (crouched ? 0.4 : 1))
+        d.footfall?.(phys.feet, forward(tmp), handLoad(), speed, shod())
       }
     }
     // Eye height and the landing dip.
-    const target = phys.height - body.eye
+    const target = phys.height - body.eye - (grounded ? tread?.depth ?? 0 : 0)
     eye += (target - eye) * Math.min(1, stepDt * 11)
     dipV += (-dip * 160 - dipV * 16) * stepDt
     dip += dipV * stepDt
+    const planted = grounded && wasGrounded
+    walked.step(phys.feet, eye, dip, bob, planted ? result.moved.y : 0, planted ? slope : 0, stepDt)
   }
-  const surface = () => (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
+  const surface = () => shod() && tread?.on === 'snow' ? 'snowshoe' : tread?.on ?? (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
   // The camera on foot.
-  function viewCamera(camera: T.PerspectiveCamera, zoom: number) {
+  // `felt`: knocks arriving from round about (src/sim/jolt.ts), held off a sighted aim.
+  function viewCamera(camera: T.PerspectiveCamera, zoom: number, felt = { pitch: 0, yaw: 0, roll: 0 }) {
+    const loose = 1 - aim
     const h = held()
     const aimFov = h?.gun ? fov[h.gun.kind] : fov.base
     camera.fov = (fov.base + (aimFov - fov.base) * aim) / zoom
@@ -1319,9 +1586,9 @@ export async function onFoot(d: Deps) {
       // Shivering: a fine, irregular tremor of the head, only when the body is really cold.
       const tremor = cue.shiver * 0.0032
       camera.rotation.set(
-        pitch + kickPitch + tremor * Math.sin(clock * 47) * Math.sin(clock * 3.1),
-        -(yaw + kickYaw) + tremor * 0.7 * Math.sin(clock * 39 + 1),
-        roll + tremor * Math.sin(clock * 31 + 2),
+        pitch + kickPitch + felt.pitch * loose + tremor * Math.sin(clock * 47) * Math.sin(clock * 3.1),
+        -(yaw + kickYaw + felt.yaw * loose) + tremor * 0.7 * Math.sin(clock * 39 + 1),
+        roll + felt.roll * loose + tremor * Math.sin(clock * 31 + 2),
         'YXZ',
       )
     }
@@ -1347,6 +1614,9 @@ export async function onFoot(d: Deps) {
         place: it.place,
         slot: it.slot,
         fuel: it.fuel,
+        wet: it.wet,
+        boards: it.boards,
+        laid: it.laid,
         gun: it.gun,
         pos: it.mesh.position.toArray(),
         quat: it.mesh.quaternion.toArray(),
@@ -1355,11 +1625,13 @@ export async function onFoot(d: Deps) {
       serial,
       health: health.points,
       body: survival,
+      fires: camp.snapshot(),
     }
   }
   function restore(s: Saved | null | undefined) {
     if (!s || s.v !== 1) return false
     clearItems()
+    camp.restore(s.fires)
     serial = s.serial
     health = { points: s.health ?? H.full, since: H.recoverDelay }
     survival = S.readSurvival(s.body) ?? S.fresh()
@@ -1368,24 +1640,32 @@ export async function onFoot(d: Deps) {
     loadOrder = 0
     inv = s.inv
     for (const si of s.items) {
-      const it = si.kind === 'freight' ? makeFreight(si.id) : makeItem(si.kind, si.id)
+      const it = si.kind === 'freight' ? makeFreight(si.id) : makeItem(si.kind, si.id, si.wet, si.boards)
       if (!it) continue
       it.fuel = si.fuel
       it.gun = unqueued(si.gun)
-      if (si.place === 'world') putInWorld(it, new T.Vector3().fromArray(si.pos), new T.Quaternion().fromArray(si.quat))
+      if (si.laid) {
+        it.laid = true
+        it.mesh.position.fromArray(si.pos)
+        it.mesh.quaternion.fromArray(si.quat)
+        world.add(it.mesh)
+      } else if (si.place === 'world') putInWorld(it, new T.Vector3().fromArray(si.pos), new T.Quaternion().fromArray(si.quat))
       else if (si.place === 'cargo' && it.kind === 'freight') stow(it, si.slot)
       else if (si.place === 'cargo') putInCargo(it, si.slot)
       else it.place = 'carried'
       if (it.kind === 'freight') loadOrder = Math.max(loadOrder, it.slot)
     }
     for (const c of I.carried(inv)) if (!items.has(c.id)) inv = I.remove(inv, c.id)
+    // Saves from before the snow and mud gear find it aboard.
+    for (const kind of ['shovel', 'snowshoes', 'planks'] as const)
+      if (![...items.values()].some((it) => it.kind === kind)) putInCargo(makeItem(kind), freeSlot(kind))
     carrying = ''
     sync()
     fit.snap(s.door)
     yaw = s.yaw
     pitch = s.pitch
     crouched = s.crouched
-    phys.place(new T.Vector3().fromArray(s.feet))
+    stand(new T.Vector3().fromArray(s.feet))
     return true
   }
 
@@ -1394,6 +1674,15 @@ export async function onFoot(d: Deps) {
     frame,
     viewRig: view.rig,
     finishes: { glove: mats.glove, env: mats.env },
+    /** The pilot's push on the airplane for one of its physics steps, if they are leaning on it. */
+    shove(dt: number) {
+      if (!dig.grip || !intent) return
+      const { moveX, moveY } = intent, sin = Math.sin(yaw), cos = Math.cos(yaw), n = Math.hypot(moveX, moveY)
+      // With no way chosen, straight ahead.
+      const [x, z] = n > 0.15 ? [(sin * moveY + cos * moveX) / n, (sin * moveX - cos * moveY) / n] : [sin, -cos]
+      const footing = tread?.on === 'mud' ? 0.65 : tread?.on === 'snow' && !shod() ? 0.85 : 1
+      return dig.lean(x, z, cue.pace * footing, dt)
+    },
     get handsFree() { return !transition && !held() && view.empty },
     view: viewCamera,
     posePilot(seated: boolean, walking: boolean, dt: number) {
@@ -1406,7 +1695,13 @@ export async function onFoot(d: Deps) {
       survival = S.fresh()
       d.root.updateWorldMatrix(true, false)
       const at = d.root.localToWorld(new T.Vector3(5.6, 0, 5.0))
-      phys.place(at.setY(altitude(at.x, at.z)))
+      // Off a floatplane the walk begins on the beach, on the way home from it.
+      if (d.plane.floats) {
+        const home = strips[0], far = Math.hypot(home.x - at.x, home.z - at.z)
+        const wet = () => { const w = contact(at.x, at.z, d.plane.season); return w.top - w.bed > 0.05 || w.bed < 0.1 }
+        for (let gone = 0; gone < far && wet(); gone++) (at.x += (home.x - at.x) / (far - gone)), (at.z += (home.z - at.z) / (far - gone))
+      }
+      stand(at.setY(altitude(at.x, at.z)))
       const kit = d.root.localToWorld(new T.Vector3(3.0, 0, 2.2))
       yaw = Math.atan2(kit.x - at.x, -(kit.z - at.z))
       pitch = -0.3
@@ -1424,7 +1719,7 @@ export async function onFoot(d: Deps) {
         fromQ.copy(camera.quaternion)
       }
       phys.syncPlane(true)
-      phys.place(outsidePose(new T.Vector3()))
+      stand(outsidePose(new T.Vector3()))
       if (!fit.opening) {
         setDoor(true)
         sfx.door(true)
@@ -1441,6 +1736,9 @@ export async function onFoot(d: Deps) {
       transition = { dir: 'out', t: 0, keys, cabin: true }
       d.cabin(true)
     },
+    // What the pilot has built and lit, for the heat on the body and whoever draws the flames.
+    fires: camp.views,
+    fireHeatAt: (at: T.Vector3) => camp.radiantAt(at),
     heldFreight: () => held()?.kind === 'freight' ? held()?.id : undefined,
     hasToolbox: () => held()?.kind === 'toolbox',
     // The body against the cold: its state and the cues it shows, for main.ts's frost at the edge of sight.
@@ -1461,7 +1759,10 @@ export async function onFoot(d: Deps) {
     yaw: () => yaw,
     // What the pilot has built: solid to walk into.
     solids: (list: Parameters<typeof phys.solids>[0]) => phys.solids(list),
-    cargoThud: () => sfx.thud(1),
+    cargoThud: (loud = 1) => sfx.thud(loud),
+    get aiming() {
+      return aim > 0.3
+    },
     // For main.ts: A from the seat climbs out when the dot is on the door.
     doorUnderDot: () => stopped() && doorUnderDot(d.camera),
     get boarding() {
@@ -1470,7 +1771,7 @@ export async function onFoot(d: Deps) {
     // The few words main.ts shows under the dot: what A does here, or why it just couldn't.
     hint(pad: boolean) {
       if (transition) return ''
-      return (clock < said.until ? said.text : '') || label(focus, pad)
+      return (clock < said.until ? said.text : '') || words(pad)
     },
     tip(pad: boolean) {
       if (transition) return transition.dir === 'in' ? 'Climbing in' : 'Climbing out'
@@ -1481,8 +1782,8 @@ export async function onFoot(d: Deps) {
       const fuelText = 'Tanks L ' + (tanks().left / gallon).toFixed(1) + ' / R ' + (tanks().right / gallon).toFixed(1) + ' gal'
       const note = clock < said.until ? said.text : ''
       // With freight in hand and nothing in reach, say how to put it down.
-      const hint = !focus && h?.kind === 'freight' ? (pad ? 'D-pad down Set down' : 'Q Set down') : ''
-      return [note, label(focus, pad), hint, holding, fuelText].filter(Boolean).join(' · ')
+      const hint = !focus && h?.kind === 'freight' ? prompt('foot', pad, 'down', 'KeyQ') + ' Set down' : ''
+      return [note, words(pad), hint, holding, shod() ? 'on snowshoes' : '', fuelText].filter(Boolean).join(' · ')
     },
     describe() {
       const h = held()
@@ -1499,6 +1800,8 @@ export async function onFoot(d: Deps) {
         fuelGal: { left: Math.round((tanks().left / gallon) * 10) / 10, right: Math.round((tanks().right / gallon) * 10) / 10 },
         door: fit.opening ? 'open' : 'closed',
         looking: focus?.kind ?? null,
+        doing: dig.grip ? 'pushing' : (dig.task?.kind ?? null),
+        snowshoes: shod(),
         crouched,
         grounded,
         climb: transition ? { dir: transition.dir, t: Math.round(transition.t * 100) / 100 } : null,
@@ -1545,6 +1848,7 @@ export async function onFoot(d: Deps) {
       knockYaw += (Math.random() - 0.5) * 0.5
       dipV -= 2.2
       sfx.thud(1)
+      d.pad.knock(0.9, performance.now())
       return health.points
     },
     onHit(fn: (h: Hit) => void) {
@@ -1571,6 +1875,8 @@ export async function onFoot(d: Deps) {
       audio.dispose()
       fx.dispose()
       pilot.dispose()
+      ties.dispose()
+      camp.dispose()
       view.dispose()
       clearItems()
       fit.dispose()

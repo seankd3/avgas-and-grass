@@ -6,6 +6,8 @@ import * as N72AK from './n72ak'
 import type { Station, TyreName } from './n72ak'
 import { AVGAS, DEG, GAL, HP, IN, LB, OIL, RPM } from './units'
 import { clarkY, tailSection, usa35b, type Section } from '../polar'
+import { floating } from '../floats'
+import type { Contact } from '../soft'
 
 export type V3 = [number, number, number]
 export type Doc = typeof N72AK
@@ -30,9 +32,12 @@ export type Group = { name: string; kind: N72AK.Surface['kind']; area: number; s
 
 export type MassItem = { name: string; kg: number; at: V3; spread?: [0 | 1 | 2, number] }
 
+// What the airplane stands on: a pair of tyres, skis, or the floats.
+export type Footing = TyreName | 'Skis' | 'Floats'
+
 export type Craft = {
   doc: Doc
-  wheels: TyreName
+  wheels: Footing
   strips: Strip[]
   groups: Group[]
   wing: { area: number; span: number; chord: number; height: number; aspect: number }
@@ -85,24 +90,30 @@ const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 
 // The ground is the common lower tangent to the main and tail tyres.
 // Rotate the axle centres into that frame to get the contact arms and height.
-function undercarriage(doc: Doc, wheels: TyreName) {
+function undercarriage(doc: Doc, wheels: TyreName | 'Skis') {
   const { track, tailwheelRadius } = doc.gear
   const main = toBody(doc.gear.main, doc)
   const tail = toBody(doc.gear.tail, doc)
-  const radius = doc.tyres[wheels].diameter * IN / 2
-  const width = doc.tyres[wheels].width * IN
+  const { skis } = doc, skied = wheels === 'Skis'
+  // How high the axle stands over the ground, on a tyre or on a ski's pedestal.
+  const radius = (skied ? skis.height : doc.tyres[wheels].diameter / 2) * IN
+  const width = (skied ? skis.width : doc.tyres[wheels].width) * IN
+  // What each main and the tail press on the ground with.
+  const contacts: Contact[] = skied
+    ? [skis, skis, skis.tail].map((s) => ({ width: s.width * IN, length: s.flat * IN }))
+    : [{ radius, width }, { radius, width }, { radius: tailwheelRadius, width: 0.05 }]
   const base = main[0] - tail[0], rise = tail[1] - main[1]
   const threePoint = Math.atan2(rise, base) + Math.asin((radius - tailwheelRadius) / Math.hypot(base, rise))
   const c = Math.cos(threePoint), s = Math.sin(threePoint)
   return {
-    main, tail, track, tailwheelRadius, radius, width, threePoint,
+    main, tail, track, tailwheelRadius, radius, width, contacts, threePoint,
     mainAhead: main[0] * c - main[1] * s,
     tailBehind: -tail[0] * c + tail[1] * s,
     clearance: radius - main[0] * s - main[1] * c,
   }
 }
 
-export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
+export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
   const key = wheels
   const hit = doc === N72AK ? memo.get(key) : undefined
   if (hit) return hit
@@ -220,10 +231,14 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
   const a0 = usa35b.slope
   const wingSlope = a0 / (1 + a0 / (Math.PI * A * wingEfficiency))
 
-  const tyre = doc.tyres[wheels]
-  const gear = undercarriage(doc, wheels)
-  const drags = doc.drags.map((d) => ({ name: d.name, area: d.area, at: toBody(d.at, doc) }))
-  drags.push({
+  const afloat = wheels === 'Floats'
+  const skied = wheels === 'Skis'
+  const tyre = doc.tyres[afloat || skied ? 'Standard' : wheels]
+  const gear = undercarriage(doc, afloat ? 'Standard' : wheels)
+  const drags = doc.drags.filter((d) => !afloat || !d.wheels).map((d) => ({ name: d.name, area: d.area, at: toBody(d.at, doc) }))
+  if (afloat) drags.push({ name: doc.floats.name, area: doc.floats.area, at: toBody(doc.floats.at, doc) })
+  else if (skied) drags.push({ name: doc.skis.name, area: doc.skis.area, at: gear.main })
+  else drags.push({
     name: tyre.name + ' (2)',
     area: 2 * 0.25 * tyre.diameter * IN * tyre.width * IN,
     at: gear.main,
@@ -254,11 +269,20 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
   const e = doc.engine
   const items: MassItem[] = []
   for (const m of doc.empty) {
+    if ((afloat && m.wheels) || (skied && m.hubs)) continue
     const sides = m.pair ? [1, -1] : [1]
     for (const side of sides)
       items.push({ name: m.name, kg: m.lb * LB, at: toBody([m.at[0], m.at[1], side * m.at[2]], doc), spread: m.spread && [m.spread[0], m.spread[1] * IN] })
   }
-  items.push({ name: tyre.name, kg: 2 * tyre.lb * LB, at: gear.main, spread: [2, 2 * doc.gear.track] })
+  if (afloat) {
+    const f = doc.floats
+    for (const side of [1, -1])
+      items.push({ name: f.name, kg: (f.lb * LB) / 2, at: [...toBody(f.at, doc).slice(0, 2), side * f.track] as V3, spread: [0, f.length * IN] })
+  } else if (skied) {
+    const { name, lb, length, tail } = doc.skis
+    items.push({ name, kg: lb * LB, at: gear.main, spread: [2, 2 * doc.gear.track] })
+    items.push({ name: 'Tail ski', kg: tail.lb * LB, at: gear.tail, spread: [0, tail.length * IN] })
+  } else items.push({ name: tyre.name, kg: 2 * tyre.lb * LB, at: gear.main, spread: [2, 2 * doc.gear.track] })
 
   const craft: Craft = {
     doc,
@@ -305,6 +329,12 @@ export function compile(wheels: TyreName = 'Tundra', doc: Doc = N72AK): Craft {
     },
     pitot: { error: doc.pitot.error, from: doc.pitot.from, to: doc.pitot.to },
     gear,
+  }
+  // Afloat, `clearance` is the reference point's height over still water and `threePoint` the
+  // attitude it lies at, one pilot aboard and the tanks full.
+  if (afloat) {
+    const { mass, cg } = massProperties(craft, defaultLoad())
+    Object.assign(gear, floating(mass, cg))
   }
   if (doc === N72AK) memo.set(key, craft)
   return craft

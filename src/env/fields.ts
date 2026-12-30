@@ -2,6 +2,7 @@ import * as T from 'three'
 import { townGap } from '../clearings'
 import { surveyLimit } from '../land'
 import { coverWidth, region, surveyWidth } from '../worldsim'
+import { stack } from '../render/stack'
 import { buildReliefBytes } from './relief'
 
 // 20 m texels centred on nodes from -22000 through +22000. Sample both maps
@@ -40,10 +41,10 @@ function reliefTexture(head: Uint16Array, water: Uint8Array) {
 
 /** Side of the nearest road, then half its width, at the 20 m nodes. */
 function wayBytes(ways?: Uint8Array) {
-  const bytes = new Uint8Array(2 * count).fill(255)
+  const bytes = new Uint8Array(4 * count).fill(255)
   if (ways) for (let i = 0; i < count; i++) {
-    bytes[2 * i] = ways[i]
-    bytes[2 * i + 1] = ways[count + i]
+    bytes[4 * i] = ways[i]
+    bytes[4 * i + 1] = ways[count + i]
   }
   return bytes
 }
@@ -78,10 +79,8 @@ export function createTerrainFields() {
           hydroBytes[o] = Math.min(hydroBytes[o], dry)
         }
     }
-  const hydro = texture(hydroBytes, side)
-  const surface = texture(surfaceBytes, side)
+  // Water, ground cover and roads, in that order.
+  const cover = stack([hydroBytes, surfaceBytes, wayBytes(region.ways)].map((bytes) => texture(bytes, side)))
   const relief = reliefTexture(head, water)
-  const ways = new T.DataTexture(wayBytes(region.ways), side, side, T.RGFormat, T.UnsignedByteType)
-  ways.needsUpdate = true
-  return { hydro, surface, relief, ways, dispose() { hydro.dispose(); surface.dispose(); relief.dispose(); ways.dispose() } }
+  return { cover, relief, dispose() { cover.dispose(); relief.dispose() } }
 }

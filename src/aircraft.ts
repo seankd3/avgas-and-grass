@@ -7,6 +7,7 @@ import { ControlMotion } from './airframe/controls'
 import { CockpitControls } from './cockpit/interaction'
 import { cockpitInterior } from './cockpit/interior'
 import { cabinLighting } from './cockpit/lighting'
+import { cabinShade } from './cockpit/shade'
 import { materials } from './cockpit/materials'
 import { clamshell, hangDoors } from './airframe/door'
 import { exteriorFinishes } from './airframe/finish'
@@ -16,6 +17,8 @@ import { engine } from './airframe/engine'
 import { batchMovingParts } from './airframe/batch'
 import { anchors } from './airframe/lights'
 import { gear } from './airframe/gear'
+import { floats } from './airframe/floats'
+import { skis } from './airframe/skis'
 import { damageView } from './airframe/damage'
 
 export function aircraft(scene: T.Scene) {
@@ -32,6 +35,8 @@ export function aircraft(scene: T.Scene) {
   const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
   const tires = gear(body, root, m, tail.rudder)
+  const hulls = floats(root, m)
+  const planks = skis(root, m)
   const cockpitControls = new CockpitControls()
   const lining = group(body)
   const beforeInterior = root.children.length
@@ -50,6 +55,7 @@ export function aircraft(scene: T.Scene) {
   batchCasters(body)
   // The damage view takes the skin as built, before the moving-parts batch copies it.
   const wreckage = damageView(root, body, m)
+  cabinShade(root, body, (mesh) => updateBatches.reshape(mesh))
   const updateBatches = batchMovingParts(root, body)
   wreckage.batches = updateBatches
   function place(p: Plane) {
@@ -60,9 +66,10 @@ export function aircraft(scene: T.Scene) {
   let posedInterior = false
   // `systems` is this run's readout, passed every frame: the airplane model outlives a code swap
   // of main.ts, and a readout kept from an earlier run would freeze the prop and the gauges.
-  function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean) {
+  // `turning`: the propeller shows its speed, as it does with the pilot out beside a running engine.
+  function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean, turning = flying) {
     place(p)
-    prop(dt, flying ? systems.rpm : 0, cockpit)
+    prop(dt, turning ? systems.rpm : 0, cockpit)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)
@@ -70,6 +77,8 @@ export function aircraft(scene: T.Scene) {
       tail.pose(motion)
     }
     tires(p, cockpit)
+    hulls(p)
+    planks(p)
     wreckage.update(p, dt)
     if (cockpit || !posedInterior) {
       instruments(p, motion, systems)

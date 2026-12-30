@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { strips, type Strip } from '../land'
 import { group } from '../shapes'
+import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
 import { cabin, drums, fuelShed, hangar, type Flue } from './buildings'
 import { turned } from './hardware'
@@ -250,7 +251,7 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
 
 export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (strip: Strip) => { x: number; z: number }) {
   const material = siding(),
-    trim = new T.MeshStandardMaterial({ roughness: 0.74 })
+    trim = new T.MeshStandardMaterial({ roughness: 0.74, userData: { snowCap: 'true' } })
   const field = patina(),
     updateLights = lighting(scene, material, trim, field)
   function site(s: Strip) {
@@ -297,7 +298,8 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     return (camera: T.Vector3, t: number) => {
       root.visible = root.position.distanceToSquared(camera) < 2600 ** 2
       if (!root.visible) return
-      details.visible = center.distanceToSquared(camera) < (s.type === 'lodge' ? 410 : 270) ** 2
+      // Boards, tools and trim, of about this size. A lodge's logs are coarser.
+      details.visible = worthDrawing(details.visible, s.type === 'lodge' ? 0.55 : 0.36, center.distanceTo(camera))
       const wind = windAt(s)
       const dx = wind.x * s.cos + wind.z * s.sin,
         dz = wind.z * s.cos - wind.x * s.sin

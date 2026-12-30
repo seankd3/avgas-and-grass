@@ -107,7 +107,7 @@ it('writes the live aircraft figures and strip margin on the paper sheet', () =>
   port.load(job.cargo[1].id, 'baggage')
   const live = {
     grossKg: 750, arm: 21, forward: 13, aft: 20, baggageKg: 6,
-    roll: { roll: 112, length: 140, surface: 'tundra' as const, wet: true },
+    roll: { roll: 112, length: 140, surface: 'tundra' as const, wet: true, snowy: false },
   }
   const rows = loadRows(c.sheet(), 70, live)
   expect(rows[0]).toEqual([expect.stringContaining('LOOSE'), true])
@@ -173,9 +173,11 @@ it('reads prototype groundSpeed getter from Plane into career observe() in headw
 it('shows seated passengers in the rear cabin when aboard and hides them on the ground', async () => {
   const T = await import('three')
   const { builtinCargo } = await import('../props')
+  const { createPeople } = await import('../people')
   const scene = new T.Scene()
   const aircraft = new T.Group()
-  const port = builtinCargo(scene, flat)
+  const people = createPeople(scene, () => ({ height: flat, depth: () => 0, clear: () => true }))
+  const port = builtinCargo(people)
   port.attachAircraft?.(aircraft)
   const cargo = {
     spec: { id: 'pax-1', job: 'j1', label: 'Ada', name: 'Ada', kind: 'passenger' as const, passenger: true, kg: 72, m3: 0.25 },
@@ -184,21 +186,21 @@ it('shows seated passengers in the rear cabin when aboard and hides them on the 
     z: 6,
   }
   port.spawn(cargo, 'Otter Bar', 1)
-  const standing = scene.getObjectByName('career-cargo')!.children[0]
+  people.ready()
+  const body = people.get('pax-1')!.body!.mesh
   const cabin = aircraft.getObjectByName('career-passengers')!
-  expect(cabin.children).toHaveLength(1)
-  const seated = cabin.children[0]
-  expect(standing.visible).toBe(true)
-  expect(seated.visible).toBe(false)
+  expect(body.parent).toBe(scene)
+  expect(port.targets()).toHaveLength(1)
 
   port.move({ ...cargo, at: 'aboard' })
-  expect(standing.visible).toBe(false)
-  expect(seated.visible).toBe(true)
+  expect(body.parent).toBe(cabin)
+  expect(port.targets()).toHaveLength(0)
 
   port.move({ ...cargo, at: 'ground', x: 10, z: 12 })
-  expect(standing.visible).toBe(true)
-  expect(seated.visible).toBe(false)
+  expect(body.parent).toBe(scene)
+  expect(people.get('pax-1')!.walk).toMatchObject({ x: 10, z: 12 })
   port.dispose()
+  people.dispose()
 })
 
 it('refuses passenger boarding through a closed cabin door and allows it once opened', async () => {

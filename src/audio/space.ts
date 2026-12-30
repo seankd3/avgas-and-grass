@@ -18,6 +18,8 @@ export const sources = {
 } satisfies Record<string, Vec>
 export type Source = keyof typeof sources
 
+export const speedOfSound = 343 // m/s, a mild day
+
 /**
  * Low-pass corner for air absorption over a distance. Absorption grows with the square of
  * frequency, about 0.1 dB per metre at 8 kHz in cool, moderately humid air, so the corner where
@@ -47,4 +49,20 @@ export function directivity(source: Source, angle: number) {
     default:
       return 1
   }
+}
+
+/**
+ * Where a sound goes, besides its own bus, to be answered by the place it is heard in (rooms.ts):
+ *  - shot: loud enough to come back off a mountain (guns, thunder, a crash)
+ *  - call: a voice, a bark, a whistle
+ *  - near: footsteps and handling, which only a room answers
+ */
+export type Sends = Record<'shot' | 'call' | 'near', GainNode> & {
+  hush: number // how much the snow around deadens, 0..1, for sounds that carry their own ground
+}
+const made = new WeakMap<BaseAudioContext, Sends>()
+export function sends(ctx: BaseAudioContext) {
+  let s = made.get(ctx)
+  if (!s) made.set(ctx, (s = { shot: ctx.createGain(), call: ctx.createGain(), near: ctx.createGain(), hush: 0 }))
+  return s
 }

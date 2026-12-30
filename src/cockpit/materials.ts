@@ -497,6 +497,7 @@ export function materials() {
     rubber,
     red: paint(0xaa2817),
     metal: aluminum,
+    polish: finish(0xd9d9d6, 0.2, 1),
     rim: finish(0x393b3b, 0.38, 0.6),
     seal: vinyl(0x191b1d),
     stitch: finish(0xb1a180, 0.89),

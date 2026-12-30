@@ -11,10 +11,15 @@ export async function waitForScene(page, { warmup = 0, legacyMs, legacyFrames = 
     if (legacyMs !== undefined) return page.waitForTimeout(legacyMs)
     return page.evaluate(n => window.__gg.stage.waitFrames(n), legacyFrames)
   }
-  await page.waitForFunction(minimum => {
-    const state = window.__gg?.ready?.()
-    return Boolean(state?.error || (state?.settled && state.frames >= minimum))
-  }, warmup, { timeout: captureTimeout(120000) })
+  try {
+    await page.waitForFunction(minimum => {
+      const state = window.__gg?.ready?.()
+      return Boolean(state?.error || (state?.settled && state.frames >= minimum))
+    }, warmup, { timeout: captureTimeout(120000) })
+  } catch (cause) {
+    const state = await page.evaluate(() => JSON.stringify(window.__gg?.ready?.()))
+    throw new Error(`${cause.message} The scene never settled: ${state}`, { cause })
+  }
   const error = await page.evaluate(() => window.__gg?.ready?.()?.error ?? null)
   if (error) throw new Error(error)
 }

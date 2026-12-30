@@ -294,7 +294,7 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
         z: gg.plane.z,
         heading: gg.plane.heading,
         pitch: gg.plane.pitch,
-        roll: gg.plane.roll,
+        bank: gg.plane.bank,
         ground: gg.plane.ground,
       }
       gg.stage.lock({
@@ -313,7 +313,7 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
             p.z = view.at[2]
             p.heading = view.hpb[0] * (Math.PI / 180)
             p.pitch = view.hpb[1] * (Math.PI / 180)
-            p.roll = view.hpb[2] * (Math.PI / 180)
+            p.bank = view.hpb[2] * (Math.PI / 180)
             p.speed = view.kt * 0.514444
             p.ground = false
           } else {
@@ -322,7 +322,7 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
             p.z = spawn.z
             p.heading = spawn.heading
             p.pitch = spawn.pitch
-            p.roll = spawn.roll
+            p.bank = spawn.bank
             p.speed = 0
             p.ground = spawn.ground
           }

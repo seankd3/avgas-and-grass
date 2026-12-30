@@ -1,8 +1,9 @@
 import { clamp, smooth } from '../land'
+import { aware, finite, perceive, settle, uneasy, type Sense } from './senses'
 
 export type Mammal = 'bear' | 'moose' | 'caribou' | 'sheep' | 'fox'
 export type Species = Mammal | 'eagle' | 'raven'
-export type Action = 'graze' | 'walk' | 'stand' | 'warn' | 'bluff' | 'charge' | 'flee' | 'dead'
+export type Action = 'graze' | 'walk' | 'listen' | 'stand' | 'warn' | 'bluff' | 'charge' | 'search' | 'flee' | 'dead'
 export type Call = 'huff' | 'snap' | 'roar' | 'grunt' | 'croak'
 export const bird = (s: Species) => s === 'raven' || s === 'eagle'
 export const stature = {
@@ -16,35 +17,6 @@ export const stature = {
 }
 const run = { bear: 12, moose: 13, caribou: 15, sheep: 10, fox: 9, eagle: 17, raven: 12 }
 
-type Flat = { x: number; z: number }
-/** What an encounter adds beyond range. Every field is optional. */
-export type Sense = {
-  /** Horizontal offset from the pilot to this animal, m. Orients the wind. */
-  offset?: Flat
-  /** Air velocity, m/s, toward +x/+z. */
-  wind?: Flat
-  /** Pilot ground speed straight toward this animal, m/s; negative while retreating. */
-  approach?: number
-  /** 0..1 commotion from a dog between the pilot and this animal. */
-  dog?: number
-  /** Horizontal distance to the nearest carcass, m. */
-  carcass?: number
-}
-const finite = (n: number | undefined) => (n !== undefined && Number.isFinite(n) ? n : undefined)
-
-// How far a bear notices a pedestrian. Downwind it scents the pilot long before it
-// could see them; upwind only sight and sound carry. Calm air keeps the plain 34 m.
-export function notice(sense?: Sense) {
-  const w = sense?.wind,
-    o = sense?.offset
-  if (!w || !o) return 34
-  const speed = Math.hypot(w.x, w.z),
-    // 1 when the air runs from the pilot straight to the bear.
-    downwind = (w.x * o.x + w.z * o.z) / (speed * Math.hypot(o.x, o.z))
-  const range = 34 + smooth(0.4, 2.5, speed) * downwind * (downwind > 0 ? 26 : 9)
-  return Number.isFinite(range) ? range : 34
-}
-
 export class Behavior {
   action: Action = 'graze'
   age = 0
@@ -54,6 +26,14 @@ export class Behavior {
   cooldown = 0
   call?: Call
   callDelay: number
+  /** How sure the animal is of the pilot, 0..1. */
+  alertness = 0
+  /** Seconds since it last had any sight, sound or scent of the pilot. */
+  blind = 0
+  /** Share of its running pace, for a band keeping together. */
+  effort = 1
+  // Watched the pilot long enough to go back to feeding.
+  private used = false
   // Smoothed pilot approach speed, m/s. Undefined until a caller reports it.
   private pace?: number
   // Time in the current state of its decisive beat, such as a bluff planting its feet.
@@ -69,6 +49,8 @@ export class Behavior {
   }
   private enter(state: Action) {
     if (this.action === state) return
+    // A fright is not forgotten in a moment.
+    if (state === 'flee' && this.action !== 'dead') this.alertness = Math.max(this.alertness, 0.8)
     this.action = state
     this.age = 0
     this.mark = -1
@@ -122,30 +104,35 @@ export class Behavior {
     const approach = finite(sense?.approach)
     this.pace =
       approach === undefined ? undefined : approach + ((this.pace ?? approach) - approach) * Math.exp(-dt / 0.35)
+    const seen = perceive(s, pedestrian, sense)
+    this.alertness = settle(this.alertness, seen, dt)
+    this.blind = seen < uneasy ? this.blind + dt : 0
     if (engine) this.enter('flee')
     else if (this.action === 'flee') {
-      if (this.age > 6 && pedestrian > 42) this.enter('walk')
+      if (this.age > 6 && pedestrian > 42 && !this.aware) this.enter('walk')
     } else if (s === 'bear') this.bear(dt, pedestrian, sense)
     else if (s === 'moose') this.moose(pedestrian)
-    else if (pedestrian < 29) this.enter('flee')
-    else this.wander()
+    else if (bird(s) ? pedestrian < 29 : this.aware) this.enter('flee')
+    else this.idle()
     if (this.callDelay <= 0) {
       if (s === 'raven') this.call = 'croak'
       if (s === 'moose') this.call = 'grunt'
       // Ravens over a carcass keep up a running commentary.
       this.callDelay = s === 'raven' && (finite(sense?.carcass) ?? Infinity) < 180 ? 3 + this.nerve * 5 : 14 + this.nerve * 23
     }
-    const contact = this.action === 'charge' && pedestrian < 1.65
+    const contact = this.action === 'charge' && pedestrian < 1.65 && !sense?.barred
     const target =
       contact || (this.action === 'bluff' && this.mark >= 0)
         ? 0
         : this.action === 'flee' || this.action === 'charge' || this.action === 'bluff'
-          ? run[s]
+          ? run[s] * this.effort
           : bird(s)
             ? run[s] * 0.67
             : this.action === 'walk'
-              ? 1.2
-              : 0
+              ? 1.2 * this.effort
+              : this.action === 'search'
+                ? 2.1
+                : 0
     this.speed += clamp(target - this.speed, -dt * 23, dt * 10)
     this.stride += (dt * this.speed * 6.28) / (1.3 + 3.5 * smooth(0, 12, this.speed))
     if (contact && this.cooldown <= 0) {
@@ -154,19 +141,47 @@ export class Behavior {
     }
     return 0
   }
-  private wander() {
-    if (this.age > 5 + 4 * this.nerve) this.enter(this.action === 'walk' ? 'graze' : 'walk')
+  private get aware() {
+    return this.alertness >= aware
+  }
+  // Feed and move on. A hint of the pilot stops it with its head up until it makes them out,
+  // loses them again or gets used to them.
+  private idle() {
+    if (this.alertness < uneasy * 0.7) this.used = false
+    if (this.action === 'listen') {
+      if (this.age > 7) this.used = true
+      if (this.used || this.alertness < uneasy * 0.7) this.enter('graze')
+    } else if (this.alertness > uneasy && !this.used && !bird(this.species)) this.enter('listen')
+    else if (this.action !== 'graze' && this.action !== 'walk') this.enter('walk')
+    else if (this.age > 5 + 4 * this.nerve) this.enter(this.action === 'walk' ? 'graze' : 'walk')
+  }
+  // Done with the pilot, though it knows they are there.
+  private moveOff() {
+    this.used = true
+    this.enter('walk')
+  }
+  /** Go after the rest of the band. */
+  follow() {
+    if (this.action === 'graze') this.enter('walk')
+    else if (this.action === 'walk') this.age = Math.min(this.age, 4)
   }
   // Holding still or backing off slowly reads as no threat. Sprinting away invites a
   // chase; pressing closer is a challenge. Walking away is neither.
   private bear(dt: number, pedestrian: number, sense?: Sense) {
-    const range = notice(sense)
     if (!this.alert) {
-      if (pedestrian < range) this.enter(pedestrian < 12 ? 'warn' : 'stand')
-      else this.wander()
+      if (this.aware) this.enter(pedestrian < 12 ? 'warn' : 'stand')
+      // It casts about where it last had them, then gives up.
+      else if (this.action !== 'search') this.idle()
+      else if (this.age > 13) this.moveOff()
       return
     }
-    if (pedestrian > range + 11) return this.enter('flee')
+    // Aboard, or out of reach altogether.
+    if (pedestrian === Infinity) return this.enter('flee')
+    if (this.blind > 2) {
+      // It needs to make them out afresh to take the encounter up again.
+      this.alertness = Math.min(this.alertness, aware - 0.05)
+      return this.enter('search')
+    }
     const pace = this.pace
     const composed = pace !== undefined && pace < 0.6 && pace > -2.8
     const provoked = pace !== undefined && ((pace < -5 && pedestrian < 35) || (pace > 1.2 && pedestrian < 25))
@@ -205,17 +220,20 @@ export class Behavior {
   // A cow or bull holds its ground. Crowd it and it warns, then runs you down.
   private moose(pedestrian: number) {
     const a = this.action
+    if (a === 'warn' || a === 'charge' || a === 'stand') {
+      if (this.blind > 4) return this.moveOff()
+    } else if (!this.aware) return this.idle()
     if (a === 'charge') {
       if (this.age > 4 || pedestrian > 20) this.enter(pedestrian < 13 ? 'warn' : 'flee')
     } else if (a === 'warn') {
       const crowding = this.age > 3 && (this.pace ?? 0) > -0.5
       if (pedestrian < 7 || (crowding && pedestrian < 13)) this.enter('charge')
-      else if (pedestrian > 17) this.enter(this.nerve > 0.5 ? 'flee' : 'walk')
+      else if (pedestrian > 17) this.nerve > 0.5 ? this.enter('flee') : this.moveOff()
     } else if (pedestrian < 13) this.enter('warn')
     else if (a === 'stand') {
-      if (pedestrian > 30 || this.age > 8) this.enter('walk')
+      if (pedestrian > 30 || this.age > 8) this.moveOff()
     } else if (pedestrian < 24 && a !== 'walk') this.enter(this.nerve > 0.8 ? 'flee' : 'stand')
-    else this.wander()
+    else this.idle()
   }
   get alert() {
     return (

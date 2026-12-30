@@ -424,6 +424,7 @@ export function cockpitInterior(
     instruments(p, systems, motion.trim)
     feetAndStick(motion)
     move(motion)
+    interaction.hanging.pose()
     interaction.pose()
   }
 }

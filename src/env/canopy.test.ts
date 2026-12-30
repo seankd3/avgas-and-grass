@@ -74,7 +74,7 @@ it('keeps the graded margin clear and trades an outwash tap for scrub in the app
   const tips = terrain.match(/vec4 tips = [^;]+;/)![0]
   // Execute the shader's branch decisions with a counter for each sampler.
   const taps = new Function('margin', 'clearing', 'macroVis', 'hasTrees', `
-    const lightResponse = { z: clearing }, crowns = 'scrub', pbrNormal = 'outwash'
+    const lightResponse = { z: clearing }, patterns = 'scrub', pbrNormal = 'outwash'
     const reads = [], read = sampler => reads.push(sampler)
     ${mask.replace('bool ', 'const ')}
     let lowHeath, mN

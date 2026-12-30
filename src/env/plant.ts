@@ -5,6 +5,7 @@ import { altitude, bank, noise, random } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
 import { ecology, hardwoods } from './ecology'
+import { trailGap } from '../wildlife/trails'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
@@ -49,13 +50,16 @@ export function sampleStem(
   const h = mature * (0.52 + 0.56 * rng()) * (1 - site.high * 0.54) * (0.68 + 0.4 * young)
   const width = h * kind.width * (1.01 + rng() * 0.49)
   const w = kind === species.snag ? 0.025 * h : Math.min(width * 0.44, h * 0.15)
+  // Animals went round the big trees, and wore away what tried to grow in the way.
+  const worn = trailGap(x, z) < w / 2 + 0.9
   const id = kind.start + Math.floor(rng() * kind.count)
   const tint = new T.Color()
   if (leaf && kind !== species.snag)
     tint.setRGB(1.02 + young * 0.58, 0.8 - young * 0.13, 0.45 - young * 0.24)
   else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
   tint.multiplyScalar(0.76 + rng() * 0.47)
-  return { x, y, z, h, w, d: w, width, id, tint, angle: rng() * 6.28 }
+  const angle = rng() * 6.28
+  return worn ? undefined : { x, y, z, h, w, d: w, width, id, tint, angle }
 }
 
 // Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].

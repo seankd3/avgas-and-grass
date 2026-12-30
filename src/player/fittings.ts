@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { anchors, type Point } from './anchors'
+import type { Kind } from './inventory'
 import type { Materials } from './models'
 
 // What the player handles on the aircraft itself: the airplane's own clamshell door (opened and
@@ -8,6 +9,13 @@ import type { Materials } from './models'
 // All of it hangs off the aircraft root, positioned from the anchors table.
 export type Doors = { doorUpper: T.Object3D; doorLower: T.Object3D }
 // Fully open: the window swings up under the wing, the lower half drops (see src/airframe/door.ts).
+// Slots 0–3 are on the baggage floor, slot 4 is the long-gun rack into the tail cone, and the rest
+// are slung above. Saved by index: add new ones at the end.
+const { slots: floor, long, slung } = anchors.cargo
+const slots = [...floor, long, ...slung.planks, ...slung.snowshoes, ...slung.shovel]
+/** The slots that will take a thing. */
+export const slotsFor = (kind: Kind) =>
+  (kind === 'shotgun' ? [long] : kind === 'planks' || kind === 'snowshoes' || kind === 'shovel' ? slung[kind] : floor).map((p) => slots.indexOf(p))
 const fullyOpen = { upper: 1.49, lower: -1.68 }
 
 export function fittings(root: T.Object3D, m: Materials, doors: Doors) {
@@ -82,8 +90,7 @@ export function fittings(root: T.Object3D, m: Materials, doors: Doors) {
     doorway: () => root.localToWorld(v(anchors.doorway[0])),
     cap: (i: number) => root.localToWorld(v(anchors.tanks[i].cap)),
     cargoReach: () => root.localToWorld(v(anchors.cargo.reach)),
-    // Slots 0–3 are on the baggage floor; slot 4 is the long-gun rack into the tail cone.
-    slot: (i: number) => v(i === 4 ? anchors.cargo.long : anchors.cargo.slots[i]),
+    slot: (i: number) => v(slots[i]),
     highlight(target: 'door' | 'cap0' | 'cap1' | 'cargo' | null, t: number) {
       const glow = 0.25 + 0.15 * Math.sin(t * 6)
       handleGlow.material.opacity = target === 'door' ? glow * 1.6 : 0

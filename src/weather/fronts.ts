@@ -1,4 +1,4 @@
-import { surfaceVisibility, windShear, type Preset, type Conditions } from './atmosphere'
+import { presets, surfaceVisibility, windShear, type Preset, type Conditions } from './atmosphere'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
@@ -6,6 +6,7 @@ export type Observation = ReturnType<typeof sampleFront>
 export type Observe = (station: Station, minutes: number) => Observation
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
+const smooth = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const wave = (phase: number) => (0.5 + 0.5 * Math.cos(2 * Math.PI * phase)) ** 4
 
 // World distances are compressed. Three independent pressure troughs travel
@@ -24,32 +25,51 @@ function field(seed: number, t: number, x: number, z: number, cue?: FrontCue) {
   return { gulf, divide, valley, forced, intensity }
 }
 
-export const cloudDrift = (seed: number, minutes: number) => ({
-  x: minutes * 42 + ((Math.imul(seed, 2246822519) >>> 0) % 490),
-  z: -minutes * 14 + ((Math.imul(seed, 3266489917) >>> 0) % 490),
-})
+// Where the clouds stand at the start of a session. From there the wind carries them.
+export const cloudOrigin = (seed: number, minutes: number) => {
+  const day = Math.imul(seed ^ Math.floor(minutes / 1440), 2246822519)
+  return { x: (day >>> 8) % 10085, z: (Math.imul(day, 3266489917) >>> 8) % 10085 }
+}
+
+/** The air over a place. The weather map, the flight, the forecast and the radio all start here. */
+export function frontConditions(seed: number, minutes: number, x: number, z: number, elevationM: number,
+  cue: FrontCue | undefined, temperatureBias: number, out: Conditions) {
+  const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
+  const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced + temperatureBias
+  const precip = clamp((f - 0.48) / 0.52)
+  const ice = clamp((2 - temp + 0.0065 * elevationM) / 3)
+  out.base = 1740 - 1630 * f
+  out.depth = frontDepth.at0 + frontDepth.perBase * out.base
+  out.cover = 0.28 + 0.72 * f
+  out.range = 7600 - 7150 * f
+  out.mist = 0.03 + 0.38 * f * f
+  out.rain = precip * (1 - ice)
+  out.snow = precip * ice
+  out.hail = 0.32 * gulf * precip * (1 - ice)
+  out.temp = temp
+  out.wx = 1 + 8 * divide - 4 * valley + 4 * gulf - 5 * forced
+  out.wz = 0.5 - 8 * gulf + 7 * valley + 2 * divide + 6 * forced
+  out.gust = 0.4 + 5 * f
+  out.convection = 0.72 * gulf + 0.2 * divide
+  // High ice runs ahead of a front: streaks first, then a sheet with a ring round the sun.
+  const ahead = field(seed, minutes + 90, x, z, cue).intensity
+  out.cirrus = smooth(0.1, 0.7, ahead - f) * (1 - smooth(0.4, 0.62, f))
+  return out
+}
+// Lower decks are thicker: 480 m in fair weather and 1,540 m in the heart of a front.
+export const frontDepth = { at0: 480 + (1060 / 1630) * 1740, perBase: -1060 / 1630 }
 
 // Cloud deck in MSL for the renderer; surface wind, cloud-extinguished visibility,
 // ceiling and temperature at station elevation for pilots and windsocks.
 export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
-  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue, temperatureBias = 0) {
-  const { gulf, divide, valley, forced, intensity: f } = field(seed, minutes, x, z, cue)
+  cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue, temperatureBias = 0,
+  drift = cloudOrigin(seed, minutes)) {
+  const f = field(seed, minutes, x, z, cue).intensity
   const delta = fixed ? 0 : field(seed, minutes + 60, x, z, nextCue).intensity - f
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
-  const temp = (13 - 5 * gulf - 7 * divide - 16 * valley) * (1 - forced) - (cue?.cue === 'freeze' ? 12 : 5) * forced + temperatureBias
-  const precip = clamp((f - 0.48) / 0.52)
-  const ice = clamp((2 - temp + 0.0065 * elevationM) / 3)
-  const c = fixed ?? {
-    base: 1740 - 1630 * f, depth: 480 + 1060 * f, cover: 0.28 + 0.72 * f,
-    range: 7600 - 7150 * f, mist: 0.03 + 0.38 * f * f,
-    rain: precip * (1 - ice), snow: precip * ice, hail: 0.32 * gulf * precip * (1 - ice),
-    temp, wx: 1 + 8 * divide - 4 * valley + 4 * gulf - 5 * forced,
-    wz: 0.5 - 8 * gulf + 7 * valley + 2 * divide + 6 * forced,
-    gust: 0.4 + 5 * f, convection: 0.72 * gulf + 0.2 * divide,
-  }
+  const c = fixed ?? frontConditions(seed, minutes, x, z, elevationM, cue, temperatureBias, { ...presets.clear })
   const temperatureC = c.temp - 0.0065 * elevationM
   const shear = windShear(elevationM + 4, 4)
-  const drift = cloudDrift(seed, minutes)
   const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z)
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'

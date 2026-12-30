@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { at, day, startMinutes } from '../clock'
+import { rates } from '../economy'
 import { Career, freshState, type Sample } from '../model'
 import { load, migrate, save, saveKey } from '../save'
 import { scenarios } from '../scenarios'
@@ -13,6 +14,9 @@ const sample = (o: Partial<Sample>): Sample => ({
   mode: 'flight', x: base.x, z: base.z, agl: 0, ground: true, speed: 0, crash: '', touchdown: 0, throttle: 0, ...o,
 })
 const said = (c: Career) => c.events.filter((e) => e.type === 'say').map((e) => (e as { text: string }).text).join(' | ')
+// What it costs to keep the doors open for a week without flying: a bonus should cover that.
+const week = 7 * rates.hangarPerDay + rates.notePerWeek + rates.wagesPerWeek
+const paid = (c: Career, memo: RegExp) => c.state.ledger.find((e) => memo.test(e.memo))?.amount ?? 0
 const flags = (c: Career) => c.state.story.flags
 const until = (c: Career, minutes: number) => c.advance(Math.max(0, minutes - c.state.minutes))
 const set = (c: Career, ...names: string[]) => names.forEach((n) => c.plot.set(n))
@@ -303,8 +307,8 @@ describe('story: Tamarack', () => {
     const money = c.money
     until(c, at(22, 12))
     expect(flags(c)['clinic-charter']).toBeDefined()
-    expect(c.money).toBeGreaterThan(money + 700)
-    expect(c.state.ledger.some((e) => /clinic: winter charter/.test(e.memo))).toBe(true)
+    expect(paid(c, /clinic: winter charter/)).toBeGreaterThan(week)
+    expect(c.money).toBeGreaterThan(money) // ahead even though a Monday's bills came with it
   })
 })
 
@@ -343,13 +347,11 @@ describe('story: the rival', () => {
       c.state.history.push(
         ...Array.from({ length: runs }, () => ({ at: c.state.minutes, job: 'x', title: 'Mail', customer: 'mail' as const, place: 'x', delta: 4, result: 'on time' as const, pay: 1 })),
       )
-      const money = c.money
       until(c, at(15, 12))
       expect(flags(c)['mail-contract']).toBeDefined()
       if (runs > 4) {
         expect(flags(c)['mail-kept']).toBeDefined()
-        expect(c.state.ledger.some((e) => /route contract renewal/.test(e.memo))).toBe(true)
-        expect(c.money).toBeGreaterThan(money)
+        expect(paid(c, /route contract renewal/)).toBeGreaterThan(week)
       } else {
         expect(flags(c)['mail-lost']).toBeDefined()
         expect(said(c)).toMatch(/Business is business/)

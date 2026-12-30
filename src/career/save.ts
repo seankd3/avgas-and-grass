@@ -1,5 +1,9 @@
 // Versioned saves in localStorage. Each version bump adds a migration from the one before, so an
-// old save always loads. Anything unreadable is kept under a backup key rather than thrown away.
+// old save always loads. A save this game cannot read stays where it is, and the career goes on in
+// the next slot, so neither a full disk nor an older build can lose it.
+//
+// Every write puts a new stamp on the save. A career may replace only the save it came from: once
+// another tab has written, the stamps differ and the older copy is refused.
 import { deliveredCount, freshState, scenario, type CareerState } from './model'
 import { startMinutes } from './clock'
 import { freshStory } from './plot'
@@ -9,6 +13,8 @@ import { readWear } from '../systems/maintenance'
 import { readFuel } from './machine'
 import { readFloor } from '../build/power'
 import { validParcel } from '../build/outfit'
+import { readKills } from '../wildlife/kills'
+import { fingerprint, onMap } from '../build/extent'
 import { readBuilds, readStrips } from '../build/state'
 
 export const saveKey = 'gg-career'
@@ -106,10 +112,16 @@ function validate(s: CareerState): CareerState {
     if (cargo.at === 'aboard') cargo.secured ??= true
   }
   if (!Array.isArray(s.discoveries) || !s.discoveries.every(id => typeof id === 'string')) delete s.discoveries
+  if (s.kills) s.kills = readKills(s.kills)
   // Each build's assembly is re-validated part by part; a malformed build or strip is dropped, not the save.
   s.builds = readBuilds(s.builds)
   if (s.shopFloor) s.shopFloor = readFloor(s.shopFloor)
-  s.customStrips = readStrips(s.customStrips)
+  // A strip off this map waits for a survey that reaches it.
+  const staked = readStrips(s.customStrips)
+  s.customStrips = staked.filter((c) => onMap(c.x, c.z))
+  const waiting = [...staked.filter((c) => !onMap(c.x, c.z)), ...readStrips(s.strandedStrips)]
+  if (waiting.length) s.strandedStrips = waiting
+  else delete s.strandedStrips
   // Fields added within a version default from a fresh career. Saves from before systems wear was
   // kept hold a machine fresh from its annual.
   const wear = readWear(s.plane?.wear)
@@ -145,29 +157,60 @@ function legacy(store: Store): Legacy | undefined {
   return Object.keys(times).length ? { version: 0, times } : undefined
 }
 
-export function load(store: Store | undefined, seed: number): { state: CareerState; note: string } {
-  if (!store) return { state: freshState(seed), note: 'no storage' }
-  let raw: string | null = null
-  try {
-    raw = store.getItem(saveKey)
-    if (raw) return { state: migrate(JSON.parse(raw), seed), note: 'loaded' }
-    const old = legacy(store)
-    if (old) return { state: migrate(old, seed), note: 'imported best times' }
-  } catch (e) {
-    try {
-      if (raw) store.setItem(saveKey + '-unreadable-' + Date.now(), raw)
-    } catch {
-      /* storage full: nothing more to keep */
-    }
-    return { state: freshState(seed), note: 'unreadable save kept aside: ' + (e as Error).message }
-  }
-  return { state: freshState(seed), note: 'new career' }
+/** The stamp on a stored save. One from before stamps is named by its contents. */
+function stampOf(raw: string) {
+  return /^\{"stamp":"([^"]+)"/.exec(raw)?.[1] ?? fingerprint(raw)
 }
 
-export function save(store: Store | undefined, state: CareerState) {
+export interface Loaded {
+  state: CareerState
+  note: string
+  slot: string // where this career is kept
+  unread?: string // why the save in an earlier slot was passed over
+}
+
+export function load(store: Store | undefined, seed: number): Loaded {
+  const fresh = (note: string, slot = saveKey, unread?: string): Loaded => ({ state: freshState(seed), note, slot, unread })
+  if (!store) return fresh('no storage')
+  let unread: string | undefined
+  try {
+    for (let n = 1; ; n++) {
+      const slot = n === 1 ? saveKey : `${saveKey}-${n}`
+      const raw = store.getItem(slot)
+      if (raw) {
+        try {
+          const state = migrate(JSON.parse(raw), seed)
+          state.stamp = stampOf(raw)
+          return { state, note: 'loaded', slot, unread }
+        } catch (e) {
+          unread = (e as Error).message
+          continue
+        }
+      }
+      if (unread) return fresh('unreadable save kept: ' + unread, slot, unread)
+      const old = legacy(store)
+      return old ? { state: migrate(old, seed), note: 'imported best times', slot } : fresh('new career', slot)
+    }
+  } catch {
+    return fresh('no storage') // the browser refuses to read it
+  }
+}
+
+/** Whether the stored save has moved on from the one this career came from. */
+export function superseded(store: Store | undefined, state: CareerState, slot = saveKey) {
+  const raw = store?.getItem(slot)
+  return !!raw && stampOf(raw) !== state.stamp
+}
+
+/** Writes the career. False if another tab's career is newer (see superseded) or it did not fit. */
+export function save(store: Store | undefined, state: CareerState, slot = saveKey) {
   if (!store) return false
   try {
-    store.setItem(saveKey, JSON.stringify(state))
+    if (superseded(store, state, slot)) return false
+    const { stamp: _, ...rest } = state
+    const stamp = `${state.minutes.toFixed(1)}-${Math.random().toString(36).slice(2, 10)}`
+    store.setItem(slot, JSON.stringify({ stamp, ...rest }))
+    state.stamp = stamp
     return true
   } catch {
     return false

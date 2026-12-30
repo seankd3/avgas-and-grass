@@ -11,6 +11,7 @@ import {
   stripDistance,
   strips,
 } from '../land'
+import { trailGap } from '../wildlife/trails'
 import { clearFootprint } from './alpine/footprint'
 import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
@@ -139,10 +140,11 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       const width = tile === 1 ? .74 : .49
       const tipX = x - dz * lean, tipZ = z + dx * lean
       const j = positions.length / 3
+      // The tips keep their height in the spare X of the normal, for understory.ts to press them down by.
       vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014, 0, ny, nz)
       vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014, 0, ny, nz)
-      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489, 0, ny, nz)
-      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489, 0, ny, nz)
+      vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489, h * rise, ny, nz)
+      vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489, h * rise, ny, nz)
       indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
     card(angle, 1, .85, .4 + .24 * shape)
@@ -553,7 +555,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       if (fallen) fall(x, y, z)
       return
     }
-    if (barren(x, z)) return
+    if (barren(x, z) || trailGap(x, z) < 0.5) return
     // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
     const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)

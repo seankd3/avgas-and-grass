@@ -1,6 +1,8 @@
 import type { Season } from '../wilderness/seasons'
 import { cascades } from './water/cascades'
 import { reflection } from '../render/reflection'
+import { eyeClip, solidScene } from '../render/solids'
+import { sunkenReach } from './water/sunken'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
@@ -10,6 +12,8 @@ import { waterTextures } from './water/textures'
 import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
 import { waterLight } from './water/sierraOptics'
+import { seaWaves } from './water/seaWaves'
+import { lakeSnow } from './water/lakeSnow'
 import { crestSpray } from './water/spray'
 import { waterWind } from './water/wind'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -25,9 +29,10 @@ export type WaterPatchData = {
 }
 
 export type WaterHandle = {
-  chunk: MergedChunk
+  chunk: Pick<MergedChunk, 'arrays' | 'vertCount' | 'visible'>
   sphere: T.Sphere
 }
+type PooledWater = WaterHandle & { chunk: MergedChunk }
 
 export type WaterPool = {
   add(data: WaterPatchData, visible?: boolean): WaterHandle
@@ -100,7 +105,8 @@ export function glacialRiver(
     windMap, windScale, discharge, headSea,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
-  material.uniforms.field = { value: field }
+  // The water shares the weather's name for this map. See shader.ts.
+  material.uniforms.field = material.uniforms.wxField = { value: field }
   const sun = scene.children.find((o) => o instanceof T.DirectionalLight)
   const clear = sun?.intensity || 1
   material.uniforms.sun = { value: sunlight }
@@ -108,16 +114,22 @@ export function glacialRiver(
   material.uniforms.time = { value: 0 }
   material.uniforms.stageM = { value: 0 }
   material.uniforms.freeze = { value: false }
-  material.uniforms.submergedSite = { value: new T.Vector2(1e6, 1e6) }
+  const snow = lakeSnow(material)
+  let showSnow: (() => void) | undefined
+  const solids = solidScene(), solidReach = { value: 0 }
+  const solidMap: T.IUniform<T.Texture | null> = { value: null }, solidClip = { value: new T.Matrix4() }
+  Object.assign(material.uniforms, { solids: solidMap, solidClip, solidReach })
   function season(next: Season) {
     material.uniforms.stageM.value = next.riverStageM
     material.uniforms.freeze.value = next.frozenLakes
-  }
-  function submergedSite(x: number, z: number) {
-    material.uniforms.submergedSite.value.set(x, z)
+    swell.season(next)
+    snow.uniforms.snowline.value = next.snowlineShiftM
+    showSnow?.()
   }
   const sea = waterWind()
   Object.assign(material.uniforms, sea.uniforms)
+  const swell = seaWaves()
+  Object.assign(material.uniforms, swell.uniforms)
   const spray = crestSpray(scene, material)
   cascades(scene, field, material.uniforms.time, material.uniforms.stageM)
   let poolDisposer: (() => void) | undefined
@@ -129,6 +141,9 @@ export function glacialRiver(
     spray.dispose()
     textures.dispose()
     spectrum?.dispose()
+    swell.dispose()
+    solids.dispose()
+    snow.dispose()
     target.dispose()
   }
   material.addEventListener('dispose', dispose)
@@ -137,19 +152,23 @@ export function glacialRiver(
   const pooledPatches = new Set<WaterHandle>()
   const frustum = new T.Frustum()
   const projScreen = new T.Matrix4()
-  function hasVisiblePatch(camera: T.Camera) {
+  const eye = new T.Vector3()
+  const inView = (sphere: T.Sphere, within: number) =>
+    sphere.distanceToPoint(eye) < within && frustum.intersectsSphere(sphere)
+  function hasVisiblePatch(camera: T.Camera, within = Infinity) {
     if (!patches.size && !pooledPatches.size) return false
     frustum.setFromProjectionMatrix(
       projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     )
+    eye.setFromMatrixPosition(camera.matrixWorld)
     for (const patch of patches) {
       if (!patch.visible || !patch.parent?.visible) continue
       const sphere = patch.geometry.boundingSphere
-      if (!sphere || frustum.intersectsSphere(sphere)) return true
+      if (!sphere || inView(sphere, within)) return true
     }
     for (const handle of pooledPatches) {
       if (!handle.chunk.visible) continue
-      if (frustum.intersectsSphere(handle.sphere)) return true
+      if (inView(handle.sphere, within)) return true
     }
     return false
   }
@@ -163,7 +182,17 @@ export function glacialRiver(
       spectrum.update(material.uniforms.time.value, headSea.value)
       windMap.value = spectrum.texture
     }
+    swell.render(renderer, material.uniforms.time.value)
     renderReflection(renderer, targetScene, camera)
+  }
+  // The water is the first thing drawn over the finished opaque scene that
+  // needs to look into it. High over the water nothing is copied.
+  const lookUnder: T.Mesh['onBeforeRender'] = (renderer, _, camera) => {
+    const copy = camera instanceof T.PerspectiveCamera && hasVisiblePatch(camera, sunkenReach)
+      ? solids.take(renderer, camera) : undefined
+    solidReach.value = copy ? sunkenReach : 0
+    solidMap.value = copy ?? null
+    if (copy) eyeClip(camera, solidClip.value)
   }
   function createPool(): WaterPool {
     const pool = mergedGeometryPool(
@@ -176,6 +205,8 @@ export function glacialRiver(
       true,
       32768,
       98304,
+      // River stage and waves move the surface in the shader.
+      { up: 6, down: 6, out: 1 },
     )
     const mesh = new T.Mesh(pool.geometry, material)
     mesh.renderOrder = 3
@@ -183,7 +214,14 @@ export function glacialRiver(
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.visible = false
+    mesh.onBeforeRender = lookUnder
     scene.add(mesh)
+    // The snow on frozen lakes is drawn from the same buffers, straight after the ice.
+    const drifts = new T.Mesh(pool.geometry, snow)
+    drifts.renderOrder = 3.1
+    drifts.frustumCulled = drifts.matrixAutoUpdate = drifts.matrixWorldAutoUpdate = drifts.visible = false
+    scene.add(drifts)
+    showSnow = () => { drifts.visible = material.uniforms.freeze.value && mesh.visible }
     function add(data: WaterPatchData, visible = true): WaterHandle {
       const splitAt = splitShoreCount(data.flow, data.index)
       const chunk = pool.add(
@@ -192,7 +230,7 @@ export function glacialRiver(
         visible,
         splitAt,
       )
-      const handle: WaterHandle = { chunk, sphere: data.sphere }
+      const handle: PooledWater = { chunk, sphere: data.sphere }
       pooledPatches.add(handle)
       if (visible) spray.track(handle, true)
       return handle
@@ -215,24 +253,27 @@ export function glacialRiver(
       geometry.dispose()
       return handle
     }
-    function setVisible(handle: WaterHandle, visible: boolean) {
+    function setVisible(handle: PooledWater, visible: boolean) {
       if (handle.chunk.visible !== visible) spray.track(handle, visible)
       pool.setVisible(handle.chunk, visible)
     }
-    function update(handle: WaterHandle) {
+    function update(handle: PooledWater) {
       pool.update(handle.chunk)
     }
-    function remove(handle: WaterHandle) {
+    function remove(handle: PooledWater) {
       spray.track(handle, false)
       pooledPatches.delete(handle)
       pool.remove(handle.chunk)
     }
     function flush() {
       pool.flush(mesh)
+      pool.flush(drifts)
+      showSnow!()
     }
     function disposePool() {
       spray.clear()
       pooledPatches.clear()
+      drifts.removeFromParent()
       pool.dispose(mesh)
     }
     poolDisposer = disposePool
@@ -271,6 +312,7 @@ export function glacialRiver(
       // Project the local ten-metre wind onto the spectrum's dominant heading.
       const local = sea.wind[4]
       headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)
+      swell.update(time, eye, sea.wind[4])
       storm = Math.max(weather.conditions.rain, weather.conditions.snow)
       spray(eye, sea.wind.some(w => w.lengthSq() > 100))
     }
@@ -279,5 +321,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare, season, submergedSite, waterControls })
+  return Object.assign(update, { attach, createPool, prepare, season, waterControls })
 }

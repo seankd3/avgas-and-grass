@@ -16,6 +16,7 @@ function installPerf() {
       recording: false,
       label: 'init',
       startTime: 0,
+      frames: [],
       frameIntervals: [],
       cpuMs: [],
       totalGpuMs: [],
@@ -37,6 +38,44 @@ function installPerf() {
       drawingBuffer: { width: 0, height: 0 },
       rendererInfo: '',
       dpr: window.devicePixelRatio,
+    }
+  }
+
+  // Work that can be timed by itself, for naming spikes. A scope inside another is taken out of the
+  // outer one. Work between two callbacks belongs to the frame before it.
+  const newFrame = (at) => ({ at, interval: 0, cpu: 0, drawn: false, scopes: {}, parts: undefined, where: undefined })
+  let frame = newFrame(0)
+  let inner = 0
+  function scoped(name, fn, self, args) {
+    const outer = inner
+    inner = 0
+    const t0 = performance.now()
+    try {
+      return fn.apply(self, args)
+    } finally {
+      const ms = performance.now() - t0
+      frame.scopes[name] = (frame.scopes[name] || 0) + ms - inner
+      inner = outer + ms
+    }
+  }
+  const timed = (name, fn) => function (...args) { return scoped(name, fn, this, args) }
+
+  if (typeof Storage !== 'undefined') Storage.prototype.setItem = timed('saving', Storage.prototype.setItem)
+  // Results from workers: terrain tiles, tree stands, charts and sounds, each under its own name.
+  if (typeof Worker !== 'undefined') {
+    const names = new WeakMap()
+    const Plain = window.Worker
+    window.Worker = class extends Plain {
+      constructor(url, options) {
+        super(url, options)
+        names.set(this, 'worker: ' + String(url).split('?')[0].split('/').pop().replace(/[.-]worker.*$/, ''))
+      }
+      addEventListener(type, fn, options) {
+        const run = type === 'message' && typeof fn === 'function' ? timed(names.get(this), fn) : fn
+        return super.addEventListener(type, run, options)
+      }
+      set onmessage(fn) { super.onmessage = fn && timed(names.get(this), fn) }
+      get onmessage() { return super.onmessage }
     }
   }
 
@@ -100,6 +139,16 @@ function installPerf() {
     gl.__perfWrapped = true
     glCtx = gl
     resetFrameGl()
+
+    // The query result is where a driver makes the page wait for a shader it is still building.
+    for (const fn of ['compileShader', 'linkProgram', 'getProgramParameter', 'getShaderParameter', 'getProgramInfoLog'])
+      if (gl[fn]) gl[fn] = timed('building shaders', gl[fn])
+    for (const fn of ['readPixels', 'getBufferSubData', 'clientWaitSync'])
+      if (gl[fn]) gl[fn] = timed('reading back', gl[fn])
+    for (const fn of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'texStorage2D', 'texStorage3D', 'generateMipmap', 'compressedTexSubImage2D'])
+      if (gl[fn]) gl[fn] = timed('uploading textures', gl[fn])
+    for (const fn of ['bufferData', 'bufferSubData', 'copyBufferSubData'])
+      if (gl[fn]) gl[fn] = timed('uploading meshes', gl[fn])
 
     const orig = {
       getExtension: gl.getExtension.bind(gl),
@@ -448,11 +497,21 @@ function installPerf() {
     return origRaf(function (now) {
       rafSeq++
       if (glCtx) resetFrameGl()
+      if (frame.drawn && state.recording) {
+        frame.interval = now - frame.at
+        state.frames.push(frame)
+      }
+      frame = newFrame(now)
       const t0 = performance.now()
       try {
         cb(now)
       } finally {
         const cpu = performance.now() - t0
+        frame.cpu = cpu
+        frame.drawn = !!frameGl && frameGl.calls > 0
+        const parts = window.__gg?.frameTimes?.()
+        if (parts) frame.parts = { simulation: parts.simMs, 'world update': parts.worldMs, 'draw calls': parts.renderMs, 'live tools': parts.liveMs }
+        if (window.__perf.where) frame.where = { ...window.__perf.where }
         if (state.recording && frameGl && frameGl.calls > 0) {
           if (lastRaf > 0) state.frameIntervals.push(now - lastRaf)
           lastRaf = now
@@ -486,6 +545,7 @@ function installPerf() {
   }
 
   window.__perf = {
+    where: null, // set by a scripted route: the second, the leg and the place
     start(label) {
       const info = state.rendererInfo
       state = makeState()
@@ -495,6 +555,8 @@ function installPerf() {
       state.startTime = performance.now()
       lastRaf = 0
       heapEvery = 0
+      frame = newFrame(state.startTime)
+      console.timeStamp?.('gg-perf-start') // ties the browser's trace clock to the page's
       if (performance.memory) state.heapSamples.push(performance.memory.usedJSHeapSize / 1e6)
     },
     stop() {
@@ -507,6 +569,8 @@ function installPerf() {
         dpr: window.devicePixelRatio,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         drawingBuffer: state.drawingBuffer,
+        startTime: state.startTime,
+        frames: state.frames,
         frameIntervals: state.frameIntervals,
         cpuMs: state.cpuMs,
         totalGpuMs: state.totalGpuMs,

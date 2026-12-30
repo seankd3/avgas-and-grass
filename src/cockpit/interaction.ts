@@ -4,6 +4,7 @@ import { clamp, smooth, strips } from '../land'
 import type { createNavigation } from '../nav'
 import { bake } from '../shapes'
 import type { Point } from '../airframe/skin'
+import { Hanging } from './hanging'
 
 const tanks = ['L', 'BOTH', 'R', 'OFF'] as const
 // Tapping the key steps it clockwise. Holding it turns it on to START, and it springs
@@ -62,8 +63,17 @@ const actions: Record<Key, (s: State) => void> = {
   headset: (s) => (s.headset = !s.headset),
 }
 
+const controlNames: Partial<Record<string, string>> = {
+  flaps: 'Flap lever', mixture: 'Mixture', carbHeat: 'Carburettor heat', throttleFriction: 'Throttle friction',
+  primer: 'Primer', mags: 'Ignition key', master: 'Battery master', alternator: 'Alternator',
+  fuelSelector: 'Fuel selector', cabinHeat: 'Cabin heat', landingLight: 'Landing light',
+  navLights: 'Navigation lights', strobe: 'Strobe', pitotHeat: 'Pitot heat', doorLatched: 'Door latch',
+  headset: 'Headset', trim: 'Trim crank', kneeboard: 'Chart', stow: 'Chart stow tab',
+  PAGE: 'GPS page', WPT: 'GPS waypoint', ENT: 'GPS enter', QUIT: 'GPS stow', '▲': 'GPS up', '▼': 'GPS down',
+}
+
 type Target = {
-  key: Key | NavigationKey | 'trim'
+  key: Key | NavigationKey | 'trim' | `tape ${string}`
   part: T.Object3D
   center: T.Vector3
   radius: number
@@ -94,6 +104,7 @@ export type Contact = Pick<Target, 'part' | 'center' | 'key'>
 export class CockpitControls {
   onReach?: (target: Contact) => void
   readonly state = cockpitState()
+  readonly hanging = new Hanging()
   private targets: Target[] = []
   private selected?: Target
   private held?: { source: Source; target: Target; seconds: number; acted: boolean }
@@ -124,10 +135,7 @@ export class CockpitControls {
   bind(key: Key | 'trim', part: T.Group, center: Point, radius: number, pose?: Target['pose']) {
     part.name = key
     bake(part, true)
-    const outline = new T.Group()
-    for (const child of part.children) outline.add(new T.Mesh((child as T.Mesh).geometry, this.rim))
-    outline.visible = false
-    part.add(outline)
+    const outline = this.outlined(part)
     const hold =
       key === 'trim'
         ? () => this.trim?.(-0.05)
@@ -149,13 +157,34 @@ export class CockpitControls {
     })
   }
 
+  private outlined(part: T.Group) {
+    const outline = new T.Group()
+    for (const child of part.children) if (child instanceof T.Mesh) outline.add(new T.Mesh(child.geometry, this.rim))
+    outline.visible = false
+    part.add(outline)
+    return outline
+  }
+
+  // Something carried aboard with keys of its own (the tape player). Returns what takes it off again.
+  attach(items: { key: `tape ${string}`; part: T.Group; center: Point; radius: number; tap: () => void }[]) {
+    const added: Target[] = items.map(({ center, ...item }) => ({
+      ...item, center: new T.Vector3(...center), aim: new T.Vector2(), outline: this.outlined(item.part),
+    }))
+    this.targets.push(...added)
+    return () => {
+      if (this.selected && added.includes(this.selected)) this.select()
+      if (this.held && added.includes(this.held.target)) this.held = undefined
+      this.targets = this.targets.filter((t) => !added.includes(t))
+    }
+  }
+
   // Navigation owns its meshes and is recreated independently on a hot swap.
   // Its keypad is baked into the bracket. Place thin rims over the key edges
   // in the same unit coordinates as gps.ts, without rebaking the LCD.
   navigation(nav: Navigation, toggleChart: () => void) {
     this.select()
     this.held = undefined
-    this.targets = this.targets.filter((t) => t.key in actions || t.key === 'trim')
+    this.targets = this.targets.filter((t) => t.key in actions || t.key === 'trim' || t.key.startsWith('tape '))
     const unit = new T.Group()
     // Attach to the baked bracket so stowing the GPS also hides its keys.
     const bracket = nav.root.children.find((part) =>
@@ -257,6 +286,18 @@ export class CockpitControls {
 
   pose() {
     for (const t of this.targets) t.pose?.(this.state)
+  }
+
+  /** Every control in the cabin, for the test-only list (src/ui/tree.ts). The tape player lists its own. */
+  list() {
+    return this.targets
+      .concat(this.chart ?? [], this.stow ?? [])
+      .filter((t) => !t.key.startsWith('tape '))
+      .map((t) => ({
+        name: controlNames[t.key] ?? t.key,
+        state: t.key in this.state ? String(this.state[t.key as Key]) : '',
+        focused: t === this.selected,
+      }))
   }
 
   get target() {

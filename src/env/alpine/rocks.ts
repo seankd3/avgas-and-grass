@@ -1,19 +1,57 @@
 import * as T from 'three'
 import { seat } from '../close/seat'
+import { bury, sunkStone } from '../snowCover'
 import { surveyAltitude as altitude, barren, clamp, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
-import { fracturedRock, seatOf, shapes } from './fracture'
+import { granite, kinds, rockKind, type Rock as Kind } from './bedrock'
+import { cleavage, fracturedRock, large, looks, rest, shapes, shapesHere } from './fracture'
 
 // Broken rock lying on the high slopes, from fist-sized scree to boulders
-// taller than the pilot. Each one is an instance of a few fractured shapes,
-// finished with the same scanned granite as the cliffs.
+// taller than the pilot. Each one is an instance of a few shapes cut from the
+// bedrock under it, finished with the same scan as the cliffs.
 
-export type Rock = { x: number; y: number; z: number; size: number; shape: number; matrix: T.Matrix4; tint: number }
+export type Rock = {
+  x: number; y: number; z: number; size: number; kind: Kind; shape: number; matrix: T.Matrix4; tint: number
+  /** Height of its middle above the ground there, in its own size. */
+  proud: number
+}
 
 const cell = 16
 const from = 230 // metres above the sea, where scree takes over from forest
+
+// How far down a rockfall a place lies: 0 under the wall, 1 at the toe and
+// beyond, 0.5 where nothing falls from above.
+const stride = 12, longest = 96
+export function runout(x: number, z: number) {
+  const gx = altitude(x + 8, z) - altitude(x - 8, z), gz = altitude(x, z + 8) - altitude(x, z - 8)
+  const steep = Math.hypot(gx, gz)
+  if (steep < 0.5) return 0.5
+  const ux = (gx / steep) * stride, uz = (gz / steep) * stride
+  const y = altitude(x, z)
+  const walk = (way: 1 | -1, done: (rise: number) => boolean) => {
+    let last = y
+    for (let k = 1; k <= longest / stride; k++) {
+      const h = altitude(x + way * ux * k, z + way * uz * k)
+      if (done((way * (h - last)) / stride)) return k - 1
+      last = h
+    }
+  }
+  const above = walk(1, rise => rise > 0.95)
+  if (above === undefined) return 0.5
+  const below = walk(-1, rise => rise < 0.36) ?? longest / stride
+  return (above + 0.5) / (above + below + 0.5)
+}
+
+// Small pieces lodge near the wall. Large ones carry on to the bottom.
+function sizeOf(kind: Kind, pick: number, fall: number, hollow: number, lean: number) {
+  const p = pick ** 4 ** (0.5 - fall)
+  const huge = pick > 0.99 ? 2.2 * lean : 0
+  // Joints 1.25 to 2 m apart free granite in blocks of that width.
+  if (kind === granite && p > 0.84) return 1 + 0.6 * ((p - 0.84) / 0.16) + huge
+  return 0.16 + 0.5 * p ** 2 + (p > 0.86 ? 1.5 * ((p - 0.86) / 0.14) ** 2 * (0.5 + hollow) : 0) + huge
+}
 
 // The rocks of one 16 m plot. The same plot always returns the same rocks.
 export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
@@ -23,12 +61,16 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
   if (mid < from - 30) return []
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ (fine ? 5309 : 77))
   const rocks: Rock[] = []
-  const quaternion = new T.Quaternion(), tilt = new T.Quaternion(), euler = new T.Euler()
-  const normal = new T.Vector3(), y1 = new T.Vector3(0, 1, 0)
+  // Neighbouring plots share the corners.
+  let falls: number[] | undefined
+  const fallAt = (u: number, v: number) => {
+    falls ??= [runout(left, top), runout(left + span, top), runout(left, top + span), runout(left + span, top + span)]
+    return (falls[0] * (1 - u) + falls[1] * u) * (1 - v) + (falls[2] * (1 - u) + falls[3] * u) * v
+  }
   const count = fine ? 85 : 30
   for (let k = 0; k < count; k++) {
     const x = left + rng() * span, z = top + rng() * span
-    const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), shape = Math.floor(rng() * shapes)
+    const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
     const y = altitude(x, z)
     if (y < from) continue
     const scree = ecology(x, z)?.scree ?? smooth(420, 700, y)
@@ -46,39 +88,40 @@ export function rockPlot(i: number, j: number, fine: boolean): Rock[] {
     const holds = smooth(0.1, 0.42, slope) * (1 - smooth(0.95, 1.5, slope))
     const cover = clamp((0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
     if (roll > cover) continue
-    const size = fine
-      ? 0.05 + 0.15 * pick * pick
-      : 0.16 + 0.5 * pick ** 2 + (pick > 0.86 ? 1.5 * ((pick - 0.86) / 0.14) ** 2 * (0.5 + hollow) : 0) +
-        (pick > 0.99 ? 2.2 * lean : 0)
+    const kind = rockKind(x, z)
+    const size = fine ? 0.05 + 0.15 * pick * pick
+      : sizeOf(kind, pick, fallAt((x - left) / span, (z - top) / span), hollow, lean)
     if (!clearFootprint(x, z, size)) continue
-    const inv = 1 / Math.hypot(dx, 1, dz)
-    normal.set(-dx * inv, inv, -dz * inv)
-    tilt.setFromUnitVectors(y1, normal).slerp(quaternion.identity(), 0.25)
-    quaternion.setFromEuler(euler.set((lean - 0.5) * 0.7, yaw, (tint - 0.5) * 0.7)).premultiply(tilt)
-    const seat = seatOf(x, z, size)
-    const matrix = new T.Matrix4().compose(
-      new T.Vector3(x, seat, z), quaternion, new T.Vector3(size, size * (0.8 + 0.4 * lean), size))
-    rocks.push({ x, y: seat, z, size, shape, matrix, tint })
+    const shape = Math.floor(cut * shapesHere(x, z))
+    const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, lean - 0.5, tint - 0.5)
+    if (!lie) continue
+    const seat = lie.matrix.elements[13]
+    rocks.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint, proud: (seat - lie.ground) / size })
   }
   return rocks
 }
+
+const stoneDrop = sunkStone('length(instanceMatrix[0].xyz)')
 
 export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = new T.MeshLambertMaterial()
   material.onBeforeCompile = (shader) => {
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
-    const vars = 'varying vec3 rockAt, rockNormal; varying vec4 rockSeat;\n'
-    shader.vertexShader = vars + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.uniforms.rockLooks = { value: Object.values(looks).map(({ tone, streaks }) => new T.Vector4(...tone, streaks)) }
+    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook;\n'
+    shader.vertexShader = `uniform vec4 rockLooks[${kinds}];\n` + vars + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       mat3 turn = mat3(instanceMatrix);
       // Texture follows the rock, so each piece shows a different part.
       float span = length(turn[0]);
       rockAt = position*span + fract(instanceMatrix[3].xyz*vec3(.137,.211,.173))*3.;
       rockNormal = normal;
-      rockSeat = vec4((turn*position).y/span, instanceColor.xyz);
+      rockLook = rockLooks[int(instanceColor.z)];
+      // Height above the ground, then tint and lichen.
+      rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.xy);
     `)
-    // instanceColor carries tint, lichen and reach, never a plain colour.
+    // instanceColor carries tint, lichen, and kind plus height, never a plain colour.
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '')
     shader.fragmentShader = vars + 'uniform highp sampler2DArray pbrAlbedo;\n' + rockDetailLib +
       shader.fragmentShader
@@ -105,9 +148,17 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           // Keep the scan's lichen on sheltered old rock. Fresh fall is bare.
           vec3 bare = luma*mix(vec3(1.06,1.03,.99),vec3(1.22,1.02,.82),rockSeat.y);
           diffuseColor.rgb = mix(bare,scan.rgb,rockSeat.z*(.35+.65*clamp(rn.y,0.,1.)))*(.80+.62*rockSeat.y);
+          diffuseColor.rgb *= rockLook.rgb;
+          if(rockLook.w>0.){
+            // Beds lie flat in the piece. Old rock is streaked along its cleavage.
+            float grain = (rockLook.w>9. ? dot(rockAt,vec3(${cleavage.toArray().map(n => n.toFixed(3))})) : rockAt.y)*rockLook.w
+              +.35*sin(rockAt.x*2.3+rockAt.z*1.7)+.5*(scan.a-.5);
+            float streak = .6*sin(6.2832*grain)+.4*sin(14.9*grain+1.3);
+            diffuseColor.rgb *= 1.+.24*streak*(1.-smoothstep(.15,.5,fwidth(grain)));
+          }
           diffuseColor.rgb *= .58+.62*scan.a;
           // Soil and shade gather where the rock enters the ground.
-          diffuseColor.rgb *= mix(.38,1.,smoothstep(-.12,.34,rockSeat.x));
+          diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));
         `)
         .replace('#include <normal_fragment_maps>', `
           // Carry the bump through the instance rotation held by the normal.
@@ -119,7 +170,8 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           normal = normalize(normal+1.15*lift/max(1e-9,abs(area)));
         `)
   }
-  return seat(material, 'instanceMatrix[3].xyz')
+  material.userData.snowCap = 'true'
+  return bury(seat(material, 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
 }
 
 // Plots around the eye, nearest first. Building stops at the deadline, so a
@@ -155,15 +207,20 @@ function plots(radius: number, fine: boolean) {
 const capacity = { near: 420, far: 2600, scree: 5200 }
 
 export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
-  const material = rockMaterial(pbr)
+  const material = rockMaterial(pbr), cast = bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
+  // Every kind is cut once, before the first frame. A mesh takes up whichever
+  // shape is in sight, so there are never more draws than shapes of one kind.
+  const details = { near: 7, far: 2, scree: 1 }
   const layers = (['near', 'far', 'scree'] as const).map((layer) => {
+    const cuts = Array.from({ length: kinds * shapes }, (_, k) =>
+      fracturedRock(Math.floor(k / shapes) as Kind, k % shapes, details[layer]))
     const meshes = Array.from({ length: shapes }, (_, k) => {
-      const geometry = fracturedRock(4021 + k * 977, layer === 'near' ? 7 : layer === 'far' ? 2 : 1)
-      const mesh = new T.InstancedMesh(geometry, material, capacity[layer])
+      const mesh = new T.InstancedMesh(cuts[k], material, capacity[layer])
       mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(capacity[layer] * 3), 3)
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
       mesh.receiveShadow = true
       mesh.castShadow = layer === 'near'
+      mesh.customDepthMaterial = cast
       mesh.frustumCulled = false
       mesh.matrixAutoUpdate = false
       mesh.count = 0
@@ -171,25 +228,33 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
       scene.add(mesh)
       return mesh
     })
-    return meshes
+    return { cuts, meshes }
   })
   const [near, far, scree] = layers
+  const all = layers.flatMap(layer => layer.meshes)
   const coarse = plots(11, false), litter = plots(3, true)
   const last = new T.Vector3(Infinity, 0, 0)
   let complete = false
-  function put(meshes: T.InstancedMesh[], rock: Rock) {
-    const mesh = meshes[rock.shape]
+  function put({ cuts, meshes }: (typeof layers)[number], rock: Rock) {
+    const cut = cuts[rock.kind * shapes + rock.shape]
+    let mesh = meshes.find(m => m.geometry === cut)
+    if (!mesh) {
+      mesh = meshes.find(m => !m.count)
+      if (!mesh) return
+      mesh.geometry = cut
+    }
     if (mesh.count >= mesh.instanceMatrix.count) return
     rock.matrix.toArray(mesh.instanceMatrix.array as Float32Array, mesh.count * 16)
     const c = mesh.instanceColor!.array as Float32Array
     c[mesh.count * 3] = rock.tint
     c[mesh.count * 3 + 1] = clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
+    c[mesh.count * 3 + 2] = rock.kind + clamp(rock.proud, 0.01, 0.99)
     mesh.count++
   }
   function update(eye: T.Vector3) {
     if (complete && last.distanceToSquared(eye) < 9) return
     last.copy(eye)
-    for (const mesh of layers.flat()) mesh.count = 0
+    for (const mesh of all) mesh.count = 0
     const height = eye.y - altitude(eye.x, eye.z)
     const deadline = performance.now() + 1.6
     if (height < 190) {
@@ -205,7 +270,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
         for (const rock of plot) if (Math.hypot(rock.x - eye.x, rock.z - eye.z) < 9 + rock.size * 75) put(scree, rock)
       }) && complete
     } else complete = true
-    for (const mesh of layers.flat()) {
+    for (const mesh of all) {
       mesh.visible = mesh.count > 0
       if (!mesh.count) continue
       for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
@@ -216,11 +281,12 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     }
   }
   material.addEventListener('dispose', () => {
-    for (const mesh of layers.flat()) {
-      mesh.geometry.dispose()
+    cast.dispose()
+    for (const { cuts } of layers) for (const cut of cuts) cut.dispose()
+    for (const mesh of all) {
       mesh.dispose()
       scene.remove(mesh)
     }
   })
-  return Object.assign(update, { pending: () => !complete })
+  return Object.assign(update, { pending: () => !complete, dispose: () => material.dispose() })
 }

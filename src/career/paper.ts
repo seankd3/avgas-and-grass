@@ -3,13 +3,15 @@
 // becomes a texture on a mesh.
 import { customers } from './cast'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
-import { minimumCeilingFt, equipment, isService, service, squawks, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
+import { minimumCeilingFt, isService, service, squawks, forSale, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
 import { estimate, names } from '../sim/damage'
 import { diagnoseSystems, type ServiceJob, type SystemsWear } from '../systems/maintenance'
 import { TRAP } from '../systems/fuel'
+import { advice, phrase, stuck } from './ground'
 import { cub, type LiveLoad, type Sheet } from './loadsheet'
 import type { Career, Memory } from './model'
 import type { Job } from './missions'
+import { whereIs } from '../names'
 import { distance } from './places'
 import { rng, mix, type Rng } from './rng'
 
@@ -54,12 +56,20 @@ export function wrap(c: CanvasRenderingContext2D, s: string, width: number) {
   const words = s.split(' ')
   const lines: string[] = []
   let line = ''
-  for (const w of words) {
-    const next = line ? line + ' ' + w : w
-    if (c.measureText(next).width > width && line) {
+  const fits = (text: string) => c.measureText(text).width <= width
+  for (let w of words) {
+    if (line && !fits(line + ' ' + w)) {
       lines.push(line)
-      line = w
-    } else line = next
+      line = ''
+    }
+    // A word wider than the page is broken, as a pen would run it on.
+    while (!line && w.length > 1 && !fits(w)) {
+      let n = w.length - 1
+      while (n > 1 && !fits(w.slice(0, n))) n--
+      lines.push(w.slice(0, n))
+      w = w.slice(n)
+    }
+    line = line ? line + ' ' + w : w
   }
   if (line) lines.push(line)
   return lines
@@ -105,14 +115,18 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   c.fillStyle = ink
   c.fillRect(24, 84, 464, 2)
   let y = 120
-  const row = (label: string, value: string, bold = false) => {
+  const row = (label: string, value: string, bold = false, size = 25) => {
     text(c, label, 24, y, `17px ${type}`, '#555')
-    text(c, value, 130, y, `${bold ? 'bold ' : ''}25px ${type}`, ink, 360)
+    text(c, value, 130, y, `${bold ? 'bold ' : ''}${size}px ${type}`, ink, 360)
     y += 36
   }
   row('CUSTOMER', customers[job.customer].name)
   row('JOB', job.title)
-  if (job.search) row('AREA', searchHint(job, career))
+  if (job.search) {
+    row('AREA', searchHint(job, career), false, 19)
+    const known = whereIs(job.search.x, job.search.z)
+    if (known && known.distance < 5000) row('BY', known.note)
+  }
   else row('FROM', from.toUpperCase(), true)
   row('TO', to.toUpperCase(), true)
   row('DUE', dateText(job.deadline) + '  ' + clockText(job.deadline))
@@ -128,9 +142,12 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
     g.kg += item.kg
     groups.set(key, g)
   }
-  for (const [label, g] of [...groups].slice(0, 6)) {
-    text(c, (g.n > 1 ? g.n + ' x ' : '') + label, 36, (y += 29), `22px ${type}`, ink, 340)
-    text(c, kg(g.kg), 396, y, `22px ${type}`)
+  // A long manifest is typed smaller, in the room six lines take.
+  const pitch = Math.min(29, 174 / groups.size)
+  const small = `${Math.min(22, pitch * 0.8)}px ${type}`
+  for (const [label, g] of groups) {
+    text(c, (g.n > 1 ? g.n + ' x ' : '') + label, 36, (y += pitch), small, ink, 340)
+    text(c, kg(g.kg), 396, y, small)
   }
   const total = job.cargo.reduce((s, i) => s + i.kg, 0)
   y += 34
@@ -141,10 +158,14 @@ export function slip(c: CanvasRenderingContext2D, job: Job, career: Career, base
   text(c, 'PAY', 24, y, `16px ${type}`, '#555')
   text(c, money(job.pay), 130, y + 4, `bold 36px ${type}`)
   y += 22
-  for (const note of job.notes.slice(0, 3)) {
-    c.font = `25px ${hand}`
-    for (const line of wrap(c, note, 450)) scrawl(c, r, line, 28, (y += 31), 25, blue)
+  // Marge writes smaller when she has more to say than the slip has room for.
+  let size = 25, lines: string[] = []
+  for (; size > 12; size--) {
+    c.font = `${size}px ${hand}`
+    lines = job.notes.flatMap((note) => wrap(c, note, 450))
+    if (y + lines.length * size * 1.24 < 656) break
   }
+  for (const line of lines) scrawl(c, r, line, 28, (y += size * 1.24), size, blue)
   if (job.scenario && job.optional) stamp(c, 'RADIO CALL', 360, 600, -0.18)
   else if (job.urgent) stamp(c, 'URGENT', 380, 600, -0.2)
 }
@@ -188,12 +209,11 @@ export function kneeboard(c: CanvasRenderingContext2D, career: Career, fuelL: nu
     }
   }
   // Load sheet in a box at the bottom.
-  const sheet = career.sheet(fuelL)
-  const top = 556
+  const rows = loadRows(career.sheet(fuelL), fuelL, live)
+  const tall = 15 + rows.length * 31, top = 726 - tall
   c.strokeStyle = pencil
   c.lineWidth = 2
-  c.strokeRect(62, top, 430, 170)
-  const rows = loadRows(sheet, fuelL, live)
+  c.strokeRect(62, top, 430, tall)
   rows.forEach(([line, warn], i) => text(c, line, 74, top + 28 + i * 31, `bold 20px ${type}`, warn ? red : pencil, 405))
 }
 
@@ -206,13 +226,14 @@ export function loadRows(sheet: Sheet, fuelL: number, live?: LiveLoad): [string,
   const rear = sheet.stationKg.rear + (live?.companionKg ?? 0)
   const bags = baggage + (live?.baggageKg ?? 0)
   const overload = rear > cub.stations.rear.maxKg || bags > cub.stations.baggage.maxKg || pod > cub.stations.pod.maxKg
-  const roll = live?.roll
+  const { roll, ground } = live ?? {}
   return [
     [`N72AK   Fuel ${Math.round(fuelL)} L   ${loose ? 'LOOSE' : 'SECURED'}`, loose],
     [`Gross ${Math.round(gross)} / ${sheet.maxGrossKg} kg   CG ${arm.toFixed(1)}" ${cg}`, gross > sheet.maxGrossKg || cg !== 'OK'],
     [`Rear ${Math.round(rear)}   Bags ${Math.round(bags)}   Pod ${Math.round(pod)} kg`, overload],
-    [roll ? `Strip   ${roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
+    [roll ? `Strip   ${roll.snowy ? 'snowy ' : roll.wet ? 'wet ' : ''}${roll.surface}   ${roll.length} m` : 'Off strip'],
     [live?.grounded ? 'Engine out' : roll ? `Est. roll ${roll.roll} / ${roll.length} m` : 'Est. roll unavailable', live?.grounded || !!roll && roll.roll * 1.5 > roll.length],
+    ...(ground && advice(ground) ? [[`Ground  ${phrase(ground).toLowerCase()}`, ground.held >= stuck] as [string, boolean]] : []),
   ]
 }
 
@@ -386,7 +407,7 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
   const signatureY = 664
   for (const [i, w] of due.entries()) {
     const details =
-      w === 'damage'
+      w === 'damage' && !p.rebuild?.includes(w)
         ? estimate(p.damage)
             .lines.slice(0, 3)
             .map((line) => `  ${names[line.part]}  $${line.cost.toLocaleString()}`)
@@ -402,20 +423,19 @@ export function squawkSheet(c: CanvasRenderingContext2D, career: Career) {
     }
     const o = workOrder(p, w)
     const title = w === 'damage' ? 'ACCIDENT DAMAGE' : isService(w) ? service[w].title : w.toUpperCase()
-    scrawl(c, r, `${title}  $${o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
+    scrawl(c, r, `${title}  ${p.rebuild?.includes(w) ? 'paid' : '$' + o.cost.toLocaleString()}  ${hours(o.hours)} hrs`, 30, (y += 38), 24, w === due[0] ? red : pencil, 460)
     // Hank lists the worst of the damage under its line, and what he found on the systems.
     for (const line of details) text(c, line, 44, (y += 26), `16px ${type}`, '#555', 440)
   }
-  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue)
+  if (due.length) scrawl(c, r, 'Sign here and I start on the top one.', 30, signatureY, 22, blue, 460)
 }
 
-// The parts catalog lying open on the counter, showing the next thing worth buying, 512 × 640.
-export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], balance: number) {
+// The parts catalog lying open on the counter, at the page the pilot turned to, 512 × 640.
+export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], balance: number, next = forSale(owned).at(0)) {
   paper(c, '#f8f4ea', 91, 0.02)
   c.fillStyle = '#8c1d18'
   c.fillRect(0, 0, 512, 70)
   text(c, 'WAG-AERO / PA-18 PARTS 1997', 20, 44, `bold 22px ${type}`, '#fff3d6')
-  const next = (Object.keys(upgrades) as Upgrade[]).find((u) => !owned.includes(u))
   if (!next) {
     text(c, 'You have it all.', 30, 160, `bold 30px ${type}`)
     return
@@ -426,8 +446,8 @@ export function catalog(c: CanvasRenderingContext2D, owned: readonly Upgrade[], 
   wrap(c, u.note, 440).forEach((l, i) => text(c, l, 30, 190 + i * 30, `22px ${type}`, '#444'))
   text(c, '$' + u.price.toLocaleString(), 30, 320, `bold 44px ${type}`, '#8c1d18')
   text(c, 'Installed by Hank, 4 hrs', 30, 360, `18px ${type}`, '#555')
-  const kit = equipment(owned)
-  text(c, `Owned: ${Object.entries(kit).filter(([, v]) => v).map(([k]) => upgrades[k as Upgrade].name).join(', ') || 'stock PA-18'}`, 30, 420, `16px ${type}`, '#555', 450)
+  c.font = `16px ${type}`
+  wrap(c, 'Owned: ' + (owned.map((k) => upgrades[k].name).join(', ') || 'stock PA-18'), 450).forEach((l, i) => text(c, l, 30, 410 + i * 20, `16px ${type}`, '#555'))
   c.strokeStyle = ink
   c.strokeRect(30, 470, 452, 120)
   text(c, 'ORDER FORM', 44, 500, `bold 18px ${type}`)
@@ -447,7 +467,7 @@ export function note(c: CanvasRenderingContext2D, m: Memory) {
 // The shipping tag tied to each load, 256 × 128.
 export function tag(c: CanvasRenderingContext2D, label: string, kgs: number, to: string, serial: number) {
   paper(c, '#e9d9a8', serial, 0.04)
-  text(c, label.toUpperCase(), 10, 32, `bold 22px ${type}`, ink, 236)
+  text(c, label.toUpperCase(), 10, 32, `bold ${label.length > 24 ? 16 : 22}px ${type}`, ink, 236)
   text(c, Math.round(kgs) + ' KG', 10, 66, `bold 26px ${type}`, red)
   text(c, 'TO ' + to.toUpperCase(), 10, 100, `18px ${type}`, ink, 236)
   text(c, '#' + serial, 190, 66, `16px ${type}`, '#555')

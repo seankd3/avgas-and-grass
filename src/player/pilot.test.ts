@@ -59,6 +59,54 @@ describe('first-person pilot', () => {
     expectContact(contacts(part('Left glove'), knob, p => p.length() - 0.037))
   })
 
+  it('reaches every control and climbs in and out with arms of one length', () => {
+    const { plane, part, update, camera, controls, rig, throttle } = fixture()
+    const joints = () => ['Left', 'Right'].map((name) => {
+      const [glove, fore, upper] = part(name + ' glove').parent!.children
+      return { glove, fore, upper }
+    })
+    let furthest = 0
+    const check = (what: string) => {
+      for (const { fore, upper } of joints()) {
+        for (const sleeve of [fore, upper]) {
+          expect(sleeve.scale.z, what).toBeGreaterThan(0.95)
+          expect(sleeve.scale.z, what).toBeLessThan(1.05)
+        }
+        // The upper sleeve still ends where the forearm starts.
+        const end = new T.Vector3(0, 0, -0.29 * upper.scale.z).applyQuaternion(upper.quaternion).add(upper.position)
+        expect(end.distanceTo(fore.position), what).toBeLessThan(1e-6)
+      }
+    }
+    check('at rest')
+    const shoulders = joints().map(({ upper }) => upper.position.clone())
+    throttle.position.z = -0.367
+    update()
+    check('throttle forward')
+    throttle.position.z = -0.136
+    // Where these really are in the cabin (cockpit/interior.ts, panel.ts), and one far corner.
+    const at = { master: [-0.195, 0.35, -0.53], ENT: [-0.289, 0.586, -0.365], fuelSelector: [-0.31, 0.05, -0.54],
+      trim: [-0.19, 0.955, 0.094], throttleFriction: [-0.32, 0.044, -0.2], doorLatched: [0.313, 0.242, -0.06],
+      headset: [0.31, 0.78, 0.525], primer: [0.3, 0.4, -0.53] }
+    for (const [key, [x, y, z]] of Object.entries(at)) {
+      controls.onReach!({ key, part: group(plane, x, y, z), center: new T.Vector3() } as never)
+      for (let t = 0; t < 0.6; t += 0.05) {
+        update(0.05)
+        check(key)
+        joints().forEach(({ upper }, i) => (furthest = Math.max(furthest, upper.position.distanceTo(shoulders[i]))))
+      }
+      update(0.4)
+    }
+    expect(furthest).toBeLessThan(0.32) // a lean across the cabin at most
+    const exit = outKeys(seat, -1.46, 1.66),
+      entry = inKeys(exit.at(-1)!, -1.46, 1.66)
+    for (const dir of ['in', 'out'] as const)
+      for (let t = 0; t < climbTime[dir]; t += 0.05) {
+        camera.position.set(...sample(dir === 'out' ? exit : entry, t).p)
+        rig.pose(false, { dir, t }, camera, 0.05)
+        check(dir + ' ' + t.toFixed(2))
+      }
+  })
+
   it('keeps a short A tap visible after release and tracks a moving switch in aircraft space', () => {
     const { plane, part, update, camera, controls } = fixture()
     part('Throttle').position.z = -0.367

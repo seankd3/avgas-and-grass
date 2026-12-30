@@ -88,7 +88,7 @@ it('uses the on-foot shadow focus for ground views and the flight camera for loo
 
 it('holds the aircraft at the ramp and resets the lookout when returning to flight', async () => {
   const lock = vi.fn(), launch = vi.fn(), aov = vi.fn()
-  const plane = { x: 3, y: 9, z: 12, ground: true, heading: 0, pitch: .17, roll: 0 }
+  const plane = { x: 3, y: 9, z: 12, ground: true, heading: 0, pitch: .17, bank: 0 }
   const page = mockPage({ ready: () => ({ settled: true, frames: 24 }), plane, launch, aov, stage: { lock } })
   await stageView(page, VIEWS['G-falls'], 12, 'normal', .75)
   const view = lock.mock.calls[0][0]

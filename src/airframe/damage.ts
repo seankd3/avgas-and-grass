@@ -6,7 +6,7 @@ import { propeller as disc } from '../sim/gear'
 import type { Dent, State } from '../sim/damage'
 
 // What the damage looks like on N72AK (src/sim/damage holds what it is). Dents push the skin's
-// own vertices in where something hit, with a crumple across the patch and creased normals; the
+// own vertices in where something hit, buckling it into creased facets; the
 // propeller's blades curl back from where they struck; torn fabric flaps in the slipstream and
 // taped tears show their tape; a cracked windshield shows its cracks. The gear legs bend and fold
 // in src/airframe/gear.ts. Aircraft axes are x right, y up, z aft: body axes (forward, up, right)
@@ -44,39 +44,63 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   }
   collect()
 
-  // Push the skin in at one dent by `depth` more than before: a smooth bowl with a crumple across
-  // it, and the triangles it moved creased to their own face normals so the folds catch the light.
+  // A crushed nose carries the propeller back with it.
+  const blades = root.getObjectByName('Propeller blades')
+  const hub = blades?.parent, hubRest = new T.Vector3()
+  if (hub) hubRest.copy(hub.position)
+
+  // How far a dent has moved a point of the skin as built. The skin goes in as a wide bowl, never
+  // steeper than sheet can fold, and what the bowl gathers up buckles in and out across the push
+  // in broad creased facets. It depends on the place alone, so parts that met still meet.
   const centre = new T.Vector3(),
     push = new T.Vector3(),
     v = new T.Vector3(),
     a = new T.Vector3(),
     b = new T.Vector3(),
     c = new T.Vector3()
-  function press(d: Dent, depth: number) {
+  const spread = (d: Dent, depth: number) => Math.max(d.radius, 1.7 * depth)
+  const crease = (t: number) => Math.asin(Math.sin(t)) / (Math.PI / 2)
+  function crush(x: number, y: number, z: number, reach: number, depth: number, sign: number, out: T.Vector3) {
+    const rx = x - centre.x, ry = y - centre.y, rz = z - centre.z
+    const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
+    if (depth <= 0 || q >= 1) return
+    const w = (1 - q) ** 2
+    const along = rx * push.x + ry * push.y + rz * push.z
+    const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
+    const folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
+    const buckle = Math.min(0.055, 0.3 * depth) * Math.sqrt(w) * (folds - 0.3)
+    const aside = (sign * buckle) / (Math.hypot(sx, sy, sz) + 0.1)
+    const inward = sign * depth * w
+    out.x += push.x * inward + sx * aside
+    out.y += push.y * inward + sy * aside
+    out.z += push.z * inward + sz * aside
+  }
+  // Deepen one dent from `was` to its depth now, creasing the triangles it moves to their own faces.
+  function press(d: Dent, was: number) {
     toModel(d.at, centre)
     toModel(d.dir, push).normalize()
-    const r2 = d.radius * d.radius
-    const sphere = new T.Sphere(centre, d.radius)
+    const before = spread(d, was), after = spread(d, d.depth)
+    const sphere = new T.Sphere(centre, after)
+    if (hub) {
+      crush(hubRest.x, hubRest.y, hubRest.z, after, d.depth, 1, hub.position)
+      crush(hubRest.x, hubRest.y, hubRest.z, before, was, -1, hub.position)
+    }
     for (const s of skins) {
       if (!s.box.intersectsSphere(sphere)) continue
       const g = s.mesh.geometry as T.BufferGeometry
       const pos = g.getAttribute('position') as T.BufferAttribute
-      const arr = pos.array as Float32Array
+      const arr = pos.array as Float32Array, rest = s.position
       const normals = g.getAttribute('normal') as T.BufferAttribute | undefined
       const moved = new Set<number>()
       for (let i = 0; i < pos.count; i++) {
-        const x = arr[i * 3] - centre.x,
-          y = arr[i * 3 + 1] - centre.y,
-          z = arr[i * 3 + 2] - centre.z
-        const q = x * x + y * y + z * z
-        if (q >= r2) continue
-        const w = (1 - q / r2) ** 2
-        // A crumple: a few folds across the patch, at most a third of the dent's depth.
-        const fold = Math.sin(arr[i * 3] * 41 + arr[i * 3 + 2] * 29) * Math.sin(arr[i * 3 + 1] * 37 - arr[i * 3 + 2] * 17)
-        const k = depth * w * (0.75 + 0.35 * fold)
-        arr[i * 3] += push.x * k + fold * 0.3 * depth * w * push.y
-        arr[i * 3 + 1] += push.y * k + fold * 0.3 * depth * w * push.z
-        arr[i * 3 + 2] += push.z * k + fold * 0.3 * depth * w * push.x
+        const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2]
+        if ((x - centre.x) ** 2 + (y - centre.y) ** 2 + (z - centre.z) ** 2 >= after * after) continue
+        v.set(0, 0, 0)
+        crush(x, y, z, after, d.depth, 1, v)
+        crush(x, y, z, before, was, -1, v)
+        arr[i * 3] += v.x
+        arr[i * 3 + 1] += v.y
+        arr[i * 3 + 2] += v.z
         moved.add(i - (i % 3))
       }
       if (!moved.size) continue
@@ -95,6 +119,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
   }
   function restoreSkins() {
+    hub?.position.copy(hubRest)
     for (const s of skins) {
       const g = s.mesh.geometry as T.BufferGeometry
       ;(g.getAttribute('position').array as Float32Array).set(s.position)
@@ -110,7 +135,6 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
 
   // The propeller: blades along ±y in its own frame, z aft. A struck blade curls back and twists
   // from about a third of the way out; the other blade, which hit later in the turn, half as much.
-  const blades = root.getObjectByName('Propeller blades')
   const bladeMesh = blades?.children.find((o): o is T.Mesh => o instanceof T.Mesh)
   const bladeRest = bladeMesh ? Float32Array.from(bladeMesh.geometry.getAttribute('position').array as ArrayLike<number>) : undefined
   let bentTo = 0
@@ -302,7 +326,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       for (const dent of d.dents) {
         const done = appliedDents.get(dent) ?? 0
         if (dent.depth - done > 0.002) {
-          press(dent, dent.depth - done)
+          press(dent, done)
           appliedDents.set(dent, dent.depth)
           pressed = time
         }

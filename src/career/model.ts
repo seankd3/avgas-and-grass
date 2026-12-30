@@ -1,11 +1,12 @@
 // The career itself: clock, money, jobs, cargo, logbook, the airplane's condition and what the
 // world remembers. No three.js here, so it runs in tests and on the server alike. The 3D layer
 // feeds it samples and player actions and turns its events into props, paper and radio.
+import type { Kill } from '../wildlife/kills'
 import { callsign, cast, customers, shortCall, type CustomerId, type SpeakerId } from './cast'
 import { at, dark, day as dayOf, hour, spokenTime, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
-  holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, salvage, settle, standing, trust, upgrades, workOrder,
+  holdMinutes, minimumCeilingFt, returnPay, outcomeDelta, rates, reputation, repaired, settle, standing, trust, upgrades, workOrder, wreckBill,
   type Condition, type Entry, type Outcome, type Upgrade, type Work,
 } from './economy'
 import { cub, loadSheet, moveStowed, stationFor, type Station, type Stowed } from './loadsheet'
@@ -18,8 +19,9 @@ import { chapter } from './story'
 import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '../sim/damage'
 import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
-import { sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
-import { weatherReport, type Weather } from './chatter'
+import { frontConditions, sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
+import { groundReport, weatherReport, type Weather } from './chatter'
+import type { Ground } from './ground'
 import type { CustomStrip, PlacedBuild } from '../build/state'
 
 // A scenario or a story chapter: both are built and played the same way.
@@ -87,8 +89,14 @@ export interface Result extends Outcome {
 }
 export interface CareerState {
   version: 3
+  stamp?: string // names the stored save this career came from (./save)
+  world?: string // the survey its positions were taken on (src/build/extent)
+  parked?: unknown // the airplane, pilot and air as they were left (src/main, snapshot)
+  strandedStrips?: CustomStrip[] // staked where the land no longer allows a strip (./resurvey)
   seed: number
   discoveries?: string[]
+  /** Animals the pilot has killed (src/wildlife/kills). Older saves have none. */
+  kills?: Kill[]
   frontCue?: FrontCue
   minutes: number
   ledger: Entry[]
@@ -112,6 +120,10 @@ export interface CareerState {
   outfitSerial?: number
   builds: PlacedBuild[]
   customStrips: CustomStrip[]
+  /** Marks left on the ground (src/fx/tracks). */
+  tracks?: import('../fx/tracks/store').Saved
+  /** Trees the airplane has broken (src/trees/broken). */
+  brokenTrees?: number[][]
 }
 
 export type Transmitter = { x: number; z: number } | 'sky' | 'person'
@@ -178,6 +190,8 @@ export interface Options {
   pad?: (place: Place, n: number) => { x: number; z: number }
   fixedWeather?: () => Conditions | undefined
   temperatureBias?: () => number
+  /** How far the wind has carried the clouds the pilot is flying among. */
+  cloudDrift?: () => { x: number; z: number }
   weather?: () => Weather // for story scenes that wait on the weather
   story?: boolean // run the story (default true)
 }
@@ -329,7 +343,12 @@ export class Career {
     }
   }
   private overnight() {
-    this.charge(-(rates.hangarPerDay + rates.insurancePerDay), 'Hangar rent & hull insurance')
+    const today = dayOf(this.state.minutes)
+    this.charge(-rates.hangarPerDay, 'Hangar rent')
+    if (today % 7 === 1) {
+      this.charge(-rates.notePerWeek, 'First National: hangar note')
+      this.charge(-rates.wagesPerWeek, 'Wages: Marge')
+    }
     if (this.money < 0) this.charge(this.money * rates.overdraftPerDay, 'Interest on the line of credit')
   }
   private morning(weather: number) {
@@ -503,7 +522,14 @@ export class Career {
       this.opts.fixedWeather?.(),
       this.cueAt(minutes + 60),
       this.opts.temperatureBias?.(),
+      this.opts.cloudDrift?.(),
     )
+  }
+  /** The same front over any ground, written into `out`, for drawing the weather still to come. */
+  frontOver(x: number, z: number, elevationM: number, out: Conditions) {
+    const { seed, minutes, frontCue } = this.state
+    return frontConditions(seed, minutes, x, z, elevationM,
+      frontCue && minutes < frontCue.until ? frontCue : undefined, this.opts.temperatureBias?.() ?? 0, out)
   }
   resetFlight() {
     this.flying = false
@@ -515,10 +541,12 @@ export class Career {
     }
   }
 
-  flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane) {
+  flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane, ground?: Ground) {
     if (action === 'report') {
       const text = weatherReport(place, this.state.minutes, this.weatherAt.bind(this))
       this.events.push({ type: 'say', speaker: 'fss', text, from: 'sky', urgent: true })
+      const surface = ground && groundReport(place, ground)
+      if (surface) this.events.push({ type: 'say', speaker: 'fss', text: surface.text, from: 'sky', urgent: true })
       return
     }
     // In kneeboard order, one eligible consignment per call.
@@ -537,7 +565,7 @@ export class Career {
     const dx = to.x - from.x, dz = to.z - from.z
     return this.places.find((p) => {
       if (p !== to) {
-        if (!/\bpass\b/i.test(p.name)) return false
+        if (p.type !== 'mountain') return false
         const u = ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)
         if (u <= 0 || u >= 1 || Math.hypot(p.x - from.x - u * dx, p.z - from.z - u * dz) > 3500) return false
       }
@@ -1014,7 +1042,7 @@ export class Career {
   private crash(s: Sample) {
     const st = this.state
     st.plane = crashDamage(st.plane)
-    this.charge(-salvage, 'Salvage and ferry after accident')
+    this.charge(-wreckBill, 'Wreck hauled home and rebuilt')
     this.events.push({ type: 'flight', what: 'crash', place: placeAt(this.places, s.x, s.z)?.id ?? null })
     this.plot.cue('crash', { place: placeAt(this.places, s.x, s.z)?.id ?? null })
     if (st.flight) {
@@ -1059,14 +1087,14 @@ export class Career {
   repair(work: Work) {
     if (!this.atShop) return false
     const order = workOrder(this.state.plane, work)
-    if (!order.cost) return false
+    if (!order.cost && !order.hours) return false
     const memo =
       work === 'battery' && this.state.plane.wear.battery < 0.05
         ? 'battery charged on the shop charger'
         : isService(work)
           ? service[work].memo
           : work + (work === 'overhaul' ? ' (O-320 major)' : '')
-    this.charge(-order.cost, 'Hank: ' + memo)
+    if (order.cost) this.charge(-order.cost, 'Hank: ' + memo)
     this.state.plane = repaired(this.state.plane, work)
     this.advance(order.hours * 60)
     return true
@@ -1080,10 +1108,13 @@ export class Career {
     this.advance(fieldMinutes[work])
     return true
   }
+  own(u: Upgrade) {
+    if (!this.state.upgrades.includes(u)) this.state.upgrades = [...this.state.upgrades, u]
+  }
   buy(u: Upgrade) {
     if (this.state.upgrades.includes(u)) return false
     this.charge(-upgrades[u].price, upgrades[u].name + ', installed')
-    this.state.upgrades = [...this.state.upgrades, u]
+    this.own(u)
     this.advance(4 * 60)
     return true
   }

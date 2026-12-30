@@ -121,7 +121,8 @@ export const attributes = /* glsl */ `
 `
 
 // Negative kinds share the soft edges of vapor.
-export const rollDust = -4,
+export const whirl = -5,
+  rollDust = -4,
   exhaust = -3,
   sprayMist = -2,
   washDust = -1,
@@ -160,6 +161,15 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
         vec2 wind = (dust || water) ? drift.xz*.72 : vec2(0.);
         vec3 p = birth.xyz + motion.xyz*travel;
         p.xz += wind*(t-travel);
+        if (kind == ${whirl}.) {
+          // Round a column that travels with the wind and flares as it climbs. Here motion holds
+          // the radius, the climb and the turning rate.
+          float high = motion.y*t;
+          float turn = 6.283*seed + motion.z*t;
+          float lean = .03*high*sin(birth.w*.7);
+          p = birth.xyz + vec3(lean,high,lean*.6);
+          p.xz += drift.xz*.72*t + motion.x*(1.+.07*high)*vec2(cos(turn),sin(turn));
+        }
         if (!mist) p.y = birth.y + t*(motion.y-4.905*t);
         if (kind == ${chip}.) {
           // One inelastic skip, losing speed at the point of impact.

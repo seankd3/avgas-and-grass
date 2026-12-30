@@ -6,6 +6,24 @@ import { Atmosphere, iceAfter, icingRate } from './atmosphere'
 const approach = { x: 110, y: 54, z: -1810, speed: 28 }
 
 describe('air mass', () => {
+  it('carries every gust downwind at the wind speed, whichever way it blows', () => {
+    for (const [wx, wz] of [[9, 0], [-9, 0], [5, -8]]) {
+      const a = new Atmosphere()
+      a.set({ wx, wz, gust: 6, cover: 0, convection: 0 }, 0)
+      // High over the sea, where the ground adds no eddies of its own.
+      const at = { x: 1000, y: 700, z: -2000 }, later = 7
+      const v = Math.hypot(wx, wz), along = (w: { x: number; z: number }) => (w.x * wx + w.z * wz) / v
+      let moved = 0, stayed = 0
+      for (let i = 0; i < 40; i++) {
+        const x = at.x + 31 * i, z = at.z + 17 * i
+        const now = along(a.windAt(x, at.y, z, a.time))
+        moved += Math.abs(along(a.windAt(x + wx * later, at.y, z + wz * later, a.time + later)) - now)
+        stayed += Math.abs(along(a.windAt(x, at.y, z, a.time + later)) - now)
+      }
+      expect(moved).toBeLessThan(0.6 * stayed)
+    }
+  })
+
   it('leaves a calm evening still and samples storm gusts continuously in space and time', () => {
     const w = new Atmosphere()
     expect(w.windAt(120, 130, 30, 1).length()).toBe(0)

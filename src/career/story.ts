@@ -8,6 +8,7 @@
 // right if the map changes: {village} is Tamarack, {mine} Copper Jack, and so on.
 import type { CustomerId, SpeakerId } from './cast'
 import { at, day as dayOf, hour } from './clock'
+import type { Upgrade } from './economy'
 import { slug, usable, type Place, type PlaceType } from './places'
 import type { CargoSpec } from './missions'
 import { between, type Rng } from './rng'
@@ -18,15 +19,15 @@ import { darkBy, findSite, type Beat, type Built, type Line, type Need, type Sce
 export type Role = 'base' | 'outpost' | 'village' | 'mine' | 'lodge' | 'camp' | 'glacier' | 'pass' | 'beach' | 'homestead'
 export const roles: Record<Role, { name: string; types: PlaceType[] }> = {
   base: { name: 'Spruce Creek', types: ['base'] },
-  outpost: { name: 'Otter Bar', types: ['bar', 'strip'] },
+  outpost: { name: 'Otter Bar', types: ['outpost', 'bar', 'strip'] },
   village: { name: 'Tamarack', types: ['village', 'town'] },
   mine: { name: 'Copper Jack', types: ['mine'] },
   lodge: { name: 'Loon Lake', types: ['lodge'] },
   camp: { name: 'Split Tail', types: ['bar', 'camp'] },
-  glacier: { name: 'Blue Tongue', types: ['strip'] },
-  pass: { name: 'Needle Pass', types: ['strip'] },
-  beach: { name: 'Cape Seal', types: ['bar'] },
-  homestead: { name: 'Last Light', types: ['camp'] },
+  glacier: { name: 'Blue Tongue', types: ['glacier', 'strip'] },
+  pass: { name: 'Needle Pass', types: ['mountain', 'strip'] },
+  beach: { name: 'Cape Seal', types: ['beach', 'bar'] },
+  homestead: { name: 'Last Light', types: ['homestead', 'camp'] },
 }
 const roleList = Object.keys(roles) as Role[]
 const memo = new WeakMap<readonly Place[], Record<Role, Place>>()
@@ -73,7 +74,7 @@ const chapterOf = (d: Draft): Chapter => ({ minStanding: 0, hours: d.need.hours 
 
 type Load = Omit<CargoSpec, 'id' | 'job'>
 const sack = (kg: number): Load => ({ label: 'US Mail', kind: 'sack', kg, m3: 0.04 + kg * 0.003 })
-const passenger = (name: string, kg: number, note = ''): Load => ({ label: name + (note ? ` (${note})` : ''), kind: 'passenger', kg, m3: 0, passenger: true, name })
+const passenger = (name: string, kg: number, note = '', hurt?: Load['hurt']): Load => ({ label: name + (note ? ` (${note})` : ''), kind: 'passenger', kg, m3: 0, passenger: true, name, ...(hurt && { hurt }) })
 // Today at an hour, or tomorrow if that leaves less than an hour and a half.
 const by = (w: World, h: number) => (at(dayOf(w.now), h) - w.now > 90 ? at(dayOf(w.now), h) : at(dayOf(w.now) + 1, h))
 const built = (w: World, b: Omit<Built, 'vars'> & { vars?: Record<string, string> }): Built => ({ ...b, vars: { ...named(w.places), ...b.vars } })
@@ -145,7 +146,7 @@ export const chapters: Chapter[] = [
     title: 'Impeller for Copper Jack',
     kind: 'mine',
     customer: 'mine',
-    pay: 520,
+    pay: 240,
     post: 'radio',
     rescue: false,
     need: { all: ['first-mail'], day: 1, hours: [8, 12] },
@@ -216,7 +217,7 @@ export const chapters: Chapter[] = [
     title: 'Copper Jack, second try',
     kind: 'mine',
     customer: 'mine',
-    pay: 460,
+    pay: 210,
     post: 'radio',
     rescue: false,
     need: { all: ['turn-back:stood'], after: ['turn-back', 600], hours: [7, 11] },
@@ -251,7 +252,7 @@ export const chapters: Chapter[] = [
     title: 'Flu vaccine for Tamarack',
     kind: 'clinic',
     customer: 'health',
-    pay: 260,
+    pay: 190,
     post: 'board',
     rescue: false,
     need: { all: ['first-mail'], day: 2, hours: [6, 12] },
@@ -297,7 +298,7 @@ export const chapters: Chapter[] = [
     title: 'Medicine down the river at night',
     kind: 'medical',
     customer: 'health',
-    pay: 950,
+    pay: 620,
     post: 'radio',
     rescue: true,
     need: { all: ['clinic-cooler'], day: 5, hours: [19.5, 23] },
@@ -358,7 +359,7 @@ export const chapters: Chapter[] = [
     title: 'Bringing Elsie home',
     kind: 'pickup',
     customer: 'health',
-    pay: 340,
+    pay: 210,
     post: 'radio',
     rescue: false,
     need: { all: ['antibiotics'], day: 20, hours: [9, 14] },
@@ -366,7 +367,7 @@ export const chapters: Chapter[] = [
       built(w, {
         from: w.base,
         to: role(w, 'village'),
-        cargo: [passenger('Elsie Esai', 48, 'age 86'), { label: 'Suitcase', kind: 'duffel', kg: 9, m3: 0.06 }, { label: 'Box from town', kind: 'box', kg: 7, m3: 0.04 }],
+        cargo: [passenger('Elsie Esai', 48, 'age 86', 'slow'), { label: 'Suitcase', kind: 'duffel', kg: 9, m3: 0.06 }, { label: 'Box from town', kind: 'box', kg: 7, m3: 0.04 }],
         deadline: darkBy(w.now),
         notes: ['Elsie Esai, home from the hospital.', 'Before the river freezes.', 'Gentle. She wants to see the country.'],
       }),
@@ -410,7 +411,7 @@ export const chapters: Chapter[] = [
     title: "Royce's lost hunters",
     kind: 'search',
     customer: 'troopers',
-    pay: 1400,
+    pay: 900,
     post: 'radio',
     rescue: true,
     need: { all: ['turn-back'], day: 4, hours: [8, 12] },
@@ -421,7 +422,7 @@ export const chapters: Chapter[] = [
       return built(w, {
         from: w.base,
         to: w.base,
-        cargo: [passenger('Curt Fenske', 92, 'hypothermic'), passenger('Wes Fenske', 80)],
+        cargo: [passenger('Curt Fenske', 92, 'hypothermic', 'cold'), passenger('Wes Fenske', 80)],
         deadline: darkBy(w.now),
         search: { x: site.x, z: site.z, what: 'hunters', elt: false, smoke: true, near: near.id },
         vars: { near: near.name },
@@ -478,7 +479,7 @@ export const chapters: Chapter[] = [
     title: "Tulley's down in the pass",
     kind: 'search',
     customer: 'troopers',
-    pay: 1300,
+    pay: 850,
     post: 'radio',
     rescue: true,
     need: { all: ['mail-contract'], day: 15, hours: [10, 15] },
@@ -489,7 +490,7 @@ export const chapters: Chapter[] = [
       return built(w, {
         from: w.base,
         to: w.base,
-        cargo: [passenger('Royce Tulley', 96, 'broken leg')],
+        cargo: [passenger('Royce Tulley', 96, 'broken leg', 'leg')],
         deadline: darkBy(w.now),
         search: { x: site.x, z: site.z, what: 'plane', elt: true, smoke: false, near: near.id },
         vars: { near: near.name },
@@ -532,7 +533,7 @@ export const chapters: Chapter[] = [
     title: 'Last Light order',
     kind: 'freight',
     customer: 'private',
-    pay: 330,
+    pay: 230,
     post: 'board',
     rescue: false,
     need: { all: ['first-mail'], day: 3, hours: [6, 12] },
@@ -577,7 +578,7 @@ export const chapters: Chapter[] = [
     title: 'Night medevac from Last Light',
     kind: 'medical',
     customer: 'private',
-    pay: 900,
+    pay: 600,
     post: 'radio',
     rescue: true,
     need: { all: ['homestead-supply'], day: 17, hours: [20.5, 1.5] },
@@ -585,7 +586,7 @@ export const chapters: Chapter[] = [
       built(w, {
         from: role(w, 'homestead'),
         to: w.base,
-        cargo: [passenger('Ruth Haldane', 74, 'in labor')],
+        cargo: [passenger('Ruth Haldane', 74, 'in labor', 'slow')],
         deadline: w.now + 120,
         notes: ['Six weeks early.', 'Lanterns on the strip.', 'Ambulance at our hangar.'],
       }),
@@ -623,7 +624,7 @@ export const chapters: Chapter[] = [
     title: "Elmer Pike's winter outfit",
     kind: 'haul',
     customer: 'private',
-    pay: 1650,
+    pay: 1100,
     post: 'radio',
     rescue: false,
     need: { all: ['opening'], day: 26, hours: [7, 10] },
@@ -680,6 +681,7 @@ export interface Scene {
   need?: Need
   say?: Line[] // lines default to the speaker's radio; 'person' is someone standing beside you
   set?: string[]
+  gives?: Upgrade // Hank hands it over for nothing
   note?: string // a card pinned on the office corkboard
   pay?: [number, string] // into the ledger
   weather?: { cue: 'storm' | 'freeze'; inMinutes: number }
@@ -878,6 +880,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit'], none: ['season-one'], after: ['winter-outfit', 600], hours: [9, 18], money: [5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: 'First National: account in good standing. Note renewed through spring.',
     say: [
       ['marge', "{call}. Mr. Pruitt called. The account's in the black. They'll carry us through the winter. Hon, we made it."],
@@ -889,6 +892,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit', 'royce-down:saved'], none: ['season-one'], after: ['winter-outfit', 600], hours: [9, 18], money: [-1e9, 5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: 'Note co-signed by R. Tulley, Tulley Air. "Don\'t make me regret it."',
     say: [
       ['marge', "{call}. The account came up short. Mr. Pruitt called."],
@@ -901,6 +905,7 @@ export const scenes: Scene[] = [
     on: 'tick',
     need: { all: ['winter-outfit'], none: ['season-one', 'royce-down:saved'], after: ['winter-outfit', 600], hours: [9, 18], money: [-1e9, 5000] },
     set: ['season-one'],
+    gives: 'skis',
     note: "Hank's boat and shop tools put up against the note. Don't argue with him. M.",
     say: [
       ['marge', "{call}. The account came up short. Hank put his boat and his shop tools up against the note. Don't argue with him. He already signed."],

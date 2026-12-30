@@ -43,6 +43,10 @@ The browser must expose the pad with its standard gamepad mapping. If audio stay
 | Reset current flight / pause | R / Esc | Menu → Restart / Menu |
 | Controls / sound | H / M | View / on-screen audio button |
 
+**Settings**, on the title and pause menus, changes any of these buttons and keys, the text size, head motion, flashing lights and the voices, engine and world volumes. A controller works all of it. Menu and Escape always pause.
+
+A cassette player sits on the dash and another on the hangar workbench. Put the dot on a key and press **A** or **Enter** (**E** on foot). Press Eject twice to change the tape.
+
 ## Project
 
 Three.js draws the aircraft and procedural landscape. The flight model runs at 120 fixed steps per simulated second. It flies N72AK, a PA-18-150 Super Cub compiled from its parts list, by strip aerodynamics and a blade-element propeller, checked against the owner's handbook ([docs/FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md)). Rapier queries check the airframe and walking player against obstacles. Terrain contact uses a shared height function. Wheel changes last for the current session. Best times are stored in the browser per direction and practice mode.
@@ -59,7 +63,7 @@ Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. 
 
 Whisper large-v3-turbo on the desktop's GPU transcribes, with the game's vocabulary from `live/asr/vocabulary.txt` as its prompt. `live/asr/deploy.sh` installs or updates that service (`gg-asr`, about 1 GB of GPU memory, reachable only over Tailscale). Stop it with `ssh sean-desktop systemctl --user stop gg-asr`, or `disable --now` to keep it off. When the desktop does not answer within a few seconds, Parakeet TDT 0.6B v2 transcribes on this machine and the desktop is tried again 30 s later. Set `GG_ASR_URL` to use another service.
 
-Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load Parakeet and the Silero VAD once with network access. Recording needs `ffmpeg`. Set `GG_LIVE_PYTHON` to use another interpreter. Notes, audio and transcripts stay in `.live/`, which git ignores. The production build leaves the radio out.
+Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pip install --python ~/.local/share/gg-live/.venv/bin/python "onnx-asr[cpu,hub]"`, then load Parakeet and the Silero VAD once with network access. Recording needs `ffmpeg`. Set `GG_LIVE_PYTHON` to use another interpreter. Notes, audio and transcripts stay in `.live/`, which git ignores. Speech survives a server restart: the page keeps up to five minutes of audio until the server takes it, and phrases not yet written down wait in `.live/waiting/` for the next run. The production build leaves the radio out.
 
 ## Verify
 

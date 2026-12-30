@@ -304,7 +304,7 @@ it('reveals stars and northern curtains only after twilight and through clear ai
   const source = sky.material.fragmentShader
   expect(source).toMatch(/aurora>0\. && d\.z<0\. && d\.y>\.22\) sky\+=curtains/)
   expect(source).toContain('outCol=sky*c.a+c.rgb')
-  expect(source).toContain('wxIntegrate(sky,d,26000.)')
+  expect(source).toContain('wxIntegrate(sky,d,wxReach)')
   sky.material.dispose()
 })
 

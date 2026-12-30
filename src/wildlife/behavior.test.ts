@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as T from 'three'
-import { Behavior, type Sense } from './behavior'
-import { habitat, clearings, populate, type Animal } from './habitat'
+import { Behavior } from './behavior'
+import type { Sense } from './senses'
+import { habitat, populate, type Animal } from './habitat'
+import { standing } from '../collision'
 import { createWildlife } from './index'
 
 function advance(b: Behavior, distance: number, seconds: number, engine = false, sense?: Sense) {
@@ -30,7 +32,7 @@ describe('defensive grizzly', () => {
     advance(b, 22, 1)
     expect(b.rise).toBe(1)
     expect(b.call).toBe('huff')
-    advance(b, 18, 1.5)
+    advance(b, 18, 1.8)
     expect(b.call).toBe('snap')
     advance(b, 18, 1)
     expect(b.action).toBe('bluff')
@@ -76,22 +78,27 @@ describe('habitat and encounters', () => {
     const b = new Behavior('caribou', 0.3)
     advance(b, Infinity, 2, true)
     expect(b.speed).toBeGreaterThan(10)
-    advance(b, Infinity, 6)
-    expect(b.action).toBe('walk')
+    // It stops to look back, then feeds again.
+    advance(b, Infinity, 4.5)
+    expect(b.action).toBe('listen')
+    advance(b, Infinity, 5)
+    expect(['walk', 'graze']).toContain(b.action)
   })
   it('slides around a tree instead of running in place during a charge', () => {
     const land = { altitude: (x: number) => 100 + Math.sin(x / 10) * 7, surface: () => 100 }
-    const bear = Array.from({ length: 80 }, (_, i) => populate(i + 5, 0, 18, land, clearings())).find(
+    const bear = Array.from({ length: 80 }, (_, i) => populate(i + 5, 0, 18, land, standing().clear)).find(
       (plot) => plot[0]?.brain.species === 'bear',
     )![0]
     const { x, z } = bear.p
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(60, 1, 0.1, 900)
-    camera.position.set(x - 5, 101.68, z - 5)
     const wildlife = createWildlife(scene, {
       ...land,
       obstacles: [{ x: x - 4.55, z: z - 1.65, w: 2, d: 2, h: 14, y: 100 }],
     })
+    camera.position.set(x, 101.68, z + 100)
+    wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
+    camera.position.set(x - 5, 101.68, z - 5)
     let damage = 0
     for (let frame = 0; frame < 185; frame++) {
       wildlife.update(1 / 60, camera, { x: 0, y: 0, z: 0, throttle: 0 }, true, 18)
@@ -102,15 +109,17 @@ describe('habitat and encounters', () => {
   })
   it('respects a nearer obstruction and releases scene resources', () => {
     const land = { altitude: () => 388 }
-    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, standing().clear)).find(
       (a) => a.length > 6,
     )!
     const p = herd[0].p
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera(60, 1, 0.1, 900)
-    camera.position.copy(p).add(new T.Vector3(0, 0.9, 4))
     const wildlife = createWildlife(scene, land)
-    wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, false, 18)
+    for (const back of [100, 4]) {
+      camera.position.copy(p).add(new T.Vector3(0, 0.9, back))
+      wildlife.update(0, camera, { x: 0, y: 0, z: 0, throttle: 0 }, false, 18)
+    }
     const ray = new T.Ray(camera.position, new T.Vector3(0, 0, -1))
     expect(wildlife.hit(ray, 70, 1)).toBeNull()
     const { target, onHit } = wildlife
@@ -139,10 +148,11 @@ describe('bushcraft grizzly', () => {
     advance(calm, 58, 1, false, { offset: { x: 58, z: 0 } })
     expect(calm.alert).toBe(false)
 
+    // Behind cover with the wind in their face, the pilot is on top of it before it knows.
     const upwind = new Behavior('bear', 0.3)
-    advance(upwind, 30, 1, false, { wind, offset: { x: -30, z: 0 } })
+    advance(upwind, 30, 2, false, { wind, offset: { x: -30, z: 0 }, view: 0, noise: 0.2 })
     expect(upwind.alert).toBe(false)
-    advance(upwind, 11, 0.1, false, { wind, offset: { x: -11, z: 0 } })
+    advance(upwind, 11, 0.3, false, { wind, offset: { x: -11, z: 0 } })
     expect(upwind.action).toBe('warn')
   })
   it('brakes a bluff short and breaks off for a pilot who holds their ground', () => {
@@ -258,7 +268,7 @@ describe('herds, scavengers and robustness', () => {
     return all
   }
   it('bolts a caribou band together when the nearest one spooks', () => {
-    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, standing().clear)).find(
       (a) => a.length > 6 && a[0].brain.species === 'caribou',
     )!
     const centre = herd.reduce((c, a) => c.add(a.p), new T.Vector3()).divideScalar(herd.length)
@@ -271,12 +281,15 @@ describe('herds, scavengers and robustness', () => {
     const wildlife = createWildlife(scene(), land)
     wildlife.update(1 / 60, view, plane, true, 18)
     const band = loaded(wildlife, view.position).filter((a) => a.p.distanceTo(centre) < 40)
+    // Heads come up first. Nobody bolts at the first glimpse.
+    expect(band.some((a) => a.brain.action === 'flee')).toBe(false)
+    for (let i = 0; i < 90; i++) wildlife.update(1 / 60, view, plane, true, 18)
     expect(band.length).toBe(herd.length)
     expect(band.every((a) => a.brain.action === 'flee')).toBe(true)
     wildlife.dispose()
   })
   it('spooks a herd with a warning shot', () => {
-    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, standing().clear)).find(
       (a) => a.length > 6,
     )!
     const view = camera()
@@ -291,18 +304,20 @@ describe('herds, scavengers and robustness', () => {
   it('draws ravens in to circle a carcass', () => {
     let site: { ravens: Animal[]; prey: Animal } | undefined
     for (let i = 0; i < 600 && !site; i++) {
-      const ravens = populate(i, 0, 23, land, clearings())
+      const ravens = populate(i, 0, 23, land, standing().clear)
       if (ravens[0]?.brain.species !== 'raven') continue
       for (const [u, v] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-        const prey = populate(i + u, v, 23, land, clearings()).find((a) => !a.flight)
+        const prey = populate(i + u, v, 23, land, standing().clear).find((a) => !a.flight)
         if (prey && Math.hypot(prey.p.x - ravens[0].p.x, prey.p.z - ravens[0].p.z) < 150) site = { ravens, prey }
       }
     }
     const { prey } = site!
     const view = camera()
-    view.position.copy(prey.p).add(new T.Vector3(0, 1.7, 0))
     const wildlife = createWildlife(scene(), land)
-    wildlife.update(0, view, plane, false, 23)
+    for (const back of [100, 0]) {
+      view.position.copy(prey.p).add(new T.Vector3(0, 1.7, back))
+      wildlife.update(0, view, plane, false, 23)
+    }
     const all = loaded(wildlife, view.position)
     const carcass = all.find((a) => a.p.equals(prey.p))!
     carcass.brain.shot(Infinity)
@@ -328,7 +343,7 @@ describe('herds, scavengers and robustness', () => {
     expect(habitat(20, 10, 0.05, 0.5, 43, 0.55)).toBe('bear')
   })
   it('waits for notifyShot rather than startling during pellet ray tests', () => {
-    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, clearings())).find(
+    const herd = Array.from({ length: 40 }, (_, i) => populate(i + 50, 0, 18, land, standing().clear)).find(
       (a) => a.length > 6,
     )!
     const view = camera()

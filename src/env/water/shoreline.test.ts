@@ -6,6 +6,7 @@ import { altitude, bank, contactHeight, smooth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
 import { freshwaterKind, inland, signedInland } from '../../worldsim'
+import { drawnRuns } from '../parts'
 import { lake, nearest, slope, stream as creek } from '../../../tests/spots'
 import { cells, row } from '../patch'
 import { terrainPatch } from '../perimeter'
@@ -106,7 +107,7 @@ vi.mock('../tiles', () => ({
   },
 }))
 vi.mock('../tundra', () => ({ groundRelief: () => new T.Texture() }))
-vi.mock('../alpine/joints', () => ({ jointMap: () => new T.Texture() }))
+vi.mock('../alpine/joints', () => ({ jointMap: () => new T.DataTexture(new Uint8Array(4 * 512 * 512), 512, 512) }))
 
 function patched(debug = false) {
   const scene = new T.Scene(), field = new T.Texture()
@@ -192,7 +193,7 @@ it('stitches raised freshwater edges across fine/coarse LOD boundaries and holds
       const { position, flow, lane } = mesh.geometry.attributes, index = mesh.geometry.getIndex()!
       const seen = new Set<number>(), met = new Map<string, number>()
       let shared = 0
-      for (let k = 0; k < mesh.geometry.drawRange.count; k++) {
+      for (const { start, count } of drawnRuns(mesh)) for (let k = start; k < start + count; k++) {
         const v = index.getX(k)
         // Raised water only. The sea is flat everywhere.
         if (seen.has(v) || flow.getW(v) < 0 || lane.getX(v) < 999.5) continue

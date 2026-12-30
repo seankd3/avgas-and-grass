@@ -1,9 +1,11 @@
-import { clamp, random } from '../land'
+import { random } from '../land'
+import { pointSource, type Ear } from '../audio/point'
+import type { Vec } from '../audio/space'
 import type { Call } from './behavior'
 
 // A pulsed noise source with two vocal tract resonances. Bake each call once,
-// then vary pitch, stereo bearing and attenuation on the shared game context.
-function synth(ctx: AudioContext, call: Call) {
+// then vary pitch and place it in the world through the game's mix.
+function synth(ctx: BaseAudioContext, call: Call) {
   const [duration, fundamental, low, high, air] = {
     huff: [0.55, 54, 420, 1200, 0.95],
     snap: [0.12, 0, 920, 3100, 1],
@@ -61,27 +63,75 @@ function synth(ctx: AudioContext, call: Call) {
   return buffer
 }
 
+/** How loud a call arrives, before the air takes its highs. */
+const loudness = (call: Call, distance: number) => (call === 'roar' ? 0.8 : 0.42) / (1 + distance * 0.08)
+const faintest = 0.035
+const most = 4
+
+type Voice = {
+  source: AudioBufferSourceNode
+  point: ReturnType<typeof pointSource>
+  call: Call
+  /** The animal's own position, followed while it calls. */
+  from: Vec
+  danger: boolean
+}
+
 export function calls() {
   const buffers = new Map<Call, AudioBuffer>()
-  const voices = new Set<AudioBufferSourceNode>()
+  const voices = new Set<Voice>()
+  const distance = (from: Vec, ear: Ear) =>
+    Math.hypot(from.x - ear.position.x, from.y - ear.position.y, from.z - ear.position.z)
+  // A warning meant for the pilot outranks any amount of croaking.
+  const rank = (call: Call, from: Vec, danger: boolean, ear: Ear) => loudness(call, distance(from, ear)) + Number(danger)
+  function drop(v: Voice, now: number) {
+    voices.delete(v)
+    v.point.fade()
+    v.source.stop(now + 0.15)
+  }
   return {
-    play(ctx: AudioContext, call: Call, distance: number, pan: number) {
-      if (ctx.state !== 'running' || distance > 130 || voices.size >= 4) return
+    get playing() {
+      return Array.from(voices, (v) => v.call)
+    },
+    /** Sound a call from `from`, which is read again every update. `danger` marks one aimed at the pilot. */
+    play(ctx: BaseAudioContext, out: AudioNode, call: Call, from: Vec, danger: boolean, ear: Ear) {
+      const away = distance(from, ear)
+      if (ctx.state !== 'running' || loudness(call, away) < faintest) return
+      if (voices.size >= most) {
+        let least: Voice | undefined,
+          low = rank(call, from, danger, ear)
+        for (const v of voices) {
+          const r = rank(v.call, v.from, v.danger, ear)
+          if (r < low) {
+            low = r
+            least = v
+          }
+        }
+        if (!least) return
+        drop(least, ctx.currentTime)
+      }
       if (!buffers.has(call)) buffers.set(call, synth(ctx, call))
-      const src = ctx.createBufferSource(),
-        gain = ctx.createGain(),
-        stereo = ctx.createStereoPanner()
-      src.buffer = buffers.get(call)!
-      src.playbackRate.value = 0.93 + Math.random() * 0.14
-      gain.gain.value = (call === 'roar' ? 0.8 : 0.42) / (1 + distance * 0.08)
-      stereo.pan.value = clamp(pan, -1, 1)
-      src.connect(gain).connect(stereo).connect(ctx.destination)
-      voices.add(src)
-      src.onended = () => voices.delete(src)
-      src.start()
+      const source = ctx.createBufferSource(),
+        point = pointSource(ctx, out, ear)
+      source.buffer = buffers.get(call)!
+      source.playbackRate.value = 0.93 + Math.random() * 0.14
+      source.connect(point.input)
+      const voice = { source, point, call, from, danger }
+      point.place(from, ear, loudness(call, away))
+      voices.add(voice)
+      source.onended = () => {
+        voices.delete(voice)
+        source.disconnect()
+        point.disconnect()
+      }
+      // Sound takes its time to get here.
+      source.start(ctx.currentTime + away / 343)
+    },
+    update(ear: Ear) {
+      for (const v of voices) v.point.place(v.from, ear, loudness(v.call, distance(v.from, ear)))
     },
     stop() {
-      for (const voice of voices) voice.stop()
+      for (const v of voices) v.source.stop()
       voices.clear()
     },
   }

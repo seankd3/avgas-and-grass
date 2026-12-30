@@ -2,7 +2,7 @@
 // so the same career always sees the same slips.
 import { customers, type CustomerId } from './cast'
 import { at, day as dayOf } from './clock'
-import { fare, type Quote } from './economy'
+import { fare, rates, type Quote } from './economy'
 import { cub, maxTakeoffKg, usefulPayload, type Equipment } from './loadsheet'
 import { distance, usable, type Place, type PlaceType } from './places'
 import { between, int, mix, pick, rng, weighted, type Rng } from './rng'
@@ -25,6 +25,7 @@ export interface CargoSpec {
   hazmat?: boolean
   passenger?: boolean
   name?: string
+  hurt?: 'leg' | 'arm' | 'cold' | 'slow' // how a passenger moves: limping, nursing an arm, chilled through, or just slowly
 }
 export interface Search {
   x: number
@@ -59,8 +60,13 @@ export interface Job {
   optional?: boolean // a radio call: nothing is held against you if you don't go
 }
 
-export const firstNames = ['Dale', 'Gary', 'Wes', 'Earl', 'Norm', 'Curt', 'Lyle', 'Duane', 'Rick', 'Vern', 'Doug', 'Terry',
-  'Linda', 'Carol', 'Darlene', 'Sue', 'Joanne', 'Marlys', 'Pete', 'Arnie', 'Randy', 'Glen']
+// Each first name with the build and voice of the person who carries it (src/career/people).
+const given = {
+  Dale: 'm', Gary: 'm', Wes: 'm', Earl: 'm', Norm: 'm', Curt: 'm', Lyle: 'm', Duane: 'm', Rick: 'm', Vern: 'm', Doug: 'm', Terry: 'm',
+  Linda: 'f', Carol: 'f', Darlene: 'f', Sue: 'f', Joanne: 'f', Marlys: 'f', Pete: 'm', Arnie: 'm', Randy: 'm', Glen: 'm',
+} as const
+export const firstNames = Object.keys(given)
+export const sexOf = (name: string): 'f' | 'm' | undefined => given[name.split(' ')[0] as keyof typeof given]
 export const lastNames = ['Whitcomb', 'Lunde', 'Pruitt', 'Hagen', 'Sorensen', 'Tulley', 'Ostrander', 'Kessler', 'Brandt',
   'McAllister', 'Fenske', 'Iverson', 'Dahlquist', 'Petrie', 'Gustafson', 'Rasmussen', 'Nicolai', 'Esai', 'Demientieff']
 export const person = (r: Rng) => pick(r, firstNames) + ' ' + pick(r, lastNames)
@@ -90,11 +96,16 @@ export function difficulty(p: Place) {
   return 1 + short + rough
 }
 
-export function chooseDest(r: Rng, places: readonly Place[], types: readonly PlaceType[], not: Place) {
-  const ok = places.filter((p) => p !== not && usable(p) && !p.home)
-  const fit = ok.filter((p) => types.includes(p.type))
-  return fit.length ? pick(r, fit) : ok.length ? pick(r, ok) : undefined
+// Only a place of the right kind will do. A world without one simply doesn't get the job.
+export function chooseDest(r: Rng, places: readonly Place[], types: readonly PlaceType[]) {
+  const fit = places.filter((p) => !p.home && usable(p) && types.includes(p.type))
+  return fit.length ? pick(r, fit) : undefined
 }
+// Who a job is really for, by what lives at the place.
+const settled: PlaceType[] = ['village', 'town', 'lodge', 'camp', 'homestead', 'outpost'] // someone there to buy groceries
+const moose: PlaceType[] = ['bar', 'strip', 'camp', 'outpost'] // river and brush country
+const fuelCaches: PlaceType[] = ['mine', 'glacier', 'mountain', 'strip'] // the placer company's prospecting fuel
+const cabins: PlaceType[] = ['homestead', 'camp', 'bar', 'beach', 'strip'] // ground someone could build on
 
 type Draft = Omit<Job, 'id' | 'serial' | 'pay' | 'trips' | 'customer' | 'posted' | 'cargo'> & {
   cargo: Omit<CargoSpec, 'id' | 'job'>[]
@@ -119,7 +130,7 @@ const templates: Template[] = [
   {
     kind: 'mail', customer: 'mail', weight: 3, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['village', 'town', 'lodge'], base)
+      const dest = chooseDest(r, places, ['village', 'town', 'lodge'])
       if (!dest) return
       const outbound = r() < 0.3
       const n = int(r, 2, 5)
@@ -136,7 +147,7 @@ const templates: Template[] = [
   {
     kind: 'freight', customer: 'store', weight: 3, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['village', 'lodge', 'camp', 'town'], base)
+      const dest = chooseDest(r, places, settled)
       if (!dest) return
       const n = int(r, 2, 4)
       const cargo = Array.from({ length: n }, () => {
@@ -154,7 +165,7 @@ const templates: Template[] = [
   {
     kind: 'mine', customer: 'mine', weight: 2, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['mine', 'camp', 'strip'], base)
+      const dest = chooseDest(r, places, ['mine'])
       if (!dest) return
       const cargo = [
         crate(pick(r, parts), Math.round(between(r, 24, 46))),
@@ -172,7 +183,7 @@ const templates: Template[] = [
   {
     kind: 'hunter', customer: 'guide', weight: 2, minRep: 10,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['bar', 'strip', 'camp'], base)
+      const dest = chooseDest(r, places, moose)
       if (!dest) return
       const who = person(r)
       return {
@@ -184,14 +195,14 @@ const templates: Template[] = [
         ],
         deadline: at(dayOf(posted) + 1, 12), urgent: false, returnDays: int(r, 3, 6),
         weather: { maxWindKt: 18, minVisKm: 5 },
-        notes: [`Hunter: ${who}.`, 'Book the pickup when he is dropped.', 'No meat in the cabin without bags.'],
+        notes: [`Hunter: ${who}.`, 'Book the pickup at the drop-off.', 'No meat in the cabin without bags.'],
       }
     },
   },
   {
     kind: 'angler', customer: 'lodge', weight: 1, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['bar', 'lake', 'camp'], base)
+      const dest = chooseDest(r, places, ['bar', 'beach', 'lake', 'camp'])
       if (!dest) return
       const who = person(r)
       return {
@@ -210,7 +221,7 @@ const templates: Template[] = [
   {
     kind: 'fuel', customer: 'mine', weight: 2, minRep: 0,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['mine', 'lodge', 'camp', 'strip'], base)
+      const dest = chooseDest(r, places, fuelCaches)
       if (!dest) return
       return {
         kind: 'fuel', title: 'Fuel cache', from: base.id, to: dest.id,
@@ -224,7 +235,7 @@ const templates: Template[] = [
   {
     kind: 'clinic', customer: 'health', weight: 1, minRep: 30,
     make(r, places, base, posted) {
-      const dest = chooseDest(r, places, ['village', 'town'], base)
+      const dest = chooseDest(r, places, ['village', 'town'])
       if (!dest) return
       return {
         kind: 'clinic', title: 'Clinic supplies', from: base.id, to: dest.id,
@@ -241,7 +252,7 @@ const templates: Template[] = [
   {
     kind: 'haul', customer: 'private', weight: 2, minRep: 15,
     make(r, places, base, posted) {
-      const short = [...places].filter((p) => !p.home && usable(p)).sort((a, b) => difficulty(b) - difficulty(a))
+      const short = places.filter((p) => !p.home && usable(p) && cabins.includes(p.type)).sort((a, b) => difficulty(b) - difficulty(a))
       const dest = short.length ? short[Math.floor(r() * Math.min(2, short.length))] : undefined
       if (!dest) return
       const who = person(r)
@@ -263,7 +274,7 @@ const templates: Template[] = [
   {
     kind: 'meat', customer: 'guide', weight: 1, minRep: 20,
     make(r, places, base, posted) {
-      const from = chooseDest(r, places, ['bar', 'strip', 'camp'], base)
+      const from = chooseDest(r, places, moose)
       if (!from) return
       return {
         kind: 'meat', title: 'Moose meat haul', from: from.id, to: base.id,
@@ -290,10 +301,8 @@ function finish(d: Draft, t: Template, ctx: Context, places: readonly Place[], p
   const trips = Math.max(passengers, Math.ceil(cargo.reduce((s, c) => s + c.kg, 0) / capacity))
   const quote: Quote = {
     kg: freight,
-    passengers,
     meters: distance(from, to),
     trips,
-    kind: (({ mail: 'mail', fuel: 'fuel', mine: 'mine', haul: 'haul', meat: 'haul' }) as Record<string, Quote['kind']>)[t.kind] ?? 'freight',
     urgent: d.urgent,
     difficulty: Math.max(difficulty(from), difficulty(to)),
     weather: ctx.weather,
@@ -352,13 +361,18 @@ export const totalKg = (job: Job) => job.cargo.reduce((s, c) => s + c.kg, 0)
 // customer has a return shipment ready only after signing for the supplies.
 export function valleyRun(places: Place[], day: number, serial: number): Job | undefined {
   const home = places.find(p => p.home)
-  const [first, second] = places.filter(p => !p.home && usable(p))
+  const [first, second] = places.filter(p => !p.home && usable(p) && settled.includes(p.type))
   if (!home || !second || day % 7 !== 1) return
   const id = 'wo' + serial
+  // Once round all three legs, billed as the single trip it is; three sets of paperwork.
+  const round = distance(home, first) + distance(first, second) + distance(second, home)
+  const pay = fare({
+    kg: 148, meters: round / 2, trips: 1, urgent: false, difficulty: Math.max(difficulty(first), difficulty(second)), weather: 1, standing: 50,
+  }) + 2 * rates.perTrip
   return {
     id, serial, kind: 'freight', customer: 'store', title: 'Valley supply circuit',
     from: home.id, to: first.id, posted: at(day, 6), deadline: at(day + 1, 18),
-    urgent: false, trips: 3, pay: 540, weather: { maxWindKt: 22, minVisKm: 4 },
+    urgent: false, trips: 3, pay, weather: { maxWindKt: 22, minVisKm: 4 },
     notes: [`Crate to ${first.name}, food to ${second.name}. Bring their returns home.`],
     circuit: { second: second.id, home: home.id },
     cargo: [

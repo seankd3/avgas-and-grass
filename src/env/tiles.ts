@@ -6,8 +6,11 @@ import { rootSize as root } from './alpine/horizon'
 import { needsTransition, transition, transitionWeight } from './alpine/morph'
 import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
+import { ridgesOf } from './ridges'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
+import { bury } from './snowCover'
+import { brushDrop } from './understory'
 import { cells, count as patchVerts, patchIndices, row } from './patch'
 import {
   applyRaisedStitch,
@@ -19,6 +22,8 @@ import {
 } from './water/shoreline'
 import type { WaterHandle, WaterPool } from './river'
 import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, treelineMaterial } from './treeline'
+import { lanes } from './lanes'
+import { trenches } from '../fx/tracks/shader'
 import type { FinishedTile, Packed } from './tiles.worker'
 export { terrainPatch as patch } from './perimeter'
 
@@ -31,6 +36,7 @@ const terrainAttrs = [
   ['biome', 4],
   ['grove', 4],
   ['airfield', 4],
+  ['lie', 4, true],
 ] as const
 
 type TerrainPool = ReturnType<typeof fixedTilePool>
@@ -39,6 +45,9 @@ type TerrainBucket = {
   cx: number
   cz: number
 }
+// The far canopy lifts the land by up to 11 m in the shader, and the simulated
+// ground nearby moves it a little either way.
+const landReach = { up: 14, down: 8, out: 1 }
 type TerrainEntry = {
   bucketKey: number
   pool: TerrainPool
@@ -72,6 +81,9 @@ type Tile = {
   raisedEdges?: RaisedEdgeVertex[] | null
   stitchKey?: string
   children?: Tile[]
+  parent?: Tile
+  // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
+  ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
 }
 // High ranges stand clear of the haze from much farther than the foothills.
@@ -92,6 +104,15 @@ function lostRelief(grove: Float32Array, step: number) {
 }
 // The ground nearby is simulated at 25 cm, and the mesh follows it down.
 const closeUp = (d: number, height: number) => Math.max(d, height) < 48
+// A square with a deep track in it is cut down to 6 cm, so wheels and boots stand in real holes.
+const trod = new Set<number>()
+const squareId = (x: number, z: number, size: number) => ((Math.floor(x / size) + 0x10000) * 0x20000 + Math.floor(z / size) + 0x10000) * 64 + size
+const trodden = ({ x, z, size }: Tile) => trod.size > 0 && size <= 32 && trod.has(squareId(x, z, size))
+/** Names every square, 2 to 32 m, that holds a deep track, so a tile need not look through them all. */
+function tread() {
+  trod.clear()
+  for (const [x, z] of trenches.cells) for (let size = 2; size <= 32; size *= 2) trod.add(squareId(x, z, size))
+}
 // A face past 45 degrees over a few samples earns another level up close.
 function steepRock(normal: Float32Array) {
   let steep = 0
@@ -115,14 +136,9 @@ export function stream(
     const key = ((bx * 4096 + bz) * 2) + (fine ? 1 : 0)
     let bucket = terrainBuckets.get(key)
     if (!bucket) {
-      const half = span * 0.5
       const cx = (bx + 0.5) * span
       const cz = (bz + 0.5) * span
-      const sphere = new T.Sphere(
-        new T.Vector3(cx, 800, cz),
-        Math.hypot(half, half, 2600),
-      )
-      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, sphere)
+      const pool = fixedTilePool(material, patchVerts, patchIndicesCount, terrainAttrs, fine ? 32 : 16, landReach)
       pool.mesh.receiveShadow = true
       pool.mesh.renderOrder = 1
       pool.mesh.layers.enable(reflectLayer)
@@ -143,12 +159,15 @@ export function stream(
     true,
     65536,
     131072,
+    { up: 1, down: 1, out: 1 },
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
   // Solids share the brush draw. Clip the foliage planes together in
   // light space and never alpha-test a log against the leaf atlas.
-  const solids = new T.MeshDepthMaterial()
-  solids.onBeforeCompile = shader => {
+  const solids = bury(new T.MeshDepthMaterial(), 'transformed', brushDrop)
+  const sink = solids.onBeforeCompile
+  solids.onBeforeCompile = (shader, renderer) => {
+    sink.call(solids, shader, renderer)
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       if(uv.x>0.) gl_Position = vec4(2.,2.,2.,1.);
@@ -173,6 +192,9 @@ export function stream(
     ],
     false,
     32768,
+    0,
+    // A point stands for a whole grove, raised onto the canopy.
+    { up: 48, down: 8, out: 40 },
   )
   const treelineMat = treelineMaterial()
   const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
@@ -186,26 +208,30 @@ export function stream(
   scene.add(treelinePoints)
 
   const roots = new Map<number, Tile>()
+  const ridges = ridgesOf(scene)
+  ridges.clear = (x, y, z) => {
+    // The sea swells near zero, and hides the land beneath it.
+    if (y < 2) return false
+    const t = visibleLeaf(x, z)
+    if (!t) return false
+    if (!t.land) return true
+    const p = t.land.pool.readAttr(t.land.handle, 'position'), step = t.size / cells
+    const k = Math.min(cells - 1, Math.floor((z - t.z) / step)) * row + Math.min(cells - 1, Math.floor((x - t.x) / step))
+    return y > 0.5 + Math.max(p[k * 3 + 1], p[k * 3 + 4], p[(k + row) * 3 + 1], p[(k + row) * 3 + 4])
+  }
   const visibleRaised = new Set<Tile>()
   const unstitchedKey = '1,1,1,1,1,1,1,1'
   const last = new T.Vector3(Infinity, 0, 0)
   let worker = typeof Worker === 'undefined' ? undefined :
     new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' })
-  let sequence = 0
-  const jobs = new Map<number, Tile>()
-  const requested = new Map<Tile, number>()
+  const jobs = worker && lanes<Tile>(worker, 8)
+  const crownJobs = worker && lanes<Tile>(worker, 10)
   const results = new Map<Tile, FinishedTile>()
-  const crownJobs = new Map<number, Tile>()
-  const crownRequested = new Map<Tile, number>()
   const crownResults = new Map<Tile, ReturnType<typeof tileGroves>>()
   function stop() {
     worker?.terminate()
     worker = undefined
-    jobs.clear()
-    requested.clear()
     results.clear()
-    crownJobs.clear()
-    crownRequested.clear()
     crownResults.clear()
     visibleRaised.clear()
     for (const { pool } of terrainBuckets.values()) pool.dispose()
@@ -222,26 +248,14 @@ export function stream(
     worker.onerror = () => {
       worker?.terminate()
       worker = undefined
-      jobs.clear()
-      requested.clear()
       results.clear()
-      crownJobs.clear()
-      crownRequested.clear()
       crownResults.clear()
     }
     worker.onmessage = ({ data }: MessageEvent<FinishedTile>) => {
-      const crownTile = crownJobs.get(data.id)
-      if (crownTile) {
-        crownJobs.delete(data.id)
-        crownRequested.delete(crownTile)
-        if (data.crowns) crownResults.set(crownTile, data.crowns)
-        return
-      }
-      const tile = jobs.get(data.id)
-      if (!tile) return
-      jobs.delete(data.id)
-      requested.delete(tile)
-      results.set(tile, data)
+      const crownTile = crownJobs!.settle(data)
+      if (crownTile && data.crowns) crownResults.set(crownTile, data.crowns)
+      const tile = jobs!.settle(data)
+      if (tile) results.set(tile, data)
     }
   }
   function attachCrowns(t: Tile, crowns: ReturnType<typeof tileGroves>, visible: boolean) {
@@ -275,7 +289,22 @@ export function stream(
     }
     t.brush = brushPool.add(unpackArrays(data), data.index!, false)
   }
+  const heights = (t: Tile) => t.land ? t.land.pool.readAttr(t.land.handle, 'position') : null
+  function shade(t: Tile, visible: boolean) {
+    if (!visible) {
+      // Below 128 m a square keeps the lowest mesh seen until its tile returns.
+      if (t.ridge && t.size > 128) ridges.hide(t.x, t.z, t.size)
+      t.ridge = undefined
+      return
+    }
+    const next = t.morph ? 'blending' : 'own'
+    if (t.ridge === next) return
+    t.ridge = next
+    const positions = t.morph && t.parent && heights(t.parent)
+    ridges.show(t.x, t.z, t.size, heights(t), positions ? { x: t.parent!.x, z: t.parent!.z, size: t.parent!.size, positions } : undefined)
+  }
   function setTileVisible(t: Tile, visible: boolean) {
+    shade(t, visible)
     if (t.land) {
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
@@ -310,6 +339,7 @@ export function stream(
       if (posAttr.version !== before) {
         child.pool.writeAttr(child.handle, 'position', posBuf)
         child.pool.writeAttr(child.handle, 'normal', normBuf)
+        dirtyTerrainBuckets.add(child.bucketKey)
       }
     }
   }
@@ -330,6 +360,7 @@ export function stream(
         biome: syncTile.getAttribute('biome').array as Float32Array,
         grove: syncTile.getAttribute('grove').array as Float32Array,
         airfield: syncTile.getAttribute('airfield').array as Float32Array,
+        lie: syncTile.getAttribute('lie').array as Float32Array,
       }
       const baseIndices = syncTile.getIndex()!.array as Uint16Array
       localIndices =
@@ -417,13 +448,9 @@ export function stream(
     t.built = true
   }
   function release(t: Tile) {
-    const id = requested.get(t)
-    if (id !== undefined) jobs.delete(id)
-    requested.delete(t)
+    jobs?.drop(t)
     results.delete(t)
-    const cid = crownRequested.get(t)
-    if (cid !== undefined) crownJobs.delete(cid)
-    crownRequested.delete(t)
+    crownJobs?.drop(t)
     crownResults.delete(t)
     t.children?.forEach(release)
     if (t.brush) {
@@ -447,6 +474,7 @@ export function stream(
       t.land = null
     }
     t.morph = undefined
+    t.ridge = undefined
     t.built = false
   }
   function visibleLeaf(px: number, pz: number): Tile | undefined {
@@ -499,10 +527,12 @@ export function stream(
   // every frame when orbiting close to a boundary.
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
-  let pendingTiles = 0, pendingGroves = 0, low = false
+  let pendingTiles = 0, pendingGroves = 0, low = false, cut = -1
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
-    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36)) return
+    if (!pendingTiles && !pendingGroves && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) return
+    if (cut !== trenches.version) tread()
+    cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
     const budget = performance.now() + (worker ? 0.8 : 1.6)
@@ -529,14 +559,9 @@ export function stream(
             crownResults.delete(t)
             attachCrowns(t, readyCrowns, d < groveVisibleRange)
           } else if (worker && !initial) {
-            if (!crownRequested.has(t)) {
-              if (jobs.size + crownJobs.size < 10) {
-                const id = ++sequence
-                crownJobs.set(id, t)
-                crownRequested.set(t, id)
-                worker.postMessage({ id, x: t.x, z: t.z, size: t.size, crownsOnly: true })
-              } else pendingGroves++
-            }
+            const wanted = !crownJobs!.has(t) && !crownJobs!.hopeless(t)
+            if (wanted && (jobs!.size + crownJobs!.size >= 10 ||
+              !crownJobs!.send(t, { x: t.x, z: t.z, size: t.size, crownsOnly: true }))) pendingGroves++
           } else if (crownsCommitted && !initial && performance.now() > budget) {
             pendingGroves++
           } else {
@@ -553,9 +578,10 @@ export function stream(
       const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
       t.above = parentRange
       const refine = (t.shoreline && refineShore(t.size, d, height, !!t.children)) ||
+        trodden(t) ||
         (t.alpine && Math.max(d, height * 0.5) <= t.size * (t.children ? alpineRange * 1.12 : alpineRange))
       if (
-        t.size <= (closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
+        t.size <= (trodden(t) ? 1 : closeUp(d, height) ? 4 : t.cliff ? 16 : 32) || (t.size <= 128 && exteriorTile(t.x, t.z, t.size)) ||
         (!refine && Math.max(d, height * 0.5) > own * (t.children ? 1.156 : 1))
       ) {
         t.children?.forEach(release)
@@ -568,11 +594,12 @@ export function stream(
         x: t.x + (i % 2) * size,
         z: t.z + (i >> 1) * size,
         size,
+        parent: t,
       }))
       const ready = t.children.every((c) => c.built)
       setTileVisible(t, !ready)
       if (!ready) {
-        for (const child of t.children) if (!child.built) pendingTiles++
+        for (const child of t.children) if (!child.built && !jobs?.hopeless(child)) pendingTiles++
         queue.push(t)
         return
       }
@@ -600,6 +627,7 @@ export function stream(
       for (const [id, t] of roots)
         if (distance(t, p) > horizon + 500) {
           release(t)
+          ridges.hide(t.x, t.z, t.size)
           roots.delete(id)
         }
       let rootsCommitted = 0
@@ -630,14 +658,12 @@ export function stream(
           if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
           const result = results.get(child)
           if (worker && !initial && !result) {
-            if (!requested.has(child) && jobs.size < 8) {
-              const id = ++sequence
-              jobs.set(id, child)
-              requested.set(child, id)
+            // Land that cannot be worked out keeps its coarser parent.
+            if (!jobs!.has(child) && !jobs!.hopeless(child)) {
               const { x, z, size } = child
               const brush = size === 128 && distance(child, p) < 430 && height < 420 && !exteriorTile(x, z, size)
               const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
-              worker.postMessage({ id, x, z, size, brush, crowns })
+              jobs!.send(child, { x, z, size, brush, crowns })
             }
             continue
           }
@@ -651,7 +677,7 @@ export function stream(
     } finally {
       // Count in-flight crown work once, including jobs that just moved
       // outside the prefetch range. Completion still needs a traversal.
-      pendingGroves += crownJobs.size
+      if (worker) pendingGroves += crownJobs!.size
       if (dirtyTerrainBuckets.size) {
         for (const key of dirtyTerrainBuckets) {
           const bucket = terrainBuckets.get(key)

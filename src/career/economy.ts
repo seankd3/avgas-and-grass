@@ -6,6 +6,7 @@ import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { diagnoseSystems, healthy, readWear, serviceSystem, type ServiceJob, type ServiceTarget, type SystemsWear } from '../systems/maintenance'
 import type { PlaceType } from './places'
+import { worldScale } from './scale'
 
 export interface Entry {
   at: number // game minutes
@@ -44,44 +45,37 @@ export function standing(history: readonly Outcome[]) {
   return recent.reduce((r, h) => clamp(r + h.delta * 0.6, 0, 100), startingStanding)
 }
 
-// 1997 bush rates.
+// 1997 bush rates. Alaska Fish and Game told hunters in 1991 to expect $120 to $300 an hour for a charter,
+// with the empty legs billed too. A small Cub at $165 an hour, fuel included, is an estimate inside
+// that. An hour of fares takes only a quarter hour of flying here (scale.ts), so the avgas the pilot
+// never burns, about $25, is taken back off. Everything else here is an estimate as well.
 export const rates = {
-  charterPerHour: 140, // Super Cub wet rate
+  charterPerHour: 140,
   cruiseKmh: 145,
-  handlingHours: 0.3, // loading, taxi and paperwork for each trip
-  perKg: { mail: 0.55, freight: 0.8, mine: 1.0, fuel: 1.1, haul: 1.05, passenger: 0, medical: 0, search: 0 },
-  perPassenger: 340,
-  medicalCall: 420,
-  searchCall: 650,
+  minimumHours: 0.5, // of block time, however short the hop
+  perTrip: 20, // loading, tying down and signing for it
+  perKg: 0.12, // lifting it twice
   hangarPerDay: 9,
-  insurancePerDay: 15,
+  wagesPerWeek: 210, // Marge, thirty hours at $7
+  notePerWeek: 115, // the hangar's note, every Monday: about $24,000 over five years at 9.5%
   overdraftPerDay: 0.0005,
 }
-// The world is drawn at reduced scale; fares are figured on the distances the strips stand for.
-export const fareScale = 12
 
 export interface Quote {
   kg: number
-  passengers: number
-  meters: number
+  meters: number // one way
   trips: number
-  kind: keyof typeof rates.perKg
   urgent: boolean
   difficulty: number // 1 for a long gravel strip, up to ~1.6 for a short rough one
   weather: number // 1 in good weather, up to 1.5 when others won't fly
   standing: number // 0..100
 }
 export function fare(q: Quote) {
-  const km = (q.meters / 1000) * fareScale
-  const hours = q.trips * (2 * (km / rates.cruiseKmh) + rates.handlingHours)
-  const base =
-    hours * rates.charterPerHour +
-    q.kg * rates.perKg[q.kind] +
-    q.passengers * rates.perPassenger +
-    (q.kind === 'medical' ? rates.medicalCall : 0) +
-    (q.kind === 'search' ? rates.searchCall : 0)
+  const km = (q.meters / 1000) * worldScale
+  const hours = Math.max(rates.minimumHours, (q.trips * 2 * km) / rates.cruiseKmh)
+  const base = hours * rates.charterPerHour * q.difficulty + q.trips * rates.perTrip + q.kg * rates.perKg
   const repute = 0.9 + (q.standing / 100) * 0.25
-  return Math.round(base * (q.urgent ? 1.35 : 1) * q.difficulty * q.weather * repute)
+  return Math.round(base * (q.urgent ? 1.35 : 1) * q.weather * repute)
 }
 
 // Pay on delivery after lateness and damage. Late freight loses value until the customer gives up.
@@ -121,6 +115,7 @@ export interface Condition {
   lineWater?: number // L of free water already past the gascolator (systems.fuel.water)
   charge?: number // Wh remaining in the battery (systems.electrics.charge); undefined = full capacity
   fuel?: [number, number] // L in the left and right wing tanks (systems.fuel.{left, right})
+  rebuild?: Work[] // work on a wreck that its one bill has already paid for
 }
 // A new career's airplane. Copy its damage and wear too: the flight model changes them in place.
 export const delivered: Condition = { airframe: 0.94, gear: 0.9, tires: 0.72, prop: 0.95, smoh: 1460, sinceInspection: 71, damage: intact(), wear: healthy() }
@@ -161,6 +156,10 @@ export type Work = 'damage' | 'airframe' | 'gear' | 'tires' | 'prop' | 'overhaul
 const shop = 48 // $/h
 // Parts and labor in 1997 dollars, and how many hours Hank needs.
 export function workOrder(c: Condition, w: Work) {
+  const order = priced(c, w)
+  return c.rebuild?.includes(w) ? { ...order, cost: 0 } : order
+}
+function priced(c: Condition, w: Work) {
   switch (w) {
     case 'damage': {
       const e = estimate(c.damage)
@@ -204,6 +203,10 @@ export function workOrder(c: Condition, w: Work) {
   }
 }
 export function repaired(c: Condition, w: Work): Condition {
+  const next = mended(c, w)
+  return c.rebuild ? { ...next, rebuild: c.rebuild.filter((r) => r !== w) } : next
+}
+function mended(c: Condition, w: Work): Condition {
   switch (w) {
     case 'overhaul':
       return { ...c, smoh: 0 }
@@ -266,7 +269,12 @@ export const drumFuel: Record<PlaceType, { water: number; sediment: number }> = 
   town: { water: 0.00008, sediment: 0.0001 },
   village: { water: 0.0004, sediment: 0.0005 },
   lodge: { water: 0.0004, sediment: 0.0005 },
+  outpost: { water: 0.0004, sediment: 0.0005 },
   mine: { water: 0.0006, sediment: 0.0008 },
+  homestead: { water: 0.0006, sediment: 0.0008 },
+  beach: { water: 0.0006, sediment: 0.0008 },
+  glacier: { water: 0.0006, sediment: 0.0008 },
+  mountain: { water: 0.0006, sediment: 0.0008 },
   camp: { water: 0.0006, sediment: 0.0008 },
   bar: { water: 0.0006, sediment: 0.0008 },
   strip: { water: 0.0006, sediment: 0.0008 },
@@ -278,12 +286,13 @@ export function drumDose(type: PlaceType, liters: number) {
   return { water: d.water * l, sediment: d.sediment * l }
 }
 
-// Landing loads: vertical speed at touchdown in m/s.
+// Landing loads: vertical speed at touchdown in m/s. The struts soak up a firm arrival; what is left
+// over bends metal, and grows with its square.
 export function landingWear(c: Condition, sink: number, surface: 'strip' | 'rough'): Condition {
   return {
     ...c,
-    gear: clamp(c.gear - Math.max(0, sink - 2.2) * 0.15, 0, 1),
-    airframe: clamp(c.airframe - Math.max(0, sink - 3) * 0.2, 0, 1),
+    gear: clamp(c.gear - Math.max(0, sink - 2.2) ** 2 * 0.15, 0, 1),
+    airframe: clamp(c.airframe - Math.max(0, sink - 3) ** 2 * 0.2, 0, 1),
     tires: clamp(c.tires - (surface === 'rough' ? 0.006 : 0.0025), 0, 1),
   }
 }
@@ -292,16 +301,23 @@ export const crashDamage = (c: Condition): Condition => ({
   airframe: Math.min(c.airframe, 0.18),
   gear: Math.min(c.gear, 0.25),
   prop: 0,
+  rebuild: ['damage', 'airframe', 'gear', 'prop'],
 })
-export const salvage = 3800
+export const wreckBill = 3800 // hauling it home and putting it right, all in one
 
 export const upgrades = {
   vgs: { name: 'Vortex generators', price: 1150, note: 'Slower stall, shorter takeoff roll' },
   pod: { name: 'Belly cargo pod', price: 2350, note: '70 kg more freight, out of the cabin' },
   gross: { name: 'Gross weight increase kit', price: 2900, note: '2000 lb gross: 113 kg more useful load' },
   longRange: { name: '25 gal tip tanks', price: 3100, note: `${cub.longRangeFuelL} L of fuel` },
-} as const satisfies Record<keyof Equipment, { name: string; price: number; note: string }>
+  // Judgement for a used pair in 1997, with new cables and bungees.
+  skis: { name: 'Federal A2000A skis', price: 1450, note: 'For snow and ice. No brakes. Hank swaps wheels and skis at Spruce Creek, no charge' },
+  // A used, resealed pair with the Super Cub rigging: judgement for 1997, from about $15,000 asked for
+  // such a set today (barnstormers.com). Bare hulls go for far less, new ones for more.
+  floats: { name: 'EDO 2000 straight floats', price: 9800, note: 'Rebuilt pair, 263 lb. Hank swaps wheels and floats at Spruce Creek, no charge' },
+} as const satisfies Record<keyof Equipment | 'skis' | 'floats', { name: string; price: number; note: string }>
 export type Upgrade = keyof typeof upgrades
+export const forSale = (owned: readonly Upgrade[]) => (Object.keys(upgrades) as Upgrade[]).filter((u) => !owned.includes(u))
 export const equipment = (owned: readonly Upgrade[]): Equipment => ({
   pod: owned.includes('pod'),
   gross: owned.includes('gross'),

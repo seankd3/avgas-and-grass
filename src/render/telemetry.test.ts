@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { createGpuTimer, createPerfTelemetry } from './telemetry'
+import { createFrameClock, createGpuTimer, createPerfTelemetry } from './telemetry'
 
 function mockGl(durationsNs: number[]) {
   let nextId = 1
@@ -164,4 +164,24 @@ it('uses a single aggregate query without renderer hooks by default and bounds u
   const out = perf.flush()
   expect(out.gpuSamples).toBeLessThanOrEqual(600)
   perf.dispose()
+})
+
+it('does not count the time a hidden tab was away as a hitch', () => {
+  const page = Object.assign(new EventTarget(), { hidden: false })
+  const clock = createFrameClock(page as unknown as Document)
+  const perf = createPerfTelemetry()
+  const draw = (now: number) => perf.recordFrame({
+    rafMs: clock.tick(now), callbackDelayMs: 0, cpuMs: 5, simMs: 1, worldMs: 1, renderMs: 1, liveMs: 0, frozen: false,
+  })
+  const hide = (hidden: boolean) => ((page.hidden = hidden), page.dispatchEvent(new Event('visibilitychange')))
+  draw(1000)
+  for (let i = 1; i <= 10; i++) draw(1000 + i * 16)
+  perf.flush()
+  hide(true)
+  hide(false)
+  draw(61000)
+  draw(61016)
+  draw(61066) // a real hitch still counts
+  expect(perf.flush()).toMatchObject({ framesOver35ms: 1, rafMs: { max: 50 } })
+  clock.dispose()
 })

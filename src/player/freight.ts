@@ -45,43 +45,63 @@ export function reconcile(have: ReadonlyMap<string, Place>, want: readonly Load[
 }
 
 // Where stowed freight rests, in the aircraft's frame (see anchors.ts): the rear seat cushion, the
-// baggage floor behind it, or the belly pod outside, which cannot be seen. Loads lie with their
-// long side fore and aft and stack in two piles, a wide one taking the whole seat.
-const stations: Record<Station, { at: [number, number, number]; hidden: boolean }> = {
-  rear: { at: [0, 0.052, 0.53], hidden: false },
-  baggage: { at: [0, -0.29, 1.22], hidden: false },
-  pod: { at: [0, -0.6, 0.25], hidden: true },
+// baggage floor behind it, or the belly pod outside, which cannot be seen. `roof` is what is over
+// it: the skylight's rolled blind, or the underside of the hat shelf. Loads lie with their long side
+// fore and aft and stack in two piles, a wide one taking the whole seat; one too tall for what is
+// left is laid on its side.
+type Half = readonly [number, number, number]
+const stations: Record<Station, { at: [number, number, number]; roof: number; hidden: boolean }> = {
+  rear: { at: [0, 0.052, 0.53], roof: 0.95, hidden: false },
+  baggage: { at: [0, -0.29, 1.22], roof: 0.43, hidden: false },
+  pod: { at: [0, -0.6, 0.25], roof: Infinity, hidden: true },
 }
-export type Spot = { at: [number, number, number]; turn: boolean; hidden: boolean }
-export function layout(stowed: readonly { id: string; station: Station; half: readonly [number, number, number] }[]) {
+// `lay` is the side it stands on when tipped over; `over` marks one that no way of stacking gets
+// under the roof.
+export type Spot = { at: [number, number, number]; turn: boolean; lay?: 'x' | 'z'; hidden: boolean; over: boolean }
+export type Stowed = { id: string; station: Station; half: Half }
+export function layout(stowed: readonly Stowed[]) {
   const spots = new Map<string, Spot>()
   const piles: Record<Station, [number, number]> = { rear: [0, 0], baggage: [0, 0], pod: [0, 0] }
   for (const s of stowed) {
-    const turn = s.half[0] > s.half[2]
-    const across = turn ? s.half[2] : s.half[0]
     const pile = piles[s.station]
     const base = stations[s.station]
-    let x: number, y: number
-    if (across > 0.12) {
-      y = Math.max(pile[0], pile[1])
-      x = 0
-      pile[0] = pile[1] = y + 2 * s.half[1]
-    } else {
+    const [hx, hy, hz] = s.half
+    const ways: { half: Half; lay?: 'x' | 'z' }[] = [{ half: s.half }]
+    if (hx < hy && hx <= hz) ways.push({ half: [hy, hx, hz], lay: 'x' })
+    else if (hz < hy) ways.push({ half: [hx, hz, hy], lay: 'z' })
+    let best: { spot: Spot; top: number; side: 0 | 1; wide: boolean } | undefined
+    for (const { half, lay } of ways) {
+      const turn = half[0] > half[2]
+      const wide = (turn ? half[2] : half[0]) > 0.12
       const side = pile[0] <= pile[1] ? 0 : 1
-      y = pile[side]
-      x = side ? 0.11 : -0.11
-      pile[side] = y + 2 * s.half[1]
+      const y = wide ? Math.max(pile[0], pile[1]) : pile[side]
+      const top = y + 2 * half[1]
+      const over = base.at[1] + top > base.roof
+      if (best && over && top >= best.top) continue
+      const x = wide ? 0 : side ? 0.11 : -0.11
+      best = { spot: { at: [base.at[0] + x, base.at[1] + y + half[1], base.at[2]], turn, lay, hidden: base.hidden, over }, top, side, wide }
+      if (!over) break
     }
-    spots.set(s.id, { at: [base.at[0] + x, base.at[1] + y + s.half[1], base.at[2]], turn, hidden: base.hidden })
+    const { spot, top, side, wide } = best!
+    // Aboard already, from a save: it is drawn wedged under the roof rather than through it.
+    if (spot.over) {
+      const half = base.at[1] + top - spot.at[1]
+      spot.at[1] = Math.max(base.at[1] + half, base.roof - half)
+    }
+    if (wide) pile[0] = pile[1] = top
+    else pile[side] = top
+    spots.set(s.id, spot)
   }
   return spots
 }
+/** Whether one more load goes in under the roof at its station. */
+export const fits = (stowed: readonly Stowed[], next: Stowed) => !layout([...stowed, next]).get(next.id)!.over
 
 // The pilot's own kit in the baggage bay, for the weight and balance. Freight is weighed by the
 // career's load sheet, so it is left out here and counted once.
-export function kitAboard(items: Iterable<{ kind: Kind; place: Place; fuel: number }>, fuelKgPerL: number) {
+export function kitAboard(items: Iterable<{ kind: Kind; place: Place; fuel: number; boards?: number }>, fuelKgPerL: number) {
   const out: { name: string; kg: number }[] = []
   for (const it of items)
-    if (it.place === 'cargo' && it.kind !== 'freight') out.push({ name: it.kind, kg: catalog[it.kind].mass + it.fuel * fuelKgPerL })
+    if (it.place === 'cargo' && it.kind !== 'freight') out.push({ name: it.kind, kg: catalog[it.kind].mass * (it.boards ?? 1) + it.fuel * fuelKgPerL })
   return out
 }

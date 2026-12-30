@@ -1,3 +1,4 @@
+import { brokenStems } from '../trees/broken'
 import R from '@dimforge/rapier3d-compat'
 import { obstacleCollider } from '../collision'
 import * as T from 'three'
@@ -5,6 +6,7 @@ import { altitude } from '../land'
 import { baseline, type Season } from '../wilderness/seasons'
 import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
+import { buoy, carry } from './afloat'
 import { anchors } from './anchors'
 
 // The physical world on foot: a Rapier kinematic character capsule, the terrain under it as a
@@ -21,7 +23,8 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
-export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline) {
+const wading = 60 // m from a floatplane that the water is no bar to reaching it
+export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline, floating: () => boolean = () => false) {
   await R.init()
   const world = new R.World({ x: 0, y: -9.81, z: 0 })
   world.timestep = 1 / 120
@@ -56,6 +59,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
   let nearby: R.Collider[] = []
   function addObstacle(o: Obstacle, x: number, z: number) {
+    if (brokenStems.has(o.x, o.z)) return
     if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
     nearby.push(tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }
@@ -97,7 +101,11 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   }
   const hullPos = new T.Vector3(),
     hullQuat = new T.Quaternion()
+  // The float hulls are solid only while they are fitted.
+  const hulls = anchors.floats.map((b) => tag(world.createCollider(R.ColliderDesc.cuboid(...b.half).setTranslation(...b.at), hull), 'plane'))
   function syncPlane(teleport = false) {
+    const fitted = floating()
+    if (hulls[0].isEnabled() !== fitted) for (const c of hulls) c.setEnabled(fitted)
     plane.updateWorldMatrix(true, false)
     plane.getWorldPosition(hullPos)
     plane.getWorldQuaternion(hullQuat)
@@ -174,7 +182,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   }
 
   // Loose items.
-  type Item = { body: R.RigidBody; collider: R.Collider; synced: boolean }
+  type Item = { body: R.RigidBody; collider: R.Collider; half: readonly [number, number, number]; displaces: number; wet: boolean; synced: boolean }
   const items = new Map<string, Item>()
 
   const out = new T.Vector3(),
@@ -242,6 +250,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       const deepWater = (w: ReturnType<typeof contact>) => !w.ice && w.top - w.bed > 0.21
       const blockedByWater = (w: ReturnType<typeof contact>, x: number, z: number) => {
         if (w.ice) return false
+        // The pilot wades, or swims, out to a floatplane lying off the shore.
+        if (floating() && Math.hypot(x - hullPos.x, z - hullPos.z) < wading) return false
         if (deepWater(w)) return true
         return w.bed < 0.1
       }
@@ -296,6 +306,14 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     },
     step(dt?: number) {
       if (dt) world.timestep = dt
+      for (const item of items.values()) {
+        // Outside the loaded ground a body is held still, but a river carries it on.
+        if (!item.body.isDynamic()) {
+          if (carry(item.body, item.half, item.displaces, season, world.timestep)) item.synced = false
+        } else if (item.wet || !item.body.isSleeping()) {
+          item.wet = buoy(item.body, item.half, item.displaces, season, world.timestep)
+        }
+      }
       world.step()
     },
     // What the capsule overlaps right now, for diagnosing a stuck player.
@@ -309,7 +327,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       }, undefined, undefined, collider)
       return found
     },
-    addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3) {
+    // `displaces`: the water its solid bulk pushes aside, m³; a sealed box's is the whole of it.
+    addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3, displaces = 8 * half[0] * half[1] * half[2]) {
       removeItem(id)
       const rb = world.createRigidBody(
         R.RigidBodyDesc.dynamic()
@@ -330,7 +349,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
         rb,
       )
       tag(c, 'item', id)
-      items.set(id, { body: rb, collider: c, synced: false })
+      items.set(id, { body: rb, collider: c, half, displaces, wet: false, synced: false })
       const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
       if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
     },

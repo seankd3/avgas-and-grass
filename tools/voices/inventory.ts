@@ -8,13 +8,15 @@
 // the rendered manifest, so a new line or a changed template shows up as a test failure.
 import { cast, customers, callsign, shortCall, type SpeakerId } from '../../src/career/cast'
 import { sampleFront, type Observation } from '../../src/weather/fronts'
-import { chatter, digit, directions, phonetic, types } from '../../src/career/chatter'
+import { chatter, digit, groundReport, phonetic, types } from '../../src/career/chatter'
+import { drags, stuck, words, type State } from '../../src/career/ground'
 import { at, number } from '../../src/career/clock'
 import type { Work } from '../../src/career/economy'
 import { stock } from '../../src/career/loadsheet'
 import { firstNames, generateBoard, lastNames } from '../../src/career/missions'
 import { dispatch } from '../../src/career/model'
-import { placesFrom, type Place } from '../../src/career/places'
+import { directions, placesFrom, type Place } from '../../src/career/places'
+import { told } from '../../src/career/recall'
 import { rng } from '../../src/career/rng'
 import { routineBeats, scenarios, type Beat, type Line, type Scenario, type World } from '../../src/career/scenarios'
 import { chapters, named, scenes } from '../../src/career/story'
@@ -177,7 +179,7 @@ export function inventory(): Item[] {
         const work = allWork.slice((i * 3) % allWork.length, ((i * 3) % allWork.length) + 3)
         // Vary whether pass/mine/base are isolated so place-specific lines (pass rotor, mine lifting/cold) are all hit.
         const observe = (p: Place) =>
-          i % 4 === 0 && /\bpass\b/i.test(p.name)
+          i % 4 === 0 && p.type === 'mountain'
             ? baseObs
             : i % 4 === 1
               ? p.type === 'mine'
@@ -188,7 +190,14 @@ export function inventory(): Item[] {
       }
     }
   }
+  // Every state of a strip, and what to do about it.
+  for (const state of Object.keys(words) as State[]) for (const held of [0, drags, stuck]) {
+    const ground = { state, held, end: 'north' }
+    for (const bound of places) for (const part of groundReport(bound, ground)?.parts ?? []) if (!dynamicBlank(part)) add('fss', part)
+    for (let i = 0; i < 60; i++) recordChatter(chatter(rng(90001 + i * 17), places, times[1], () => baseObs, [], false, undefined, undefined, () => ground, places[i % 2]))
+  }
   for (const w of Object.values(dispatch)) add('marge', w)
+  for (const list of Object.values(told)) for (const t of list) for (const w of [t.radio, t.person]) if (w) add(t.who, w)
   for (const w of weatherWords()) add('fss', w)
   for (const s of ['pilotA', 'pilotB', 'pilotC'] as const) for (const w of trafficWords()) add(s, w)
   for (const p of places) {

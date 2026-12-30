@@ -20,16 +20,16 @@ const envelope = [0.56, 0.56, 0.56, 0.56, 0.55, 0.55, 0.55, 0.55, 0.62, 0.62, 0.
 it('packs isolated crown views on mip-safe boundaries', async () => {
   const { crownCells } = await import('./crownBake')
   const { atlasHeight, atlasWidth } = await import('../crowns')
-  expect([atlasWidth, atlasHeight]).toEqual([1792, 1152])
+  expect([atlasWidth, atlasHeight]).toEqual([1792, 1040])
   // At the last sampled mip each side view fills 6×12 texels, with
-  // one texel between neighbours. A rotated top has its own square.
+  // one texel between neighbours.
   const cells = crownCells(16)
-  expect(cells).toHaveLength(16 * 6)
+  expect(cells).toHaveLength(16 * 5)
   for (let id = 0; id < 16; id++) {
     const x = id * 7 + .5
     expect(cells.filter(cell => cell.id === id).map(({ rect }) => rect.map(n => n / 16))).toEqual([
       ...[0, 13, 26, 39].map(y => [x, y + .5, 6, 12]),
-      [x, 52.5, 6, 6], [x, 59.5, 6, 12],
+      [x, 52.5, 6, 12],
     ])
   }
 })
@@ -72,4 +72,27 @@ it('keeps each tree inside its budget and envelope with open shoots', async () =
       expect(slivers).toBe(0)
     }
   })
+})
+
+it('never moves the wood of a hardwood when its leaves change', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { prototype, species } = await import('../boughs')
+  for (const kind of ['birch', 'aspen', 'poplar', 'alder', 'willow'] as const) {
+    const [bare, normal, dense] = [0, 1, 2].map(foliage => {
+      const g = prototype(kind, species[kind].start, foliage)
+      const { position: p, normal: n, limb, flex } = g.attributes
+      for (const a of [p, n, limb]) expect(a.array.every(Number.isFinite)).toBe(true)
+      const wood: number[][] = []
+      let leaves = 0
+      for (let i = 0; i < p.count; i++) {
+        if (flex.getX(i) >= 0) leaves++
+        else wood.push([p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)])
+      }
+      return { wood, leaves }
+    })
+    expect(bare.leaves).toBe(0)
+    expect(dense.leaves).toBeGreaterThan(1.8 * normal.leaves)
+    expect(normal.wood).toEqual(bare.wood)
+    expect(dense.wood).toEqual(bare.wood)
+  }
 })

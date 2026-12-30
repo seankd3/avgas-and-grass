@@ -84,6 +84,7 @@ if (input) myGain.connect(input)
 | `environment` | wind, rain and hail on the airframe, wildlife, anything outdoors | same |
 | `effects` | cockpit sounds: switches, warnings, clicks | straight into the cabin |
 | `radio` | radio, dispatcher, intercom | headset on: directly in the ears; off: the cabin speaker |
+| `people` | someone talking beside the player | same as `effects` |
 
 Outside (on foot, chase view) the exterior buses play unfiltered and `effects` passes straight
 through. Do your own panning and distance for point sources; the mixer only applies the cabin.
@@ -93,6 +94,10 @@ each source's level reasonable: cruise in the cabin sits near -17 dBFS RMS. Soun
 already placed (the radio's static) can use `sound.mixer.input`, which feeds the master directly.
 Anything connected to `ctx.destination` skips the limiter.
 
+The settings have a volume each for voices (`radio`, `people`, and `mixer.voices` for the career
+radio, which places its own sound), the engine, and the world (`environment` and `effects`).
+`Sound.levels` sets all three.
+
 The context runs with `latencyHint: 'playback'` (about 85 ms of output buffer) so a stalling
 main thread on a hot laptop cannot starve it. Never drive audio from the frame loop with steps:
 schedule envelopes on the audio clock, and glide per-frame values with `setTargetAtTime` over
@@ -100,6 +105,53 @@ at least half a frame. Inside the cabin the airplane's panners use equal power i
 the cabin filter would hide the difference and HRTF costs much of the audio thread.
 
 `sound.context` and `sound.muted` still work as before for code that builds on the context.
+
+## Animals and the wild
+
+Everything alive outdoors goes into the `environment` bus through `pointSource` (`point.ts`): a
+panner that follows its source and the listener's head, air absorption, and a level the caller
+sets. It uses HRTF outside and equal power in the cabin.
+
+- **Animals you can meet** (`src/wildlife/audio.ts`) call from their own bodies. Four voices play
+  at once. A new call takes the place of the quietest one, and one aimed at the pilot outranks all
+  others.
+- **Animals you only hear** (`soundscape.ts`): loon, varied thrush, horned owl, wolves, chickadee,
+  red squirrel and sandhill crane, each with its season, hours, ground, and the wind it falls
+  silent in (`habits`). Rounds are seeded by the career. A caller keeps one spot for a whole bout.
+  Mosquitoes whine about the head on warm, still summer days in wet brush.
+- **Hush**: a gunshot, a bear within 90 m or a running engine silences everything but distant
+  wolves, and it comes back over about two minutes. Silence with no cause you know of means a bear.
+
+The calls are baked in a worker (`calls.ts`) at 22 kHz, about 5 MB in all with the two loops.
+
+## The place around you
+
+`Surroundings` (`rooms.ts`) answers sounds the way the place would, through the environment bus so
+the cabin muffles it. Connect a source to one of `sends(ctx)` in `space.ts` as well as to its bus:
+
+| Send | Use for | Answered by |
+| --- | --- | --- |
+| `shot` | guns, thunder, a crash | the land and rooms |
+| `call` | a bark, a whistle, a shout | the land and rooms, more quietly |
+| `near` | footsteps, handling | rooms only |
+
+The engine bus is always sent. Send world sounds before any panning; an echo has its own direction.
+
+**Echoes** (`echo.ts`). One ray a frame is walked out over the real ground, 16 bearings and then a
+closer look square on to each slope found. A slope that faces back within 800 m takes one of six
+delay lines: `2d / 343` seconds, quieter and duller with distance, softer from trees, tundra and
+snow. Lines follow the distance while you move. A line changes slope only after fading out. In open
+country the input is unplugged and nothing runs.
+
+**Rooms** (`rooms.ts`). The roof overhead (`src/weather/shelter.ts`) says which room you are in. Each
+has a response worked out from its size and lining: reflections up to three bounces, then a tail decaying at the Eyring time. One
+convolver holds the room you are in and is unplugged outdoors.
+
+**Snow** (`snowHush`) follows the weight of lying and falling snow that builds carry
+(`snowLoadPa`). It softens the slopes, the echoes and the highs of everything outdoors.
+
+`src/audio/echo.test.ts` renders the real node graph offline and writes WAV files to
+`artifacts/echo`.
 
 ## Listening offline
 
@@ -113,9 +165,20 @@ spectrogram and a 0-600 Hz one showing the power strokes (needs `ffmpeg`).
 
 The shotgun and revolver (`firearms.ts`) are synthesized in plain JavaScript into sample
 buffers, a piece at a time in the background after the walk starts, so a shot costs two buffer
-sources: the close sound (blast, body, the action rattling) and its tail (ground and trees,
-then the valley walls answering over a rolling rumble). Tails render at 24 kHz. Each sound has
+sources: the close sound (blast, body, the action rattling) and its tail (the ground and trees
+close by). The hills answer through the echoes above. Tails render at 24 kHz. Each sound has
 a few variants, and playback varies pitch and level a little. `src/player/effects.ts` plays
 them on a gun bus with its own soft clipper (`softClip`), so stacked shots never clip; the
 guns do not go through the mixer. `node tests/gunsound.mjs [dir]` writes every gun sound and
 two firing sequences as WAV files (default `/tmp/gg-gunsound`).
+
+## The cassette players
+
+`src/cockpit/tape.ts` puts one player on the dash and one on the hangar workbench. The five pieces on
+the three tapes are original and played by `tape.ts`: plucked delay lines, a few sine partials, and
+the hiss and narrow band of a worn cassette. A side takes about half a second of work in
+`tape.worker.ts` when its tape first plays. `src/cockpit/deck.ts` is the works: keys, tape position,
+and a motor that drags when the bus sags and stops when it dies. Its wow is added at playback. The
+airplane's player goes to `effects`, so the cabin and headset muffle it, and the hangar's to
+`environment`. `node tests/tapes.mjs [dir] [seconds] [tape]` writes WAV files (default
+`artifacts/tapes`).

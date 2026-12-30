@@ -1,8 +1,11 @@
+import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
 import { worldReady } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
+import type { Box } from './parts'
+import { behindRidges } from './ridges'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
@@ -35,6 +38,7 @@ type SuperCell = {
   minY: number
   maxY: number
   sphere: T.Sphere
+  box: Box
 }
 
 function nextCapacity(needed: number) {
@@ -42,6 +46,9 @@ function nextCapacity(needed: number) {
   while (cap < needed) cap *= 2
   return cap
 }
+
+/** Where the drawing of a broken tree waits, out of every range. */
+export const felled = -1e5
 
 export function streamStands(
   scene: T.Scene,
@@ -65,6 +72,7 @@ export function streamStands(
   }
   const matrix = new T.Matrix4(),
     color = new T.Color()
+  let gone: { x: number; z: number }[] = [...brokenStems.all()]
   const key = (i: number, j: number) => i * 1024 + j
   const cellCoord = (n: number) => Math.floor(n / CELL_PLOTS)
   // Only the immediate neighbourhood participates in collisions. Prepare
@@ -77,9 +85,9 @@ export function streamStands(
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()
   if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; data: Float32Array }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; data: Float32Array; failed?: boolean }>) => {
       waiting.delete(data.id)
-      if (!plots.has(data.id)) ready.set(data.id, data.data)
+      if (!data.failed && !plots.has(data.id)) ready.set(data.id, data.data)
     }
     worker.onerror = () => {
       worker?.terminate()
@@ -96,6 +104,8 @@ export function streamStands(
     mesh.layers.enable(reflectLayer)
     mesh.boundingSphere = sphere
     mesh.count = 0
+    // Allow for leaning crowns and their width.
+    behindRidges(mesh, 8, 16)
     trackUpload(mesh.instanceMatrix)
     return mesh
   }
@@ -142,6 +152,9 @@ export function streamStands(
       (cell.cj + 0.5) * CELL_SIZE,
     )
     cell.sphere.radius = Math.hypot(CELL_SIZE * 0.5, CELL_SIZE * 0.5, (hi - lo) * 0.5 + 32)
+    cell.box.y0 = lo
+    cell.box.y1 = hi
+    cell.mesh!.userData.box = cell.box
   }
   function writePlot(mesh: T.InstancedMesh, offset: number, data: Float32Array, count: number) {
     for (let k = 0; k < count; k++) {
@@ -155,7 +168,7 @@ export function streamStands(
         angle = data[b + 6],
         r = data[b + 7],
         g = data[b + 8]
-      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, y - rootSink, z, h, width, id, angle, false))
+      mesh.setMatrixAt(offset + k, stemMatrix(matrix, x, brokenStems.has(x, z) ? felled : y - rootSink, z, h, width, id, angle, false))
       mesh.setColorAt(offset + k, color.setRGB(id + angle / 8, r, g))
     }
     if (mesh.instanceColor) trackUpload(mesh.instanceColor)
@@ -292,6 +305,7 @@ export function streamStands(
         minY: Infinity,
         maxY: -Infinity,
         sphere: new T.Sphere(),
+        box: { x0: ci * CELL_SIZE, y0: 0, z0: cj * CELL_SIZE, x1: (ci + 1) * CELL_SIZE, y1: 0, z1: (cj + 1) * CELL_SIZE },
       }
       cells.set(cellId, cell)
     }
@@ -315,7 +329,7 @@ export function streamStands(
   })
   // Rapier's static broad phase is built once. Narrow-phase queries need only
   // test the few solid stems that overlap a wing, cockpit or walking player.
-  const hitTree: Obstacle = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0 }
+  const hitTree: Obstacle & { id: number; width: number; angle: number } = { x: 0, y: 0, z: 0, h: 0, w: 0, d: 0, id: 0, width: 0, angle: 0 }
   obstacles.nearby = (p, test, includeLean = false) => {
     // Lean is less than one crown diameter. Include roots across plot seams
     // for flight, retaining the 9 m root grid used by ground queries.
@@ -339,6 +353,7 @@ export function streamStands(
             p.y < y - 7
           )
             continue
+          if (brokenStems.has(x, z)) continue
           const core = data[b + 10]
           hitTree.x = x
           hitTree.y = y - rootSink
@@ -347,6 +362,9 @@ export function streamStands(
           hitTree.h = h
           hitTree.w = core
           hitTree.d = core
+          hitTree.width = width
+          hitTree.id = data[b + 5]
+          hitTree.angle = data[b + 6]
           if (test(hitTree)) return true
         }
       }
@@ -433,6 +451,18 @@ export function streamStands(
         }
       }
     },
+    /** Redraw the stands that lost a tree or got one back. */
+    fell() {
+      const now = [...brokenStems.all()]
+      for (const { x, z } of [...gone, ...now]) {
+        const cell = cells.get(key(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)))
+        if (!cell) continue
+        cell.rebuild = true
+        cell.pending.length = 0
+        dirtyCells.add(cell)
+      }
+      gone = now
+    },
     close(p: T.Vector3) {
       for (let i = Math.floor((p.x - 54) / size); i <= Math.floor((p.x + 54) / size); i++)
         for (let j = Math.floor((p.z - 54) / size); j <= Math.floor((p.z + 54) / size); j++) {
@@ -443,7 +473,7 @@ export function streamStands(
             const x = data[b],
               y = data[b + 1],
               z = data[b + 2]
-            if ((x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 > 54 ** 2) continue
+            if ((x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 > 54 ** 2 || brokenStems.has(x, z)) continue
             const h = data[b + 3],
               width = data[b + 4],
               id = data[b + 5],

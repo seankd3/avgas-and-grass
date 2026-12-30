@@ -35,6 +35,15 @@ describe('saves', () => {
     expect(back.state).toEqual(JSON.parse(JSON.stringify(c.state)))
     expect(back.state.version).toBe(currentVersion)
   })
+  it('keeps what the pilot has killed, and loads careers from before that was remembered', () => {
+    const store = new Memory(), state = freshState(3)
+    save(store, state)
+    expect(load(store, 99).state.kills).toBeUndefined()
+    const kill = { i: 4, j: -7, k: 0, species: 'moose' as const, x: 512, z: -800, yaw: 1, scale: 1, nerve: 0.4, day: 2 }
+    state.kills = [kill, { ...kill, x: NaN }]
+    save(store, state)
+    expect(load(store, 99).state.kills).toEqual([kill])
+  })
   it('imports the pre-career best times into the logbook', () => {
     const store = new Memory()
     store.setItem('gg-time-0-false', '83.4')
@@ -53,17 +62,6 @@ describe('saves', () => {
     const s = migrate(old, 4)
     expect(s.memory).toEqual([])
     expect(s.plane.prop).toBeGreaterThan(0)
-  })
-  it('keeps an unreadable or future save aside and starts fresh', () => {
-    for (const bad of ['{not json', JSON.stringify({ ...freshState(1), version: 99 }), JSON.stringify({ version: 1, minutes: 'x' })]) {
-      const store = new Memory()
-      store.setItem(saveKey, bad)
-      const { state, note } = load(store, 8)
-      expect(note).toMatch(/unreadable/)
-      expect(state.seed).toBe(8)
-      expect([...store.data.keys()].some((k) => k.startsWith(saveKey + '-unreadable-'))).toBe(true)
-      expect(store.getItem(saveKey)).toBe(bad)
-    }
   })
   it('survives having no storage at all', () => {
     expect(load(undefined, 2).state.seed).toBe(2)

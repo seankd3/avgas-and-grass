@@ -197,6 +197,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
     depthWrite: false,
     roughness: 1,
   })
+  const first = root.children.length
   const contact = group(root)
   const { main, tail, track, mainAhead, tailBehind, tailwheelRadius } = compile().gear
   const mainY = main[1],
@@ -278,11 +279,26 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       rod(body, m.rim, [s * 0.327, -0.362, z], [s * 0.396, -0.362, z], 0.036, 0.036, 6)
       rod(body, m.metal, [s * 0.396, -0.362, z], [s * 0.409, -0.362, z], 0.013, 0.013, 6)
     }
+    // Fabric over the vee, laced round both tubes and cut square above the axle.
+    const reach = new T.Vector3(...axle)
+    const across = new T.Vector3(reach.y, -reach.x, 0).normalize().multiplyScalar(-s)
+    loft(leg, m.yellow, 9, 33, (i, j) => {
+      const t = 0.012 + 0.868 * (i / 8)
+      const front = T.MathUtils.lerp(-0.827, axle[2], t), rear = T.MathUtils.lerp(0.144, axle[2], t)
+      const r = T.MathUtils.lerp(0.032, 0.027, t), a = (j / 32) * 2 * Math.PI
+      const middle = (front + rear) / 2, half = (rear - front) / 2 + r
+      // Flat between the tubes, drawn in a little by the dope.
+      const e = Math.cos(a), f = Math.sin(a)
+      const z = middle + half * Math.sign(e) * Math.abs(e) ** 0.45
+      const edge = Math.max(0, 1 - (half - Math.abs(z - middle)) / r)
+      const thick = r * Math.sqrt(Math.max(0, 1 - edge * edge)) * (1 - 0.3 * (1 - ((z - middle) / half) ** 2)) * Math.sign(f || 1)
+      return [reach.x * t + across.x * thick, reach.y * t + across.y * thick, z, j / 32, t]
+    }, s < 0)
     // Flexible brake hose with a service loop at the caliper.
     const line = new T.CatmullRomCurve3([
-      new T.Vector3(s * 0.024, 0.012, 0.151),
-      new T.Vector3(s * 0.126, -0.151, -0.038),
-      new T.Vector3(s * 0.38, axle[1] + 0.1, mainZ + 0.093),
+      new T.Vector3(-s * 0.02, 0.012, 0.08),
+      new T.Vector3(s * 0.085, -0.17, -0.09),
+      new T.Vector3(s * 0.345, axle[1] + 0.1, mainZ + 0.05),
       joint.add(new T.Vector3(s * (track - legPivot.out), axle[1], mainZ)),
     ])
     mesh(leg, new T.TubeGeometry(line, 14, 0.005, 6), m.seal)
@@ -430,18 +446,21 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       chain.quaternion.setFromUnitVectors(up, delta.normalize())
     }
   })
+  const rolling = root.children.slice(first) // what comes off when the floats go on
   let posed = false,
     lastRudder = 0,
     lastSpring = 0
   return (p: Plane, cockpit: boolean) => {
+    for (const part of rolling) part.visible = !p.floats
+    if (p.floats) return
     contact.visible = !cockpit && p.ground && p.speed < 6 && !!runway(p.x, p.z)
     if (contact.visible) {
       contact.rotation.x = -p.pitch
       contact.position.set(0, -p.clearance + 0.026, 0).applyEuler(contact.rotation)
       shadow.opacity = clamp(1 - p.speed / 6)
     }
-    tundra.pair.visible = p.wheels === 'Tundra'
-    standard.pair.visible = !tundra.pair.visible
+    tundra.pair.visible = p.fitted === 'Tundra'
+    standard.pair.visible = p.fitted === 'Standard'
     const { hubs, patches } = tundra.pair.visible ? tundra : standard
     const rest = p.gearRest
     const travel = (i: number) =>

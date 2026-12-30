@@ -3,10 +3,12 @@ import { expect, it } from 'vitest'
 import { createPipeline, defaultQuality } from '../index'
 import { weather } from '../../env/weather'
 import { crownsMaterial } from '../../env/forest'
+import { PlantWind } from '../../env/flora/wind'
 import { velocity } from './velocity'
 import { deckRecovery } from './index'
+import { compile, hasCompiler } from '../shaderTest'
 
-function setup(hdr = true, temporal = false) {
+function setup(hdr = true, temporal = false, fsr = false) {
   const scene = new T.Scene(), aircraft = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
@@ -28,7 +30,7 @@ function setup(hdr = true, temporal = false) {
       draws.push({ target: bound, shader: object instanceof T.Mesh ? object.material : undefined })
     },
   }
-  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal })
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, aircraft, sun, { ...defaultQuality, temporal, fsr })
   pipeline.resize(1)
   return { pipeline, draws, camera, renderer, projections, sun }
 }
@@ -173,8 +175,8 @@ it('restores the projection and draw hook even when the world draw throws', () =
 it('writes wind and card motion through the shared fog shader and restores reflection blending', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   weather(scene, new T.Texture()).system.update(camera)
-  const previousWind = { value: 12 }
-  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture() }, { value: 12.016 }, previousWind)
+  const wind = new PlantWind()
+  const material = crownsMaterial({ color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }, wind)
   const trees = new T.InstancedMesh(new T.PlaneGeometry(), material, 1)
   trees.matrixWorldAutoUpdate = false
   scene.add(trees)
@@ -191,9 +193,9 @@ it('writes wind and card motion through the shared fog shader and restores refle
   motion.begin(camera, new T.Matrix4())
   renderer.renderBufferDirect(camera, scene, trees.geometry, material, trees, trees.geometry.groups[0])
   motion.end()
-  expect(source.uniforms.previousWind).toBe(previousWind)
+  expect(source.uniforms.plantAirBefore).toBe(wind.uniforms.plantAirBefore)
   expect(source.uniforms.taaEye.value).toBe(eye)
-  expect(source.vertexShader).toMatch(/#define TEMPORAL_COVERAGE[^]*cardOffset\(normalize\(oldEye\)[^]*sway\(previousWind[^]*vec4\(priorCrown,/)
+  expect(source.vertexShader).toMatch(/#define TEMPORAL_COVERAGE[^]*cardOffset\(normalize\(oldEye\)[^]*trunkSway\(plantAirBefore[^]*vec4\(priorCrown,/)
   expect(source.fragmentShader).toMatch(/diffuseColor.a <= rank[^]*wxIntegrate\(gl_FragColor.rgb[^]*taaLast.z\),-0.0150/)
   expect(material.blending).toBe(T.CustomBlending)
   expect(source.uniforms.taaPhase.value).toBe(-1)
@@ -236,4 +238,28 @@ it('recovers daytime shade below a rain deck without lifting night or clear air'
   system.set('clear', 0)
   system.update(camera)
   expect(deckRecovery(sky, 2)).toBe(0)
+})
+
+it('finishes once at world size, enlarges and sharpens, and skips the enlarging at full size', () => {
+  const { pipeline, draws, camera } = setup(true, false, true)
+  const passes = (scale: number) => {
+    pipeline.resize(scale)
+    draws.length = 0
+    pipeline.render(camera, true)
+    return draws.slice(4, -1).map((d) => (d.target ? [d.target.width, d.target.height] : null))
+  }
+  expect(passes(0.5)).toEqual([[865, 541], [1729, 1081], null])
+  expect(passes(1)).toEqual([[1729, 1081], null])
+  pipeline.dispose()
+})
+
+it.skipIf(!hasCompiler)('follows the nearest surface at an edge, but never through foliage', () => {
+  const { pipeline, draws, camera } = setup(true, true)
+  pipeline.render(camera, false)
+  const resolve = draws[4].shader!.fragmentShader
+  expect(compile(resolve, 'frag')).toBe('')
+  expect(resolve).toMatch(/if \(!foliage\) \{[^]*distanceAt\(tap\)[^]*lead.w>=0./)
+  // What is found there is still judged by this pixel's own depth, worked out before the search.
+  expect(resolve.indexOf('float expected')).toBeLessThan(resolve.indexOf('nearUV'))
+  pipeline.dispose()
 })

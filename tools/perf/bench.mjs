@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Repeatable performance benchmark harness for Gravel & Gasoline.
-// Measures flight (60 s), cockpit look-around (15 s) and walk (30 s) scenarios
+// Measures a fixed route (60 s), cockpit look-around (15 s) and walk (30 s)
 // with frame-interval histograms, main-thread time, per-pass GPU time
 // (EXT_disjoint_timer_query_webgl2), draw calls, triangles, GC pauses, and long tasks.
 // Supports interleaved ABBA comparisons (--compare <baseUrl> <candUrl>) and
@@ -10,8 +10,10 @@ import { chromium } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pilotScript } from '../../tests/browser-pilot.mjs'
-import { prepareScenario } from '../capture/readiness.mjs'
+import { captureTimeout, prepareScenario } from '../capture/readiness.mjs'
 import { instrumentScript } from './instrument.mjs'
+import { abba, flyRoute } from './route.mjs'
+import { nameSpikes } from './spikes.mjs'
 
 function parseArgs(argv) {
   const opts = {
@@ -21,11 +23,13 @@ function parseArgs(argv) {
     flight: 60,
     walk: 30,
     look: 15,
-    scenarios: ['flight', 'look', 'walk'],
+    scenarios: ['route', 'look', 'walk'],
     width: 2160,
     height: 1350,
     dpr: 1.6,
     cpuThrottle: 2.5,
+    weather: 'clear',
+    scale: undefined,
     profile: false,
     shots: false,
     outDir: 'artifacts/perf',
@@ -45,6 +49,8 @@ function parseArgs(argv) {
     else if (a === '--height') opts.height = Number(argv[++i])
     else if (a === '--dpr') opts.dpr = Number(argv[++i])
     else if (a === '--cpu-throttle') opts.cpuThrottle = Number(argv[++i])
+    else if (a === '--weather') opts.weather = argv[++i]
+    else if (a === '--scale') opts.scale = Number(argv[++i])
     else if (a === '--profile') opts.profile = true
     else if (a === '--shots') opts.shots = true
     else if (a === '--out') opts.outDir = argv[++i]
@@ -58,9 +64,10 @@ function parseArgs(argv) {
       console.log(`Usage: node tools/perf/bench.mjs [options]
   --url <url>                Target dev server (default: http://127.0.0.1:5325/)
   --compare <base> <cand>    Interleaved ABBA comparison against two URLs
-  --rounds <n>               Number of ABBA pairs or single runs (default: 1)
-  --scenarios <list>         Comma list of flight,look,walk (default: flight,look,walk)
-  --flight <sec>             Flight scenario duration (default: 60)
+  --rounds <n>               Number of ABBA rounds (four runs each) or single runs (default: 1)
+  --scenarios <list>         Comma list of route,flight,look,walk (default: route,look,walk).
+                             flight is the older autopilot run, for builds without a route
+  --flight <sec>             Route and flight length in game seconds (default: 60)
   --walk <sec>               Walk scenario duration (default: 30)
   --look <sec>               Cockpit look-around duration (default: 15)
   --quick                    Shortcut for --flight 20 --walk 12 --look 10
@@ -68,6 +75,8 @@ function parseArgs(argv) {
   --height <px>              CSS viewport height (default: 1350)
   --dpr <n>                  deviceScaleFactor (default: 1.6)
   --cpu-throttle <rate>      CDP Emulation.setCPUThrottlingRate (default: 2.5)
+  --weather <name>           Weather on the route: clear, rain, snow, ... (default: clear)
+  --scale <n>                Hold the route's render scale, so GPU times compare directly
   --profile                  Capture V8 CPU profile top self/total functions per scenario
   --shots                    Save dark-theme verification screenshots
   --label <name>             Output filename prefix (default: run)
@@ -175,10 +184,12 @@ function summarizeProfile(profile) {
 
 async function startGcTrace(cdp) {
   const events = []
+  let started // trace time of the page's start mark, µs
   const onData = (params) => {
     for (const e of params.value) {
+      if (e.name === 'TimeStamp' && e.args?.data?.message === 'gg-perf-start') started = e.ts
       if (e.ph === 'X' && typeof e.dur === 'number' && (e.name === 'MinorGC' || e.name === 'MajorGC')) {
-        events.push({ name: e.name, durMs: round2(e.dur / 1000) })
+        events.push({ name: e.name, durMs: round2(e.dur / 1000), ts: e.ts })
       }
     }
   }
@@ -201,11 +212,13 @@ async function startGcTrace(cdp) {
       minorCount: minor.length,
       totalMs: round2(durs.reduce((a, b) => a + b, 0)),
       ...stats(durs),
+      // Milliseconds after the page's start mark.
+      events: started === undefined ? [] : events.map((e) => ({ at: (e.ts - started) / 1000, durMs: e.durMs })),
     }
   }
 }
 
-function summarizeRaw(raw, gc, profileSummary) {
+function summarizeRaw(raw, { events: gcEvents = [], ...gc }, profileSummary) {
   const fpsSamples = raw.frameIntervals.filter((d) => d > 0).map((d) => 1000 / d)
   const nativeW = Math.round(raw.viewport.width * raw.dpr)
   const nativeH = Math.round(raw.viewport.height * raw.dpr)
@@ -239,6 +252,7 @@ function summarizeRaw(raw, gc, profileSummary) {
     fps: stats(fpsSamples),
     frameMs: stats(raw.frameIntervals),
     frameHist: histogram(raw.frameIntervals),
+    spikes: nameSpikes(raw.frames, gcEvents.map((e) => ({ ...e, at: e.at + raw.startTime }))),
     cpuMs: stats(raw.cpuMs),
     gpuMs: stats(raw.totalGpuMs),
     passGpuMs: passGpu,
@@ -298,6 +312,13 @@ async function runScenario(page, cdp, name, opts, action, shotPath) {
   return summarizeRaw(raw, gc, profileSummary)
 }
 
+async function playerAgent(browser) {
+  const page = await browser.newPage()
+  const agent = await page.evaluate(() => navigator.userAgent)
+  await page.close()
+  return agent.replace('HeadlessChrome', 'Chrome')
+}
+
 async function runSuite(url, opts, tag) {
   const browser = await chromium.launch({
     executablePath: opts.chrome,
@@ -318,6 +339,8 @@ async function runSuite(url, opts, tag) {
       viewport: { width: opts.width, height: opts.height },
       deviceScaleFactor: opts.dpr,
       colorScheme: 'dark',
+      // The game gives a headless browser slower, script-drawn water. Measure what a player gets.
+      userAgent: await playerAgent(browser),
     })
     const page = await context.newPage()
     page.on('pageerror', (e) => errors.push(e.message))
@@ -334,15 +357,31 @@ async function runSuite(url, opts, tag) {
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
       }
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
-      await page.waitForSelector('#loading', { state: 'hidden', timeout: 120000 })
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
+      await page.waitForSelector('#loading', { state: 'hidden', timeout: captureTimeout(120000) })
       if (!await page.evaluate(() => !!window.__gg?.ready)) await page.waitForTimeout(800)
       if (opts.cpuThrottle > 1) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: opts.cpuThrottle })
       }
     }
 
-    // 1. Flight scenario: 60 s scripted cockpit flight over forest, river, and mountains.
+    // 1. The route: the same views in the same order on every build (./route.mjs).
+    if (opts.scenarios.includes('route')) {
+      await loadFresh()
+      if (!await page.evaluate(() => !!window.__gg?.land)) throw new Error(url + ' has no route support; use --scenarios flight')
+      await prepareScenario(page, '#start', 1500)
+      const shot = opts.shots ? join(opts.outDir, `${tag}-route.png`) : null
+      // Slow frames stretch the run, but a build this slow has already failed.
+      page.setDefaultTimeout(opts.flight * 10000 + 60000)
+      results.route = await runScenario(page, cdp, 'route', opts,
+        () => page.evaluate(`(${flyRoute})(${opts.flight}, ${JSON.stringify(opts.weather)}, ${opts.scale})`), shot)
+      await page.evaluate(() => {
+        window.__perf.where = null
+        window.__gg.stage.lock(null)
+      })
+    }
+
+    // Older flight scenario: 60 s scripted cockpit flight over forest, river, and mountains.
     if (opts.scenarios.includes('flight')) {
       await loadFresh()
       await prepareScenario(page, '#start', 1500)
@@ -474,6 +513,11 @@ function printScenario(name, r) {
   console.log(`  Histogram  ${Object.entries(r.frameHist).map(([k, v]) => `${k}:${v}`).join('  ')}`)
   console.log(`  Main CPU   p50=${r.cpuMs.p50}ms  p95=${r.cpuMs.p95}ms  p99=${r.cpuMs.p99}ms  max=${r.cpuMs.max}ms  mean=${r.cpuMs.mean}ms`)
   console.log(`  GPU total  p50=${r.gpuMs.p50}ms  p95=${r.gpuMs.p95}ms  mean=${r.gpuMs.mean}ms (n=${r.gpuMs.n})`)
+  if (r.spikes.count) {
+    console.log(`  Spikes     ${r.spikes.count} slow frames: ${Object.entries(r.spikes.causes).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} x${v}`).join(', ')}`)
+    for (const s of r.spikes.worst)
+      console.log(`    ${String(s.ms).padStart(6)}ms  ${s.cause} (${s.causeMs}ms)${s.where ? `  at ${s.where.t.toFixed(1)}s, ${s.where.leg} (${Math.round(s.where.x)}, ${Math.round(s.where.z)})` : ''}`)
+  }
   const passLine = Object.entries(r.passGpuMs)
     .map(([k, v]) => `${k}=${v.p50}/${v.mean}ms`)
     .join('  ')
@@ -514,6 +558,7 @@ function printComparison(baseRuns, candRuns, scenarios) {
       ['FPS p10', (r) => r.fps.p10, true],
       ['Frame p50 (ms)', (r) => r.frameMs.p50, false],
       ['Frame p95 (ms)', (r) => r.frameMs.p95, false],
+      ['Slow frames', (r) => r.spikes.count, false],
       ['CPU p50 (ms)', (r) => r.cpuMs.p50, false],
       ['CPU p95 (ms)', (r) => r.cpuMs.p95, false],
       ['CPU mean (ms)', (r) => r.cpuMs.mean, false],
@@ -550,19 +595,15 @@ if (opts.compare) {
   const [baseUrl, candUrl] = opts.compare
   const baseRuns = []
   const candRuns = []
-  // Interleaved ABBA schedule cancels linear load drift on a shared host.
-  for (let r = 0; r < opts.rounds; r++) {
-    const order = r % 2 === 0 ? ['base', 'cand'] : ['cand', 'base']
-    for (const side of order) {
-      const url = side === 'base' ? baseUrl : candUrl
-      const tag = `${opts.label}-${side}-r${r + 1}`
-      console.log(`\n>>> Running ${tag} (${url}) ...`)
-      const run = await runSuite(url, opts, tag)
-      if (side === 'base') baseRuns.push(run)
-      else candRuns.push(run)
-      for (const sc of opts.scenarios) printScenario(`${tag}:${sc}`, run.results[sc])
-      if (run.errors.length) console.log(`  ERRORS: ${run.errors.join(' | ')}`)
-    }
+  for (const [n, side] of abba(opts.rounds).entries()) {
+    const url = side === 'base' ? baseUrl : candUrl
+    const tag = `${opts.label}-${side}-${n + 1}`
+    console.log(`\n>>> Running ${tag} (${url}) ...`)
+    const run = await runSuite(url, opts, tag)
+    if (side === 'base') baseRuns.push(run)
+    else candRuns.push(run)
+    for (const sc of opts.scenarios) printScenario(`${tag}:${sc}`, run.results[sc])
+    if (run.errors.length) console.log(`  ERRORS: ${run.errors.join(' | ')}`)
   }
   printComparison(baseRuns, candRuns, opts.scenarios)
   const outPath = join(opts.outDir, `${opts.label}-compare-${stamp}.json`)

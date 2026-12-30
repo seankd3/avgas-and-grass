@@ -1,17 +1,38 @@
 import * as T from 'three'
-import { smooth } from '../land'
+import { altitude, smooth } from '../land'
 import { visibility as viewVisibility } from '../render/post/occlusion'
 import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
 import { daylight } from '../sky/lighting'
 import { dome } from '../sky/dome'
+import { opticsTable } from '../sky/optics'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
-import { groundDusting, groundRain } from './groundResponse'
+import { cloudCellTexture, sheetWeight } from './cloudField'
+import { groundDusting, groundRipples, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
+import { scattering } from '../sky/dome'
+import { lightningSky, skyFlash } from './lightning'
+import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
+import { wetFilm, wetSurface } from './wetSurface'
+import { curtain, lowHaze, WeatherMap } from './weatherMap'
 import type { Atmosphere } from './atmosphere'
 import { foliageSnow } from '../env/crowns'
+import { capLib, capSurface } from '../env/snowCover'
+import { mudLib, mudOnto } from '../fx/mud'
+
+// Under a solid deck snow throws the light back at the cloud and the cloud throws it down again, from
+// everywhere at once. Slopes and shadows go, and the ground takes the colour of the air in front of it.
+// Bare ground, trees, rock and markers keep their own dark.
+const flatLight = /* glsl */ `
+  if(wxFlat.x>0.){
+    float even=max(max(snow,land.w),wxDust)*(1.-crownWeight)*(1.-pool);
+    // What is at your feet keeps some of its grain.
+    even*=wxFlat.x*mix(.5,1.,smoothstep(5.,60.,length(wxRay)));
+    gl_FragColor.rgb=mix(gl_FragColor.rgb,wxLight*wxAirColor(0.),even);
+  }
+`
 
 // Replacing a material on a retained mesh does not fire childadded. The
 // first weather update handles initial construction, swaps bind immediately.
@@ -29,7 +50,7 @@ export function setSurfaceMaterial(mesh: T.Mesh, material: T.Material | T.Materi
 function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: boolean) {
   const bindings = new Map<T.Material, () => void>()
   const baked = new Map<T.MeshStandardMaterial, number>()
-  function patch(m: T.Material, ground: boolean, water: boolean, skipFog: boolean, aircraft?: T.Vector3) {
+  function patch(m: T.Material, ground: boolean, water: boolean, skipFog: boolean, aircraft?: T.Object3D) {
     if (bindings.has(m)) return
     // World ShaderMaterials opt in with fog, the final mvPosition and
     // the tone mapping chunk. Screen copies and cockpit overlays stay local.
@@ -76,20 +97,40 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     const sceneLit = !!m.userData?.sceneLit
     const unlit = (m instanceof T.ShaderMaterial && !sceneLit) || (m instanceof T.PointsMaterial && m.alphaToCoverage) ||
       (m instanceof T.MeshBasicMaterial && (m.vertexColors || m.alphaToCoverage))
-    const key = getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
+    // Rain wets everything solid. Ground, leaves and water have their own response.
+    const wets = !ground && !water && !noFog && !m.alphaToCoverage &&
+      (m instanceof T.MeshStandardMaterial || m instanceof T.MeshLambertMaterial)
+    // Roofs, timber and stone catch the snow on top (src/env/snowCover.ts).
+    const solid: string | undefined = aircraft || noFog ? undefined : m.userData?.snowCap
+    const key = (solid ? 'cap-' + solid + '-' : '') + (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms)
+      if (wets) shader.fragmentShader = wetSurface(shader.fragmentShader, aircraft ? 'wxAircraft' : 'cameraPosition+wxRay',
+        m instanceof T.MeshStandardMaterial)
+      if (solid && !(m instanceof T.MeshBasicMaterial)) shader.fragmentShader = capSurface(shader.fragmentShader, solid,
+        'cameraPosition+wxRay', wets, m instanceof T.MeshStandardMaterial)
       // Attenuate only the solar directional light before accumulation so
       // artificial spotlights keep full intensity and clearcoat follows suit.
+      // Mud goes on under the rain's film, over the paint and its clear coat.
+      const muddy = wets && aircraft && m instanceof T.MeshStandardMaterial && !m.transparent
+      if (muddy) {
+        shader.uniforms.wxMudFrame = { value: aircraft.matrixWorld }
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${mudOnto}`)
+          .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+            #ifdef USE_CLEARCOAT
+              material.clearcoat*=1.-wxCaked;
+            #endif`)
+      }
       const point = aircraft ? 'wxAircraft' : 'cameraPosition+wxRay'
       if (shader.fragmentShader.includes('#include <lights_fragment_begin>')) {
         // The near draw rebases matrixWorld but leaves the aircraft's
         // simulation position intact. Use it for the entire airframe.
         if (aircraft) {
-          shader.uniforms.wxAircraft = { value: aircraft }
+          shader.uniforms.wxAircraft = { value: aircraft.position }
           shader.fragmentShader = 'uniform vec3 wxAircraft;\n' + shader.fragmentShader
         }
         const dirHook = 'getDirectionalLightInfo( directionalLight, directLight );'
@@ -100,7 +141,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lightsBegin)
       } else if (aircraft && shader.fragmentShader.includes('directionalLights[0].color.g')) {
         // Cabin acrylic replaces the standard light loop with direct sun-haze scattering.
-        shader.uniforms.wxAircraft = { value: aircraft }
+        shader.uniforms.wxAircraft = { value: aircraft.position }
         shader.fragmentShader =
           'uniform vec3 wxAircraft;\n' +
           shader.fragmentShader.replaceAll('directionalLights[0].color.g', '(directionalLights[0].color.g*wxDirect(wxAircraft))')
@@ -129,13 +170,16 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (m.alphaToCoverage) {
         shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
-          if(wxSnow>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxSnow);`)
+          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+          ${solid ? `if(${solid}) wxLoad=0.;` : ''}
+          if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }
       // Puddles and river sediment use a fixed daylight palette.
       if (ground) shader.fragmentShader = shader.fragmentShader
         .replace('pool*vec3(', 'pool*wxLight*vec3(')
         .replace('#include <normal_fragment_begin>', `
           ${groundDusting}
+          ${groundRipples}
           #include <normal_fragment_begin>`)
       // Reflections already carry the sky's radiance.
       const waterRefl = water && shader.fragmentShader.includes('wxReflW')
@@ -143,10 +187,13 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
         shader.fragmentShader = shader.fragmentShader.replace(
           'mix(body,sky,fresnel)', 'mix(body,sky/wxLight,fresnel)')
       }
-      const wet = ground ? groundRain : ''
+      const wet = ground ? groundRain + (debug ? '' : flatLight) : ''
+      // The ground's noise is the weather's own. Reading it once leaves room for the other maps.
+      const shared = ground && shader.uniforms.field?.value === uniforms.wxField.value
+      if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air : airSurface) + shadowSampling + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air + (ground ? scattering : '') : airSurface) + shadowSampling + (wets ? wetFilm : '') + (solid ? capLib : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -185,10 +232,10 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     if (o instanceof T.Group || o instanceof T.Mesh) o.addEventListener('childadded', added)
     if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line || o instanceof T.Sprite)) return
     const ground = !!o.geometry.getAttribute('biome')
-    let aircraft: T.Vector3 | undefined, pilotOnly = false
+    let aircraft: T.Object3D | undefined, pilotOnly = false
     for (let p: T.Object3D | null = o; p; p = p.parent) {
       if (p.userData.pilot) pilotOnly = true
-      if (p.userData.aircraft) aircraft = p.position
+      if (p.userData.aircraft) aircraft = p
     }
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       const water = !m.userData?.sceneLit && m instanceof T.ShaderMaterial && (
@@ -225,13 +272,20 @@ export function skyDome(
   const debug = new URLSearchParams(globalThis.location?.search).get('debug') === 'fog'
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
-  const volume = cloudVolume()
+  const volume = cloudVolume(), optics = opticsTable(), cells = cloudCellTexture(), map = new WeatherMap()
   const { base, depth, cover } = atmosphere.conditions
   const lighting = daylight(scene, clock, sun, hemi)
   const uniforms = {
     ...lighting.uniforms,
     wxVolume: { value: volume },
     wxField: { value: field },
+    wxOptics: { value: optics },
+    wxIce: { value: new T.Vector3() },
+    wxCells: { value: cells },
+    wxMap: { value: map.texture },
+    wxMapFrame: { value: map.frame },
+    wxSpan: { value: map.bounds },
+    wxThick: { value: map.deck },
     wxSun: { value: clock.sun },
     wxSolar: { value: 0 },
     wxAir: { value: tint },
@@ -239,6 +293,10 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
+    wxLying: { value: atmosphere.lying },
+    wxFlat: { value: new T.Vector2() },
+    wxMud: { value: new T.Vector2() },
+    wxLain: { value: atmosphere.lain },
     wxFall: { value: new T.Vector4() },
     wxCloudShadow: { value: null as T.Texture | null },
     wxLandShade: { value: null as T.Texture | null },
@@ -266,16 +324,44 @@ export function skyDome(
     wxDrift: uniforms.wxDrift,
     wxLight: uniforms.wxLight,
     wxSnow: uniforms.wxSnow,
+    wxLying: uniforms.wxLying,
+    wxFlat: uniforms.wxFlat,
+    wxMud: uniforms.wxMud,
+    wxLain: uniforms.wxLain,
     wxPostCloud: uniforms.wxPostCloud,
+    wxMap: uniforms.wxMap,
+    wxMapFrame: uniforms.wxMapFrame,
+    wxSpan: uniforms.wxSpan,
+    wxThick: uniforms.wxThick,
+    wxFall: uniforms.wxFall,
+    ...atmosphere.shelters.uniforms,
   }
-  const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source)
+  const rainMap = new RainMap(scene)
+  atmosphere.landing = rainMap.uniforms
+  const storm = lightningSky(scene, atmosphere.lightning, (x, z) => Math.max(0, altitude(x, z)), (x, z) => {
+    // What the rain and haze on the way leave of the channel's own light.
+    const { x: u, z: w } = atmosphere.lightning.viewer, far = Math.hypot(x - u, z - w)
+    const haze = lowHaze(atmosphere.conditions.range)
+    let tau = 0.00006 * far
+    for (let i = 0; i < 8; i++) {
+      const t = (i + 0.5) / 8
+      tau += (far / 8) * Math.max(haze, map.frame.w ? map.at(u + (x - u) * t, w + (z - w) * t).haze : 0)
+    }
+    return Math.exp(-tau)
+  })
+  const volumetric = createVolumetricClouds(uniforms, debug, () => clock.source, (renderer, camera) => {
+    const { x, y, z } = camera.position
+    rainMap.update(renderer, camera.position, atmosphere.time, atmosphere.conditions.rain + atmosphere.conditions.snow > 0.002,
+      y - Math.max(0, altitude(x, z)))
+  })
+  volumetric.quarter = new URLSearchParams(globalThis.location?.search).get('clouds') === 'quarter'
   const sky = new T.Mesh(
     new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
       defines: { WX_SKY: 1 },
       depthWrite: false,
-      uniforms,
+      uniforms: { ...uniforms, ...storm.uniforms },
       vertexShader: `
       varying vec3 ray;
       void main(){
@@ -284,7 +370,7 @@ export function skyDome(
         gl_Position.z=gl_Position.w;
       }`,
       fragmentShader:
-        air + dome +
+        air + dome + skyFlash +
         `
       uniform float wxUseCloudMap;
       uniform sampler2D wxSkyCloud;
@@ -293,13 +379,19 @@ export function skyDome(
         vec3 d=normalize(ray);
         vec3 sky=radiance(d);
         vec3 outCol;
+        float cloudy;
         if(wxUseCloudMap>.5){
           vec4 c=texture2D(wxSkyCloud,gl_FragCoord.xy*wxInvRes);
           outCol=sky*c.a+c.rgb;
+          cloudy=1.-c.a;
         }else{
-          vec4 fogged=wxIntegrate(sky,d,26000.);
+          vec4 fogged=wxIntegrate(sky,d,wxReach);
           outCol=${debug ? 'vec3(fogged.a)' : 'fogged.rgb'};
+          cloudy=1.-fogged.a;
         }
+        // Over snow the foot of the sky and the ground take one light, and the line between them goes.
+        if(wxFlat.y>0.) outCol=mix(outCol,wxLight*wxAirColor(pow(max(0.,dot(d,wxSun)),5.)),.9*wxFlat.y*(1.-smoothstep(0.,.2,abs(d.y))));
+        outCol+=wxFlashOn(d,cloudy);
         gl_FragColor=vec4(outCol,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -310,6 +402,11 @@ export function skyDome(
   sky.material.addEventListener('dispose', () => {
     volumetric.dispose()
     volume.dispose()
+    optics.dispose()
+    cells.dispose()
+    map.dispose()
+    rainMap.dispose()
+    storm.dispose()
     lighting.dispose()
   })
   sky.frustumCulled = false
@@ -337,20 +434,36 @@ export function skyDome(
       .lerp(grey, overcast)
       .lerp(dark, c.rain)
       .lerp(white, Math.max(c.snow, c.mist ** 5))
+    // How far shape and shadow are lost on snow: a little under a solid deck, most of it in a snowstorm.
+    const deck = smooth(0.8, 0.99, c.cover) * (1 - above), thick = Math.max(snow, smooth(3000, 400, visibility))
+    const flat = uniforms.wxFlat.value.set(deck * (0.26 + 0.66 * thick), 0)
+    flat.y = flat.x * smooth(0.008, 0.04, atmosphere.lying.x)
+    if (flat.y > 0) tint.lerp(white, 0.5 * flat.y)
+    uniforms.wxMud.value.set(atmosphere.mudWheels, atmosphere.mudBody)
     lighting.update(camera, atmosphere.time, shade, atmosphere.wetness, rain, snow, visibility)
+    storm.update(camera, hemi)
     // Basic foliage has no Three light uniforms. Normalize the warm direct
     // channel to a clear afternoon beam, independently of diffuse wxLight.
     uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)
     bound.update()
-    uniforms.wxDeck.value.set(c.base, c.depth, c.cover, smooth(0.56, 0.91, c.cover))
-    uniforms.wxHaze.value.set(Math.max(0, 2.3 / c.range - 0.00039), c.mist, atmosphere.wetness, overcast)
+    uniforms.wxDeck.value.set(c.base, c.depth, c.cover, sheetWeight(c.cover))
+    uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
-    const curtain = Math.max(c.rain, c.snow, .28 * smooth(.45, .75, c.cover))
+    // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat,
+    // and rings the sun once it has closed up.
+    const dust = smooth(-9, -17, c.temp - 0.0065 * Math.max(0, camera.position.y)) * (1 - smooth(0.35, 0.8, c.cover)) * smooth(9, 3, Math.hypot(c.wx, c.wz))
+    const ring = smooth(0.35, 0.95, c.cirrus)
+    uniforms.wxIce.value.set(Math.max(ring, 0.35 * dust), Math.max(0.55 * ring, dust), c.cirrus)
     const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
-    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain, shafts)
+    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain(c.rain, c.snow, c.cover), shafts)
+    map.update(camera.position, atmosphere)
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }
-  return { sky, update, volumetric, incident: uniforms.wxLight.value }
+  async function precompile(renderer: T.WebGLRenderer) {
+    await rainMap.precompile(renderer)
+    await volumetric.precompile(renderer)
+  }
+  return { sky, update, volumetric, precompile, incident: uniforms.wxLight.value }
 }

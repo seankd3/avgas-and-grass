@@ -9,13 +9,19 @@ const size = across * span
 type Job = { ring: number; i: number; j: number }
 type Reply = Job & { tile?: Finished }
 
-function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
-  const map = new T.DataTexture(new Uint16Array(4 * size * size), size, size, T.RGBAFormat, T.HalfFloatType)
+/** Every ring in one texture, a layer each. */
+function ringMap() {
+  const map = new T.DataArrayTexture(new Uint16Array(4 * size * size * rings.length), size, size, rings.length)
+  map.type = T.HalfFloatType
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.magFilter = T.LinearFilter
   map.minFilter = T.LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
+  return map
+}
+
+function ring({ scale, ceiling }: Ring, layer: number, map: T.DataArrayTexture, renderer: T.WebGLRenderer) {
   const blank = new Uint16Array(4 * span * span)
   const patch = new T.DataTexture(blank, span, span, T.RGBAFormat, T.HalfFloatType)
   let amount = 0
@@ -26,7 +32,7 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
   const empty = new Set<string>()
   const slots = Array<string | undefined>(across * across)
   const wrap = (n: number) => ((n % across) + across) % across
-  const at = new T.Vector2()
+  const at = new T.Vector3()
   let ci = 0, cj = 0, x = 0, z = 0, active = false
 
   const missing = (busy: readonly (Job | undefined)[], id: number) => {
@@ -40,7 +46,7 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
     return list.sort((a, b) => a.d - b.d)
   }
   return {
-    map, missing,
+    missing,
     amount: () => amount,
     relief(u: number, v: number) {
       const i = Math.floor(u / square), j = Math.floor(v / square)
@@ -74,13 +80,12 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
           if (slots[slot] === holds || (tile && sent)) continue
           patch.image.data = tile?.texels ?? blank
           patch.needsUpdate = true
-          renderer.copyTextureToTexture(patch, map, null, at.set(wrap(i) * span, wrap(j) * span))
+          renderer.copyTextureToTexture(patch, map, null, at.set(wrap(i) * span, wrap(j) * span, layer))
           slots[slot] = holds
           if (tile) sent = true
         }
     },
     dispose() {
-      map.dispose()
       patch.dispose()
     },
   }
@@ -88,7 +93,8 @@ function ring({ scale, ceiling }: Ring, renderer: T.WebGLRenderer) {
 
 /** Keeps the ground around the eye simulated in every ring. */
 export function closeGround(renderer: T.WebGLRenderer) {
-  const near = rings.map(r => ring(r, renderer))
+  const map = ringMap()
+  const near = rings.map((r, k) => ring(r, k, map, renderer))
   const cores = typeof Worker === 'undefined' ? 0 : navigator.hardwareConcurrency || 4
   const workers = Array.from({ length: cores && Math.max(1, Math.min(4, Math.floor(cores / 3))) }, () =>
     new Worker(new URL('./close.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim' : '' }))
@@ -124,8 +130,7 @@ export function closeGround(renderer: T.WebGLRenderer) {
     })
   }
 
-  near.forEach((r, k) => (closeUniforms['closeMap' + k].value = r.map))
-  const maps = near.map(r => r.map)
+  closeUniforms.closeMap.value = map
   setCloseRelief((x, z) => near[0].relief(x, z) + near[1].relief(x, z) + near[2].relief(x, z))
   return {
     pending: () => workers.length
@@ -134,15 +139,17 @@ export function closeGround(renderer: T.WebGLRenderer) {
       const above = camera.y - altitude(camera.x, camera.z)
       for (const r of near) r.move(camera, above)
       closeUniforms.closeAmount.value = near.map(r => r.amount())
+      closeUniforms.closeEye.value.copy(camera)
       ask()
     },
     dispose() {
       disposed = true
       for (const w of workers) w.terminate()
       for (const r of near) r.dispose()
+      map.dispose()
       // A replacement may already have taken over.
-      if (closeUniforms.closeMap0.value !== maps[0]) return
-      maps.forEach((_, k) => (closeUniforms['closeMap' + k].value = null))
+      if (closeUniforms.closeMap.value !== map) return
+      closeUniforms.closeMap.value = null
       setCloseRelief(undefined)
     },
   }

@@ -1,6 +1,7 @@
 import { approach, apron, bank, strips } from '../../land'
 import { nearSupply } from '../../places/settlements'
 import { townGap } from '../../clearings'
+import { trailGap } from '../../wildlife/trails'
 import { freshwaterKind, inland, region, surveyStep as cell, wayGap } from '../../worldsim'
 
 // Test in the precision of the final buffer. The signed tidal bank and the
@@ -27,7 +28,7 @@ export function nearPier(x: number, z: number, radius = 0) {
 export function clearFootprint(x: number, z: number, radius: number) {
   const r = radius + 0.003 // Float32 rounding at the chart edges
   if (bank(x, z) <= 1.5 * r || apron(x, z) < 4 + r ||
-      approach(x, z, r) || wayGap(x, z) < r + 0.4 || townGap(x, z) < r || nearPier(x, z, r) || nearSupply(x, z, r)) return false
+      approach(x, z, r) || wayGap(x, z) < r + 0.4 || townGap(x, z) < r || trailGap(x, z) < r || nearPier(x, z, r) || nearSupply(x, z, r)) return false
   if (region?.hasFreshwater(x - r, z - r, 2 * r, 0)) {
     for (let u = Math.floor((x - r) / cell) * cell; u <= x + r; u += cell)
       for (let v = Math.floor((z - r) / cell) * cell; v <= z + r; v += cell)

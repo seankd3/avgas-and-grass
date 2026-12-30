@@ -31,6 +31,8 @@ export type Mass = {
   spread?: [axis: 0 | 1 | 2, length: number]
   // Mirrored to the left at −bl, each side `lb`.
   pair?: boolean
+  wheels?: boolean // comes off with the wheels when the floats go on
+  hubs?: boolean // comes off when skis go on the axles
   source: string
 }
 
@@ -112,9 +114,9 @@ export const empty: Mass[] = [
   { name: 'Fin and rudder', lb: 8.2, at: [190, 24, 0], source: 'BL cub.rs: fin 2.2 lb; rudder judgement' },
   { name: 'Tail brace wires and fittings', lb: 4, at: [180, 10, 0], source: 'judgement' },
   // Gear (the tyres are the tyre part's).
-  { name: 'Main gear vees, bungees and axles', lb: 36, at: [4, -24, 0], source: 'judgement' },
-  { name: 'Main wheels and brakes', lb: 10, at: gear.main, source: 'TCDS item 201(a): +10 lb at (+2)' },
-  { name: 'Tailwheel and tail spring', lb: 12, at: gear.tail, source: 'TCDS item 203(g): Scott 3200 at (+200); spring judgement' },
+  { name: 'Main gear vees, bungees and axles', wheels: true, lb: 36, at: [4, -24, 0], source: 'judgement' },
+  { name: 'Main wheels and brakes', wheels: true, hubs: true, lb: 10, at: gear.main, source: 'TCDS item 201(a): +10 lb at (+2)' },
+  { name: 'Tailwheel and tail spring', wheels: true, lb: 12, at: gear.tail, source: 'TCDS item 203(g): Scott 3200 at (+200); spring judgement' },
   // What the itemised parts leave of the handbook's 998 lb standard empty weight.
   { name: 'Paint, dope, hardware and fittings', lb: 26.5, at: [40, 4, 0], spread: [0, 200], source: 'POH empty weight 998 lb less the items above; its spread judgement' },
 ]
@@ -137,6 +139,59 @@ export const tyres = {
   },
 }
 export type TyreName = keyof typeof tyres
+
+// Straight floats in place of the wheels: a pair of EDO 89-2000s. Their lines (src/sim/floats.ts
+// floats on them, src/airframe/floats.ts draws them) are in metres from the main step: forward,
+// and up from the keel at the step.
+// - EDO drawing weight 263 lb for the pair with rudders, struts, bars and fittings
+//   (supercub.org, "Edo 2000 Weight"); TCDS 1A2 lists about +179 lb exchanged for the wheels.
+// - Each displaces 2,000 lb of fresh water, the rating in the name; 14 CFR 23.751 asks 80 % more
+//   than the airplane's weight of the pair, which the 1,760 lb seaplane gross meets.
+// - The hull's own numbers (length about 17 ft, beam 28 in, 25° of deadrise, an afterbody rising
+//   7° behind a 2.4 in step just aft of the centre of gravity) are judgement, scaled to that
+//   displacement; FAA-H-8083-23 describes the shape.
+export const floats = {
+  name: 'EDO 89-2000 floats, struts and rudders',
+  lb: 263,
+  at: [22, -56, 0] as Station,
+  length: 200, // in, for their inertia
+  displacement: 2000, // lb each
+  track: 1.03, // each keel from the centreline
+  step: [-0.12, -1.73] as [forward: number, up: number], // the step's keel in the body frame, m
+  rigged: 3.5, // deg the keels point below the thrust line, so the wing meets the air at more angle on the step
+  beam: 0.71,
+  deadrise: 25, // deg
+  fore: 2.8,
+  aft: 2.4,
+  rise: 7, // deg the afterbody keel climbs from the step
+  stepDepth: 0.06,
+  // Hoerner ch. 13: a pair of floats with their struts and wires on a light airplane, about
+  // C_D 0.22 on the pair's frontal area with the bracing beside it.
+  area: 0.17, // m²
+}
+
+// Straight skis on the axles in place of the wheels: a pair of Federal A2000As, and a small ski
+// clamped round the tailwheel.
+// - 12 × 66 in, as an owner measured them; the A2000's are 12 × 64 (supercub.org, "Federal Ski Size
+//   Question"). Bare, a pair of A2000As weighs 40 to 49 lb by the owners' figures there and in
+//   "Federal skis - A2000-A vs. A2000"; with pedestals, cables and bungees 58 lb (judgement).
+// - The toe curves up over the first fifth, so 54 in lies flat (judgement). The axle sits 10 in up
+//   on its pedestal, near an 8.00-4's rolling radius (judgement).
+// - Tail ski 7 × 24 in and 7 lb (judgement).
+// - Drag: planks edge on, two blunt pedestals and eight cables; judgement, about what loses a Cub the
+//   5 mph its pilots speak of.
+export const skis = {
+  name: 'Federal A2000A skis',
+  lb: 58,
+  width: 12,
+  length: 66,
+  flat: 54,
+  ahead: 36, // of the axle, to the tip of the toe
+  height: 10,
+  area: 0.15, // m² (C_D × area) for the pair
+  rigged: 4, // deg the bungees hold the toes above the thrust line in flight
+  tail: { lb: 7, width: 7, length: 24, flat: 19 },
+}
 
 export const surfaces: Surface[] = [
   {
@@ -230,14 +285,14 @@ export const fuselage = {
 
 // Drag areas (C_D × reference area, m²) by Hoerner, each at its place. The tyres' are added by the
 // tyre part (wheel: C_D 0.25 on diameter × width, Hoerner ch. 13 fig. 33).
-export const drags: { name: string; area: number; at: Station; source: string }[] = [
+export const drags: { name: string; area: number; at: Station; wheels?: boolean; source: string }[] = [
   // Streamline struts, 2.36 × 0.96 in (BL foils.md's 1¾ in equivalent), about 115 in long:
   // 2C_f(1 + 2t/c + 60(t/c)⁴) on chord × length, C_f 0.0047 at Re 2.5e5.
   { name: 'Lift struts (4)', area: 4 * 0.0052, at: [22, 10, 0], source: 'Hoerner ch. 6' },
   { name: 'Jury struts (4)', area: 0.008, at: [22, 25, 0], source: 'Hoerner ch. 6, judgement' },
   // Round 1¼ in tubes, about 22 in each, C_D 1.2: four legs, the cross tube and bungee housings.
-  { name: 'Main gear vees and bungees', area: 0.09, at: [4, -24, 0], source: 'Hoerner ch. 3, judgement' },
-  { name: 'Tailwheel and spring', area: 0.01, at: gear.tail, source: 'judgement' },
+  { name: 'Main gear vees and bungees', wheels: true, area: 0.09, at: [4, -24, 0], source: 'Hoerner ch. 3, judgement' },
+  { name: 'Tailwheel and spring', wheels: true, area: 0.01, at: gear.tail, source: 'judgement' },
   // Eight 3/16 in streamline wires about 34 in long, and the elevator and rudder horns and cables.
   { name: 'Tail brace wires and horns', area: 0.02, at: [180, 10, 0], source: 'Hoerner, judgement' },
   { name: 'Steps, antennas, lights, pitot', area: 0.012, at: [30, 0, 0], source: 'judgement' },

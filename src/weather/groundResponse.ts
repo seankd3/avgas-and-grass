@@ -35,6 +35,9 @@ export const groundDusting = /* glsl */ `
     wxDust = mix(covered,.97*patchy,1.-smoothstep(1500.,5000.,dist));
     // It thins out towards the water's edge, where every tide takes it.
     wxDust *= 1.-smoothstep(0.,.4,wet);
+    // Nor does any stay on a wall. How snow lies is known only at the corners of the mesh, and drawn
+    // out from a ledge to the wall over it, it would stand there as a row of white spikes.
+    wxDust *= 1.-sheerFace;
     vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
     // Drifts stand bright and full. Wet snow is grey, and a glaze shows blue where the wind has polished it.
     powder *= (1.-.2*wxLain.y)*mix(vec3(1.),vec3(.84,.93,1.02),.7*wxLain.z)*(1.+.05*clamp(wxHere.x-1.,-1.,1.));

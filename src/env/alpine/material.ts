@@ -349,7 +349,7 @@ export const highCountry = /* glsl */ `
     snow *= min(1.,(1.-.91*bareRib)/max(1.-cliffShed,.001));
     stone *= 1.-.22*bareRib;
     // No snow stays on a face too steep to stand on, however level the ledge its corner reaches.
-    snow *= mix(1.,smoothstep(.30,.52,facet.y),asDrawn);
+    snow *= 1.-sheerFace;
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
     // Dry rock still turns the light of the sun at every facet. Slate and schist part into

@@ -241,6 +241,7 @@ export function terrain(
         facet = facetArea>1e-9 ? facet*(facet.y<0. ? -1. : 1.)/facetArea : axis;
         float asDrawn = 1.-smoothstep(500.,1300.,dist);
         vec2 sheer = wallShare(normalize(mix(axis,facet,.65*asDrawn)));
+        float sheerFace = asDrawn*(1.-smoothstep(.32,.54,facet.y));
         vec4 rough = submerged || sheer.x>=1. ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx/171.,stDy/171.);
         if(!submerged && sheer.x>0.){
           vec4 face = vec4(0.);

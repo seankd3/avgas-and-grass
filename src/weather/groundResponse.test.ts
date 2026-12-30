@@ -108,7 +108,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
-  barMoss = 0, wxSnow = 0, lying = 0, curvature = 0.8, slope = 1, exposure = 1, grain = 0.5, dist = 100 } = {}) {
+  barMoss = 0, wxSnow = 0, lying = 0, sheerFace = 0, curvature = 0.8, slope = 1, exposure = 1, grain = 0.5, dist = 100 } = {}) {
   const shadeScale = exposure
   const mixedMoss = moss + (tree - moss) * canopy
   const barOut = 0.25 * (1 - barMoss) + mixedMoss * barMoss
@@ -122,7 +122,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     's', 'clamp', 'smoothstep', 'mix', 'vec3', 'dot',
     `const { max, min } = Math;
      const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
-     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope,
+     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope, sheerFace,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}
      return { diffuse, wxDust };`,
@@ -132,6 +132,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       diffuse: soil * shadeScale,
       wxSnow,
       wxLying: { x: lying, y: 0 },
+      sheerFace,
       wxLain: { x: 0, y: 0, z: 0, w: 0 },
       wet: 0,
       pool: 0,
@@ -249,6 +250,11 @@ it('lays half a cover of snow in patches near by, and as an even tone far off', 
   expect(Math.abs(a - b)).toBeLessThan(.1)
   expect(a).toBeGreaterThan(.2)
   expect(a).toBeLessThan(.8)
+})
+
+it('lets no fresh snow stand on a wall beside a level ledge', () => {
+  expect(compositeShader({ rock: 1, lying: .4, slope: 1 }).wxDust).toBeGreaterThan(.8)
+  expect(compositeShader({ rock: 1, lying: .4, slope: 1, sheerFace: 1 }).wxDust).toBe(0)
 })
 
 const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'

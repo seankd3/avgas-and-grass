@@ -259,6 +259,26 @@ export const iceGround = /* glsl */ `
     ice = mix(ice,firn,neve);
     ice = mix(ice,mix(vec3(.20,.37,.47),ice,.35+.4*neve),.72*iceCleft);
 
+    // What a pilot sees from low over it. Melt cuts runnels a few metres wide down the ice
+    // and leaves ribs between them. The ribs weather white and rough. The runnels are wet,
+    // blue and dirty. Every summer's dust melts out again in a band across the flow.
+    vec2 ribs = vec2(0.);
+    float runnel = 0., bared = (1.-neve)*(1.-debris)*(1.-.8*apron)*(1.-crack);
+    float carved = bared*(1.-smoothstep(700.,1700.,dist))*(.35+.65*smoothstep(0.,.2,below));
+    if(carved>.02){
+      vec4 comb = iceGrain(p+vec2(5.,-4.)*(rough.b-.5),pDx,pDy,74.,vec2(17.,86.));
+      float drain = .5+1.25*(comb.b-.5)+.35*(comb.a-.5)+.30*(grain.b-.5)-.35*(rough.b-.5);
+      runnel = carved*smoothstep(.56,.40,drain);
+      ribs = (comb.rg*1.5+(grain.rg-.5)*.55)*carved;
+      ice *= 1.+carved*(.40*(drain-.5)-.10*runnel);
+      ice = mix(ice,mix(vec3(.19,.31,.37),vec3(.150,.158,.155),smoothstep(.35,.7,rough.b)),.55*runnel);
+    }
+    // The bands lie level, so they cross a tongue in arcs, close together where it is steep.
+    float season = ground.y/2.9+2.1*(rough.b-.5)+1.3*(flutes.b-.5)+.7*(grain.b-.5);
+    float bandFoot = (abs(yDx)+abs(yDy))/2.9;
+    float summer = smoothstep(.55,.92,.5+.5*sin(6.2832*season))*(1.-smoothstep(.12,.45,bandFoot));
+    ice *= mix(vec3(1.),vec3(.70,.69,.66),bared*summer*smoothstep(.03,.25,below)*(.45+.55*smoothstep(.3,.6,grain.b+.4*(rough.b-.5))));
+
     // Underfoot: cups between dirty rims, wells where dark grit has sunk in,
     // coarse crystals, and the flash of single faces.
     vec2 cupLean = vec2(0.);
@@ -293,12 +313,22 @@ export const iceGround = /* glsl */ `
     ice = mix(ice,mix(vec3(.055,.25,.32),vec3(.02,.12,.17),smoothstep(.3,1.,below)),stream);
 
     // The load itself: a hand of grit over ice, under boulders the size of cars.
+    vec2 stonesLean = vec2(0.);
     float rubble = clamp(.5+1.5*(flutes.b-.5)+1.5*(grain.b-.5)+.95*(grit.b-.5)+.6*(rough.b-.5),0.,1.);
     vec3 moraine = mix(vec3(.066,.068,.070),stones*.98,rubble);
     if(debris>.02 && dist<900.){
       // Blocks a few metres across, then the grit between them.
-      vec2 turn1 = mat2(.8,.6,-.6,.8)*p;
-      vec4 block = textureGrad(pbrAlbedo,vec3(turn1/19.,5.),mat2(.8,.6,-.6,.8)*pDx/19.,mat2(.8,.6,-.6,.8)*pDy/19.);
+      // Two lays of the scan, turned and sized apart, take turns in patches, so that no
+      // stone comes round again in rows. The taller stones win where they meet.
+      const mat2 lay1 = mat2(.8,.6,-.6,.8), lay2 = mat2(-.34,.94,-.94,-.34);
+      vec2 at1 = lay1*p/19.+.31*(rough.rg-.5), at2 = lay2*p/30.7+.27*(rough.gr-.5);
+      vec4 block = textureGrad(pbrAlbedo,vec3(at1,5.),lay1*pDx/19.,lay1*pDy/19.);
+      vec4 other = textureGrad(pbrAlbedo,vec3(at2,5.),lay2*pDx/30.7,lay2*pDy/30.7);
+      float swap = smoothstep(.38,.62,.5+1.7*(grain.b-.5)+.9*(rough.b-.5)+.5*(other.a-block.a));
+      vec2 lean1 = photoNormal(textureGrad(pbrNormal,vec3(at1,5.),lay1*pDx/19.,lay1*pDy/19.).rg,5.)*lay1;
+      vec2 lean2 = photoNormal(textureGrad(pbrNormal,vec3(at2,5.),lay2*pDx/30.7,lay2*pDy/30.7).rg,5.)*lay2;
+      block = mix(block,other,swap);
+      stonesLean = mix(lean1,lean2,swap)*(1.-smoothstep(350.,900.,dist));
       vec4 chips = textureGrad(pbrAlbedo,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5);
       vec3 scan = clamp(mix(block.rgb,chips.rgb,.5*(1.-smoothstep(60.,200.,dist)))/vec3(.270,.231,.181),vec3(.25),vec3(2.4));
       float near2 = 1.-smoothstep(350.,900.,dist);
@@ -314,10 +344,11 @@ export const iceGround = /* glsl */ `
     cavity = mix(cavity,max(max(.45*crack,.6*iceCleft),.7*pit)+.45*debris*(1.-rubble),iceBlend);
     soil = mix(soil,ice,iceBlend);
     float freshBlue = clamp(.6*crack+.22*blue*steep,0.,1.);
-    float iceRoughness = mix(.72-.24*freshBlue-.36*stream-.20*rot,.86,neve);
+    // Wet in the runnels, glassy where it is blue, and a dull crust on the ribs.
+    float iceRoughness = mix(.74-.24*freshBlue-.36*stream-.20*rot-.40*runnel+.10*(grain.a-.5),.86,neve);
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
-    vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean;
-    facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.5+(grain.rg-.5)*1.3+(grit.rg-.5),debris);
+    vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
+    facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);
     // Lips roll over into the cut, and its walls face each other.
     vec2 turnIn = across*cut.z;
     facets = mix(facets-turnIn*.75*lip,-across*(run>0. ? .85 : -.85),crack*(1.-floorOf));

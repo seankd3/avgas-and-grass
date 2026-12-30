@@ -136,15 +136,26 @@ export const highCountry = /* glsl */ `
     vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);
     float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(.45,1.5,foot);
+    // From a low airplane the great print is only a smear, so a middling one stands between.
+    float greatest = smoothstep(.16,.42,foot);
     if(larger<1.){
       vec3 print;
       midPbr = mix(midPbr,cliffPhoto(drawnHere/10.+7.*piece,drawnDx/10.,drawnDy/10.,rockPlanes,print),1.-larger);
       midGrad += .55*(1.-larger)*print;
     }
     if(larger*grained>0.){
-      vec3 print;
-      midPbr += larger*(mix(vec4(.233,.145,.084,.669),cliffPhoto(drawn.yzx/61.+5.*great,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print),grained)-vec4(.233,.145,.084,.669));
-      midGrad += .55*larger*grained*print.zxy;
+      vec4 scan = vec4(0.);
+      vec3 lean3 = vec3(0.), print;
+      if(greatest<1.){
+        scan += (1.-greatest)*cliffPhoto(drawn.zxy/25.+3.*great.zxy+.35*piece,drawnDx.zxy/25.,drawnDy.zxy/25.,rockPlanes.zxy,print);
+        lean3 += (1.-greatest)*print.yzx;
+      }
+      if(greatest>0.){
+        scan += greatest*cliffPhoto(drawn.yzx/61.+5.*great,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print);
+        lean3 += greatest*print.zxy;
+      }
+      midPbr += larger*(mix(vec4(.233,.145,.084,.669),scan,grained)-vec4(.233,.145,.084,.669));
+      midGrad += .80*larger*grained*lean3;
     }
 
     vec3 fineGrad = vec3(0.);

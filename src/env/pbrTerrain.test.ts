@@ -223,8 +223,8 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   expect(turfPatch.match(/textureGrad\(/g)).toHaveLength(2)
   expect(turfPatch.match(/Share>\.01/g)).toHaveLength(2)
   expect((fragment + highCountry).split('slabField(')).toHaveLength(2)
-  // One print of the cliff photograph near by, one far off, both only where they hand over.
-  expect(highCountry.split('cliffPhoto(')).toHaveLength(3)
+  // One print of the cliff photograph near by, one in the middle and one far off, never more than two at a place.
+  expect(highCountry.split('cliffPhoto(')).toHaveLength(4)
 })
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
@@ -352,6 +352,22 @@ it('concentrates the GGX reflection on wet rock and stays finite at grazing angl
   }
   expect(response(.42, 1, 1, 1)).toBeGreaterThan(10 * response(.9, 1, 1, 1))
   expect(response(.42, 1, 1, .6)).toBeLessThan(response(.9, 1, 1, .6))
+})
+
+it('lets water mirror the sky at a grazing angle and dry rock hardly at all', () => {
+  const body = terrainLighting.match(/float film = [^]*?float sky = [^;]*;/)![0]
+  const run = new Function('mat', 'grazing', 'pow2', 'min', 'max', 'sqrt', 'exp2',
+    body.replace(/\/\/.*$/gm, '').replaceAll('float ', 'const ') + 'return sky')
+  const sky = (roughness: number, f0: number, facing: number) =>
+    run({ alpha: roughness ** 2, specular: f0 / .021 }, 1 - facing, (x: number) => x * x, Math.min, Math.max, Math.sqrt, (x: number) => 2 ** x)
+  expect(sky(.75, .04, 0)).toBeLessThan(.05)
+  expect(sky(.09, .021, 0)).toBeGreaterThan(.25)
+  // A milky veil once lay over every far slope, brighter than the dark rock under it.
+  for (const facing of [.05, .15, .3]) expect(sky(.75, .04, facing)).toBeLessThan(.045)
+  for (const roughness of [.09, .3, .6, .9, 1]) for (let facing = 0; facing <= 1; facing += .1) {
+    expect(sky(roughness, .04, facing)).toBeGreaterThanOrEqual(0)
+    expect(sky(roughness, .04, facing)).toBeLessThan(1)
+  }
 })
 
 it('keeps both layer-four reads strictly inside the post-attenuation snow branch', () => {

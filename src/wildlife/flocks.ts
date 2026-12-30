@@ -184,7 +184,7 @@ export function createFlocks(land: Partial<Land>) {
       const to = home ? slot.copy(b.home) : place(f, k, b, time)
       let dx = to.x - b.p.x, dy = to.y - b.p.y, dz = to.z - b.p.z
       const flat = Math.hypot(dx, dz)
-      if (flat > 400 && !home) {
+      if (!home && (flat > 400 || Math.abs(dy) > 90)) {
         // Out of sight for a while. It has kept up.
         b.p.copy(to)
         b.yaw = f.course
@@ -210,7 +210,7 @@ export function createFlocks(land: Partial<Land>) {
       const turn = Math.atan2(Math.sin(Math.atan2(ux, uz) - b.yaw), Math.cos(Math.atan2(ux, uz) - b.yaw)), rate = clamp(turn * 1.8, -1.5, 1.5) * (home ? 1.8 : 1)
       b.yaw += rate * dt
       b.speed += clamp(pull - b.speed, -9 * dt, 7 * dt)
-      const climb = clamp(dy * (home ? Math.max(0.25, b.speed / Math.max(3, flat)) : 0.7), -4.5, 3.6)
+      const climb = clamp(dy * (home ? Math.max(0.25, b.speed / Math.max(3, flat)) : 0.7), loud && near < 70 ? -11 : -4.5, 3.6)
       b.p.x += Math.sin(b.yaw) * b.speed * dt
       b.p.y += climb * dt
       b.p.z += Math.cos(b.yaw) * b.speed * dt

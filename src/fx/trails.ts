@@ -310,7 +310,7 @@ export function puddles(scene: T.Scene, field: T.Texture) {
         vec2 at=cell+.25+.5*vec2(dropHash(cell+cycle*.37+turn),dropHash(cell+cycle*.71+turn+9.));
         vec2 d=p-at;
         float r=length(d), front=r-life*.5;
-        return d/max(r,.001)*sin(front*62.)*exp(-front*front*520.)*(1.-life)*(1.-life);
+        return d/max(r,.001)*sin(front*52.)*exp(-front*front*340.)*(1.-life)*(1.-life);
       }
       void main(){
         float away=length(sight);
@@ -325,7 +325,7 @@ export function puddles(scene: T.Scene, field: T.Texture) {
         if(water+damp<.004) discard;
         vec2 slope=.012*(vec2(texture2D(field,ground*.6+seconds*.021).r,texture2D(field,ground*.6-seconds*.017).r)-.5);
         float fine=1.-smoothstep(8.,26.,away);
-        if(falling>0. && fine>0.) slope+=.17*fine*falling*(rings(ground*4.3,1.7,0.)+rings(ground*4.3+.5,1.4,5.)+.7*rings(ground*7.1,2.1,11.));
+        if(falling>0. && fine>0.) slope+=.55*fine*falling*(rings(ground*3.1,1.5,0.)+rings(ground*3.1+.5,1.3,5.)+.8*rings(ground*5.3,1.9,11.));
         vec3 n=normalize(vec3(-slope.x,1.,-slope.y)), mirror=reflect(look,n);
         mirror.y=max(mirror.y,.012);
         mirror=normalize(mirror);
@@ -337,7 +337,8 @@ export function puddles(scene: T.Scene, field: T.Texture) {
           light=max(wxLight,vec3(.004));
           haze=wxAirColor(0.);
           // Broken cloud stands in it too, softened by the wind.
-          above=mix(skyScatter(mirror)*gain/light,haze,max(wxHaze.w,wxDeck.z*smoothstep(.36,.62,texture2D(field,mirror.xz/(.25+mirror.y)*.3).r)));
+          // A grey sky is three times as bright overhead as at its foot.
+          above=mix(skyScatter(mirror)*gain/light,haze*(1.+2.*mirror.y*wxHaze.w),max(wxHaze.w,wxDeck.z*smoothstep(.36,.62,texture2D(field,mirror.xz/(.25+mirror.y)*.3).r)));
           thick=wxHaze.w;
         #endif
         // The clearing's own walls of trees stand in the water wherever the glance meets them.
@@ -347,8 +348,9 @@ export function puddles(scene: T.Scene, field: T.Texture) {
         vec3 trees=mix(vec3(.034,.046,.03),haze,(1.-exp(-58./max(across,.12)*mix(.0007,.0045,thick))));
         above=mix(above,trees,wall);
         // Through it, the silt and the drowned stones.
-        vec3 bed=mix(vec3(.040,.034,.026),vec3(.085,.074,.058),grit.r)*(1.-.45*smoothstep(0.,.5,depth));
-        float cover=mix(.34,.78,smoothstep(0.,.45,depth));
+        // Rings gather and spread the light that reaches it.
+        vec3 bed=mix(vec3(.024,.021,.016),vec3(.052,.046,.036),grit.r)*(1.-.45*smoothstep(0.,.5,depth))*clamp(1.+2.*(slope.x+slope.y),.4,2.2);
+        float cover=mix(.2,.6,smoothstep(0.,.6,depth));
         float a=1.-(1.-fresnel)*(1.-cover);
         vec3 tone=(above*fresnel+bed*cover*(1.-fresnel))/a;
         float shown=water*a, rim=damp*.42;

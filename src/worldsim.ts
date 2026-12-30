@@ -471,7 +471,15 @@ export function shoreDistance(data: Region, x: number, z: number) {
   // It all fades away from the edge, and beside the roads people have laid by the water.
   const fade = 1 - Math.max(0, Math.abs(d) - 30) / 45, near = fade * fade * (3 - 2 * fade), gap = wayGap(x, z)
   const free = gap > 55 ? 1 : gap < 15 ? 0 : (gap - 15) / 40
-  return d + near * free * Math.max(0, round - d + seaWander(x, z))
+  if (!free) return d
+  // Swell keeps no beach under a cliff. Look some way in from the water's edge for how fast the land climbs.
+  const { head, left, top } = data, reach = 40, at = (p: number, q: number) => cover(plane, p - left, q - top)
+  const gx = at(x + broad, z) - at(x - broad, z), gz = at(x, z + broad) - at(x, z - broad), l = Math.hypot(gx, gz) || 1
+  const p = clip((x + gx / l * (reach - d) - left) / step, 0, width - 1.001), q = clip((z + gz / l * (reach - d) - top) / step, 0, width - 1.001)
+  const c = Math.floor(p), k = Math.floor(q) * width + c, f = p - c, g = q - Math.floor(q)
+  const climb = ((1 - g) * ((1 - f) * head[k] + f * head[k + 1]) + g * ((1 - f) * head[k + width] + f * head[k + width + 1])) * 0.1 / reach
+  const beach = Math.max(0, Math.min(1, (0.55 - climb) / 0.35))
+  return d + near * free * beach * Math.max(0, round - d + seaWander(x, z))
 }
 export const glacierCover = (data: Region, x: number, z: number) => cover(data.glacier, x - data.left, z - data.top) / 255
 

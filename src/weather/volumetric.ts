@@ -164,6 +164,11 @@ const history = /* glsl */ `
   vec4 wxRemember(vec2 uv,float movePx){
     return movePx<.05 ? textureLod(wxPrevCloud,uv,0.) : wxHistorySample(uv,.5*wxSkyTexel,1.-.5*wxSkyTexel);
   }
+  // 0 in a still view, 1 on the move. Straight ahead nothing shifts, yet the eye still nears the
+  // cloud there. Count its step as if seen from the side, or old light hangs ahead as a pale disc.
+  float wxMoving(float movePx,float far){
+    return smoothstep(.25,3.,max(movePx,length(wxCamDelta)/(max(far,1.)*wxSkyTexel.y*wxFrustum.y)));
+  }
 `
 /** Passes drawn at once after a cut, or a sudden change seen by an eye at rest. The title and a paused game may show that one frame for minutes. */
 export const settlePasses = 12
@@ -205,7 +210,8 @@ const rebuildFrag = /* glsl */ `
     bool marched=px==2*block+ivec2(wxTurn);
     vec4 around=textureLod(wxSparse,(.5*(vec2(px)-wxTurn)+.5)/vec2(size),0.);
     vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
-    vec3 last=wxLastSeen(d,texelFetch(wxSparseAt,min(block,size-1),0).r);
+    float far=texelFetch(wxSparseAt,min(block,size-1),0).r;
+    vec3 last=wxLastSeen(d,far);
     // A cut or a jump in the light has nothing to carry forward.
     if(wxHistoryValid<.5 || last.z<.5){
       gl_FragColor=marched ? fresh : around;
@@ -219,7 +225,7 @@ const rebuildFrag = /* glsl */ `
       soft+=near/float(4<<(x*x+y*y));
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
-    float moving=smoothstep(.25,3.,movePx);
+    float moving=wxMoving(movePx,far);
     // Where neighbours differ by a few hundredths there is no shape to blur, only grain.
     vec4 spread=hi-lo;
     float quiet=moving*(1.-smoothstep(.04,.14,max(spread.g/(hi.g+.05),spread.a)));
@@ -348,7 +354,7 @@ const settleFrag = /* glsl */ `
     bool inside=true;
     for(int i=0;i<4;i++)
       inside=inside && abs(texelFetch(wxPrevAt,clamp(ivec2(floor(corner))+ivec2(i&1,i>>1),ivec2(0),end),0).g-land)<=room;
-    float movePx=length((last.xy-vUv)/wxSkyTexel), moving=smoothstep(.25,3.,movePx);
+    float movePx=length((last.xy-vUv)/wxSkyTexel), moving=wxMoving(movePx,at.x);
     lo-=.25*(1.-moving);
     hi+=.25*(1.-moving);
     vec4 old=inside ? wxRemember(last.xy,movePx) : texelFetch(wxPrevCloud,there,0);

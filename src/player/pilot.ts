@@ -74,7 +74,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       const dy = bar.y - heel.y, dz = heel.z - bar.z
       shoe.rotation.set(Math.atan2(dy, dz) + Math.asin(0.019 / Math.hypot(dy, dz)), 0, 0)
       leg.sit(travel)
-      shoulder.set(side * 0.2, 0.552, 0.126)
+      shoulder.set(side * 0.196, 0.515, 0.13)
       elbow.set(side * 0.263, 0.339, 0.067)
     }
     const r = right.hand.root, l = left.hand.root
@@ -86,7 +86,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     l.rotation.set(-0.21, -0.24 + smooth(-0.14, -0.36, l.position.z) * 0.38, -1.34, 'YXZ')
     left.elbow.z += (l.position.z + 0.25) * 0.77
     left.elbow.x = -0.29
-    left.shoulder.set(-0.2, 0.548, 0.146)
+    left.shoulder.set(-0.196, 0.513, 0.146)
   }
 
   // Open the hand in transit, then curl the joints as the palm settles.

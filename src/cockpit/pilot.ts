@@ -1,6 +1,7 @@
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { smooth } from '../land'
-import { box, group, mesh, rod } from '../shapes'
+import { group, mesh, rod } from '../shapes'
 import { loft, type Point } from '../airframe/skin'
 import { bolt, cut, dye, finish, fold, joinNormals, limb, piping, sew, stitch } from '../player/clothing'
 
@@ -36,7 +37,7 @@ function boot(leather: T.Material) {
   return sew(shoe)
 }
 
-const denim = 0x4b5d6f, canvas = 0x847653, corduroy = 0x4a3423
+const denim = 0x56697c, canvas = 0x938461, corduroy = 0x5c422d
 
 function trouserLeg(cloth: T.MeshStandardMaterial, side: number, hip: T.Vector3, knee: T.Vector3, ankle: T.Vector3) {
   const seat = new T.Vector3(side * 0.095, 0.112, 0.15)
@@ -65,6 +66,15 @@ const coatRings: [number, number, number][] = [
 ]
 const neck = coatRings[coatRings.length - 1]
 
+const p = new T.Vector3()
+/** A point on the coat, `a` radians round from the left hip through the front. */
+function at(y: number, w: number, d: number, a: number, rise = 0) {
+  const cos = Math.cos(a), sin = Math.sin(a), chest = Math.max(0, sin) * smooth(0.2, 0.32, y) * (1 - smooth(0.34, 0.45, y))
+  // Nobody is an ellipse. The back is broad and flat and the chest stands forward of the belly.
+  const flat = (v: number, n: number) => Math.sign(v) * Math.abs(v) ** n
+  return p.set(w * flat(cos, 0.88), y, 0.143 - (d + 0.008 * chest) * flat(sin, 0.9) - (sin > 0 ? rise * 0.001 : 0))
+}
+
 function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
   // The fly stands proud over the zip, so the front has a column at each of its edges.
   const fly: [mm: number, rise: number][] = [[-27, 0], [-24.5, 0], [-24, 1.4], [-12, 1.7], [0, 1.8], [12, 2.2], [24, 2.6], [24.6, 0], [28, 0]]
@@ -75,13 +85,6 @@ function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
     else if (j === 28) for (const [mm, rise] of fly) around.push({ a, mm, rise })
   }
   const cols = around.length
-  const p = new T.Vector3()
-  function at(y: number, w: number, d: number, a: number, rise = 0) {
-    const cos = Math.cos(a), sin = Math.sin(a), chest = Math.max(0, sin) * smooth(0.2, 0.32, y) * (1 - smooth(0.34, 0.45, y))
-    // Nobody is an ellipse. The back is broad and flat and the chest stands forward of the belly.
-    const flat = (v: number, n: number) => Math.sign(v) * Math.abs(v) ** n
-    return p.set(w * flat(cos, 0.88), y, 0.143 - (d + 0.008 * chest) * flat(sin, 0.9) - (sin > 0 ? rise * 0.001 : 0))
-  }
   // Subdivide the outline so folds have somewhere to go.
   const rows: [number, number, number][] = []
   coatRings.slice(1).forEach((b, i) => {
@@ -95,7 +98,7 @@ function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
     const angle = a + mm / 1000 / w, front = Math.exp(-(((a - Math.PI / 2) / 0.35) ** 2))
     // Sitting folds the coat across the belly. It hangs in long drags from the shoulders and lies smooth over them.
     const belly = Math.max(0, Math.sin(a)) * (1 - smooth(0.1, 0.24, y))
-    const wave = (0.03 + 0.035 * belly) * (1 - 0.8 * smooth(0.36, 0.46, y)) * (1 - 0.6 * front) * fold(y * 0.9 + 0.06 * Math.sin(2 * a), a)
+    const wave = (0.05 + 0.04 * belly) * (1 - 0.8 * smooth(0.36, 0.46, y)) * (1 - 0.6 * front) * fold(y * 0.9 + 0.06 * Math.sin(2 * a), a)
     const v = at(y, w * (1 + wave), d * (1 + wave), angle, rise)
     shade.push(Math.max(0.35, 0.9 + 4 * wave) * (mm === -24.5 || mm === 24.6 ? 0.5 : 1) * (0.72 + 0.28 * smooth(0.04, 0.12, y)) * (1 - 0.35 * smooth(0.508, 0.522, y)))
     seam.push([(a - Math.PI / 2) * w * 1000 + mm, y * 1000])
@@ -106,7 +109,7 @@ function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
   stitch(cloth, 18.5, i => seam[i])
   for (const y of [0.115, 0.205, 0.295, 0.385, 0.465]) {
     const { w, d } = widths(y), v = at(y, w, d, Math.PI / 2, 2.4)
-    const snap = dye(mesh(parent, new T.SphereGeometry(0.0068, 16, 8), leather, v.x, v.y, v.z), 0x8a6a3a)
+    const snap = dye(mesh(parent, new T.SphereGeometry(0.0068, 16, 8), leather, v.x, v.y, v.z), 0x66543a)
     snap.scale.z = 0.34
   }
   // A yoke seam from sleeve to sleeve across the back.
@@ -140,11 +143,11 @@ function collar(parent: T.Group, m: T.MeshStandardMaterial) {
     const y = height + up - 0.016 * front * front - 0.014 * tip * fall + 0.0014 * Math.sin(9 * a) * smooth(0, 0.02, out)
     // The wale of the corduroy runs up and over.
     shade.push(light * (0.9 + 0.16 * (j % 2)))
-    seam.push([(out - 0.0355) * 1000, a * 90])
+    seam.push([(out - 0.0365) * 1000 + (i > 11 ? 20 : 0), a * 105])
     return [(w + wide) * Math.cos(a), y, 0.143 - (d + wide) * Math.sin(a), u * 6, i * 0.12]
-  }, true)
+  })
   dye(leaf, corduroy, i => shade[i])
-  stitch(leaf, 0.15, i => seam[i][0] > -12 ? seam[i] : [99, 0])
+  stitch(leaf, 0.12, i => seam[i])
   // The wool jersey under it.
   const knit: [number, number, number][] = [[-0.03, 0.066, 0.5], [0.012, 0.062, 0.7], [0.034, 0.058, 0.95], [0.043, 0.054, 1.05], [0.047, 0.049, 1.05],
     [0.045, 0.044, 0.85], [0.036, 0.041, 0.45], [0.015, 0.038, 0.16], [-0.01, 0.034, 0.05], [-0.012, 0.001, 0.03]]
@@ -158,6 +161,29 @@ function collar(parent: T.Group, m: T.MeshStandardMaterial) {
   dye(jersey, 0x5a2a22, i => wool[i])
 }
 
+// Webbing drawn round the hips, low at the sides, with a lift-latch buckle in front.
+function lapBelt(parent: T.Group, m: T.MeshStandardMaterial) {
+  const ends = 41, section = [[-24, 0], [-24, 1.6], [-21, 2.4], [21, 2.4], [24, 1.6], [24, 0]], rise = new T.Vector3(), out = new T.Vector3()
+  const strap = loft(parent, m, ends, section.length, (i, j) => {
+    const a = (i / (ends - 1) * 1.16 - 0.08) * Math.PI, [across, thick] = section[j], front = Math.max(0, Math.sin(a))
+    const y = 0.05 + 0.045 * front, { w, d } = widths(y)
+    at(y, w + 0.004, d + 0.004 + 0.006 * front, a)
+    out.set(Math.cos(a), 0.5 * front, -Math.sin(a)).normalize()
+    rise.set(0, 1, 0).addScaledVector(out, -out.y).normalize()
+    p.addScaledVector(rise, across / 1000).addScaledVector(out, thick / 1000 + 0.0012 * Math.sin(5 * a) * front)
+    return [p.x, p.y + seated.y, p.z, across / 80, a * 2.4]
+  }, true)
+  dye(strap, 0x37342e, i => section[i % section.length][1] ? 0.9 + 0.12 * (i % 2) : 0.5)
+  stitch(strap, 19, i => [section[i % section.length][0], Math.floor(i / section.length) * 17])
+  const steel = new T.MeshStandardMaterial({ color: 0xb4b2ab, metalness: 0.85, roughness: 0.36 })
+  const y = 0.095, { w, d } = widths(y), buckle = group(parent)
+  buckle.position.copy(at(y, w, d + 0.013, Math.PI / 2)).y += seated.y
+  buckle.rotation.x = 0.46 - Math.PI / 2
+  mesh(buckle, new RoundedBoxGeometry(0.064, 0.006, 0.054, 3, 0.0028), steel)
+  mesh(buckle, new RoundedBoxGeometry(0.047, 0.005, 0.043, 3, 0.0024), steel, 0.004, 0.0052, 0).rotation.z = 0.04
+  rod(buckle, steel, [-0.022, 0.004, -0.026], [-0.022, 0.004, 0.026], 0.0042, 0.0042, 14)
+}
+
 const seated = new T.Vector3(0, 0.114, 0)
 export function pilot(body: T.Group, fabric = finish(true), leather = finish(false), cloth = bolt(fabric)) {
   const lap = group(body)
@@ -165,9 +191,7 @@ export function pilot(body: T.Group, fabric = finish(true), leather = finish(fal
     [0.056, 0.159, 0.051]], 0.038, 36)
   coat(lap, fabric, leather)
   const belt = group(body)
-  dye(box(belt, leather, 0, 0.217, 0.038, 0.41, 0.022, 0.053), 0x302a23)
-  dye(box(belt, leather, 0, 0.231, 0.038, 0.075, 0.014, 0.058), 0xbbb3a3)
-  dye(box(belt, leather, 0, 0.24, 0.038, 0.048, 0.006, 0.041), 0x282420)
+  lapBelt(belt, fabric)
   sew(belt)
   sew(lap)
   lap.position.copy(seated)

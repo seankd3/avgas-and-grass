@@ -4,7 +4,7 @@ import { mesh } from '../shapes'
 import { cut, dye, limb, sew, span, stitch, type Ring } from './clothing'
 import { glove } from './glove'
 
-const canvas = 0x847653, cuffs = 0x574a34
+const canvas = 0x938461, cuffs = 0x625439
 
 // Rounded rolls with tight creases between them, where the cloth stacks above a cuff.
 const rolls = (z: number) => 0.003 + 0.0034 * (2 * Math.abs(Math.sin(z * Math.PI / 0.019 + 1.1 * Math.sin(z * 97))) - 1)
@@ -30,9 +30,9 @@ function sleeve(m: T.Material) {
 
 /** The whole sleeve, set into the coat inside the shoulder. */
 function coatSleeve(m: T.MeshStandardMaterial, side: 1 | -1, shoulder: T.Vector3, elbow: T.Vector3, wrist: T.Vector3) {
-  const stub = new T.Vector3(side * 0.1, shoulder.y - 0.034, shoulder.z + 0.012)
+  const stub = new T.Vector3(side * 0.1, shoulder.y - 0.012, shoulder.z + 0.01)
   return limb(m, stub, [shoulder, elbow, wrist], {
-    color: canvas, up: new T.Vector3(0, 1, 0), seam: side > 0 ? 2.6 : 0.5, pleat: 0.075,
+    color: canvas, up: new T.Vector3(0, 1, 0), seam: side > 0 ? 2.6 : 0.5, pleat: 0.085,
     hem: [0.07, 0.0668, 0.0665, 0.065, 0.062, 0.03, 0.026, 0.0245, 0.021, 0.004, -0.006],
     shape(s, [top, bent, end]) {
       const short = end - s
@@ -42,7 +42,7 @@ function coatSleeve(m: T.MeshStandardMaterial, side: 1 | -1, shoulder: T.Vector3
       }
       const t = smooth(top - 0.02, end - 0.07, s), bunch = smooth(0.17, 0.1, short) * smooth(0.0668, 0.078, short)
       return {
-        r: 0.071 - 0.019 * t - 0.004 * (1 - smooth(0, 0.07, s)) + bunch * rolls(s),
+        r: 0.069 - 0.017 * t - 0.006 * (1 - smooth(0, 0.07, s)) + bunch * rolls(s),
         gather: 0.8 + 0.75 * bunch + 0.5 * Math.exp(-(((s - bent) / 0.09) ** 2)),
       }
     },

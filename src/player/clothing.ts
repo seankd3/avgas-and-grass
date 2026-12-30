@@ -68,7 +68,7 @@ function topstitched(m: T.MeshStandardMaterial) {
       '#include <begin_vertex>', '#include <begin_vertex>\nvSeam = seam;')
     shader.fragmentShader = 'varying vec3 vSeam;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      if(vSeam.z > .1){
+      if(vSeam.z > .05){
         float off = abs(abs(vSeam.x)-vSeam.z), pixel = max(fwidth(vSeam.x),.05);
         float row = 1.-smoothstep(.36-.5*pixel,.36+.5*pixel+.2,off);
         float run = abs(fract(vSeam.y/3.4)-.5)*3.4, blur = max(fwidth(vSeam.y),.05);
@@ -199,7 +199,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   for (let i = 0; i < 3; i++) along.push(along[i] + points[i + 1].distanceTo(points[i]))
   const joints = along.slice(1) as [number, number, number], end = joints[2]
   const stations: number[] = []
-  const last = end - tailor.hem[0], count = Math.round(last / 0.0088)
+  const last = end - tailor.hem[0], count = Math.round(last / 0.0098)
   for (let i = 0; i < count; i++) stations.push(last * i / count)
   for (const h of tailor.hem) stations.push(end - h)
 

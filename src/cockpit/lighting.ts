@@ -37,7 +37,7 @@ const vertex = /* glsl */ `
                     * (1.-smoothstep(.07,.30,abs(at.y-.45)));
   // What leaves the panel falls off with distance over the hands, knees and floor.
   vec3 toLamp = vec3(clamp(at.x,-.3,.3),.5,-.52) - at;
-  lampRay = vec4(transpose(mat3(toCabin))*normalize(toLamp), inside*.015/(dot(toLamp,toLamp)+.05));
+  lampRay = vec4(transpose(mat3(toCabin))*normalize(toLamp), inside*.045/(dot(toLamp,toLamp)+.05));
 `
 
 // Integrate the sunlit portion of the ray to the glass using the very same
@@ -122,7 +122,7 @@ const indoors = /* glsl */ `
 `
 const tone = /* glsl */ `
   vec3 cabinTone(vec3 light) {
-    return mix(light, dot(light,vec3(.2126,.7152,.0722))*vec3(1.09,1.,.84), .82*inside);
+    return mix(light, dot(light,vec3(.2126,.7152,.0722))*vec3(1.05,1.,.9), .8*inside);
   }
 `
 

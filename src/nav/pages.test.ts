@@ -59,13 +59,16 @@ it('cycles the physical LCD at paused time and wraps without changing waypoint o
 })
 
 it('keeps the page while stowed and responds to a short stick tap after unstowing', () => {
-  const { nav, update, next } = instrument()
+  const { nav, plane, update, next } = instrument()
   update()
   next()
   expect(next()).toContain('CDI')
   nav.toggleGps()
   expect(update(1)).toHaveLength(0)
   nav.toggleGps()
+  // The glass still shows the page it had, and is drawn again only when something on it changes.
+  expect(update()).toHaveLength(0)
+  plane.x += 50
   expect(update()).toContain('CDI')
   nav.stick(0.1, true)
   nav.stick(0, false)

@@ -1508,7 +1508,7 @@ function fly(input: Controls) {
         : undefined
   const struck = strike(), pressing = against.pressing
   if (against.stops(!!struck) && struck) {
-    const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
+    const stop = pressing ? 0.7 : Damage.obstacle(p, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
     const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
     const lost = kept === undefined ? stop : 1 - kept
@@ -1525,7 +1525,7 @@ function fly(input: Controls) {
   // Into a moose or a caribou: it is thrown, and the airplane pays for it.
   const met = wildlife.ram(root, p, p.mass)
   if (met) {
-    if (met.wheel === undefined) Damage.obstacle(p.damage, p.impacts, met.what, met.speed, met.mass)
+    if (met.wheel === undefined) Damage.obstacle(p, met.what, met.speed, met.mass)
     else Damage.waterLoad(p.damage, met.wheel, met.impulse / 0.1, 0.1)
     if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
   }

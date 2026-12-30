@@ -19,6 +19,7 @@ function hit({ down, ahead, pitch = 0, bank = 0, floats = false, damage }: Way) 
   const corners = [...Object.values(Damage.points).map((h) => h.at), ...(floats ? [[2.9, -1.6, 1.3], [-3, -1.6, 1.3], [2.9, -1.6, -1.3], [-3, -1.6, -1.3]] : [[0.7, -1.45, 0.9], [0.7, -1.45, -0.9]])]
   p.y = y + 0.1 - Math.min(...corners.map((c) => b[0][1] * c[0] + b[1][1] * c[1] + b[2][1] * c[2]))
   let into = 0, back = 0, lowest = Infinity, high = 0
+  const rock = [Infinity, -Infinity] // the least and the most pitch in the last second, rad
   for (let t = 0; t < 6; t += step) {
     const was = p.vy
     p.tick({ ...neutral, rpm: 0 })
@@ -27,8 +28,9 @@ function hit({ down, ahead, pitch = 0, bank = 0, floats = false, damage }: Way) 
     back = Math.max(back, p.vy)
     lowest = Math.min(lowest, p.y)
     high = Math.max(high, p.y - lowest)
+    if (t > 5) (rock[0] = Math.min(rock[0], p.pitch)), (rock[1] = Math.max(rock[1], p.pitch))
   }
-  return { p, into, back, high, hurt: p.impacts.injury }
+  return { p, into, back, high, hurt: p.impacts.injury, rocks: (rock[1] - rock[0]) / rad }
 }
 
 describe('into the ground', { timeout: 120_000 }, () => {
@@ -50,6 +52,18 @@ describe('into the ground', { timeout: 120_000 }, () => {
             expect(r.back, name).toBeLessThan(9)
             expect(r.high, name).toBeLessThan(5)
           }
+  })
+  it('comes to rest once it is over, and does not rock on a blade', () => {
+    const rocking: number[] = []
+    for (const pitch of [-88, -70, -45])
+      for (const bank of [0, 12])
+        for (const down of [12, 25]) {
+          const { p, rocks } = hit({ down, ahead: 35, pitch, bank }), name = JSON.stringify({ pitch, bank, down })
+          rocking.push(rocks)
+          expect(p.groundSpeed, name).toBeLessThan(0.3)
+        }
+    // Degrees over the sixth second. On a blade that sprang back it was nine.
+    expect(rocking.reduce((a, b) => a + b) / rocking.length, `${rocking}`).toBeLessThan(4)
   })
   it('hurts more the harder it is, flat and nose down', () => {
     for (const pitch of [2, -88]) {
@@ -105,7 +119,7 @@ describe('into a tree', () => {
     p.damage = damage
     Object.assign(p, { x: 0, z: -1200, y: 600, heading: 0, bank: 0, pitch: 0.05, vx: 0, vy: 0, vz: -knots / kt })
     p.tick(neutral)
-    const stop = Damage.obstacle(p.damage, p.impacts, what, p.groundSpeed, p.mass)
+    const stop = Damage.obstacle(p, what, p.groundSpeed, p.mass)
     const { strength } = Damage.points[what === 'cabin' ? 'nose' : 'tipLeft']
     const blow = tree && strike(tree.tall, tree.up, woodOf(undefined), p.mass, p.groundSpeed, strength)
     const slow = (kept: number) => { for (const k of ['vx', 'vy', 'vz'] as const) p[k] *= kept }

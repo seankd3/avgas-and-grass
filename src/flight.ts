@@ -117,10 +117,10 @@ export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1
 const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate: 10, hold: 6 }
 
 // The feet on held brakes, tuned on this model by stopping from 10 to 40 kt on both tyres, the stick
-// at rest and held back (tests/brakes.test.ts): the tailwheel's height off the ground at which they
+// at rest and held back, in calm and crosswind (tests/brakes.test.ts): the tailwheel's height off the ground at which they
 // begin to let up and are off, m, how far ahead they feel it coming, s, over its arm, m; and how
 // hard the heels and the pedals check a swing, per rad/s, and how fast they bring it back, 1/s.
-const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 1, heel: 8, pedal: 3 }
+const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 5, heel: 8, pedal: 8 }
 
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
@@ -170,6 +170,9 @@ export class Plane {
   // Heel brake pressure, left and right, 0 to 1. A foot squeezes a Cub's brakes on over a quarter
   // second and lets them off a little faster, so a tap of the brake button only touches them.
   brakes = [0, 0]
+  course: number | null = null // the heading held brakes are keeping
+  tailUp = 0 // the tailwheel's height off the ground, m
+  struck: Damage.Struck | null = null // what a tree, a building or an animal holds, its cost still to pay
   flaps = 0 // flap lever, 0 up to 1 full
   flap = 0 // flap position, follows the lever
   alpha = 0 // the fuselage's angle of attack
@@ -215,10 +218,9 @@ export class Plane {
   assistTrim = 0 // the rudder the assist holds against the engine's steady yaw
   load: Load = defaultLoad()
   moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
-  // The air model's working state, with the tailwheel's height off the ground (m) and the heading
-  // the brakes are holding, kept off the airplane's own fields so that copying them carries
+  // The air model's working state, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; tailUp: number; course?: number; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -320,7 +322,6 @@ export class Plane {
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
         track: new Damage.Tracker(),
         hulls: new Float.Floats(),
-        tailUp: 0,
         stream: { x: 0, z: 0 },
         met: { wading: false, impact: 0 },
         // The water and the bed under a keel.
@@ -340,9 +341,9 @@ export class Plane {
   restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
     this.floats = this.skis = false // saves from before them do not say
     this.rested = null
-    this.anchor = null
+    this.anchor = this.course = this.struck = null
+    this.tailUp = 0
     this.sim.hulls.forget()
-    this.sim.course = undefined
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)
@@ -377,9 +378,8 @@ export class Plane {
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
     this.sunk.fill(0)
-    this.sim.tailUp = 0
-    this.sim.course = undefined
-    this.rested = null
+    this.tailUp = 0
+    this.rested = this.course = this.struck = null
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
@@ -592,7 +592,7 @@ export class Plane {
     const dt = step
     const track = this.sim.track
     const ms = this.refit()
-    track.settle(this.damage, [this.vx, this.vy, this.vz], ms.mass)
+    this.struck = track.settle(this.damage, this.struck, [this.vx, this.vy, this.vz], ms.mass)
     const broken = Damage.effects(this.damage)
     this.input = c
     this.sim.stepped = { load: this.load, damage: this.damage }
@@ -610,10 +610,9 @@ export class Plane {
     const even = this.ground && !this.floats && this.gear.brake ? 1 - smooth(0.02, 0.3, Math.abs(rudder)) : 0
     const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
     const both = even * Math.min(heels[0], heels[1])
-    if (!both) this.sim.course = undefined
-    const course = (this.sim.course ??= this.heading)
-    const swing = both * (this.yawRate + heavy.hold * (this.heading - course))
-    const tail = this.sim.tailUp - heavy.lead * heavy.arm * this.pitchRate
+    this.course = both ? (this.course ?? this.heading) : null
+    const swing = both * (this.yawRate + heavy.hold * (this.heading - (this.course ?? this.heading)))
+    const tail = this.tailUp - heavy.lead * heavy.arm * this.pitchRate
     const press = 1 - smooth(heavy.light, heavy.off, tail) * smooth(-0.8, -0.2, c.pitch)
     heels[0] *= press * clamp(1.03 + heavy.heel * swing)
     heels[1] *= press * clamp(1.03 - heavy.heel * swing)
@@ -841,7 +840,7 @@ export class Plane {
         const ground = top > bed ? bed
           : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) + this.going[i].rise - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
-        if (i === 2) this.sim.tailUp = Math.max(0, -x)
+        if (i === 2) this.tailUp = Math.max(0, -x)
         if (track.buckling[i] > 0) {
           // A leg going over gives way slowly, and takes some of the fall with it.
           const whole = Gear.gear(this.fitted)[i], at = world(whole.at), arm = sub(at, centre)

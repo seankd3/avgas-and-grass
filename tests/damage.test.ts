@@ -219,9 +219,8 @@ describe('flying with damage', () => {
     const d = Damage.intact()
     const t = new Damage.Tracker()
     for (let i = 0; i < 2; i++) {
-      t.settle(d, [0, 0, -60], 800)
-      Damage.obstacle(d, t, 'cabin', 60, 800)
-      t.settle(d, [0, 0, 0], 800)
+      t.settle(d, null, [0, 0, -60], 800)
+      t.settle(d, 'cabin', [0, 0, 0], 800)
     }
     expect(d.crush.nose).toBe(Damage.points.nose.most)
   })

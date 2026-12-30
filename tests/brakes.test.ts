@@ -4,13 +4,14 @@ import { Plane, kt, neutral, rad, step, type Wheels } from '../src/flight'
 import { easeRudder } from '../src/gamepad'
 import { strips } from '../src/land'
 
-type Stop = { stick?: number; wheels?: Wheels; aside?: number }
+type Stop = { stick?: number; wheels?: Wheels; aside?: number; wind?: number }
 // Up to `knots` as a player gets there, steering on the bumpers, then power off and the brakes held.
-function stop(knots: number, { stick = 0, wheels = 'Tundra', aside = 0 }: Stop = {}) {
+function stop(knots: number, { stick = 0, wheels = 'Tundra', aside = 0, wind = 0 }: Stop = {}) {
   const p = new Plane()
   p.wheels = wheels
   p.reset()
   if (aside) p.place(strips[0].x + aside, strips[0].z + 100, 0)
+  p.weather.wind = { x: wind, y: 0, z: 0 }
   let foot = 0
   while (p.speed * kt < knots && p.time < 30) {
     const off = p.heading + 0.3 * p.yawRate
@@ -18,13 +19,14 @@ function stop(knots: number, { stick = 0, wheels = 'Tundra', aside = 0 }: Stop =
     p.tick({ ...neutral, power: 1, rudder: foot })
   }
   const { heading, x, z } = p
-  let lowest = p.pitch, t = 0
+  let lowest = p.pitch, turned = 0, t = 0
   for (; t < 20 && p.groundSpeed > 0.1; t += step) {
     foot = easeRudder(foot, 0, step)
     p.tick({ ...neutral, power: -1, pitch: stick, rudder: foot, brake: true, brakeLeft: 1, brakeRight: 1 })
     lowest = Math.min(lowest, p.pitch)
+    turned = Math.max(turned, Math.abs(p.heading - heading) / rad)
   }
-  return { p, t, lowest: lowest / rad, turned: (p.heading - heading) / rad, far: Math.hypot(p.x - x, p.z - z) }
+  return { p, t, lowest: lowest / rad, turned, far: Math.hypot(p.x - x, p.z - z) }
 }
 
 describe('the brake held to a stop', { timeout: 120_000 }, () => {
@@ -35,10 +37,22 @@ describe('the brake held to a stop', { timeout: 120_000 }, () => {
           const r = stop(knots, { stick, wheels }), name = `${wheels} ${knots} kt, stick ${stick}`
           expect(r.p.groundSpeed, name).toBeLessThan(0.1)
           expect(r.lowest, name).toBeGreaterThan(-2)
-          expect(Math.abs(r.turned), name).toBeLessThan(5)
           expect(r.p.damage.parts.prop, name).toBe(0)
           // At 40 kt with the stick held back it lifts off again, and drops.
-          if (knots < 40 || !stick) expect(r.p.damage.parts.legLeft + r.p.damage.parts.legRight, name).toBeLessThan(0.02)
+          const hops = knots === 40 && stick
+          expect(r.turned, name).toBeLessThan(hops ? 10 : 5)
+          if (!hops) expect(r.p.damage.parts.legLeft + r.p.damage.parts.legRight, name).toBeLessThan(0.02)
+        }
+  })
+  it('keeps it straight in ten knots across the strip, the stick at rest', () => {
+    for (const wheels of ['Tundra', 'Standard'] as const)
+      for (const wind of [-5, 5])
+        for (const knots of [10, 20, 30, 35, 40]) {
+          const r = stop(knots, { wheels, wind }), name = `${wheels} ${knots} kt, wind ${wind}`
+          expect(r.p.groundSpeed, name).toBeLessThan(0.1)
+          expect(r.lowest, name).toBeGreaterThan(-2)
+          expect(r.turned, name).toBeLessThan(5)
+          expect(r.p.damage.parts.legLeft + r.p.damage.parts.legRight, name).toBeLessThan(0.02)
         }
   })
   it('stops it firmly', () => {
@@ -50,7 +64,7 @@ describe('the brake held to a stop', { timeout: 120_000 }, () => {
     for (const knots of [15, 30]) {
       const r = stop(knots, { aside: 45 })
       expect(r.lowest).toBeGreaterThan(-2)
-      expect(Math.abs(r.turned)).toBeLessThan(5)
+      expect(r.turned).toBeLessThan(5)
     }
   })
   it('still puts it on its nose at speed with the stick pushed forward', () => {
@@ -62,7 +76,6 @@ describe('the brake held to a stop', { timeout: 120_000 }, () => {
     }
   })
 })
-
 
 describe('steering a taxi with the stick', () => {
   // Rolling at about `knots`, then the stick held over for `seconds`, and the pedals as given.

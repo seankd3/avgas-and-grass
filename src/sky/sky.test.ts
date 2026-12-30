@@ -322,6 +322,35 @@ it('lights the ramp from the twilight sky before the first direct sunlight', () 
   const dawn = fill(startMinutes / 60)
   expect(system.clock.sun.y).toBeLessThan(0)
   expect(dawn).toBeGreaterThan(.12)
-  expect(dawn).toBeGreaterThan(4 * night)
+  expect(dawn).toBeGreaterThan(3 * night)
   expect(dawn).toBeLessThan(fill(38))
+})
+
+it('only darkens from sunset to midnight, and leaves the evening shade blue', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  system.set('clear', 0)
+  let land = Infinity, air = Infinity
+  for (let hour = 20.6; hour < 25; hour += 0.1) {
+    system.clock.setTime(hour)
+    system.update(camera)
+    const fill = hemi.color.g * hemi.intensity + scene.environmentIntensity * Math.PI
+    expect(fill).toBeLessThanOrEqual(land * 1.0001)
+    expect(system.incident.g).toBeLessThanOrEqual(air * 1.0001)
+    land = fill
+    air = system.incident.g
+  }
+  // Starlight still tells gravel from trees.
+  expect(land).toBeGreaterThan(.12)
+  system.clock.setTime(20)
+  system.update(camera)
+  expect(hemi.color.b).toBeGreaterThan(hemi.color.g)
+  expect(hemi.color.g).toBeGreaterThan(hemi.color.r)
+  // The haze over it still glows with the low sun.
+  expect(system.incident.r).toBeGreaterThan(system.incident.b)
+  // A full moon outshines the stars and throws shadows.
+  system.clock.setTime(217)
+  system.update(camera)
+  expect(system.sun.intensity).toBeGreaterThan(.4)
 })

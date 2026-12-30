@@ -32,9 +32,9 @@ export function deckRecovery(sky: Pick<VolumetricClouds, 'deck' | 'solarElevatio
  * than that toe does: least under a high sun, more where the light grazes, and most of all in the dark.
  */
 export function shadeLift(intensity: number, height: number, solarElevation = 1) {
-  const night = 1 - T.MathUtils.smoothstep(solarElevation, -.05, .02)
+  const night = 1 - T.MathUtils.smoothstep(solarElevation, .01, .09)
   const day = T.MathUtils.smoothstep(intensity, .18, .43) * (2.1 - .5 * T.MathUtils.smoothstep(height, .06, .50))
-  return Math.max(day * (1 - night), 2.3 * night)
+  return Math.max(day, 2.3 * night)
 }
 
 // Keep alpha-to-coverage for the trees. A packed linear HDR target costs

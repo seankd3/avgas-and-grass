@@ -44,14 +44,14 @@ const mapFragment = /* glsl */ `
 const uneven = 190
 const spreadFragment = /* glsl */ `
   varying vec2 vUv;
-  uniform sampler2D cast;
+  uniform sampler2D marched;
   uniform vec3 wxSun;
   void main(){
     vec2 along=wxSun.xz*(${uneven}.*(1.-smoothstep(.16,.5,wxSun.y))/max(${lowSun},wxSun.y)/${span}.);
     float sum=0., weights=0.;
     for(int i=-6;i<=6;i++){
       float t=float(i)/6., w=1.02-t*t;
-      sum+=w*textureLod(cast,vUv+along*t,0.).r;
+      sum+=w*textureLod(marched,vUv+along*t,0.).r;
       weights+=w;
     }
     gl_FragColor=vec4(sum/weights,0.,0.,1.);
@@ -83,7 +83,7 @@ export const shadowSampling = landShadeLib + /* glsl */ `
 `
 
 export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScreenQuad) {
-  const [cast, target] = [0, 1].map(() => new T.WebGLRenderTarget(size, size, {
+  const [marched, target] = [0, 1].map(() => new T.WebGLRenderTarget(size, size, {
     format: T.RedFormat, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter,
   }))
   const origin = uniforms.wxShadowOrigin.value as T.Vector4, drift = new T.Vector2()
@@ -96,7 +96,7 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
   })
   const spread = new T.ShaderMaterial({
     vertexShader: fullscreen, fragmentShader: spreadFragment,
-    uniforms: { cast: { value: cast.texture }, wxSun: uniforms.wxSun }, depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: { marched: { value: marched.texture }, wxSun: uniforms.wxSun }, depthTest: false, depthWrite: false, toneMapped: false,
   })
   let cover = -1, last = -Infinity
   function render(renderer: T.WebGLRenderer, camera: T.Camera) {
@@ -120,7 +120,7 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
     const previous = renderer.getRenderTarget(), clear = renderer.autoClear
     try {
       renderer.autoClear = false
-      renderer.setRenderTarget(cast)
+      renderer.setRenderTarget(marched)
       quad.material = material
       quad.render(renderer)
       renderer.setRenderTarget(target)
@@ -135,7 +135,7 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
     }
   }
   function dispose() {
-    for (const item of [cast, target, material, spread]) item.dispose()
+    for (const item of [marched, target, material, spread]) item.dispose()
   }
   return { render, dispose }
 }

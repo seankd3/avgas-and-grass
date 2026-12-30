@@ -71,7 +71,7 @@ it('keeps dry clear air clean and traces falling rain upwind to the dense column
   const depth = new T.DepthTexture(800, 600)
   volume.renderScene(renderer, camera, depth, 800, 600)
   expect(volume.slabRel.x).toBeLessThan(0)
-  const scene = draws[1].material.fragmentShader
+  const scene = draws[2].material.fragmentShader
   expect(scene).toContain('source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift')
   expect(scene).toContain('forwardLight=wxFall.w*smoothstep(.50,.97,mu)')
   expect(sky.material.fragmentShader).not.toContain('wxValley')
@@ -81,12 +81,13 @@ it('keeps dry clear air clean and traces falling rain upwind to the dense column
 
 it('reuses snapped map texels and releases the target, material and shared quad with the dome', () => {
   const { render, camera, renderer, sky, draws, system } = setup()
-  const { target, material, geometry } = draws[0]
+  // Each redraw marches the clouds, then spreads the result along the beam.
+  const { material } = draws[0], { target, geometry } = draws[1]
   expect([target.width, target.height, target.depthBuffer]).toEqual([256, 256, false])
   expect(sky.material.uniforms.wxCloudShadow.value).toBe(target.texture)
   camera.position.x = 100
   render()
-  expect(draws).toHaveLength(1)
+  expect(draws).toHaveLength(2)
   camera.position.x = 630
   render()
   // Whole 125 m texels, centred where the sunbeam to the camera meets the cloud base.
@@ -97,11 +98,11 @@ it('reuses snapped map texels and releases the target, material and shared quad 
   system.set('overcast', 0)
   system.update(camera)
   render()
-  expect(draws).toHaveLength(3)
+  expect(draws).toHaveLength(6)
   system.time += .17
   system.update(camera)
   render()
-  expect(draws).toHaveLength(4)
+  expect(draws).toHaveLength(8)
   expect(renderer.getRenderTarget()).toBeNull()
   expect(renderer.autoClear).toBe(true)
   const disposed = [target, material, geometry].map(resource => vi.spyOn(resource, 'dispose'))
@@ -115,7 +116,7 @@ it.skipIf(!canCompile)
     const depth = new T.DepthTexture(800, 600)
     volume.renderSky(renderer, camera, 800, 600)
     volume.renderScene(renderer, camera, depth, 800, 600)
-    expect(draws).toHaveLength(5)
+    expect(draws).toHaveLength(6)
     const zeroLights = '#define NUM_DIR_LIGHTS 0\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 0\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
     const fullLights = `
       #define NUM_DIR_LIGHTS 1

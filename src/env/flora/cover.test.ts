@@ -2,7 +2,8 @@ import { expect, it } from 'vitest'
 import * as T from 'three'
 import { altitude, apron, bank, stripDistance, strips } from '../../land'
 import { groundModels } from '../boughs'
-import { capacity, groundPlots, plantBed } from './cover'
+import { capacity, groundPlots } from './cover'
+import { plantBed } from './coverPlots'
 
 it('restores the same rooted cover after plot eviction and keeps the strip and apron clear', () => {
   const { cover, log } = groundModels()

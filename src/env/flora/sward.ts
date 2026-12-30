@@ -1,41 +1,18 @@
 import { seat } from '../close/seat'
 import * as T from 'three'
-import { surveyAltitude as altitude, approach, apron, bank, barren, ecology, noise, random, smooth, stripDistance, strips, stripsBy } from '../../land'
-import { lastSoil, soilless } from '../ecology'
-import { nearSupply } from '../../places/settlements'
+import { surveyAltitude as altitude, random, strips } from '../../land'
+import { lastSoil } from '../ecology'
 import { temporalSurface } from '../../render/post/surface'
 import type { Season } from '../../wilderness/seasons'
-import { freshwaterKind, region } from '../../worldsim'
-import { trailGap } from '../../wildlife/trails'
-import { nearPier } from '../alpine/footprint'
-import { bluejoint, exposedLitter, heathMat } from './groundGroups'
+import { region } from '../../worldsim'
 import { leafLambert, shadeAt, standBeam } from './leaves'
 import { landPlots } from './plots'
+import { nursery } from './nursery'
 import { scrub } from './scrub'
+import { grassLayers, grassPlot, pitch, step, stride, sunk, type Layer } from './swardPlots'
 import { transmission } from './transmission'
 import { plantMotion, type PlantWind } from './wind'
 import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
-
-// The short, continuous layer underneath the taller sedges. Each instance
-// scatters a handful of shoots across the local terrain triangle.
-const pitch = 4, step = pitch / 2, stride = 10
-// Each shoot stands in the soil a little below its tuft.
-const sunk = .09
-// Keep the sparse layer underfoot too. Its plants never have to appear,
-// move or change shape as the detailed shoots thin out on a walk.
-type Layer = { reach: number; inner: number; columns: number; rows: number; coarse: boolean; broad: number; budget: number; tall?: boolean; /** Metres the eye goes before it is gathered again. */ every?: number }
-const close: Layer = { reach: 9.3, inner: 0, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
-const meadow: Layer = { reach: 21.5, inner: 0, columns: 6, rows: 4, coarse: true, broad: 2.18, budget: Infinity }
-// Loose, wider tufts carry the meadow to the trees, so it never ends in a
-// ring around the pilot. Fill it over a few frames after a descent.
-const beyond: Layer = { reach: 46, inner: 13, columns: 3, rows: 3, coarse: true, broad: 4.1, budget: 20 }
-// Bluejoint stands over all of that, thick enough to hide the ground, and is
-// seen from much farther off. Its leaves are no wider for being so tall.
-const stands: Layer[] = [
-  { reach: 11, inner: 0, columns: 8, rows: 7, coarse: false, broad: .62, budget: 6, tall: true, every: 2 },
-  { reach: 36, inner: 0, columns: 6, rows: 4, coarse: true, broad: 1.15, budget: 10, tall: true, every: 3 },
-  { reach: 92, inner: 27, columns: 3, rows: 2, coarse: true, broad: 2.7, budget: 14, tall: true, every: 4 },
-]
 
 function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
@@ -89,7 +66,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
     } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
-      const { sweep, length } = arcs[i % arcs.length], n = tall ? 4 : arcs[i].segments
+      const { sweep, length } = arcs[i % arcs.length], n = tall ? i < 5 ? 4 : i < 8 ? 3 : 2 : arcs[i].segments
       const start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
       for (let j = 0; j <= n; j++) {
         const t = j / n, pitch = start + sweep * t
@@ -132,98 +109,9 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
   return g
 }
 
-// Grass grows in tussocks about a stride apart. One tussock shares its lean,
-// its colour and its vigour across all three rings.
-const tussock = .9
-export function clump(x: number, z: number) {
-  let best = Infinity, cx = 0, cz = 0, kind = 0
-  const u = Math.floor(x / tussock), v = Math.floor(z / tussock)
-  for (let i = u - 1; i <= u + 1; i++) for (let j = v - 1; j <= v + 1; j++) {
-    let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263)
-    n = Math.imul(n ^ (n >>> 13), 1274126177)
-    n ^= n >>> 16
-    const a = (i + (n & 0xffff) / 65536) * tussock, b = (j + (n >>> 16) / 65536) * tussock
-    const d = (a - x) ** 2 + (b - z) ** 2
-    if (d < best) best = d, cx = a, cz = b, kind = n
-  }
-  const own = Math.imul(kind, 0x68bc21eb)
-  const bearing = (own & 0xff) / 256 * Math.PI * 2, lean = .1 + .3 * (own >>> 8 & 0xff) / 255
-  return {
-    x: cx, z: cz, leanX: lean * Math.cos(bearing), leanZ: lean * Math.sin(bearing),
-    tint: (own >>> 16 & 0xff) / 255, vigour: (own >>> 24) / 255,
-  }
-}
-
-// Match the two triangles in each 2 m terrain cell. Sample only the four
-// corners, even in a dense stand. No altitude queries per blade.
-function plot(i: number, j: number, { coarse, columns, rows, broad, tall }: Layer) {
-  const data: number[] = []
-  const rng = random(Math.imul(i, 49669) ^ Math.imul(j, 1973) ^ (tall ? 60013 * columns : broad > 3 ? 27103 : coarse ? 5839 : 919))
-  for (let x = i * pitch; x < (i + 1) * pitch; x += 2)
-    for (let z = j * pitch; z < (j + 1) * pitch; z += 2) {
-      const cx = x + 1, cz = z + 1
-      if (apron(cx, cz) < 3 || bank(cx, cz) < 6 || barren(cx, cz) || freshwaterKind(cx, cz) ||
-          nearSupply(cx, cz, 2) || nearPier(cx, cz, 2) ||
-          stripsBy(cx, cz).some(s => stripDistance(s, cx, cz) < (s.surface === 'sand' ? 55 : 2))) continue
-      const a = altitude(x, z), b = altitude(x + 2, z), c = altitude(x, z + 2), d = altitude(x + 2, z + 2)
-      if (Math.min(a,b,c,d) < .75 || Math.max(a,b,c,d) - Math.min(a,b,c,d) > 1.1) continue
-      const site = ecology(cx, cz)
-      if (soilless(Math.max(a,b,c,d), site?.scree, 480)) continue
-      const lush = bluejoint(site, approach(cx, cz))
-      if (tall) {
-        // Mown beside a field, and trodden down along a trail.
-        const room = Math.min(smooth(8, 26, Math.min(200, ...stripsBy(cx, cz).map(s => stripDistance(s, cx, cz)))), smooth(1.5, 6, trailGap(cx, cz)), smooth(3, 14, apron(cx, cz)))
-        const share = lush * room
-        if (share < .08) continue
-        for (let k = 0; k < columns * rows; k++) {
-          const u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
-          const px = x + 2 * u, pz = z + 2 * v, group = clump(px, pz)
-          // It spreads by its roots in broad stands with ragged edges, each stand of one height and hue.
-          const stand = noise(px / 19 + 3, pz / 23), edge = noise(px / 5.3, pz / 4.7 - 11)
-          if (rng() > smooth(.12, .5, share * (.55 + .9 * stand) + .35 * (edge - .5))) continue
-          const dx = u > v ? b - a : d - c, dz = d - a - dx, y = a + dx * u + dz * v
-          const h = (.5 + .34 * stand + .16 * edge) * (.78 + .34 * group.vigour) * (.82 + .3 * rng()) * (.6 + .4 * share)
-          // The wind has combed each stand its own way, and each tussock a little off that.
-          const way = 9 * noise(px / 44 + 17, pz / 41) + 1.1 * (group.tint - .5) + .7 * (rng() - .5)
-          data.push(px, y - .008, pz, h, way, Math.min(1, .62 * noise(px / 31 - 7, pz / 27) + .2 * group.tint + .14 * rng()), dx * .5, dz * .5,
-            -.3 * Math.sin(way) + .5 * group.leanX, .3 * Math.cos(way) + .5 * group.leanZ)
-        }
-        continue
-      }
-      // Little light comes down through it to whatever is short.
-      const growth = (1 - .75 * smooth(.3, .8, lush)) * (1 - (site?.scree ?? 0)) * (1 - .54 * (site?.canopy ?? 0))
-      const trodden = trailGap(cx, cz) < 2
-      // On tundra the sedge stays ankle high and pale among the shrubs.
-      const mat = heathMat(site)
-      for (let k = 0; k < columns * rows; k++) {
-        // Jitter a candidate in each slot, then thin the whole stand
-        // with the same dappled light and litter gaps as the taller cover.
-        let u = (k % columns + rng()) / columns, v = (Math.floor(k / columns) + rng()) / rows
-        // Draw it in towards its tussock, but never off the ground it stands on.
-        const group = clump(x + 2*u, z + 2*v)
-        const a2 = u + .32 * ((group.x - x) / 2 - u), b2 = v + .32 * ((group.z - z) / 2 - v)
-        if (a2 >= 0 && a2 < 1 && b2 >= 0 && b2 < 1) u = a2, v = b2
-        const px = x + 2*u, pz = z + 2*v
-        const patch = noise(px / 4, pz / 4), heath = noise(px / 8 - 13, pz / 6)
-        const light = noise(px / 1.7, pz / 1.7 + 16)
-        const density = growth * (1 - .3 * mat) * (.48 + .45 * smooth(.12, .64, .68 * light + .32 * patch))
-        // None on a game trail, and little that is whole beside it.
-        const left = trodden ? smooth(0, .55, trailGap(px, pz)) : 1
-        if (rng() > density * left * (exposedLitter(patch, heath) ? .6 : 1)) continue
-        const dx = u > v ? b - a : d - c, dz = d - a - dx
-        const y = a + dx * u + dz * v
-        // Low cover still has long, fine leaves in the gaps between
-        // tussocks. Avoid reducing their height and count in equal measure.
-        // Broad drifts of taller seed grass rise through low litter.
-        const h = (.88 + .24 * group.vigour) * (1 - .42 * mat) * (coarse
-          ? (.23 + .15 * rng()) * (.72 + .54 * light + .24 * patch)
-          : (.19 + .17 * rng()) * (.86 + .32 * density))
-        data.push(px, y - .008, pz, h, rng() * Math.PI * 2, Math.min(1, .6 * heath + .22 * mat + .22 * group.tint + .18 * rng()), dx * .5, dz * .5,
-          group.leanX, group.leanZ)
-      }
-    }
-  return new Float32Array(data)
-}
+// From above, grass gives way to its colour on the ground a layer at a time. Past
+// `level` metres up, every metre more counts as this many metres further off.
+const level = 9, climb = 2.4
 
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
@@ -250,8 +138,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       vec2 shootShare() {
         // Offset the end of each clump's fade to avoid a moving ring.
         float end=horizon.x*(.87+.13*turnTint.y);
-        float range=distance(root.xyz,cameraPosition);
-        float cover=1.-smoothstep(.73*end,end,range);
+        float range=distance(root.xyz,cameraPosition), high=${climb}*max(0.,cameraPosition.y-root.y-${level}.);
+        float cover=1.-smoothstep(.73*end,end,range+high);
         // The broad outer tufts would read as leeks beside the fine shoots.
         if(horizon.y>0.) cover*=smoothstep(.7*horizon.y,1.3*horizon.y,range);
         if(cover<=0.) return vec2(0.);
@@ -370,9 +258,15 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       `)
   }
   bury(seat(material, 'root.xyz'), 'root')
-  function layer(spec: Layer) {
+  const beds = nursery('grass', (i, j, k) => grassPlot(i, j, grassLayers[k]), () => ({ data: new Float32Array() }), {
+    pitch: () => pitch, reach: k => grassLayers[k].reach,
+    lost: () => { for (const l of layers) l.reset = true },
+  })
+  material.addEventListener('dispose', () => beds.close())
+  function layer(spec: Layer, id: number) {
     const geometry = blades(spec)
-    const radius = Math.ceil(spec.reach / pitch)
+    // One more plot all round, so that there is time to lay it out before it can be seen.
+    const radius = Math.ceil(spec.reach / pitch) + +beds.remote
     const capacity = (2 * radius + 1) ** 2 * 4 * spec.columns * spec.rows
     const instances = new T.InstancedInterleavedBuffer(new Float32Array(capacity * stride), stride)
     instances.setUsage(T.DynamicDrawUsage)
@@ -384,78 +278,85 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     mesh.receiveShadow = true
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
     mesh.renderOrder = 2
-    const build = (x: number, z: number) => plot(x, z, spec)
-    let plots = landPlots(pitch, radius, build, spec.budget)
+    const every = spec.every ?? step
     // Include one half diagonal for movement between buffer refreshes.
-    const visible2 = (spec.reach + (spec.every ?? step) * Math.SQRT1_2) ** 2
-    function populate(cx: number, cz: number, reset: boolean) {
-      if (reset) plots = landPlots(pitch, radius, build, spec.budget)
-      let n = 0
-      const buffer = instances.array
-      const complete = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), data => {
-        for (let k = 0; k < data.length; k += stride) {
-          const dx = data[k] - cx, dz = data[k + 2] - cz
-          if (dx * dx + dz * dz > visible2) continue
-          for (let c = 0; c < stride; c++) buffer[n++] = data[k + c]
-        }
-      })
-      geometry.instanceCount = n / stride
-      if (n) {
+    const visible2 = (spec.reach + every * Math.SQRT1_2) ** 2
+    const l = {
+      mesh, reach: spec.reach, reset: true, i: NaN, j: NaN, whole: true, waited: 0,
+      /** Whether it has to be gathered again for an eye at this place. */
+      due(eye: T.Vector3) {
+        if (l.reset || !l.whole || l.i !== Math.floor(eye.x / every) || l.j !== Math.floor(eye.z / every)) return true
+        // Gather a few plots that have come back before taking them in.
+        return beds.fresh.has(id) && (!beds.busy || ++l.waited > 5)
+      },
+      gather(eye: T.Vector3) {
+        if (l.reset) plots = landPlots(pitch, radius, (i, j) => beds.lay(i, j, id), beds.remote ? Infinity : spec.budget, beds.stale)
+        l.reset = false
+        l.i = Math.floor(eye.x / every)
+        l.j = Math.floor(eye.z / every)
+        l.waited = 0
+        beds.fresh.delete(id)
+        const cx = (l.i + .5) * every, cz = (l.j + .5) * every, buffer = instances.array
+        let n = 0
+        l.whole = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), ({ data }) => {
+          for (let k = 0; k < data.length; k += stride) {
+            const dx = data[k] - cx, dz = data[k + 2] - cz
+            if (dx * dx + dz * dz > visible2) continue
+            for (let c = 0; c < stride; c++) buffer[n++] = data[k + c]
+          }
+        })
+        geometry.instanceCount = n / stride
+        if (!n) return
         instances.clearUpdateRanges()
         instances.addUpdateRange(0, n)
         instances.needsUpdate = true
-      }
-      return complete
+      },
+      /** Too far below to show any of it. */
+      clear() {
+        geometry.instanceCount = 0
+        l.i = NaN
+      },
     }
-    return { mesh, populate }
+    let plots: ReturnType<typeof landPlots<{ data: Float32Array }>>
+    return l
   }
-  const fine = layer(close), field = layer(meadow), rest = layer(beyond)
-  const high = stands.map(spec => ({ ...layer(spec), every: spec.every!, i: NaN, j: NaN, whole: true, reset: false }))
+  const layers = grassLayers.map(layer), [fine, ...others] = layers, low = layers.slice(0, 3), high = layers.slice(3)
   let turn = 0
-  fine.mesh.add(field.mesh, rest.mesh, ...high.map(l => l.mesh))
+  fine.mesh.add(...others.map(l => l.mesh))
   fine.mesh.visible = false
   scene.add(fine.mesh)
   const brush = scrub(scene, shade, wind)
-  let runways = strips.slice()
-  let lastX = NaN, lastZ = NaN, settled = true, stale = false, land = region
+  let runways = strips.slice(), land = region
   return (eye: T.Vector3, season: Season) => {
     fine.mesh.visible = false
     // A pilot can stake or move a grass strip without leaving this plot.
     const moved = runways.length !== strips.length || runways.some((s, k) => s !== strips[k])
-    if (moved) runways = strips.slice(), stale = true
+    if (moved) {
+      runways = strips.slice()
+      beds.forget()
+      for (const l of layers) l.reset = true
+    }
     // The shrubs show from much higher up than the grass does.
     brush(eye, season.foliageTint, season.frozenLakes, moved)
-    if (season.frozenLakes || eye.y > lastSoil + 25 || eye.y - altitude(eye.x, eye.z) > 29) return
+    // How far the nearest shoot counts as being (shootShare), with a little to spare for a descent.
+    const above = eye.y - altitude(eye.x, eye.z), range = above + climb * Math.max(0, above - level) - 5
+    if (season.frozenLakes || eye.y > lastSoil + 60 || range > 92) return
     material.color.setHex(season.foliageTint)
-    const reset = stale
-    stale = false
-    const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
-    if (land !== region) for (const l of high) l.i = NaN
-    if (reset || i !== lastX || j !== lastZ || land !== region) {
-      land = region
-      lastX = i
-      lastZ = j
-      const cx = (i + .5) * step, cz = (j + .5) * step
-      fine.populate(cx, cz, reset)
-      field.populate(cx, cz, reset)
-      settled = rest.populate(cx, cz, reset)
-      if (reset) for (const l of high) l.reset = true
-    } else if (!settled) settled = rest.populate((i + .5) * step, (j + .5) * step, false)
+    if (land !== region) for (const l of layers) l.i = NaN
+    land = region
+    for (const l of layers) if (range > l.reach) l.clear()
+    for (const l of low) if (range <= l.reach && l.due(eye)) l.gather(eye)
     // One layer of the tall grass a frame. A walk would stumble over all of them at once.
     for (let k = 0; k < high.length; k++) {
-      const l = high[(turn + k) % high.length], a = Math.floor(eye.x / l.every), b = Math.floor(eye.z / l.every)
-      if (l.whole && !l.reset && l.i === a && l.j === b) continue
-      l.whole = l.populate((a + .5) * l.every, (b + .5) * l.every, l.reset)
-      l.reset = false
-      l.i = a
-      l.j = b
+      const l = high[(turn + k) % high.length]
+      if (range > l.reach || !l.due(eye)) continue
+      l.gather(eye)
       turn = (turn + k + 1) % high.length
       break
     }
+    beds.send(eye)
     let any = false
-    for (const { mesh } of high) if (mesh.visible = mesh.geometry.instanceCount > 0) any = true
-    rest.mesh.visible = rest.mesh.geometry.instanceCount > 0
-    field.mesh.visible = field.mesh.geometry.instanceCount > 0
-    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || field.mesh.visible || rest.mesh.visible || any
+    for (const { mesh } of others) if (mesh.visible = (mesh.geometry as T.InstancedBufferGeometry).instanceCount > 0) any = true
+    fine.mesh.visible = fine.mesh.geometry.instanceCount > 0 || any
   }
 }

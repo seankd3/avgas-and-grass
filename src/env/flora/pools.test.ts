@@ -1,0 +1,26 @@
+import { expect, it } from 'vitest'
+import { altitude, ecology } from '../../land'
+import { surfaceNoise } from '../weather'
+import { fieldAt, pool } from './pools'
+
+it('reads the very noise the ground shader draws bog pools with', () => {
+  const bytes = surfaceNoise().image.data as Uint8Array
+  for (let k = 0; k < 400; k++) {
+    const i = k * 197 % 512, j = k * 331 % 512
+    expect(Math.abs(255 * fieldAt((i + .5) / 512 - 3, (j + .5) / 512 + 7) - bytes[4 * (j * 512 + i) + 2])).toBeLessThan(1.01)
+  }
+})
+
+it('finds water in the hollows of the bog short of Last Light, and none on a dry slope', () => {
+  let wet = 0, all = 0
+  for (let x = -19100; x < -18700; x += 4) for (let z = 3950; z < 4350; z += 4) {
+    const e = ecology(x, z)
+    if (!e) continue
+    const y = altitude(x, z), grade = Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) / 2
+    all++
+    if (pool(x, z, y, grade, { ...e, canopy: 0 }) > .4) wet++
+    expect(pool(x, z, y, .3, e)).toBe(0)
+  }
+  expect(wet / all).toBeGreaterThan(.01)
+  expect(wet / all).toBeLessThan(.7)
+})

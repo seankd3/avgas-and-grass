@@ -4,7 +4,8 @@ import { altitude, apron, bank, runway, stakedStrip, stripDistance, strips, stri
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { weather } from '../weather'
 import { bluejoint } from './groundGroups'
-import { clump, sward } from './sward'
+import { sward } from './sward'
+import { clump } from './swardPlots'
 import { PlantWind } from './wind'
 
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {

@@ -2,12 +2,13 @@ import { bury, trodLib, trodUniforms } from '../snowCover'
 import { seat } from '../close/seat'
 import { lastSoil } from '../ecology'
 import * as T from 'three'
-import { surveyAltitude, clamp, random, stripDistance, strips } from '../../land'
+import { surveyAltitude, clamp, random } from '../../land'
 import { temporalSurface } from '../../render/post/surface'
 import { discharge, enlist } from '../../roam'
 import { region, workerName } from '../../worldsim'
 import { lanes } from '../lanes'
 import { leafBump, leafLambert, leafShapes, piece, shadeAt, standBeam } from './leaves'
+import { nursery } from './nursery'
 import { landPlots } from './plots'
 import { club, fern, layers, mat, plot, shapes, shrub, stride, tussock, type Plot } from './scrubPlots'
 import { transmission } from './transmission'
@@ -243,7 +244,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     `).replace('#include <begin_vertex>', `
       onSprig=sprig;
       // A wide bush has more leaves, not larger ones.
-      leafRanks=clamp(floor(2.6*root.w+.5),2.,5.);
+      leafRanks=clamp(floor(4.4*root.w+.5),3.,8.);
       // Wind that strips the ground strips what is low on it too.
       snowHeld=snowFrame.w>0. ? snowDepth(root.xz)/snowFrame.w : 1.;
       // A fine blade widens as it nears the size of a pixel.
@@ -251,7 +252,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       stands.xz+=edge*(1.1*smoothstep(3.,11.,distance(cameraPosition,root.xyz)));
       // Snow bears leaves down, and most at the ends of what reaches out.
       float burden=snowFrame.w>0. ? smoothstep(0.,.14,snowFrame.w*snowHeld) : 0.;
-      stands.y*=1.-burden*(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5));
+      // What creeps along the ground goes under it.
+      stands.y*=1.-burden*max(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5),.8*smoothstep(.34,.22,form.x));
       vec3 transformed=vec3(facing*stands.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=stands.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
@@ -273,7 +275,17 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       .replace('#include <color_fragment>', `
         ${T.ShaderChunk.color_fragment}
         // How far inside its edge this point lies, 0 to 1, and how far it stands out of the leaf, in metres.
-        float leafInside=1., leafHeight=0.;
+        float leafInside=1., leafHeight=0., snowOn=0., snowLump=.5;
+        float lying=max(.5*wxSnow,smoothstep(0.,.09,wxLying.x)*snowHeld);
+        if(lying>0.) {
+          // It settles in lumps on what looks up at the sky, and leaves all that hangs or stands bare.
+          vec3 looks=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
+          looks*=dot(looks,vViewPosition)<0. ? -1. : 1.;
+          float up=mix(inverseTransformDirection(looks,viewMatrix).y,.62,smoothstep(12.,40.,length(vViewPosition)));
+          vec3 where=cameraPosition+wxRay;
+          snowLump=textureLod(wxField,where.xz*.9+where.y*.61,0.).b;
+          snowOn=smoothstep(0.,.2,up-1.12+.62*lying+1.5*(snowLump-.5));
+        }
         if(onSprig.z>.5) {
           float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
           vec2 fine=fwidth(onSprig.xy);
@@ -302,7 +314,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             leafInside=clamp(shape,0.,1.);
             // Too small to tell apart, leaves are only a thinner cover.
             float oval=(1.02-.8*along*along-side)*2.;
-            cover=mix(1.,.8,smoothstep(.35,.9,blur));
+            cover=mix(1.,.75,smoothstep(.35,.9,blur));
             shape=mix(shape,oval,smoothstep(.35,.9,blur));
             // A pale rib with veins off it, each leaf folded a little and held its own way, and no two the same.
             float near=1.-smoothstep(.15,.6,blur), veins=1.-smoothstep(.03,.1,blur), vein=fract(2.6*leaf.y-2.2*abs(leaf.x))-.5;
@@ -315,6 +327,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           } else if(onSprig.z<2.5) {
             float own=fract((onSprig.z-2.)*2.5);
             vec4 frond=fernFrond(onSprig.xy,fine,floor(own*97.)/97.);
+            // A load of snow bridges the gaps from one leaflet to the next.
+            frond.x=max(frond.x,min(3.*snowOn-2.+.8*(snowLump-.5),2.*(frondReach(along)-side)-.1));
             leafInside=clamp(4.*frond.x,0.,1.);
             leafHeight=.012*metres*frond.y;
             diffuseColor.rgb*=frond.z;
@@ -329,13 +343,13 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
               // Leaves of a pixel or two run together.
               float blur=smoothstep(.12,.3,3.3*pixel);
               leaf.x=mix(leaf.x,1.-length(onSprig.xy),blur);
-              cover=mix(1.,.62,blur);
+              cover=mix(1.,.75,blur);
               pixel*=mix(3.3,1.,blur);
             } else {
               leaf=vec4(palmLeaf(onSprig.xy,own,pixel),own);
               float blur=smoothstep(.12,.34,pixel);
               leaf.x=mix(leaf.x,.86-length(onSprig.xy-vec2(.12,0.)),blur);
-              cover=mix(1.,.8,blur);
+              cover=mix(1.,.75,blur);
             }
             leafInside=clamp(9.*leaf.x,0.,1.);
             float near=1.-smoothstep(.02,.07,pixel);
@@ -358,7 +372,9 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             diffuseColor.rgb*=side<.24 ? 1.15-1.6*side*side*8.+.25*(thorn-.5) : 1.35;
             leafHeight=metres*.24*sqrt(max(0.,1.-pow(side/.24,2.)));
           }
-          diffuseColor.a*=cover*shape;
+          // The edges stay green.
+          snowOn*=smoothstep(-.1,.3,leafInside+1.2*(snowLump-.5));
+          diffuseColor.a*=mix(cover,1.,snowOn)*shape;
           if(diffuseColor.a<.05) discard;
         }
       `)
@@ -367,21 +383,10 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       // Both faces of a leaf take the light of the crown.
       .replace('#include <normal_fragment_maps>', `
         normal=leafBump(normal*faceDirection,leafHeight);
-        #ifdef WX_CLOUD_LIGHT
-          float lying=max(.5*wxSnow,smoothstep(0.,.09,wxLying.x)*snowHeld);
-          if(lying>0.) {
-            // It settles on what looks up at the sky, in lumps, and leaves the edges and all that hangs bare.
-            float range=length(vViewPosition);
-            vec3 flat_=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
-            flat_*=dot(flat_,vViewPosition)<0. ? -1. : 1.;
-            float up=mix(inverseTransformDirection(flat_,viewMatrix).y,.62,smoothstep(12.,40.,range));
-            vec3 where=cameraPosition+wxRay;
-            float lump=textureLod(wxField,where.xz*.9+where.y*.61,0.).b;
-            float held=smoothstep(.62,.8,.75*up+.7*lump+.3*lying-.12)*smoothstep(.05,.45,leafInside+.4*(lump-.5));
-            diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.15*lying),vec3(.8,.85,.9),held*lying);
-            normal=normalize(mix(normal,leafBump(viewMatrix[1].xyz,.025*lump+.006*min(leafInside,.6)),.7*held));
-          }
-        #endif
+        if(snowOn>0.) {
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.94,.97)*(1.-.2*wxLain.y),snowOn);
+          normal=normalize(mix(normal,leafBump(viewMatrix[1].xyz,.03*snowLump),.75*snowOn));
+        }
       `)
   }
   seat(material, 'root.xyz')
@@ -420,50 +425,16 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return { g, mesh, array, data: house(g, array), near: band[0] * .86 / 1.1, far: band[1] * 1.16 / .9, n: 0 }
   }))
   scene.add(group)
-  // Plots are laid out away from the page, which only copies them. Until one
-  // comes back it stands empty.
-  let worker = typeof Worker === 'undefined' ? undefined :
-    enlist(new Worker(new URL('./scrub.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
-  type Order = { plot: Plot; i: number; j: number; layer: number }
-  const jobs = worker && lanes<Order>(worker, 6)
-  const orders = new Set<Order>()
-  let fresh = false, waited = 0
-  const lay = (i: number, j: number, layer: number) => {
-    if (!worker) return plot(i, j, layers[layer])
-    const empty: Plot = { plants: new Float32Array(), ends: new Uint32Array(shapes.length + 1), low: 0, high: 0 }
-    orders.add({ plot: empty, i, j, layer })
-    return empty
-  }
-  if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<Plot & { id: number; failed?: boolean }>) => {
-      const order = jobs!.settle(data)
-      if (!order) return
-      const { i, j, layer } = order, { pitch } = layers[layer]
-      // The worker does not know of strips the pilot has staked.
-      const staked = strips.some(s => s.staked && stripDistance(s, (i + .5) * pitch, (j + .5) * pitch) < 60 + pitch)
-      const { plants, ends, low, high } = staked ? plot(i, j, layers[layer]) : data
-      Object.assign(order.plot, { plants, ends, low, high })
-      fresh = true
-    }
-    worker.onerror = () => {
-      discharge(worker)?.terminate()
-      worker = undefined
-      orders.clear()
+  const beds = nursery<Plot>('scrub', (i, j, k) => plot(i, j, layers[k]), () => ({ plants: new Float32Array(), ends: new Uint32Array(shapes.length + 1), low: 0, high: 0 }), {
+    pitch: k => layers[k].pitch, reach: k => layers[k].reach,
+    lost() {
       cached = grids()
       last.x = Infinity
-    }
-    material.addEventListener('dispose', () => discharge(worker)?.terminate())
-  }
-  function dispatch() {
-    for (const order of orders) {
-      const { i, j, layer } = order, { pitch, reach } = layers[layer]
-      // Passed by since it was asked for.
-      const gone = Math.max(Math.abs((i + .5) * pitch - last.x), Math.abs((j + .5) * pitch - last.z)) > reach + 2 * pitch
-      if (!gone && !jobs!.send(order, { i, j, layer })) return
-      orders.delete(order)
-    }
-  }
-  const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => lay(i, j, k), worker ? Infinity : l.budget))
+    },
+  })
+  material.addEventListener('dispose', () => beds.close())
+  let waited = 0
+  const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => beds.lay(i, j, k), beds.remote ? Infinity : l.budget, beds.stale))
   let cached = grids(), settled = false, land = region
   const last = new T.Vector3(Infinity, 0, 0)
   // Room for the walk to the next refresh. From the air it can be longer: nothing there is close enough to tell.
@@ -512,7 +483,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   return (eye: T.Vector3, tint: number, bare: boolean, reset: boolean) => {
     group.visible = false
     if (reset) {
-      orders.clear()
+      beds.forget()
       cached = grids()
       last.x = Infinity
     }
@@ -521,11 +492,11 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     material.color.setHex(tint)
     const moved = last.distanceToSquared(eye) > step * step || land !== region
     land = region
-    if (worker) dispatch()
+    beds.send(eye)
     // Gather a few plots that have come back before taking them in.
-    const arrived = fresh && (!jobs!.size || ++waited > 6)
+    const arrived = beds.fresh.size > 0 && (!beds.busy || ++waited > 6)
     if (!moved && settled && !arrived) return
-    fresh = false
+    beds.fresh.clear()
     waited = 0
     const above = eye.y - surveyAltitude(eye.x, eye.z)
     if (moved) {
@@ -541,7 +512,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => take(plot, i * pitch, j * pitch, pitch, reach))
       settled &&= complete
     })
-    if (worker) dispatch()
+    beds.send(eye)
     for (const row of batches) for (const b of row) {
       b.g.instanceCount = b.n / stride
       b.mesh.visible = b.n > 0

@@ -53,6 +53,11 @@ export const leafShapes = /* glsl */ `
     return best;
   }
 
+  // Half the width of a frond: bare below, widest a third of the way up.
+  float frondReach(float at) {
+    return smoothstep(.1,.2,at)*(.42+1.75*min(at,.33))*pow(max(0.,1.-at),.72)*1.24;
+  }
+
   // A whole fern frond: \`at\` runs along the stalk and out to either side.
   // Leaflets are cut into lobes, and taper to a point as the frond does.
   // Gives how far inside, the height, the tone and the share of light it stops.
@@ -60,8 +65,7 @@ export const leafShapes = /* glsl */ `
     float side=abs(at.y), left=at.y>0. ? 1. : 0.;
     float row=24.*at.x-(1.9+1.6*side)*side+.5*left, lot=floor(row), across=row-lot-.5;
     float mid=(lot+.5-.5*left)/24., chance=leafLot(lot+31.*own,left);
-    // Bare below, widest a third of the way up.
-    float reach=smoothstep(.1,.2,mid)*(.42+1.75*min(mid,.33))*pow(max(0.,1.-mid),.72)*1.24*(.9+.16*chance);
+    float reach=frondReach(mid)*(.9+.16*chance);
     float out1=side/max(.02,reach), wide=max(0.,.47*(1.-out1)*(1.+1.5*out1));
     float fine=pixel.y*24.*2.5, lobe=11.*side/max(.2,reach)-1.1*abs(across), part=fract(lobe);
     float tooth=sqrt(max(0.,4.*part*(1.-part))), cut=1.-smoothstep(.3,.85,11.*pixel.y/max(.2,reach));
@@ -71,12 +75,11 @@ export const leafShapes = /* glsl */ `
     float height=1.-pow(abs(across)/max(.05,wide),2.)*.8+cut*.5*(tooth-.7);
     float tone=1.+.34*(chance-.5)+cut*(.26*(tooth-.75)-.22*(1.-smoothstep(.02,.09,abs(across))));
     // Too far to tell one leaflet from the next, only the frond is left, and light comes through it.
-    float blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y), whole=at.x>.13 ? .42+1.75*min(at.x,.33) : 0.;
-    whole=(whole*pow(max(0.,1.-at.x),.72)*1.2-side)*2.;
-    inside=mix(inside,whole,blur);
+    float blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y);
+    inside=mix(inside,2.*(frondReach(at.x)-side),blur);
     float stalk=.034*(1.15-at.x)-side;
     if(stalk>0. && blur<.9 && at.x<.985) return vec4(max(inside,24.*stalk),1.2,1.35-.5*own*(1.-at.x),1.);
-    return vec4(inside,height,mix(tone,.93,blur),mix(1.,.66,blur));
+    return vec4(inside,height,mix(tone,.93,blur),mix(1.,.75,blur));
   }
 `
 

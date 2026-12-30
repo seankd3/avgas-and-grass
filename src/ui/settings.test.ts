@@ -114,6 +114,16 @@ describe('settings that step', () => {
     await answer
     expect(d.page.title).toBe('Keyboard, flying')
   })
+  it('stay closed when the browser answers after the player has left', async () => {
+    for (const out of ['Back', 'B']) {
+      const d = desk(), left = d.page
+      const answer = row(d, 'Full screen')[1]()
+      if (out === 'B') d.press(button.b)
+      else row(d, 'Back')[1]()
+      await answer
+      expect([d.open, d.page]).toEqual([false, left])
+    }
+  })
 })
 
 describe('settings with the keyboard', () => {

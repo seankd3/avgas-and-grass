@@ -17,7 +17,8 @@ import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
 function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = [], blade: number[] = [], habit: number[] = []
-  const shoots = coarse ? 6 : 12
+  // Underfoot the bent leaves of the sparse layer need one more joint, and get it from a low one.
+  const bent = coarse && !tall && !inner, shoots = bent ? 5 : coarse ? 6 : 12
   const rng = random(82409)
   // Spend the extra joint on the recurved leaf. All twelve shoots fit
   // the original vertex budget, including a continuous taper into the ear.
@@ -61,7 +62,10 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       // Keep the tip narrow and the lower fan broad at grazing angles.
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
       pair(0, 0, -sunk, .19, .9, .49)
-      if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
+      if (i < 2 && bent) {
+        pair(.4, .13 * offset, h * .49, .36, .86, .94)
+        pair(.72, .46 * offset, h * .82, .66, .56, 1.22)
+      } else if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
       vertex(1, offset, h, .92, 0, 1.46)
     } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle

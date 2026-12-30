@@ -68,14 +68,14 @@ export const leafShapes = /* glsl */ `
     float row=24.*at.x-(1.9+1.6*side)*side+.5*left, lot=floor(row), across=row-lot-.5;
     float mid=(lot+.5-.5*left)/24., chance=leafLot(lot+31.*own,left);
     float reach=frondReach(mid)*(.9+.16*chance);
-    float out1=side/max(.02,reach), wide=max(0.,.47*(1.-out1)*(1.+1.5*out1));
-    float fine=pixel.y*24.*2.5, lobe=11.*side/max(.2,reach)-1.1*abs(across), part=fract(lobe);
-    float tooth=sqrt(max(0.,4.*part*(1.-part))), cut=1.-smoothstep(.3,.85,11.*pixel.y/max(.2,reach));
+    float out1=side/max(.02,reach), wide=max(0.,.43*(1.-out1)*(1.+1.5*out1));
+    float fine=pixel.y*24.*2.5, lobe=16.*side/max(.2,reach)-2.2*abs(across), part=fract(lobe);
+    float tooth=sqrt(max(0.,4.*part*(1.-part))), cut=1.-smoothstep(.3,.85,16.*pixel.y/max(.2,reach));
     float size=.82+.3*leafLot(floor(lobe),lot+7.*sign(across));
-    float edge=wide*mix(.76,.24+.76*tooth*size,cut);
+    float edge=wide*mix(.72,.16+.84*tooth*size,cut);
     float inside=out1<1. ? edge-abs(across) : -1.;
-    float height=1.-pow(abs(across)/max(.05,wide),2.)*.8+cut*.5*(tooth-.7);
-    float tone=1.+.34*(chance-.5)+cut*(.26*(tooth-.75)-.22*(1.-smoothstep(.02,.09,abs(across))));
+    float height=1.-pow(abs(across)/max(.05,wide),2.)*.8+cut*.25*(tooth-.7);
+    float tone=1.+.34*(chance-.5)+cut*(.12*(tooth-.75)-.24*(1.-smoothstep(.02,.09,abs(across))));
     // Too far to tell one leaflet from the next, only the frond is left, and light comes through it.
     float blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y);
     inside=mix(inside,2.*(frondReach(at.x)-side),blur);

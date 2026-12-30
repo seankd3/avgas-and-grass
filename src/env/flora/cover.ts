@@ -39,7 +39,10 @@ export function groundPlots(
         mesh.instanceMatrix.clearUpdateRanges()
         mesh.instanceMatrix.addUpdateRange(0, 16 * mesh.count)
         mesh.instanceMatrix.needsUpdate = true
-        mesh.boundingSphere ??= new T.Sphere(new T.Vector3().copy(last), coverReach.outer + 12)
+        // The forest leaves an empty mesh where it was, so bring its bounds along.
+        mesh.boundingSphere ??= new T.Sphere()
+        mesh.boundingSphere.center.copy(last)
+        mesh.boundingSphere.radius = coverReach.outer + 12
       }
     },
   })

@@ -152,8 +152,8 @@ it('keeps the middle layer planted across a walking step within the previous sur
   expect(near.children).toHaveLength(5)
   const outer = near.children[1] as typeof near
   expect(meadow.material).toBe(near.material)
-  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
-  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(10)
+  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(23)
+  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(13)
   const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
   const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
   // The original single draw at the two spruce-walk cameras on 85aa75e was

@@ -108,7 +108,8 @@ it('carries a gust downwind at the speed of the wind, and back when the wind tur
 it('bends grass over from a fixed root without stretching it', () => {
   for (const { geometry } of layers) {
     const rest = shoots(geometry, setup(calm).now())
-    expect(rest).toHaveLength(geometry.getAttribute('position').count > 30 ? 12 : 6)
+    const section = geometry.getAttribute('section')
+    expect(rest).toHaveLength(Array.from({ length: section.count }, (_, i) => section.getW(i)).filter(t => t === 1).length)
     let last = 0, dip = 0
     for (const force of [breeze, gale]) {
       const { run } = setup(force)

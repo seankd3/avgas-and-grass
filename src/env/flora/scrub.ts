@@ -104,7 +104,7 @@ export function plantShape(kind: number, level: number) {
   } else if (kind === fern) {
     // One strip to a frond, bent along its stalk and folded down either side of
     // it. The shader cuts the leaflets out, the same ones from near and far.
-    const fronds = [10, 8, 6][level], joints = [6, 3, 2][level], half = .175
+    const fronds = [8, 7, 5][level], joints = [8, 3, 2][level], half = .175
     for (let i = 0; i < fronds; i++) {
       const young = i % 5 === 4, a = i * 2 * Math.PI / fronds + .6 * rng(), c = Math.cos(a), s = Math.sin(a), size = young ? .62 : .82 + .2 * rng()
       const h = size * (young ? 1.1 : .92 + .16 * rng()), far = size * (young ? .22 : .46 + .1 * rng()), roll = .5 * (rng() - .5), bow = .24 * (rng() - .5), own = (Math.floor(97 * rng()) + .5) / 97, dry = rng() ** 3

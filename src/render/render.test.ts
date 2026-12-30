@@ -311,6 +311,10 @@ it('notes every part the passes would draw, however hidden, and puts the scene b
   far.frustumCulled = false
   camp.add(far, unlit)
   scene.add(sun, near, twin, camp)
+  const bed = new T.InstancedMesh(box, leaf, 4)
+  bed.count = 0
+  bed.frustumCulled = false
+  scene.add(bed)
   const drawn: string[] = [], quad = new T.Mesh(box, new T.ShaderMaterial())
   const direct = (_c: unknown, _s: unknown, _g: unknown, m: T.Material, _o: unknown) => void drawn.push(m.type)
   const renderer = {
@@ -329,7 +333,10 @@ it('notes every part the passes would draw, however hidden, and puts the scene b
     quad.frustumCulled = false
     renderer.render(quad, new T.Camera())
   })
-  expect(parts.map((p) => p.material)).toEqual([stone, leaf])
+  expect(parts.map((p) => p.material)).toEqual([stone, leaf, leaf, leaf])
+  // The empty bed is ready for plants with and without colours of their own.
+  expect(parts.slice(2).map((p) => !!(p.object as T.InstancedMesh).instanceColor)).toEqual([false, true])
+  expect(bed.instanceColor).toBe(null)
   // Showing the camp must not light its lamp: that would be a different shader.
   expect(parts.every((p) => p.lights.length === 1 && p.lights[0] === sun)).toBe(true)
   expect(drawn).toEqual(['ShaderMaterial'])

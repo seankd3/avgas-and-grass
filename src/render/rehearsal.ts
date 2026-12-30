@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 
 /** Something a pass would have drawn, and all that its shader depends on. */
 type Part = {
@@ -24,6 +25,16 @@ function kindOf(o: Drawn, geometry: T.BufferGeometry) {
     ...Object.keys(attributes), ...Object.keys(morphAttributes), morphAttributes.position?.length,
   ].join()
 }
+
+const helpers = new Set<T.Mesh>()
+/** Have the shader of a full-screen helper built with the rest, if it first draws only once something comes into view. */
+export function enrol(quad: FullScreenQuad) {
+  const { _mesh: mesh } = quad as unknown as { _mesh: T.Mesh }
+  helpers.add(mesh)
+  return () => void helpers.delete(mesh)
+}
+/** Stands for any texture they draw into. */
+const offscreen = new T.WebGLRenderTarget(1, 1)
 
 /**
  * Run the game's own passes with the whole cast on stage, and note every part they would
@@ -51,9 +62,14 @@ export function rehearse(renderer: T.WebGLRenderer, scene: T.Scene, pass: () => 
   renderer.renderBufferDirect = (camera, stage, geometry, material, object, group) => {
     // The sun's shadow maps are drawn with no scene at all.
     if (stage && stage !== scene) return renderBufferDirect.call(renderer, camera, stage, geometry, material, object, group)
-    const target = renderer.getRenderTarget()
-    const key = [material.uuid, material.side, !stage, !target, lights.map(l => l.type + l.castShadow).join(), kindOf(object as Drawn, geometry)].join(' ')
-    if (!parts.has(key)) parts.set(key, { object, material, side: material.side, lights, target })
+    const target = renderer.getRenderTarget(), drawn = object as Drawn & T.InstancedMesh
+    const note = (o: T.Object3D) => {
+      const key = [material.uuid, material.side, !stage, !target, lights.map(l => l.type + l.castShadow).join(), kindOf(o as Drawn, geometry)].join(' ')
+      if (!parts.has(key)) parts.set(key, { object: o, material, side: material.side, lights, target })
+    }
+    note(object)
+    // Empty so far. Its plants or stones may come with colours of their own.
+    if (drawn.isInstancedMesh && !drawn.count && !drawn.instanceColor) note(Object.create(object, { instanceColor: { value: true } }))
   }
   const restore = bringOut(scene)
   try {
@@ -62,6 +78,10 @@ export function rehearse(renderer: T.WebGLRenderer, scene: T.Scene, pass: () => 
     restore()
     renderer.render = render
     renderer.renderBufferDirect = renderBufferDirect
+  }
+  for (const object of helpers) {
+    const material = object.material as T.Material
+    parts.set(material.uuid, { object, material, side: material.side, lights: [], target: offscreen })
   }
   return [...parts.values()]
 }

@@ -52,6 +52,7 @@ export function arrivals(scene: T.Scene, view: T.Camera, course: Course, clock =
       let fresh = false
       const kind = [object.type, ...Object.keys(mesh.geometry.attributes)].join()
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (!material.visible) continue // only there to be bumped into
         const kinds = programs.get(material) ?? new Set()
         programs.set(material, kinds)
         if (!kinds.has(kind)) fresh = true

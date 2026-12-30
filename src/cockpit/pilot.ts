@@ -134,7 +134,7 @@ const roll: [out: number, up: number, light: number][] = [
   [0.04, -0.012, 0.45], [0.028, -0.001, 0.3],
 ]
 function collar(parent: T.Group, m: T.MeshStandardMaterial) {
-  const [height, w, d] = neck, cols = 45, gap = 0.2, shade: number[] = [], seam: [number, number][] = []
+  const [height, w, d] = neck, cols = 45, gap = 0.2, shade: number[] = []
   const leaf = loft(parent, m, roll.length, cols, (i, j) => {
     const [out, up, light] = roll[i], u = j / (cols - 1), a = Math.PI / 2 + gap + u * 2 * (Math.PI - gap)
     const front = Math.max(0, Math.sin(a)), tip = Math.max(0, 1 - Math.min(u, 1 - u) / 0.12)
@@ -143,11 +143,19 @@ function collar(parent: T.Group, m: T.MeshStandardMaterial) {
     const y = height + up - 0.016 * front * front - 0.014 * tip * fall + 0.0014 * Math.sin(9 * a) * smooth(0, 0.02, out)
     // The wale of the corduroy runs up and over.
     shade.push(light * (0.9 + 0.16 * (j % 2)))
-    seam.push([(out - 0.0365) * 1000 + (i > 11 ? 20 : 0), a * 105])
     return [(w + wide) * Math.cos(a), y, 0.143 - (d + wide) * Math.sin(a), u * 6, i * 0.12]
   })
   dye(leaf, corduroy, i => shade[i])
-  stitch(leaf, 0.12, i => seam[i])
+  // One row, 7 mm in from the edge of the fall.
+  const at = leaf.geometry.attributes.position, a = new T.Vector3(), b = new T.Vector3(), edge = 11
+  const between = (i: number, j: number) => 1000 * a.fromBufferAttribute(at, i).distanceTo(b.fromBufferAttribute(at, j))
+  stitch(leaf, 0.12, i => {
+    const j = i % cols
+    let across = 0, along = 0
+    for (let k = Math.floor(i / cols); k < edge; k++) across += between(k * cols + j, (k + 1) * cols + j)
+    for (let k = 0; k < j; k++) along += between((edge - 1) * cols + k, (edge - 1) * cols + k + 1)
+    return [across - 7, along]
+  })
   // The wool jersey under it.
   const knit: [number, number, number][] = [[-0.03, 0.066, 0.5], [0.012, 0.062, 0.7], [0.034, 0.058, 0.95], [0.043, 0.054, 1.05], [0.047, 0.049, 1.05],
     [0.045, 0.044, 0.85], [0.036, 0.041, 0.45], [0.015, 0.038, 0.16], [-0.01, 0.034, 0.05], [-0.012, 0.001, 0.03]]

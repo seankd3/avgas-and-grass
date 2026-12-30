@@ -149,7 +149,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const stepUp = smooth(0.59, 1.14, t)
     body.visible = t > 0.36
     belt.visible = t > 2.39
-    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.59, eye.z), turn)
+    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.64, eye.z), turn)
     lap.rotation.y = turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg
@@ -183,7 +183,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const turn = smooth(0.32, 1.13, t), down = smooth(1.5, 2.17, t)
     const shift = smooth(0.48, 1.45, t)
     belt.visible = t < 0.32
-    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.54, eye.z), shift)
+    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.61, eye.z), shift)
     lap.rotation.y = -turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg

@@ -108,6 +108,16 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.fillText(miles.toFixed(2), 61, 305, 105)
 }
 
+// Drawn, since not every machine has a typeface with arrows in it.
+function arrow(c: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number, size: number) {
+  c.beginPath()
+  c.moveTo(x + dx * size, y + dy * size)
+  c.lineTo(x - (dx * 0.7 + dy) * size, y - (dy * 0.7 + dx) * size)
+  c.lineTo(x - (dx * 0.7 - dy) * size, y - (dy * 0.7 - dx) * size)
+  c.closePath()
+  c.fill()
+}
+
 function deviation(c: CanvasRenderingContext2D, dtk: number | undefined, track: number | undefined, xtk: number, ete: number | null) {
   // The needle shows where the course lies. Right of track calls for a left correction.
   c.lineWidth = 4
@@ -119,10 +129,7 @@ function deviation(c: CanvasRenderingContext2D, dtk: number | undefined, track: 
   }
   if (dtk !== undefined) {
     c.fillRect(175 - Math.round(clamp(xtk, -1, 1) * 124), 149, 10, 60)
-    if (Math.abs(xtk) > 1) {
-      c.font = 'bold 32px monospace'
-      c.fillText(xtk > 0 ? '◄' : '►', xtk > 0 ? 21 : 339, 190, 32)
-    }
+    if (Math.abs(xtk) > 1) arrow(c, xtk > 0 ? 21 : 339, 179, xtk > 0 ? -1 : 1, 0, 12)
   }
 
   c.font = 'bold 30px monospace'
@@ -226,7 +233,8 @@ function display() {
       c.fillText('NEAREST', 222, 39)
       nearest(c, p)
     } else {
-      c.fillText('▶ ' + target.name.toUpperCase(), 222, 39, 246)
+      arrow(c, 109, 27, 1, 0, 11)
+      c.fillText(target.name.toUpperCase(), 238, 39, 226)
       const { bearing, distance } = course(p, target)
       if (page === 'map') {
         movingMap(c, p, target, distance, facing, water)
@@ -319,7 +327,8 @@ export function gps(parent: T.Group) {
     molded(i === 2 ? amber : key, x, y, 0.026, 0.033, 0.019, 0.009, 0.004)
     print.fillStyle = '#ffffed'
     print.font = 'bold 36px sans-serif'
-    print.fillText(label, 280 + x * 4000, 392 - y * 4000, 110)
+    if (i > 3) arrow(print, 280 + x * 4000, 379 - y * 4000, 0, i === 4 ? -1 : 1, 15)
+    else print.fillText(label, 280 + x * 4000, 392 - y * 4000, 110)
   }
   mesh(unit, new T.PlaneGeometry(0.14, 0.19),
     new T.MeshStandardMaterial({ map: texture(print), alphaTest: 0.35, roughness: 0.91, fog: false }), 0, 0, 0.0306)

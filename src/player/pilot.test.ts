@@ -243,7 +243,7 @@ describe('first-person pilot', () => {
     expect(triangles).toBeLessThan(60000)
     const exit = outKeys(seat, -1.46, 1.66)
     const entry = inKeys(exit.at(-1)!, -1.46, 1.66)
-    const box = new T.Box3(), local = new T.Vector3()
+    const box = new T.Box3(), local = new T.Vector3(), vertex = new T.Vector3()
     let clearance = Infinity
     for (const dir of ['in', 'out'] as const) {
       for (let t = 0; t < climbTime[dir]; t += 0.05) {
@@ -253,10 +253,15 @@ describe('first-person pilot', () => {
         plane.updateMatrixWorld()
         body.traverseVisible(o => {
           if (!(o instanceof T.Mesh)) return
-          if (o instanceof T.SkinnedMesh) o.computeBoundingBox()
-          else if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
-          box.copy(o instanceof T.SkinnedMesh ? o.boundingBox! : o.geometry.boundingBox!)
           o.worldToLocal(camera.getWorldPosition(local))
+          if (o instanceof T.SkinnedMesh) {
+            // One box round a bent arm holds the eye as well, so ask the cloth itself.
+            for (let i = 0; i < o.geometry.attributes.position.count; i += 7)
+              clearance = Math.min(clearance, o.getVertexPosition(i, vertex).distanceTo(local))
+            return
+          }
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+          box.copy(o.geometry.boundingBox!)
           clearance = Math.min(clearance, box.distanceToPoint(local) * Math.min(1, o.scale.z))
         })
       }

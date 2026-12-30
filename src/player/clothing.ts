@@ -216,7 +216,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   const pos: number[] = [], uv: number[] = [], color: number[] = [], seam: number[] = [], bones: number[] = [], weight: number[] = [], index: number[] = []
   const p = new T.Vector3(), t = new T.Vector3(), up = tailor.up.clone(), side = new T.Vector3(), before = dirs[0].clone(), q = new T.Quaternion()
   const bends = [0, 1].map(k => dirs[k + 1].clone().sub(dirs[k]))
-  const cloth = new T.Color(tailor.color), worn = cloth.clone().lerp(new T.Color(0xb9bcb8), 0.45), shade = new T.Color()
+  const cloth = new T.Color(tailor.color), worn = cloth.clone().lerp(new T.Color(0x9fabb4), 0.34), shade = new T.Color()
   up.addScaledVector(before, -up.dot(before)).normalize()
   stations.forEach((s, i) => {
     const bone = s < joints[0] ? 0 : s < joints[1] ? 1 : 2

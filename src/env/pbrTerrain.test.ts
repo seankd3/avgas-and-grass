@@ -557,6 +557,8 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
   // The print of the rock jumps from block to block. Snow must not be cut off with it.
   const snowline = highCountry.slice(highCountry.indexOf('float laidCav'), highCountry.indexOf('stone *= 1.-.22*bareRib'))
   expect(snowline).not.toMatch(/midPbr|finePbr|rockCav/)
+  // Nor may anything be judged by the flat face of a single triangle, or it comes out as a chequerboard.
+  expect(terrainSource + highCountry).not.toMatch(/cross\(drawnD|facet\.y/)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {

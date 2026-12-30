@@ -116,6 +116,12 @@ export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1
 // rate it builds rudder against a steady slip (per radian per second).
 const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate: 10, hold: 6 }
 
+// The feet on held brakes, tuned on this model by stopping from 10 to 40 kt on both tyres, the stick
+// at rest and held back (tests/brakes.test.ts): the tailwheel's height off the ground at which they
+// begin to let up and are off, m, how far ahead they feel it coming, s, over its arm, m; and how
+// hard the heels and the pedals check a swing, per rad/s, and how fast they bring it back, 1/s.
+const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 1, heel: 8, pedal: 3 }
+
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
 // rocks onto the heel of the pedal being pushed. Even at full rudder the other heel keeps a third,
@@ -211,7 +217,7 @@ export class Plane {
   moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
   // The air model's working state, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
+  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; tailUp: number; course?: number; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -313,6 +319,7 @@ export class Plane {
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
         track: new Damage.Tracker(),
         hulls: new Float.Floats(),
+        tailUp: 0, // the tailwheel's height off the ground as of the last step, m
         stream: { x: 0, z: 0 },
         met: { wading: false, impact: 0 },
         // The water and the bed under a keel.
@@ -588,8 +595,25 @@ export class Plane {
     const craft = this.craft
     const mass = ms.mass
     const weight = mass * g
-    // The brakes work the wheels only; power against one held wheel pivots the plane around it.
+    // The pilot's feet: the pedals, or the stick's sideways push on its own at a taxi, when the
+    // ailerons have no air to work with and a turn is all it can mean.
+    let rudder = clamp(c.rudder, -1, 1)
+    if (this.ground) rudder = clamp(rudder + clamp(c.roll, -1, 1) * (1 - smooth(0.02, 0.3, Math.abs(rudder))) * (1 - smooth(6, 9, this.groundSpeed)), -1, 1)
+    // The brakes work the wheels only; power against one held wheel pivots the plane around it. A
+    // button is all or nothing, so the feet do with it what a pilot's do: let up as the tail comes
+    // off the ground, unless the stick is pushed for that, and with the pedals even check each swing
+    // with the other heel and a little rudder before it grows into a ground loop.
+    const even = this.ground && !this.floats && this.gear.brake ? 1 - smooth(0.02, 0.3, Math.abs(rudder)) : 0
     const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
+    const both = even * Math.min(heels[0], heels[1])
+    if (!both) this.sim.course = undefined
+    const course = (this.sim.course ??= this.heading)
+    const swing = both * (this.yawRate + heavy.hold * (this.heading - course))
+    const tail = this.sim.tailUp - heavy.lead * heavy.arm * this.pitchRate
+    const press = 1 - smooth(heavy.light, heavy.off, tail) * smooth(-0.8, -0.2, c.pitch)
+    heels[0] *= press * clamp(1.03 + heavy.heel * swing)
+    heels[1] *= press * clamp(1.03 - heavy.heel * swing)
+    rudder = clamp(rudder - heavy.pedal * swing, -1, 1)
     this.brakes = this.brakes.map((b, i) => toward(b, clamp(heels[i]), dt * (heels[i] > b ? 4 : 6)))
     const brakes = [...this.brakes, 0]
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
@@ -602,7 +626,6 @@ export class Plane {
     // more of it slow, where the down aileron's drag yaws the nose away hardest. Then it trims out
     // the slip that is left, steady slip included. The pilot's own rudder takes over from it
     // smoothly, for a slip or a skid on purpose.
-    let rudder = clamp(c.rudder, -1, 1)
     const k = coordination
     const assist = this.coordinate && !this.ground ? (1 - smooth(0.02, 0.3, Math.abs(rudder))) * smooth(10, 18, this.speed) : 0
     if (assist > 0) {
@@ -814,6 +837,7 @@ export class Plane {
         const ground = top > bed ? bed
           : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) + this.going[i].rise - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
+        if (i === 2) this.sim.tailUp = Math.max(0, -x)
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
         // Standing it works its way in. Rolling, it meets new ground every hand's breadth.

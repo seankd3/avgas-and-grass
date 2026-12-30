@@ -110,9 +110,9 @@ export type Point = keyof typeof layout
 const pointNames = Object.keys(layout) as Point[]
 const hard: Record<Point, Hard> = layout
 export const points = hard
-// What a point gives before it yields, tubes flexing and turf denting (m), and how fast the ground
-// lifts out a point that is still in it (m/s). The second is all the bounce a wreck has. Judgement.
-const give = 0.03,
+// How stiff the structure is before it yields, N/m, and how fast the ground lifts out a point that is
+// still in it, m/s. The second is all the bounce a wreck has. Judgement.
+const stiffness = 2e6,
   settling = 0.8,
   folded = 3 // times its strength, what a point holds once it folds no further: past that the ground gives
 
@@ -552,7 +552,7 @@ export function contacts(s: State, t: Tracker, c: Contact) {
       for (let k = 0; k < 3; k++) force[k] *= scale
       force[1] += floating
       const closing = -(v[0] * inward[0] + v[1] * inward[1] + v[2] * inward[2]) * c.dt
-      const driven = solid > 0 ? (solid - give) / Math.max(0.3, inward[1]) : closing
+      const driven = solid > 0 ? (solid - strength / stiffness) / Math.max(0.3, inward[1]) : closing
       const yieldBy = clamp(driven, 0, spare)
       if (yieldBy > 0) {
         s.crush[into] += yieldBy

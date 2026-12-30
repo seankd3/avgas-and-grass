@@ -13,6 +13,40 @@ import type { Dent, State } from '../sim/damage'
 // map to (right, up, −forward).
 const toModel = (b: readonly number[], out = new T.Vector3()) => out.set(b[2], b[1], -b[0])
 
+// Silver cloth tape: a plastic face over a coarse scrim, ruckled where it was pulled on, its edges
+// grey with the dirt they collect.
+function ductTape() {
+  const c = canvas(256, 128), rng = random(61)
+  c.fillStyle = '#c3c5c5'
+  c.fillRect(0, 0, 256, 128)
+  for (let x = 0; x < 256; x += 4) {
+    c.fillStyle = x % 8 ? '#7f838526' : '#ffffff2c'
+    c.fillRect(x, 0, 1.5, 128)
+  }
+  for (let y = 0; y < 128; y += 6) {
+    c.fillStyle = '#7f83851c'
+    c.fillRect(0, y, 256, 1.5)
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = rng() * 256, y = rng() * 128, l = 10 + rng() * 40
+    for (const [d, ink] of [[0, '#5d616466'], [1.6, '#ffffff70']] as const) {
+      c.strokeStyle = ink
+      c.lineWidth = 1.4
+      c.beginPath()
+      c.moveTo(x, y + d)
+      c.quadraticCurveTo(x + rng() * 8, y + l * 0.5, x + (rng() - 0.5) * 14, y + l + d)
+      c.stroke()
+    }
+  }
+  for (const y of [0, 124]) {
+    c.fillStyle = '#4a443a66'
+    c.fillRect(0, y, 256, 4)
+  }
+  const map = texture(c)
+  map.wrapS = T.RepeatWrapping
+  return new T.MeshStandardMaterial({ map, roughness: 0.46, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })
+}
+
 type Skin = {
   mesh: T.Mesh
   position: Float32Array // as built
@@ -164,17 +198,87 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   }
 
   // Torn fabric: a flap of doped linen peeled back from a dark hole, beating in the slipstream.
-  // Taped, a strip of grey duct tape over the hole instead.
+  // Taped, two strips of silver duct tape rubbed down over the hole instead.
   const tearGroup = new T.Group()
   tearGroup.name = 'Damage: tears'
   root.add(tearGroup)
   const hole = new T.MeshStandardMaterial({ color: 0x0b0a08, roughness: 1, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })
-  const tape = new T.MeshStandardMaterial({ color: 0x8d8f8c, roughness: 0.5, metalness: 0.3, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })
+  const tape = ductTape()
   const linen = m.linen.clone()
   linen.side = T.DoubleSide
   type Flap = { pivot: T.Group; phase: number; wing: boolean }
   let flaps: Flap[] = []
   let tearKey = ''
+  // The skin as it stands now round a tear, seen square on from outside: from above for a wing, from
+  // the side for the fuselage. Gives the outermost sheet at a place on that view, and which way it faces.
+  function facing(at: T.Vector3, wing: boolean, reach: number) {
+    const side = Math.sign(at.x) || 1, near: number[] = []
+    const view = (arr: ArrayLike<number>, i: number) => (wing ? [arr[i], arr[i + 2], arr[i + 1]] : [arr[i + 2], arr[i + 1], arr[i] * side])
+    const [ca, cb] = view([at.x, at.y, at.z], 0)
+    for (const { mesh, box } of skins) {
+      if (mesh.geometry.index || (mesh.material as T.Material).transparent) continue
+      if (!box.intersectsSphere(new T.Sphere(at, reach + 0.6))) continue
+      const arr = mesh.geometry.getAttribute('position').array as Float32Array
+      for (let i = 0; i < arr.length; i += 9) {
+        if (Math.abs(arr[i] - at.x) + Math.abs(arr[i + 1] - at.y) + Math.abs(arr[i + 2] - at.z) > 3 * reach + 1) continue
+        const [a, b, c] = [view(arr, i), view(arr, i + 3), view(arr, i + 6)]
+        if (Math.min(a[0], b[0], c[0]) > ca + reach || Math.max(a[0], b[0], c[0]) < ca - reach) continue
+        if (Math.min(a[1], b[1], c[1]) > cb + reach || Math.max(a[1], b[1], c[1]) < cb - reach) continue
+        near.push(...a, ...b, ...c)
+      }
+    }
+    return (u: number, v: number) => {
+      let best: { p: T.Vector3; n: T.Vector3 } | undefined, high = wing ? at.y - 0.4 : 0.02
+      for (let i = 0; i < near.length; i += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = near.slice(i, i + 9)
+        const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+        // Nearly edge on: a rib's end or a tube's flank, never the skin.
+        if (Math.abs(d) < 1e-9 || Math.abs(d) < 0.5 * Math.hypot((by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), d)) continue
+        const s = ((u - ax) * (cy - ay) - (cx - ax) * (v - ay)) / d, t = ((bx - ax) * (v - ay) - (u - ax) * (by - ay)) / d
+        if (s < -1e-4 || t < -1e-4 || s + t > 1.0001) continue
+        const h = az + s * (bz - az) + t * (cz - az)
+        if (h <= high) continue
+        high = h
+        const n = new T.Vector3(-((bz - az) * (cy - ay) - (cz - az) * (by - ay)) / d, -((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / d, 1).normalize()
+        best = wing ? { p: new T.Vector3(u, h, v), n: new T.Vector3(n.x, n.z, n.y) } : { p: new T.Vector3(h * side, v, u), n: new T.Vector3(n.z * side, n.y, n.x) }
+      }
+      return best
+    }
+  }
+  // A strip laid on the skin from its middle out. Past the skin's edge it is cut off short.
+  function strip(skinAt: ReturnType<typeof facing>, u: number, v: number, long: number, wide: number, turn: number, lift: number) {
+    const cols = 17, rows = 5, half = (cols - 1) / 2, mid = (rows - 1) / 2
+    const position: number[] = [], normal: number[] = [], uv: number[] = [], index: number[] = []
+    const hit = (i: number, j: number) => {
+      const a = ((i - half) / (cols - 1)) * long, b = ((j - mid) / (rows - 1)) * wide
+      return skinAt(u + a * Math.cos(turn) - b * Math.sin(turn), v + a * Math.sin(turn) + b * Math.cos(turn))
+    }
+    for (let i = 0; i < cols; i++)
+      for (let j = 0; j < rows; j++) {
+        let on = hit(i, j)
+        for (let k = i, l = j; !on && (k !== half || l !== mid); ) {
+          if (k !== half) k += Math.sign(half - k)
+          else l += Math.sign(mid - l)
+          on = hit(k, l)
+        }
+        if (!on) return undefined
+        // Tape bridges the weave and lifts in small ruckles where it was pulled on.
+        const ruck = 0.0007 * Math.sin(i * 2.4 + j * 0.9 + turn * 5)
+        position.push(...on.p.addScaledVector(on.n, lift + ruck).toArray())
+        normal.push(...on.n.toArray())
+        uv.push(((i / (cols - 1)) * long) / 0.2, j / (rows - 1))
+        const k = i * rows + j
+        if (i && j) index.push(k - rows - 1, k - 1, k, k - rows - 1, k, k - rows)
+      }
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+    g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    g.setIndex(index)
+    const piece = new T.Mesh(g, tape)
+    piece.receiveShadow = true
+    return piece
+  }
   function buildTears(tears: State['tears']) {
     for (const o of [...tearGroup.children]) {
       tearGroup.remove(o)
@@ -184,37 +288,49 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     tears.forEach((t, n) => {
       const at = toModel(t.at)
       const wing = Math.abs(t.at[2]) > 0.6
+      const skinAt = facing(at, wing, t.size + 0.5)
+      // The record says roughly where. Put it on the skin, higher up the side if the belly has curved away.
+      const u = wing ? at.x : at.z
+      let v = wing ? at.z : at.y, on = skinAt(u, v)
+      for (let k = 0; !on && !wing && k < 12; k++) on = skinAt(u, (v += 0.04))
+      if (on && !wing) for (let k = 0; k < 3 && skinAt(u, v + 0.05) && !skinAt(u, v - 0.12); k++) on = skinAt(u, (v += 0.05))
       const spot = new T.Group()
-      spot.position.copy(at)
-      // Wing tears lie on the top skin; fuselage tears on the side, facing out.
-      if (wing) spot.position.y += 0.004
-      else spot.rotation.set(0, (Math.sign(t.at[2]) * Math.PI) / 2, 0)
-      tearGroup.add(spot)
-      const flat = new T.Group()
-      if (wing) flat.rotation.x = -Math.PI / 2
-      spot.add(flat)
+      const n0 = on?.n ?? (wing ? new T.Vector3(0, 1, 0) : new T.Vector3(Math.sign(t.at[2]), 0, 0))
+      spot.position.copy(on?.p ?? at).addScaledVector(n0, 0.004)
+      // Its own y runs forward on a wing and up on a side, along the skin.
+      const y = new T.Vector3(0, wing ? 0 : 1, wing ? -1 : 0).addScaledVector(n0, -(wing ? -n0.z : n0.y)).normalize()
+      spot.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(y.clone().cross(n0), y, n0))
       if (t.taped) {
-        const strip = new T.Mesh(new T.PlaneGeometry(t.size * 1.15, t.size * 0.42), tape)
-        strip.rotation.z = (n % 3) * 0.4 - 0.4
-        flat.add(strip)
-        const cross = new T.Mesh(new T.PlaneGeometry(t.size * 0.9, t.size * 0.3), tape)
-        cross.rotation.z = strip.rotation.z + 1.2
-        cross.position.z = 0.001
-        flat.add(cross)
+        const turn = (n % 3) * 0.4 - 0.4
+        for (const [long, wide, angle, lift] of [[1.15, 0.36, turn, 0.0016], [0.9, 0.3, turn + 1.2, 0.0026]]) {
+          const piece = strip(skinAt, u, v, t.size * long, Math.min(0.12, t.size * wide), angle, lift)
+          if (piece) tearGroup.add(piece)
+        }
         return
       }
-      const gap = new T.Mesh(new T.CircleGeometry(t.size * 0.42, 9), hole)
+      tearGroup.add(spot)
+      const gap = new T.Mesh(new T.CircleGeometry(t.size * 0.42, 13), hole)
       gap.scale.y = 0.6
-      flat.add(gap)
+      const ragged = gap.geometry.getAttribute('position')
+      for (let i = 1; i < ragged.count; i++) {
+        const f = 0.8 + 0.2 * Math.sin(i * 2.7 + n)
+        ragged.setXY(i, ragged.getX(i) * f, ragged.getY(i) * f)
+      }
+      spot.add(gap)
       // The flap is hinged on its forward edge so the air lifts and beats it.
       const pivot = new T.Group()
       pivot.position.set(0, t.size * 0.25, 0.002)
-      flat.add(pivot)
-      const piece = new T.Mesh(new T.PlaneGeometry(t.size * 0.8, t.size * 0.55, 3, 2), linen)
+      spot.add(pivot)
+      const piece = new T.Mesh(new T.PlaneGeometry(t.size * 0.8, t.size * 0.55, 6, 5), linen)
       piece.position.y = -t.size * 0.27
       const g = piece.geometry.getAttribute('position') as T.BufferAttribute
       const rng = random(77 + n)
-      for (let i = 0; i < g.count; i++) g.setZ(i, (rng() - 0.5) * 0.02)
+      for (let i = 0; i < g.count; i++) {
+        const free = 0.5 - g.getY(i) / (t.size * 0.55)
+        // Frayed along the free edge, and curled where the dope has let go.
+        g.setXYZ(i, g.getX(i) * (1 - 0.35 * free), g.getY(i) + free * rng() * 0.09 * t.size, 0.16 * t.size * free * free + (rng() - 0.5) * 0.012)
+      }
+      piece.geometry.computeVertexNormals()
       piece.castShadow = true
       pivot.add(piece)
       flaps.push({ pivot, phase: n * 1.7, wing })
@@ -288,6 +404,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       o.traverse((x) => (x as T.Mesh).geometry?.dispose())
     }
     hole.dispose()
+    tape.map?.dispose()
     tape.dispose()
     linen.dispose()
   }

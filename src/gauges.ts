@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Plane } from './flight'
 import { ft, kt, rad } from './flight'
 import { clamp } from './land'
-import { box, mesh, rod } from './shapes'
+import { box, knob, mesh, rod } from './shapes'
 import { canvas, texture, type Finishes } from './cockpit/materials'
 import type { Readout } from './systems'
 
@@ -57,9 +57,14 @@ function faces() {
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   function print(text: string, x: number, y: number, size: number, width = 110, color = ivory) {
+    c.save()
+    c.translate(x, y)
+    // Instrument lettering is narrow. Squeeze the plain face every machine has.
+    c.scale(0.84, 1)
     c.fillStyle = color
     c.font = 'bold ' + size + 'px sans-serif'
-    c.fillText(text, x, y, width)
+    c.fillText(text, 0, 0, width)
+    c.restore()
   }
   function band(a: number, b: number, color: string, r = 114) {
     c.beginPath()
@@ -77,9 +82,9 @@ function faces() {
       const width = i % major ? 2.1 : 4.1
       c.fillRect(-width / 2, -111, width, i % major ? 9 : 20)
       if (i % major === 0) {
-        c.translate(0, -74)
+        c.translate(0, -76)
         c.rotate(-a)
-        print(label(i), 0, 0, 24, 46)
+        print(label(i), 0, 0, 22, 46)
       }
       c.restore()
     }
@@ -111,27 +116,29 @@ function faces() {
         (j) => String(j * 2),
         10,
       )
-      print('AIRSPEED', 0, -32, 14)
-      print('KNOTS', 0, 35, 17)
+      // Legends stand where no hand rests: here in the gap under the scale.
+      print('AIRSPEED', 0, 44, 11.5)
+      print('KNOTS', 0, 58, 11.5)
     } else if (i === 1) {
       ticks(
         49,
         (j) => dial.altitude(j * 20),
         (j) => String(j / 5),
       )
-      print('ALT', 0, -34, 17)
-      print('FEET', 0, 33, 16)
+      print('ALT', -39, 0, 14)
+      print('FEET', 40, 0, 14)
     } else if (i === 2) {
       ticks(
         40,
         (j) => dial.climb((j - 20) * 100),
         (j) => String(Math.abs(j - 20)),
       )
-      print('UP', -34, -22, 13)
-      print('DN', -34, 23, 13)
-      print('VERTICAL', 14, -32, 12, 68)
-      print('SPEED', 16, -19, 12, 50)
-      print('100 FT/MIN', 15, 34, 13, 72)
+      print('UP', -42, -20, 12)
+      print('DN', -42, 21, 12)
+      print('VERTICAL', 14, -38, 11)
+      print('SPEED', 14, -26, 11)
+      print('100 FT', 14, 27, 11)
+      print('PER MIN', 14, 39, 11)
     } else if (i === 3) {
       // O-320-A2B (TCDS E-274): green 500 to 2,700 rpm, red line at 2,700.
       band(dial.rpm(500), dial.rpm(2700), green)
@@ -142,17 +149,18 @@ function faces() {
         (j) => String(j / 2),
         10,
       )
-      print('RPM', 0, -37, 19)
-      print('× 100', 0, -19, 14)
-      c.fillStyle = '#080a0b'
-      c.fillRect(-45, 24, 90, 23)
+      print('RPM', 0, -40, 16)
+      print('× 100', 0, -26, 11)
+      // The hour drums sit low in the gap, clear of the hand at rest.
+      c.fillStyle = '#050607'
+      c.fillRect(-31, 41, 62, 18)
       for (const [digit, number] of [...'08642'].entries()) {
-        const x = (digit - 2) * 17
-        c.fillStyle = digit === 4 ? ivory : '#10100e'
-        c.fillRect(x - 8, 26, 16, 19)
-        print(number, x, 36, 17, 15, digit === 4 ? '#181815' : ivory)
+        const x = (digit - 2) * 12
+        c.fillStyle = digit === 4 ? ivory : '#17171a'
+        c.fillRect(x - 5.6, 42.5, 11.2, 15)
+        print(number, x, 50.5, 13, 15, digit === 4 ? '#181815' : ivory)
       }
-      print('HOURS', 0, 58, 11)
+      print('HOURS', 0, 67, 9.5)
     } else if (i === 4) {
       // Lycoming O-320 limits: oil 75 to 245 °F, red line 245; pressure 60 to 90 psi, red
       // lines at 25 (idle minimum) and 100.
@@ -173,8 +181,10 @@ function faces() {
         (j) => String(j * 5),
         10,
       )
-      print('OIL TEMP °F', 0, -34, 14)
-      print('PRESS PSI', 0, 33, 14)
+      print('OIL TEMP', 0, -43, 11)
+      print('°F', 0, -30, 11)
+      print('PSI', 0, 31, 11)
+      print('OIL PRESS', 0, 44, 11)
     } else {
       ticks(
         12,
@@ -184,7 +194,7 @@ function faces() {
       )
       print('−', -62, 18, 34)
       print('+', 62, 18, 34)
-      print('AMPERES', 0, 38, 22, 150)
+      print('AMPERES', 0, 42, 19, 150)
     }
     // The deep bezel keeps skylight off the rim of every face.
     const well = c.createRadialGradient(0, 5, 78, 0, 0, 128)
@@ -245,8 +255,8 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
     rod(fixed, m.rim, [x, 0, 0.007], [x, 0, 0.013], 0.0055, 0.005, 16)
     rod(fixed, m.metal, [x, 0, 0.013], [x, 0, 0.014], 0.002)
     if (i === 1 || i === 3) {
-      rod(fixed, m.rim, [x - 0.039, -0.036, 0.008], [x - 0.039, -0.036, 0.026], 0.006, 0.007)
-      rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.027], 0.004)
+      knob(fixed, m.rim, [x - 0.039, -0.036, 0.008], [x - 0.039, -0.036, 0.026], 0.006, 0.007)
+      rod(fixed, m.metal, [x - 0.039, -0.036, 0.026], [x - 0.039, -0.036, 0.0264], 0.004)
     }
   }
   // Each hand drops a thin shadow on its face, down and right of the windshield
@@ -255,8 +265,8 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const shadows: [T.Mesh, T.Mesh][] = []
   function hand(index: number, short = false) {
     // Flat, counterbalanced hands with fine tips that leave the scale visible.
-    const w = short ? 0.0034 : 0.0017,
-      length = short ? 0.024 : 0.04
+    const w = short ? 0.0024 : 0.0016,
+      length = short ? 0.0235 : 0.04
     const profile = [
       [-0.002, -0.009],
       [0.002, -0.009],
@@ -342,7 +352,7 @@ export function gauges(panel: T.Group, fixed: T.Group, m: Finishes) {
   const needle = new T.CylinderGeometry(0.0005, 0.0016, 0.026, 6)
   needle.translate(0, 0.008, 0)
   const ammeter = mesh(panel, needle, enamel, ax, ay, 0.008)
-  const trim = box(panel, orange, 0.314, 0, 0.007, 0.017, 0.004, 0.004)
+  const trim = box(panel, orange, 0.3058, 0, 0.007, 0.017, 0.004, 0.004)
   // The engine gauges, airspeed, altimeter and VSI read src/systems' readout.
   return (p: Plane, s: Readout, trimPosition: number) => {
     const n = needles(p, s)

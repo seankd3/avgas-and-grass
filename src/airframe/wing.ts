@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { box, group, mesh, rod, sphere } from '../shapes'
+import { block, box, group, knob, mesh, rod, sphere } from '../shapes'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { baseRelief } from './finish'
@@ -226,6 +226,27 @@ export function fairing(
   })
 }
 
+// The front of a sealed-beam lamp: a shallow dish of glass pressed into vertical flutes over the
+// silvered bowl, with the filament's shield in the middle.
+function lens() {
+  const rings = 10, around = 48, pos: number[] = [], uv: number[] = [], index: number[] = []
+  for (let i = 0; i <= rings; i++)
+    for (let j = 0; j <= around; j++) {
+      const r = (0.0445 * i) / rings, a = (j / around) * 2 * Math.PI, x = r * Math.cos(a), y = r * Math.sin(a)
+      const flute = 0.0011 * Math.cos((x / 0.0445) * 9 * Math.PI) * T.MathUtils.smoothstep(r, 0.008, 0.016) * (1 - T.MathUtils.smoothstep(r, 0.039, 0.044))
+      pos.push(x, y, -0.009 * (1 - (r / 0.0445) ** 2) - flute - 0.004 * (1 - T.MathUtils.smoothstep(r, 0.004, 0.009)))
+      uv.push(0.5 + x * 11, 0.5 + y * 11)
+      const k = i * (around + 1) + j
+      if (i && j) index.push(k - around - 2, k, k - 1, k - around - 2, k - around - 1, k)
+    }
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  return g
+}
+
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
@@ -336,9 +357,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     // quarter-turn buttons and their pressed perimeter.
     for (const x of [1.44, 2.57, 3.75, 4.43]) {
       const { y, z } = section(x, 0.634, -1)
-      rod(body, m.yellow, [s * x, y + 0.009, z], [s * x, y - 0.006, z], 0.078, 0.071, 24)
+      knob(body, m.yellow, [s * x, y + 0.009, z], [s * x, y - 0.004, z], 0.078, 0.076, 0.0035)
       for (const dx of [-0.052, 0.052])
-        rod(body, m.metal, [s * x + dx, y - 0.006, z], [s * x + dx, y - 0.009, z], 0.005, 0.004, 7)
+        rod(body, m.metal, [s * x + dx, y - 0.004, z], [s * x + dx, y - 0.0065, z], 0.005, 0.004, 12)
     }
     // Underwing tiedown ring and the welded saddle around its upper half.
     const tiedown = section(3.548, 0.19, -1)
@@ -364,16 +385,34 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     for (const { t, anchor, end } of liftStruts(s)) {
       const z = end[2]
       const at = (f: number) => anchor.map((v, i) => v + (end[i] - v) * f)
-      const spar = rod(body, m.yellow, at(0.022), at(0.987), 0.022, 0.023, 14)
+      const spar = knob(body, m.yellow, at(0.022), at(0.975), 0.022, 0.023, 0.006)
       spar.scale.z = 1.92
-      for (const f of [0, 0.967]) {
-        rod(body, m.rim, at(f), at(f + 0.033), 0.021)
-        rod(body, m.metal, at(f + 0.009), at(f + 0.015), 0.026)
+      rod(body, m.rim, at(0), at(0.033), 0.021)
+      rod(body, m.metal, at(0.009), at(0.015), 0.026)
+      // The upper end: a machined fork screwed into the tube, bolted to the lug that comes down from
+      // the spar through a doubler on the skin.
+      rod(body, m.metal, at(0.972), at(0.983), 0.0155, 0.0135)
+      knob(body, m.metal, at(0.974), at(0.9772), 0.0195)
+      for (const d of [-0.013, 0.013]) {
+        const [a, b] = [at(0.982), at(1.0005)]
+        const ear = block(body, m.metal, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z + d, Math.hypot(b[0] - a[0], b[1] - a[1]), 0.027, 0.006, 0.002)
+        ear.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0])
+      }
+      {
+        const { y } = section(3.635, t, -1)
+        knob(body, m.rim, [s * 3.635, y + 0.03, z], [s * 3.605, y - 0.022, z], 0.0165, 0.0165, 0.005).scale.z = 0.42
+        const plate = block(body, m.yellow, s * 3.625, section(3.625, t, -1).y - 0.0005, z, 0.1, 0.005, 0.09, 0.002)
+        plate.rotation.z = s * dihedral
       }
       // Fork ears, transverse pins, and hex heads bolt the lift struts
       // to the spar lugs. Keep them on the spar side of the flap gap.
-      for (const f of [0.018, 0.98]) {
+      for (const f of [0.018, 0.9955]) {
         const [x, y, z] = at(f)
+        if (f > 0.5) {
+          for (const d of [-1, 1]) rod(body, m.metal, [x, y, z + d * 0.0165], [x, y, z + d * 0.024], 0.0105, 0.0105, 6)
+          rod(body, m.rim, [x, y, z - 0.028], [x, y, z + 0.028], 0.0055)
+          continue
+        }
         for (const d of [-0.023, 0.023]) {
           rod(body, m.metal, [x, y, z + d], [x - s * 0.043, y - 0.019, z + d], 0.011, 0.01, 7)
           rod(body, m.metal, [x, y, z + d], [x, y, z + 1.36 * d], 0.012, 0.012, 6)
@@ -392,23 +431,37 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     rod(body, m.yellow, joints[0], joints[1], 0.011)
     if (s < 0) {
       const h = anchors.landing.y
-      box(body, m.rim, -3.98, h - 0.003, leadingZ + 0.008, 0.38, 0.096, 0.029)
+      // A moulded pod let into the leading edge. Two sealed-beam lamps sit in its dark well, each in
+      // a sprung ring, behind a clear cover that carries on the pod's own curve.
+      const face = leadingZ - 0.03
+      const ring = (grow: number, z: number, j: number): [number, number] => {
+        const a = (j * Math.PI) / 24, c = Math.cos(a), d = Math.sin(a)
+        const w = 0.178 + grow, tall = 0.05 + grow
+        const r = ((Math.abs(c) / w) ** 5 + (Math.abs(d) / tall) ** 5) ** -0.2
+        return [-3.98 + r * c, h + r * d + 0.04 * Math.max(0, z - face)]
+      }
+      const shell = [[0.022, 0.1], [0.018, 0.06], [0.012, 0.03], [0.007, 0.012], [0.003, 0.004], [0, 0], [-0.003, 0.0005]]
+      loft(body, m.yellow, shell.length, 49, (i, j) => [...ring(shell[i][0], face + shell[i][1], j), face + shell[i][1], i / 6, j / 48])
+      loft(body, m.rim, 3, 49, (i, j) => {
+        const [x, y] = ring(-0.003, face, j), f = i === 2 ? 0 : 1
+        return [-3.98 + (x + 3.98) * f, h + (y - h) * f, i ? face + 0.034 : face, i / 2, j / 48]
+      })
+      const cover = [[-0.004, 0.001], [-0.007, -0.004], [-0.014, -0.0085], [-0.026, -0.011], [-0.05, -0.012]]
+      loft(body, m.glass, cover.length, 49, (i, j) => {
+        const [grow, d] = cover[i], [x, y] = ring(Math.max(grow, -0.0499), face, j)
+        return [i === 4 ? -3.98 + (x + 3.98) * 0.6 : x, y, face + d, i / 4, j / 48]
+      })
       for (const { x } of anchors.landingLamps) {
-        sphere(body, m.glass, x, h, leadingZ - 0.022, 0.061, 0.044, 0.014)
-        for (const dx of [-0.052, 0.052])
-          for (const dy of [-0.033, 0.033])
-            rod(
-              body,
-              m.metal,
-              [x + dx, h + dy, leadingZ - 0.004],
-              [x + dx, h + dy, leadingZ - 0.012],
-              0.004,
-              0.004,
-              6,
-            )
-        sphere(body, m.metal, x, h, leadingZ - 0.012, 0.065, 0.046, 0.019)
-        mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, h, leadingZ - 0.018).scale.y =
-          0.82
+        // The bowl, its frosted reflector and the ribbed lens.
+        const bowl = [[0.047, -0.016], [0.0475, 0.001], [0.0462, 0.0036], [0.0435, 0.0036]]
+        mesh(body, new T.LatheGeometry(bowl.map(([r, d]) => new T.Vector2(r, d)), 32).rotateX(-Math.PI / 2), m.metal, x, h, face + 0.018)
+        mesh(body, lens(), m.polish, x, h, face + 0.02)
+        for (const a of [0.8, 2.34, 3.94, 5.48])
+          knob(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.033], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.026], 0.0042)
+      }
+      for (const j of [3, 9, 15, 21, 27, 33, 39, 45]) {
+        const [x, y] = ring(0.0016, face, j)
+        knob(body, m.metal, [x, y, face + 0.002], [x, y, face - 0.0022], 0.0032)
       }
       const pitot = section(2.32, 0.165, -1)
       fairing(body, m.yellow, -2.32, pitot.y, pitot.z, 1.15)

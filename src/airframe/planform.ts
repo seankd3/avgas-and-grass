@@ -15,6 +15,8 @@ export const dihedral = Math.tan(wing.dihedral * DEG)
 export const hingeZ = leadingZ + chord * (1 - wing.controls[0].share)
 export const tipZ = leadingZ + 0.42 * chord
 export const sightZ = leadingZ + 0.552
+// The sight glasses stand close in front of their scales, out from the centre line.
+export const sightX = 0.3455
 
 // USA-35B ordinates, upper and lower, from the local reference section.
 // Densely sampled at the rolled nose. Interpolate in sqrt(x) there so the

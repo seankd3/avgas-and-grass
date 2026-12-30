@@ -336,40 +336,102 @@ function lining(leather: boolean) {
   return texture(c)
 }
 
+// The plywood floor, 0.734 m across and 1.924 m long with the nose at the top. Varnish holds along
+// the walls. Boots have scoured it pale where the heels rest, and the silt they carried in has dried
+// in smears along the line of the feet, in tread prints, and in drifts against the edges.
 export function floorboards() {
-  const c = canvas(512, 1024)
-  const rng = random(272)
-  const shade = c.createLinearGradient(0, 0, 0, 1024)
-  shade.addColorStop(0, '#30261b')
-  shade.addColorStop(0.22, '#91613c')
-  shade.addColorStop(0.58, '#624530')
-  shade.addColorStop(1, '#342519')
-  c.fillStyle = shade
-  c.fillRect(0, 0, 512, 1024)
-  for (let i = 0; i < 2800; i++) {
-    c.fillStyle = i % 2 ? '#d6a36e29' : '#2b1a0d40'
-    c.fillRect(rng() * 512, rng() * 1024, 1 + rng(), rng() ** 3 * 260)
+  const w = 512, h = 1344, wide = 0.734, long = 1.924
+  const c = canvas(w, h), rng = random(272)
+  const waves = field(rng, 5), blotch = field(rng, 23), fibre = field(rng, 151), speck = field(rng, 311)
+  const step = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
   }
-  for (let i = 0; i < 390; i++) {
-    c.save()
-    c.translate(rng() * 512, rng() * 570)
-    c.rotate(rng() - 0.5)
-    c.fillStyle = i % 3 ? '#1a171580' : '#f5deab69'
-    c.fillRect(0, 0, 1 + rng() * 2, rng() ** 2 * 96)
-    c.restore()
+  // Boot prints: middle of the sole across and along the floor, m, and the way it points.
+  const prints = [
+    [-0.2, 0.78, 0.12, 1], [0.17, 0.72, -0.16, 1], [-0.06, 1.0, 0.3, 0.8], [0.25, 1.16, -0.1, 0.9], [-0.24, 1.3, 0.06, 0.7], [0.08, 1.45, -0.2, 0.75],
+  ].map(([x, y, turn, fresh]) => ({ x, y, c: Math.cos(turn), s: Math.sin(turn), fresh }))
+  const image = c.createImageData(w, h)
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const u = i / w, v = j / h, x = (u - 0.5) * wide, y = v * long
+      const bend = 0.02 + 0.02 * waves(u, v)
+      const grain = 0.6 * fibre(u + bend, v * 0.045) + 0.4 * fibre((u + bend) * 0.43 + 0.3, v * 0.021)
+      const ring = Math.sin(70 * (u + 3 * bend) + 6 * waves(u * 0.5, v * 0.3))
+      const patch = blotch(u, v * 0.7), fine = speck(u, v), streak = fibre(u, v * 0.16)
+      // The heels rest and slide here, between the pedals and the seat.
+      const heel = (px: number, py: number, rx: number, ry: number) => Math.exp(-(((x - px) / rx) ** 2) - ((y - py) / ry) ** 2)
+      const tread = Math.max(heel(-0.15, 0.5, 0.075, 0.2), heel(0.15, 0.5, 0.075, 0.2), 0.75 * heel(0, 1.05, 0.2, 0.3))
+      const wear = step(0.32, 0.72, tread + 0.22 * patch + 0.16 * streak)
+      let r = 98 + 17 * grain + 9 * ring + 7 * patch, g = 66 + 13 * grain + 7 * ring + 5 * patch, b = 40 + 9 * grain + 5 * ring + 3 * patch
+      const bare = 142 + 24 * grain + 8 * streak
+      r += (bare - r) * wear * 0.8
+      g += (bare * 0.8 - g) * wear * 0.8
+      b += (bare * 0.59 - b) * wear * 0.8
+      // Silt: thick against the walls and the firewall, thin and drawn out where feet drag it.
+      const wall = Math.exp(-(wide / 2 - Math.abs(x)) / 0.035) + Math.exp(-y / 0.12) + 0.6 * Math.exp(-Math.abs(Math.abs(x) - 0.253) / 0.022) * step(0.85, 0.6, y)
+      let mud = step(0.5, 1.1, 0.75 * wall + 0.5 * patch + 0.34 * waves(u, v) + 0.22 * fine)
+      mud = Math.max(mud, 0.7 * step(0.42, 0.95, 0.5 * tread + 0.75 * streak * (0.6 + patch) + 0.25 * fine))
+      for (const p of prints) {
+        const dx = x - p.x, dy = y - p.y
+        if (Math.abs(dx) > 0.19 || Math.abs(dy) > 0.19) continue
+        const a = dx * p.c + dy * p.s, l = dy * p.c - dx * p.s // across the sole, and toward the heel
+        const half = l < 0.04 ? 0.049 - 0.018 * step(-0.06, -0.15, l) - 0.006 * step(-0.02, 0.04, l) : 0.037
+        const sole = step(0.006, -0.004, Math.abs(a) - half) * step(0.156, 0.146, Math.abs(l)) * step(0.004, 0.012, Math.abs(l - 0.052))
+        if (!sole) continue
+        const lug = step(-0.1, 0.35, Math.sin(l * 330 + (l < 0.05 ? 90 * Math.abs(a) : 0))) * step(0.003, 0.007, Math.abs(a))
+        mud = Math.max(mud, 0.85 * p.fresh * sole * lug * step(-0.45, 0.25, patch + 0.5 * fine + 0.4 * waves(v, u)))
+      }
+      const silt = 124 + 12 * patch + 15 * fine
+      r += (silt - r) * mud * 0.86
+      g += (silt * 0.9 - g) * mud * 0.86
+      b += (silt * 0.75 - b) * mud * 0.86
+      const k = 4 * (j * w + i)
+      image.data[k] = r
+      image.data[k + 1] = g
+      image.data[k + 2] = b
+      image.data[k + 3] = 255
+    }
+  c.putImageData(image, 0, 0)
+  // The joints of three boards, and the shade in them.
+  for (const x of [w / 3, (2 * w) / 3]) {
+    c.fillStyle = '#120c0799'
+    c.fillRect(x - 1, 0, 2, h)
+    c.fillStyle = '#d9b48626'
+    c.fillRect(x + 1.2, 0, 1, h)
   }
-  for (let i = 0; i < 120; i++) {
-    const x = rng() * 512,
-      y = rng() * 450
-    c.fillStyle = i % 4 ? '#382d20a8' : '#bb936c8c'
-    for (let j = 0; j < 34; j++) {
+  // Scratches run the way the feet do, a dark cut with a lit burr.
+  c.lineCap = 'round'
+  for (let i = 0; i < 230; i++) {
+    const side = rng() < 0.5 ? -1 : 1
+    const x = w / 2 + side * (0.15 + (rng() - 0.5) * 0.17) * (w / wide), y = (0.28 + rng() * 0.95) * (h / long)
+    const run = (6 + rng() ** 3 * 120), lean = (rng() - 0.5) * 0.5, bow = (rng() - 0.5) * 9
+    for (const [shift, ink] of [[0, '#1d130b'], [0.9, '#e2c19a']] as const) {
+      c.strokeStyle = ink + (shift ? '3a' : '66')
+      c.lineWidth = 0.6 + rng() * 0.7
       c.beginPath()
-      c.arc(x + (rng() - 0.5) * 34, y + (rng() - 0.5) * 72, rng() ** 4 * 7, 0, Math.PI * 2)
+      c.moveTo(x + shift, y)
+      c.quadraticCurveTo(x + shift + (lean * run) / 2 + bow, y + run / 2, x + shift + lean * run, y + run)
+      c.stroke()
+    }
+  }
+  // Loose grit off the strip: broken stones, no two alike, swept into the corners.
+  for (let i = 0; i < 210; i++) {
+    const edge = i % 3 > 0
+    const x = edge ? (rng() < 0.5 ? rng() ** 2 * 60 : w - rng() ** 2 * 60) : rng() * w, y = edge ? rng() * h : rng() ** 2 * h * 0.7
+    const size = 0.9 + rng() ** 4 * 4, tone = 88 + rng() * 74, turn = rng() * 6
+    for (const [ox, oy, ink] of [[size * 0.5, size * 0.6, '#0a070488'], [0, 0, `rgb(${tone},${tone * 0.96},${tone * 0.9})`], [-size * 0.2, -size * 0.25, '#fff4dd38']] as const) {
+      c.fillStyle = ink
+      c.beginPath()
+      for (let k = 0; k < 6; k++) {
+        const a = turn + k * 1.047, r = size * (0.62 + 0.5 * Math.abs(Math.sin(k * 7.3 + i))) * (ox < 0 ? 0.5 : 1)
+        c.lineTo(x + ox + r * Math.cos(a), y + oy + r * 0.8 * Math.sin(a))
+      }
       c.fill()
     }
   }
   const map = texture(c)
-  const normalMap = normalMapFromCanvas(c, 0.55, false, undefined, -1)
+  const normalMap = normalMapFromCanvas(c, 0.75, false, undefined, -1)
   return new T.MeshStandardMaterial({ map, roughness: 0.88, normalMap, fog: false })
 }
 

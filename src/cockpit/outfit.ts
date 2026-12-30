@@ -3,7 +3,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { smooth } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
-import { loft, sheet, type Point } from '../airframe/skin'
+import { loft, type Point } from '../airframe/skin'
+import { turtledeck } from '../airframe/fuselage'
 import type { Finishes } from './materials'
 import type { Placard } from './placards'
 import type { CockpitControls } from './interaction'
@@ -413,21 +414,39 @@ function seat(fixed: T.Group, m: Finishes, z: number, mirror: boolean) {
   }
 }
 
+// The cloth ceiling over the package tray. It hangs a hand's thickness inside the turtledeck from
+// window to window, sewn over three bows and sagging a little between them, and turns down at both
+// ends: over the frame behind the seats, and to the back wall of the tray.
+function headliner(fixed: T.Group, m: Finishes) {
+  const front = 0.834, back = 1.284, inset = 0.011, bays = 3, rows = 6 * bays + 1, cols = 33
+  const at = (row: number, col: number, more = 0): Point => {
+    const t = row / (rows - 1), across = 2 * (col / (cols - 1)) - 1
+    const [x, y] = turtledeck(T.MathUtils.lerp(front, back, t), across)
+    const sag = 0.009 * Math.sin(Math.PI * t * bays) ** 2 * (1 - across ** 6) + 0.0012 * Math.sin(17 * across + 9 * t)
+    return [x * (1 - (inset * 1.5) / 0.4), y - inset - sag - more, T.MathUtils.lerp(front, back, t)]
+  }
+  loft(fixed, m.fabric, rows, cols, (i, j) => [...at(i, j), j / (cols - 1), i / (rows - 1)], true)
+  // The bows' seams, and the welt along each window rail.
+  for (let k = 0; k <= bays; k++)
+    cord(fixed, k % bays ? m.stitch : m.frame, k % bays ? 0.0022 : 0.007, Array.from({ length: 17 }, (_, i) => at(k * 6, i * 2, k % bays ? 0 : 0.004)), 40)
+  for (const col of [0, cols - 1]) cord(fixed, m.seal, 0.005, Array.from({ length: 7 }, (_, i) => at(i * 3, col)), 18)
+  // Valances: down from the cabin roof to the front bow, and from the back bow to the tray's wall.
+  loft(fixed, m.fabric, 2, cols, (i, j) => {
+    const [x, y] = at(0, j)
+    return [i ? x : x * 0.97, i ? y : 1.006, front - 0.002, j / (cols - 1), i * 0.35]
+  })
+  loft(fixed, m.fabric, 4, cols, (i, j) => {
+    const [x, y] = at(rows - 1, j), t = i / 3
+    return [x, T.MathUtils.lerp(y, 0.44, t), back + 0.002 * Math.sin(j * 0.9) * t, j / (cols - 1), t]
+  })
+}
+
 function baggage(fixed: T.Group, m: Finishes, label: Placard) {
   // Open shelf inside the glazed turtledeck. Keep everything below the
   // sloping fabric roof and aft of the rear passenger's shoulder harness.
   const shelf = group(fixed, 0, 0.46, 1.065)
-  // Lined ceiling over the package tray hides the antenna foot.
-  sheet(
-    shelf,
-    m.fabric,
-    [-0.256, 0.503, -0.225],
-    [0.256, 0.503, -0.225],
-    [0.256, 0.284, 0.264],
-    [-0.256, 0.284, 0.264],
-  )
+  headliner(fixed, m)
   box(shelf, m.pad, 0, -0.015, 0, 0.7, 0.03, 0.442)
-  box(shelf, m.fabric, 0, 0.146, 0.226, 0.698, 0.33, 0.016)
   mesh(shelf, new RoundedBoxGeometry(0.59, 0.232, 0.335, 2, 0.088), m.fabric, 0, 0.115, -0.018)
   for (const s of [-1, 1]) {
     const x = s * 0.175

@@ -158,9 +158,9 @@ export function skyRadiance() {
         const fill = 0.13 * twilight * (1 - day) * (1 + 1.8 * horizon)
         const steel = fill * dusk
         const violet = belt * away * Math.max(0, red - 2 * green)
-        red = 17 * (red - 0.3 * violet + day * moreRed) + 0.020 * fill + 0.006 * steel + 0.15 * glow + 0.0008 * (1 + horizon)
-        green = 17 * (green + 0.34 * violet + day * moreGreen) + 0.041 * fill + 0.002 * steel + 0.075 * glow + 0.0016 * (1 + horizon)
-        blue = 17 * (blue + 0.44 * violet + day * moreBlue) + 0.085 * fill - 0.012 * steel + 0.034 * glow + 0.004 * (1 + horizon)
+        red = 17 * (red - 0.3 * violet + day * moreRed) + 0.020 * fill + 0.006 * steel + 0.15 * glow + 0.0014 * (1 + horizon)
+        green = 17 * (green + 0.34 * violet + day * moreGreen) + 0.041 * fill + 0.002 * steel + 0.075 * glow + 0.0027 * (1 + horizon)
+        blue = 17 * (blue + 0.44 * violet + day * moreBlue) + 0.085 * fill - 0.012 * steel + 0.034 * glow + 0.0058 * (1 + horizon)
         const index = 4 * (j * size + i)
         next[index] = DataUtils.toHalfFloat(red)
         next[index + 1] = DataUtils.toHalfFloat(green)

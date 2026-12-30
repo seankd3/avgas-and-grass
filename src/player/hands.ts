@@ -42,8 +42,8 @@ function coatSleeve(m: T.MeshStandardMaterial, side: 1 | -1, shoulder: T.Vector3
       }
       const t = smooth(top - 0.02, end - 0.07, s), bunch = smooth(0.17, 0.1, short) * smooth(0.0668, 0.078, short)
       return {
-        r: 0.069 - 0.017 * t - 0.006 * (1 - smooth(0, 0.07, s)) + bunch * rolls(s),
-        gather: 0.8 + 0.75 * bunch + 0.5 * Math.exp(-(((s - bent) / 0.09) ** 2)),
+        r: 0.069 - 0.017 * t - 0.006 * (1 - smooth(0, 0.07, s)) + 0.55 * bunch * rolls(s),
+        gather: 0.8 + 1.1 * bunch + 0.5 * Math.exp(-(((s - bent) / 0.09) ** 2)),
       }
     },
   })

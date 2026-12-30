@@ -653,16 +653,12 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       if (disabled || !renderer.compileAsync) return
       const prevTarget = renderer.getRenderTarget?.() ?? null
       const plane = new T.PlaneGeometry(2, 2)
-      const mesh = new T.Mesh(plane, skyMat)
+      const mesh = new T.Mesh(plane, sparseMat)
       const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
       try {
         const passes: [T.ShaderMaterial, T.WebGLRenderTarget][] = [
-          [skyMat, skyWrite],
-          [sceneMat, sceneTarget],
+          [sparseMat, sparse], [rebuildMat, skyWrite], [sceneMat, sceneFresh], [settleMat, sceneWrite],
         ]
-        if (quarter) {
-          passes.push([sparseMat ??= skyPass(sparseFrag), sparse], [rebuildMat ??= skyPass(rebuildFrag), skyWrite])
-        }
         for (const [mat, target] of passes) {
           mesh.material = mat
           renderer.setRenderTarget(target)

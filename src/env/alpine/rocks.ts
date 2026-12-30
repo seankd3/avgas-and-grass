@@ -2,7 +2,7 @@ import * as T from 'three'
 import { seat } from '../close/seat'
 import { castStones, type Block } from '../shade'
 import { bury, sunkStone } from '../snowCover'
-import { surveyAltitude as altitude, barren, clamp, noise, random, smooth } from '../../land'
+import { surveyAltitude as altitude, barren, clamp, ice, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
@@ -23,6 +23,19 @@ const cell = 16
 const from = 230 // metres above the sea, where scree takes over from forest
 // The simulation may leave bare stones lower down, on cold plains.
 const lowest = 12
+
+/**
+ * How much a wall sheds on a place at its foot, 0 to 1. Whatever the survey of soils says,
+ * nothing keeps the rubble off the first fifty metres below bare steep rock.
+ */
+const bearings = Array.from({ length: 8 }, (_, k) => [Math.cos(k * Math.PI / 4), Math.sin(k * Math.PI / 4)])
+export function shedOn(x: number, z: number) {
+  const y = altitude(x, z)
+  let most = 0
+  for (const reach of [22, 44]) for (const [c, s] of bearings)
+    most = Math.max(most, smooth(0.8, 1.2, (altitude(x + c * reach, z + s * reach) - y) / reach))
+  return most && most * (1 - ice(x, z)) * (1 - 0.7 * smooth(0.3, 0.8, ecology(x, z)?.canopy ?? 0))
+}
 
 // How far down a rockfall a place lies: 0 under the wall, 1 at the toe and
 // beyond, 0.5 where nothing falls from above.
@@ -72,7 +85,9 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
   const left = i * span, top = j * span
   const mid = altitude(left + span / 2, top + span / 2)
   if (mid < lowest) return []
-  if (mid < from - 30 && !((ecology(left + span / 2, top + span / 2)?.scree ?? 0) > 0.12)) return []
+  // A quick look about tells whether there is a wall at all.
+  const walled = bearings.some(([c, s], k) => k % 2 === 0 && altitude(left + span / 2 + 36 * c, top + span / 2 + 36 * s) - mid > 22)
+  if (!walled && mid < from - 30 && !((ecology(left + span / 2, top + span / 2)?.scree ?? 0) > 0.12)) return []
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ (fine ? 5309 : 77))
   const rocks: Rock[] = []
   // Neighbouring plots share the corners.
@@ -80,6 +95,11 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
   const fallAt = (u: number, v: number) => {
     falls ??= [runout(left, top), runout(left + span, top), runout(left, top + span), runout(left + span, top + span)]
     return (falls[0] * (1 - u) + falls[1] * u) * (1 - v) + (falls[2] * (1 - u) + falls[3] * u) * v
+  }
+  let sheds: number[] | undefined
+  const shedAt = (u: number, v: number) => {
+    sheds ??= [shedOn(left, top), shedOn(left + span, top), shedOn(left, top + span), shedOn(left + span, top + span)]
+    return (sheds[0] * (1 - u) + sheds[1] * u) * (1 - v) + (sheds[2] * (1 - u) + sheds[3] * u) * v
   }
   const count = fine ? 85 : 30
   for (let k = 0; k < count; k++) {
@@ -89,8 +109,9 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const y = altitude(x, z)
     if (y < lowest) continue
     const known = ecology(x, z)?.scree
-    if (y < from && !(known! > 0.12)) continue
-    const scree = known ?? smooth(420, 700, y)
+    const shed = walled ? shedAt((x - left) / span, (z - top) / span) : 0
+    if (y < from && !(known! > 0.12) && shed < 0.12) continue
+    const scree = Math.max(known ?? smooth(420, 700, y), 0.85 * shed)
     const drift = noise(x / 27 + 5, z / 31 - 9) * 0.65 + noise(x / 8, z / 9) * 0.35
     // Most sites fail on cover alone. Leave them before sampling the slope.
     const broken = smooth(0.12, 0.7, scree)

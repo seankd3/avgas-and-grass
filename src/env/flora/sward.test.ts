@@ -77,7 +77,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   expect(shader.fragmentShader).toContain('float through = leafTransmission')
   expect(shader.fragmentShader).toMatch(/dotNL \+ through .*\* directLight\.color/)
   expect(shader.fragmentShader).toContain('directLight.color *= wxDirect(')
-  expect(shader.vertexShader.match(/textureLod\(treeShade,.*\)\.g/g)).toHaveLength(1)
+  expect(shader.vertexShader.match(/textureLod\(treeShade,.*\)\.rg/g)).toHaveLength(1)
   expect(mesh.receiveShadow).toBe(true)
   mesh.geometry.dispose()
   mesh.material.dispose()

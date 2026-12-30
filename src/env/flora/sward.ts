@@ -8,8 +8,8 @@ import type { Season } from '../../wilderness/seasons'
 import { freshwaterKind, region } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
 import { nearPier } from '../alpine/footprint'
-import { shadeSpan } from '../shade'
 import { bluejoint, exposedLitter, heathMat } from './groundGroups'
+import { leafLambert, shadeAt, standBeam } from './leaves'
 import { landPlots } from './plots'
 import { scrub } from './scrub'
 import { transmission } from './transmission'
@@ -86,10 +86,10 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       pair(0, 0, -sunk, .19, .9, .49)
       if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
       vertex(1, offset, h, .92, 0, 1.46)
-    } else if (i < arcs.length) {
+    } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
-      const { segments: n, sweep, length } = arcs[i]
+      const { sweep, length } = arcs[i % arcs.length], n = tall ? 4 : arcs[i].segments
       const start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
       for (let j = 0; j <= n; j++) {
         const t = j / n, pitch = start + sweep * t
@@ -235,7 +235,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       attribute vec4 root, section;
       // How far off its layer ends, and where it starts.
       attribute vec2 horizon;
-      varying float ridge;
+      varying float ridge, beamLeft;
       attribute vec2 turnTint, grade, lean, habit;
       attribute vec3 blade;
       uniform sampler2D treeShade;
@@ -257,11 +257,14 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         if(cover<=0.) return vec2(0.);
         vec2 eye=cameraPosition.xz-root.xz;
         float facing=dot(vec2(-eye.y,eye.x)*inversesqrt(.0001+dot(eye,eye)),shootTurn()*section.xy);
-        float width=2.*blade.z*root.w*cover*sqrt(.13+.87*facing*facing);
+        // At the boot a leaf is as fine as it grows, 3 to 9 mm. Further off each stands for its neighbours.
+        float full=2.*blade.z*root.w, leaf=min(full,.003+.22*full);
+        float drawn=mix(leaf,full,smoothstep(1.5,min(17.,.8*horizon.x),range)), stout=drawn/full;
+        float width=drawn*cover*sqrt(.13+.87*facing*facing);
         float pixel=2.*range/(projectionMatrix[1][1]*plantLines);
         float keep=min(1.,width/(.75*pixel));
         float rank=fract(habit.x+turnTint.x*43.758);
-        return vec2(cover/keep,clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
+        return vec2(stout*cover/keep,clamp((keep-rank)/max(.0001,2.*keep*(1.-keep))+.5,0.,1.));
       }
       // Where the centre line of a shoot is, and how pale it shows; its face;
       // and the way it grows.
@@ -338,7 +341,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       vec3 edge=cross(cameraPosition-root.xyz,pose[2].xyz);
       edge*=inversesqrt(.0001+dot(edge,edge));
       float facing=dot(edge,across);
-      vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.)+edge*section.z*8.;
+      vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.)+edge*(.45*sign(section.z));
     `).replace('#include <begin_vertex>', `
       vec2 share=shootShare();
       if(share.y<=0.) {
@@ -347,29 +350,23 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       }
       ridge=sign(section.z);
       vec3 transformed=pose[0].xyz+edge*(root.w*share.x*section.z*sqrt(.13+.87*facing*facing));
-      float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
+      vec2 shadeHere=${shadeAt('root.xz')};
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
       // Roots lie inside the live shadow map. Retain broad canopy
       // occlusion of skylight without suppressing the solar beam twice.
       // The wind turns up the paler backs of the leaves.
-      vColor.rgb*=leaf*(.72+.28*light)*mix(vec3(1.),vec3(1.34,1.3,1.5),pose[0].w);
+      vColor.rgb*=leaf*(.72+.28*shadeHere.g)*mix(vec3(1.),vec3(1.34,1.3,1.5),pose[0].w);
       // Down among tall stems it is dark, and only the tops stand in the sun.
       vColor.rgb*=mix(1.,mix(.34,1.12,smoothstep(0.,.8,section.w)),smoothstep(.36,.6,root.w));
       ${tipSnow('section.w*section.w', 'root.xz')}
-    `)
-    // Use the attenuated beam inside the Lambert light loop so clouds
-    // and cast shadows dim both reflected and transmitted sunlight.
-    const lambert = T.ShaderChunk.lights_lambert_pars_fragment.replace(
-      'vec3 irradiance = dotNL * directLight.color;',
-      `float through = leafTransmission(dot(geometryNormal,directLight.direction),
-                                        -dot(geometryViewDir,directLight.direction));
-       vec3 irradiance = (dotNL + through * vec3(.77,.88,.42)) * directLight.color;`,
-    )
-    shader.fragmentShader = 'varying float ridge;\n' + transmission + shader.fragmentShader
-      .replace('#include <lights_lambert_pars_fragment>', lambert)
+    `).replace('#include <shadowmap_vertex>', standBeam('root.xyz'))
+    shader.fragmentShader = 'varying float ridge, beamLeft;\n' + transmission + shader.fragmentShader
+      .replace('#include <lights_lambert_pars_fragment>', leafLambert)
       .replace('#include <normal_fragment_maps>', `
         normal *= faceDirection;
-        diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
+        // Fine veins run its length on both sides of the rib.
+        float across=abs(ridge), vein=1.-smoothstep(.1,.45,fwidth(ridge));
+        diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,across)+vein*(.09*cos(ridge*22.)+.2*(1.-smoothstep(.03,.12,across)));
       `)
   }
   bury(seat(material, 'root.xyz'), 'root')

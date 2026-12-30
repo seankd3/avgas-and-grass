@@ -18,7 +18,7 @@
   --plum: #7a2947;
   --blue: #1f5680;
   --marker: #f2d73ec9;
-  --fibre: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='384' height='384'%3E%3Cfilter id='a' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.11 .62' numOctaves='4' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 .42 0 0 0 -.13'/%3E%3C/filter%3E%3Crect width='384' height='384' filter='url(%23a)'/%3E%3C/svg%3E");
+  --fibre: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='384' height='384'%3E%3Cfilter id='a' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.32 .5' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 .36 0 0 0 -.12'/%3E%3C/filter%3E%3Crect width='384' height='384' filter='url(%23a)'/%3E%3C/svg%3E");
 }
 html {
   /* One scale for the whole interface: 13.5px at 720p, ~17px at 1080p, ~27px at 4K. */
@@ -144,7 +144,7 @@ button:focus {
   pointer-events: none;
   background:
     linear-gradient(#0000 calc(39% - 1.4vh), #51301924 calc(39% - 1px), #fffbda78 39%, #fffbd700 calc(39% + 1.6vh)),
-    linear-gradient(90deg, #fff7dd38, #0000 30% 78%, #4a2c1430);
+    linear-gradient(90deg, #0000 76%, #4a2c1430);
 }
 #leaf {
   order: 1;
@@ -152,8 +152,8 @@ button:focus {
   width: 29.2vh;
   margin-right: -29.2vh;
   background: var(--paper);
-  transform: scaleX(0.36);
-  transform-origin: 0 0;
+  transform: perspective(170vh) rotateY(62deg);
+  transform-origin: 0 50%;
 }
 .kicker {
   color: var(--plum);
@@ -250,7 +250,7 @@ footer span {
 }
 #sheet::after {
   z-index: 3;
-  background: linear-gradient(112deg, #fff9e238, #0000 34% 60%, #3d250f2e);
+  background: linear-gradient(112deg, #0000 48%, #3d250f30);
 }
 article {
   position: relative;
@@ -260,7 +260,7 @@ article {
   padding: 0.4rem 2.1rem 1.7rem;
   scrollbar-width: thin;
   scrollbar-color: #8c8368 #0000;
-  scroll-padding: 1rem 0 4.4rem;
+  scroll-padding: 1rem 0 7.2rem;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
   animation: more linear both;
@@ -433,6 +433,7 @@ h2 {
 }
 #overlay.manual article {
   width: min(62rem, 94vw);
+  padding-top: 0; /* Nothing shows above the column heads once they stick. */
 }
 .manual #detail {
   color: var(--ink);

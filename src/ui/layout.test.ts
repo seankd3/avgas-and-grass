@@ -47,13 +47,13 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean)
 
 /** Every settings page, walked as the menu would. */
 function pages() {
-  const seen = new Map<string, { title: string; copy: string; choices: string[] }>()
+  const seen = new Map<string, { title: string; copy: string; choices: string[]; values: string[] }>()
   let last: Choice[] = []
   const b = new Bindings()
   const settings = createSettings((title, copy, choices) => {
-    seen.set(title + '\n' + copy, { title, copy, choices: choices.map(([c]) => c) })
+    seen.set(title + '\n' + copy, { title, copy, choices: choices.map(([c]) => c), values: choices.map(([, , shows]) => shows?.value ?? '') })
     last = choices
-  }, () => {}, b, createComfort())
+  }, () => {}, b, createComfort(), { muted: false, full: false, fill: async () => true })
   settings.open()
   for (const top of last.slice(0, 4)) {
     top[1]()
@@ -62,7 +62,7 @@ function pages() {
   // The longest thing it ever says: a swap between the two longest actions.
   for (const device of ['pad', 'keys'] as const) for (const place of ['flight', 'foot'] as const) {
     const list = [...rows[device][place]].sort((x, y) => y[1].length - x[1].length)
-    seen.set(device + place, { title: '', copy: b.choose(device, place, list[0][0], list[1][0])!, choices: [] })
+    seen.set(device + place, { title: '', copy: b.choose(device, place, list[0][0], list[1][0])!, choices: [], values: [] })
   }
   return seen
 }
@@ -79,7 +79,7 @@ describe.each(screens)('menus on %s', (_, s) => {
     expect(dialogs).toContain('Settings')
     for (const [width, lists] of [
       [rule('#overlay.orders article', 'width'), [...said.values()]],
-      [rule('article', 'width'), [{ title: 'Paused', copy: '', choices: dialogs }]],
+      [rule('article', 'width'), [{ title: 'Paused', copy: '', choices: dialogs, values: [] }]],
     ] as const) {
       const room = px(width, s) - padding
       expect(room).toBeGreaterThan(0)
@@ -87,6 +87,8 @@ describe.each(screens)('menus on %s', (_, s) => {
         const f = px(row[1], s)
         // Padding each side, and the arrow or the A badge at the end.
         for (const c of p.choices) for (const w of words(c)) expect(sans(w) * f, w).toBeLessThan(room - 3.6 * f)
+        // A value stands beside its name with a mark either side, and leaves the name the wider half.
+        for (const v of p.values) expect(mono(v) * f * 0.94 + 4 * f, v).toBeLessThan(room / 2)
         for (const w of words(p.copy)) expect(sans(w) * px(detail[1], s), w).toBeLessThan(room)
         for (const w of words(p.title)) expect(sans(w) * px(heading[1], s) * 1.05, w).toBeLessThan(room)
       }
@@ -110,8 +112,8 @@ describe.each(screens)('menus on %s', (_, s) => {
     // Icon, gap, padding and the selected choice's badge.
     for (const l of labels) expect(sans(l) * f + (1.06 + 1 + 0.25 + 2.3) * f, l).toBeLessThan(px(rule('.actions', 'width', book), s))
     const title = px(size(rule('h1', 'font', book))[1], s)
-    const kicker = px(/^500 (.+) var/.exec(rule('.kicker', 'font', book))![1], s)
-    const tall = kicker * 2.1 + title * (2 * 0.95 + 0.32 + 0.46) + px(rule('.actions', 'padding-top', book), s) + labels.length * height
+    const kicker = px(/^600 (.+) var/.exec(rule('.kicker', 'font', book))![1], s)
+    const tall = kicker * 2.1 + title * (2 * 0.93 + 0.3 + 0.4) + px(rule('.actions', 'padding-top', book), s) + labels.length * height
     const footer = px(/^500 (.+) var/.exec(rule('footer', 'font', book))![1], s)
     expect(0.47 * s.h - tall / 2).toBeGreaterThan(0)
     expect(0.47 * s.h + tall / 2).toBeLessThan(s.h * (1 - 0.046) - footer * 1.4)

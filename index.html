@@ -17,13 +17,6 @@
     <canvas id="view" aria-label="Gravel and Gasoline flight simulator"></canvas>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
-        <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
-        <symbol id="volume" viewBox="0 0 24 24">
-          <path d="M3 9h4l5-4v14l-5-4H3Z M16 9q3 3 0 6 M19 6q6 6 0 12" />
-        </symbol>
-        <symbol id="muted" viewBox="0 0 24 24">
-          <path d="M3 9h4l5-4v14l-5-4H3Z M16 10l5 5m0-5-5 5" />
-        </symbol>
         <symbol id="sun" viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="4" />
           <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
@@ -34,17 +27,10 @@
         </symbol>
       </defs>
     </svg>
-    <div id="tools">
-      <button id="sound" title="Toggle sound (M)" aria-label="Toggle sound">
-        <svg><use href="#volume" /></svg>
-      </button>
-      <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">
-        <svg><use href="#expand" /></svg>
-      </button>
-    </div>
     <main id="home">
+      <canvas id="leaf" width="430" height="1474" aria-hidden="true"></canvas>
       <section id="hero">
-        <div class="kicker"><img src="/src/ui/air-service.svg" alt="" />Spruce Creek Air Service</div>
+        <div class="kicker"><i class="wings"></i>Spruce Creek Air Service</div>
         <h1>Gravel <span>&amp;</span><br />Gasoline</h1>
         <nav class="actions" aria-label="Main menu">
           <button id="resume" hidden>
@@ -95,15 +81,15 @@
             >Settings
           </button>
         </nav>
+        <footer>
+          <span
+            ><svg><use href="#pin" /></svg> Alaska, 1997</span
+          ><i></i
+          ><span
+            ><svg><use href="#sun" /></svg> <em id="when"></em></span
+          >
+        </footer>
       </section>
-      <footer>
-        <span
-          ><svg><use href="#pin" /></svg> Alaska &nbsp; / &nbsp; 1997</span
-        ><i></i
-        ><span
-          ><svg><use href="#sun" /></svg> <em id="when">07:00 &nbsp;·&nbsp; CLEAR</em></span
-        ><b> N72AK &nbsp; / &nbsp; <em id="tire"></em></b>
-      </footer>
     </main>
     <div id="hud" hidden>
       <div id="route" class="panel"></div>
@@ -117,14 +103,25 @@
       </div>
     </div>
     <div id="overlay" hidden>
-      <article aria-labelledby="heading">
-        <small id="eyebrow"></small>
-        <h2 id="heading"></h2>
-        <div id="detail"></div>
-        <div id="options"></div>
-      </article>
+      <div id="sheet">
+        <article aria-labelledby="heading">
+          <small id="eyebrow"></small>
+          <h2 id="heading"></h2>
+          <div id="detail"></div>
+          <div id="options"></div>
+        </article>
+      </div>
     </div>
-    <div id="loading">Preparing the airfield…</div>
+    <div id="loading">
+      <svg viewBox="-60 -60 120 120" aria-hidden="true">
+        <circle r="50" stroke-width="5" stroke-dasharray=".6 3.763" />
+        <circle r="49" stroke-width="9" stroke-dasharray="1.1 24.556" />
+        <circle r="54" stroke-width="1.2" />
+        <path d="M0-41 7 6 0 1-7 6Z" stroke="none" fill="currentColor" />
+        <path d="M0 6V26M-4 21H4" stroke-width="1.4" />
+      </svg>
+      Preparing the airfield…
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -10,6 +10,7 @@ import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/
 import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, stripsBy, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
+import { chart } from './nav/chart'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
 import { Drifts } from './sim/drifts'
@@ -36,7 +37,8 @@ import { fallenTrees } from './trees/fallen'
 import { Xbox, button, controllers, easeRudder } from './gamepad'
 import { bindings, prompt, type Place } from './ui/bindings'
 import { comfort, comfortSettings, textSizes } from './ui/comfort'
-import { createSettings } from './ui/settings'
+import { createSettings, type Choice, type Step } from './ui/settings'
+import { clockTime, skyName, whereabouts } from './ui/whereabouts'
 import { listControls } from './ui/tree'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
@@ -753,18 +755,21 @@ function setMode(next: Mode) {
   visible('crosshair', mode === 'walk')
   visible('instruments', mode === 'flight')
   visible('bearing', mode === 'flight')
-  $('tire').textContent = p.footing
   selectButton()
   if (next !== 'home') sound.start()
 }
-// The menu footer: the career's local time and the weather outside.
-const skyNames: Record<string, string> = { clear: 'CLEAR', overcast: 'OVERCAST', drizzle: 'DRIZZLE', rain: 'RAIN', snow: 'SNOW', freezingFog: 'FREEZING FOG' }
+// The title's foot: the career's local time and the weather outside.
 let footerText = ''
 function footer() {
-  const m = Math.floor(career.time().minutes % 1440)
-  const text = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}\u00a0·\u00a0${skyNames[sky.preset] ?? sky.preset.toUpperCase()}`
-  const el = document.getElementById('when')
-  if (el && text !== footerText) el.textContent = footerText = text
+  const text = clockTime(career.time().minutes) + '\u00a0·\u00a0' + skyName(sky.preset)
+  if (text !== footerText) $('when').textContent = footerText = text
+  lamp()
+}
+// Paper takes the hour's light: full by day, and at night no more than a lamp in the cabin gives it.
+let lit = -1
+function lamp() {
+  const light = Math.round(smooth(-0.14, 0.04, world.weather.clock.sun.y) * 20) / 20
+  if (light !== lit) document.body.style.setProperty('--day', String((lit = light)))
 }
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
@@ -795,6 +800,7 @@ function home() {
 }
 function title() {
   visible('resume', !!career.model().state.parked)
+  selectButton()
 }
 // Without its detailed land a place would not match what was left there.
 const comeTo = (s?: Snapshot) => s && world.settle(s.plane).catch(console.error)
@@ -870,61 +876,77 @@ function resume() {
   modal = ''
   visible('overlay', false)
   keys.clear()
-  selectButton()
+  selectButton(0, titleRow)
 }
 function dialog(
   name: string,
   subtitle: string,
   title: string,
   detail: string,
-  choices: [string, () => void][],
+  choices: Choice[],
   at = 0, // the choice to select, or -1 for none
 ) {
+  if (!modal && mode === 'home') titleRow = rowIndex()
   modal = name
   if (name === 'orders' && document.pointerLockElement === canvas) document.exitPointerLock()
+  const long = name === 'orders' || name === 'settings'
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').classList.toggle('orders', name === 'orders' || name === 'settings')
+  $('overlay').classList.toggle('orders', long)
   keys.clear()
   drag = false
+  lamp()
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  if (name === 'orders' || name === 'settings') $('detail').textContent = detail
+  if (long) $('detail').textContent = detail
   else $('detail').innerHTML = detail
-  $('options').replaceChildren(
-    ...choices.map(([caption, action], i) => {
-      const el = document.createElement('button')
-      el.className = i === 0 ? 'primary' : 'secondary'
-      el.textContent = caption
-      el.onclick = action
-      return el
-    }),
-  )
+  $('options').replaceChildren(...choices.map(menuRow))
   // A hidden article has no scroll box. Reset it after showing the new contents.
   $('overlay').querySelector('article')!.scrollTop = 0
   selectButton(0, at)
-  // A page that comes back to one of its choices keeps the keyboard there too.
-  if (name === 'settings' && !usingPad && at >= 0) $('options').querySelectorAll('button')[at]?.focus()
 }
-let backToPause = false
+function menuRow([caption, act, shows]: Choice) {
+  const el = document.createElement('button')
+  const part = (tag: string, text: string) => el.appendChild(document.createElement(tag)).append(text)
+  part('span', caption)
+  if (shows?.value !== undefined) {
+    if (shows.steps) part('i', '◀')
+    part('b', shows.value)
+    if (shows.steps) part('i', '▶')
+    el.setAttribute('aria-label', caption + ' · ' + shows.value)
+  }
+  el.classList.toggle('steps', !!shows?.steps)
+  el.classList.toggle('opens', !!shows?.opens)
+  el.onclick = (e) => {
+    // The marks either side of a value step that way. The rest of the row goes round.
+    const mark = (e.target as Element).closest('i')
+    act(mark ? (mark === el.querySelector('i') ? -1 : 1) : undefined)
+  }
+  if (shows?.steps) stepper.set(el, act)
+  return el
+}
+const stepper = new WeakMap<HTMLButtonElement, (by: Step) => void>()
+let titleRow = 0 // the title's row to come back to when a page over it closes
+let backToPause = -1 // the pause page's row to come back to, or -1 when the page was not opened from it
 function dismiss() {
   if ((modal === 'orders' || modal === 'settings') && pageBack) return pageBack()
-  const paused = modal === 'help' && backToPause
+  const row = modal === 'help' ? backToPause : -1
   resume()
-  if (paused) pause()
+  if (row >= 0) pause(row)
 }
 function help() {
   // Each action by the player's own keys and buttons, flying (f, fx) and on foot (w, wx).
   const named = (device: 'keys' | 'pad', at: Place) => (...slots: string[]) =>
     slots.map((s) => bindings.name(device, at, s).replace('<', '&lt;')).join(' / ')
   const f = named('keys', 'flight'), fx = named('pad', 'flight'), w = named('keys', 'foot'), wx = named('pad', 'foot')
-  backToPause = modal === 'pause'
+  backToPause = modal === 'pause' ? rowIndex() : -1
   dialog(
     'help',
     'Flight manual  /  N72AK',
     'Controls',
     [
       ['Action', 'Keyboard', 'Xbox'],
+      ['In the air'],
       ['Throttle up / down', f('KeyW', 'KeyS'), fx('rt', 'lt')],
       ['Nose up / down', f('ArrowDown', 'ArrowUp'), 'Left stick ↓ / ↑'],
       ['Bank or steer', f('KeyA', 'KeyD') + ' or ' + f('ArrowLeft', 'ArrowRight'), 'Left stick ← / →'],
@@ -932,43 +954,56 @@ function help() {
       ['Brakes (with rudder, more on that side)', f('Space'), fx('a')],
       ['Flaps down / up a notch', f('Period', 'Comma'), fx('right', 'left')],
       ['Trim nose down / up', f('BracketLeft', 'BracketRight'), fx('up', 'down')],
+      ['Seeing and reading'],
       ['Look around', 'Drag mouse', 'Right stick'],
       ['Recentre the view', '—', 'Hold ' + fx('y') + ' + ' + fx('right')],
       ['Binoculars', f('KeyZ'), fx('rightStick')],
       ['Cockpit / chase', f('KeyC'), '—'],
-      ['Stow / mount GPS', '—', 'Tap ' + fx('y')],
       ['Chase zoom', 'Wheel', '—'],
+      ['Raise / lower chart', f('KeyK'), fx('b')],
+      ['Stow / mount GPS', '—', 'Tap ' + fx('y')],
+      ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
+      ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
+      ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
+      ['Hands on the airplane'],
+      ['Work the control under the dot', f('Enter') + ' / click', fx('a') + ' or ' + fx('leftStick')],
+      ['Starter (key held on START)', 'Hold ' + f('Enter') + ' on the key', 'Hold ' + fx('a') + ' on the key'],
+      ['Prime one stroke', f('Enter') + ' to pull, again to push', fx('a') + ' to pull, ' + fx('a') + ' to push'],
+      ['Flap lever by hand: down / up', 'Tap / hold ' + f('Enter'), 'Tap / hold ' + fx('a')],
+      ['Mixture / friction', 'Tap ' + f('Enter'), 'Hold ' + fx('leftStick') + ' + left stick ↑ / ↓'],
       ['Climb out', f('KeyF'), fx('x') + ', or ' + fx('a') + ' on the door'],
-      ['On foot: walk / sprint', ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((k) => w(k)).join(' ') + ' / ' + w('ShiftLeft'), 'Left stick / ' + wx('leftStick')],
+      ['On foot'],
+      ['Walk / sprint', ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((k) => w(k)).join(' ') + ' / ' + w('ShiftLeft'), 'Left stick / ' + wx('leftStick')],
       ['Use what the dot is on', w('KeyE'), wx('a')],
       ['Jump / crouch', w('Space', 'KeyC'), wx('lb', 'b')],
       ['Aim / fire', 'Right / left mouse', wx('lt', 'rt')],
       ['Dig, lay a board or push (empty hands)', 'Left mouse', wx('rt')],
       ['Reload or pour / drop', w('KeyR', 'KeyQ'), wx('x', 'down')],
       ['Switch what you hold', w('Digit1') + ', ' + w('Digit2') + ', ' + w('Digit3'), wx('y')],
-      ['On foot: field workshop', w('KeyO'), 'Menu → Field workshop'],
-      ['On foot: build / multimeter', w('KeyV', 'KeyM'), 'Tap / hold ' + wx('right')],
-      ['Building: put down / turn', 'Click or ' + w('Enter') + ' / ' + w('KeyQ') + ' ' + w('KeyE'), wx('a') + ' or ' + wx('rt') + ' / ' + wx('lb') + ' ' + wx('rb')],
-      ['Building: previous / next thing', w('BracketLeft', 'BracketRight'), wx('lt', 'y')],
-      ['Building: stake strip / take down', w('KeyX', 'Backspace'), wx('x', 'down')],
-      ['Building: save build to Workshop', w('KeyK'), '—'],
-      ['Pause / restart', 'Esc / ' + f('KeyR'), 'Menu → Restart'],
-      ['Raise / lower chart', f('KeyK'), fx('b')],
-      ['Work the control under the dot', f('Enter') + ' / click', fx('a') + ' or ' + fx('leftStick')],
-      ['Starter (key held on START)', 'Hold ' + f('Enter') + ' on the key', 'Hold ' + fx('a') + ' on the key'],
-      ['Prime one stroke', f('Enter') + ' to pull, again to push', fx('a') + ' to pull, ' + fx('a') + ' to push'],
-      ['Flap lever by hand: down / up', 'Tap / hold ' + f('Enter'), 'Tap / hold ' + fx('a')],
-      ['Mixture / friction', 'Tap ' + f('Enter'), 'Hold ' + fx('leftStick') + ' + left stick ↑ / ↓'],
-      ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
-      ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
-      ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
+      ['Building'],
+      ['Build / multimeter', w('KeyV', 'KeyM'), 'Tap / hold ' + wx('right')],
+      ['Put down / turn', 'Click or ' + w('Enter') + ' / ' + w('KeyQ') + ' ' + w('KeyE'), wx('a') + ' or ' + wx('rt') + ' / ' + wx('lb') + ' ' + wx('rb')],
+      ['Previous / next thing', w('BracketLeft', 'BracketRight'), wx('lt', 'y')],
+      ['Stake strip / take down', w('KeyX', 'Backspace'), wx('x', 'down')],
+      ['Save the build to Workshop', w('KeyK'), '—'],
+      ['Field workshop', w('KeyO'), 'Menu → Field workshop'],
+      ['Radio and freight'],
       ['Flight Service at GPS waypoint', f('KeyJ'), '—'],
       ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), '—'],
       ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), '—'],
-      ['Crew radio microphone', f('KeyV'), fx('left')],
+      ...(live
+        ? [
+            ['Crew radio microphone, flying', f('KeyV'), 'Hold ' + fx('y') + ' + ' + fx('left')],
+            ['Crew radio / microphone, on foot', w('KeyJ') + ' / —', wx('up', 'left')],
+          ]
+        : []),
+      ['Any time'],
+      ['Pause / restart', 'Esc / ' + f('KeyR'), 'Menu → Restart'],
+      ['Sound on / off', f('KeyM') + ' in the air', 'Menu → Settings'],
       ['Controls', f('KeyH'), fx('view')],
     ]
-      .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
+      .map(([action, key, xbox]) =>
+        key === undefined ? '<h3>' + action + '</h3>' : '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
       .join(''),
     [['Back', dismiss]],
   )
@@ -983,13 +1018,26 @@ const settings = createSettings(
   },
   () => {
     resume()
-    if (backToPause) pause()
+    if (backToPause >= 0) pause(backToPause)
   },
   bindings,
   comfortSettings,
+  {
+    get muted() {
+      return sound.muted
+    },
+    set muted(off) {
+      sound.muted = off
+    },
+    get full() {
+      return !!document.fullscreenElement
+    },
+    fill: (full) =>
+      (full ? document.documentElement.requestFullscreen() : document.exitFullscreen()).then(() => true, () => false),
+  },
 )
 function openSettings() {
-  backToPause = modal === 'pause'
+  backToPause = modal === 'pause' ? rowIndex() : -1
   settings.open()
 }
 function workOrders() {
@@ -1003,22 +1051,31 @@ function workOrders() {
     resume,
   )
 }
-function pause() {
+function pause(at = 0) {
   if (modal || mode === 'home') return
   dialog(
     'pause',
     'N72AK  /  ' + p.footing,
     'Paused',
-    'Land on the gravel and brake to a full stop. Walk up to the main gear to try a different set of tires.',
+    whereabouts(
+      {
+        x: camera.position.x,
+        z: camera.position.z,
+        feet: Math.max(0, p.agl) * ft,
+        doing: mode === 'walk' ? 'walking' : p.parked ? 'parked' : p.ground ? 'rolling' : 'flying',
+      },
+      strips,
+    ) + '<br>' + clockTime(career.time().minutes) + ', ' + skyName(sky.preset) + '.',
     [
       ['Resume', resume],
-      ...(mode === 'walk' ? [['Field workshop', workOrders] as [string, () => void]] : []),
-      ['Controls', help],
-      ['Settings', openSettings],
+      ...(mode === 'walk' ? [['Field workshop', workOrders, { opens: true }] as Choice] : []),
+      ['Controls', help, { opens: true }],
+      ['Settings', openSettings, { opens: true }],
       ['Restart', () => launch(from, practice)],
       ['Restart cold and dark', () => launch(from, false, 'cold')],
       ['Main menu', home],
     ],
+    at,
   )
 }
 function finish() {
@@ -1080,6 +1137,16 @@ function mauled() {
     ],
   )
 }
+// The title is the cover of the airplane's own chart, with the next fold of the print showing past it.
+void chart().then(({ sheet }) => {
+  const leaf = $('leaf') as HTMLCanvasElement, c = leaf.getContext('2d')!
+  c.drawImage(sheet, 560, 146, leaf.width, leaf.height, 0, 0, leaf.width, leaf.height)
+  // It leans away from the light, darkest in the crease.
+  const shade = c.createLinearGradient(0, 0, leaf.width, 0)
+  for (const [at, color] of [[0, '#1c120ce0'], [0.12, '#2a1c1296'], [0.6, '#2a1c1255'], [1, '#2a1c1230']] as const) shade.addColorStop(at, color)
+  c.fillStyle = shade
+  c.fillRect(0, 0, leaf.width, leaf.height)
+}, () => {}) // Without a print the fold stays blank paper.
 $('resume').onclick = carryOn
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')
@@ -1087,20 +1154,8 @@ $('practice').onclick = () => launch(0, true)
 $('walk').onclick = startWalk
 $('settings').onclick = openSettings
 $('workshop').onclick = () => location.assign('./workshop.html')
-$('pause').onclick = pause
+$('pause').onclick = () => pause()
 document.querySelectorAll<HTMLButtonElement>('.help').forEach((btn) => (btn.onclick = help))
-$('fullscreen').onclick = () => {
-  if (document.fullscreenElement) void document.exitFullscreen()
-  else void document.documentElement.requestFullscreen()
-}
-function mute() {
-  sound.muted = !sound.muted
-  $('sound')
-    .querySelector('use')!
-    .setAttribute('href', sound.muted ? '#muted' : '#volume')
-  $('sound').setAttribute('aria-pressed', String(sound.muted))
-}
-$('sound').onclick = mute
 function changeView() {
   cockpit = !cockpit
   orbit = tilt = 0
@@ -1112,19 +1167,29 @@ function boardOrExit() {
   if (mode === 'flight') walk()
 }
 
+// One row is chosen at a time, whichever of the controller, the arrow keys and the pointer chose it last.
 let selected: HTMLButtonElement | undefined
-function selectButton(delta = 0, at = 0) {
-  const options = document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button:not([hidden])')
-  const last = selected ? Array.from(options).indexOf(selected) : -1
+const menuRows = () => [...document.querySelectorAll<HTMLButtonElement>(modal ? '#options button' : '.actions button:not([hidden])')]
+const rowIndex = () => Math.max(0, menuRows().indexOf(selected!))
+function select(row?: HTMLButtonElement) {
+  if (row === selected) return
   selected?.classList.remove('pad-selected')
-  selected = undefined
-  if (!usingPad || (!modal && mode !== 'home')) return
-  if (at < 0) return
-  const index = delta === 0 ? at : ((last < 0 ? 0 : last) + delta + options.length) % options.length
-  selected = options[index]
-  if (!selected) return
-  selected.classList.add('pad-selected')
-  if (modal && modal !== 'help') selected.scrollIntoView({ block: 'nearest' })
+  selected = row
+  row?.classList.add('pad-selected')
+  row?.focus({ preventScroll: true })
+}
+function selectButton(delta = 0, at = 0) {
+  if (!modal && mode !== 'home') return select()
+  const rows = menuRows()
+  const row = rows[delta ? (rowIndex() + delta + rows.length) % rows.length : at]
+  select(row)
+  if (modal && modal !== 'help') row?.scrollIntoView({ block: 'nearest' })
+}
+/** Left or right on the chosen row. False when that row has nothing to step. */
+function stepRow(by: Step) {
+  const step = selected && stepper.get(selected)
+  step?.(by)
+  return !!step
 }
 function inputDevice(controller: boolean) {
   if (usingPad === controller) return
@@ -1132,7 +1197,6 @@ function inputDevice(controller: boolean) {
   document.body.classList.toggle('xbox', controller)
   $('pause').textContent = controller ? 'Menu · Pause' : 'Esc · Pause'
   $('hudHelp').querySelector('button')!.textContent = prompt('flight', controller, 'view', 'KeyH') + ' · Controls'
-  selectButton()
 }
 let chartUp = false
 function toggleChart() {
@@ -1161,8 +1225,9 @@ function pollController(dt: number) {
   const seated = !modal && mode === 'flight'
   const side = Number(pad.pressed(button.right)) - Number(pad.pressed(button.left))
   if (seated && side && !pad.down(button.y)) cockpitControls.stepFlaps(side as 1 | -1)
+  else if (side && (modal || mode === 'home') && stepRow(side as Step)) return
   else if (side < 0) live?.toggleMic()
-  else if (side > 0 && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
+  else if (side > 0 && seated) recentre = { orbit, tilt, t: 0 }
   if (seated && side && pad.down(button.y)) chord = true
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
@@ -1205,6 +1270,15 @@ function pollController(dt: number) {
   }
 }
 on('pointerdown', () => inputDevice(false))
+on('pointermove', (e) => {
+  if ((!modal && mode !== 'home') || !(e.movementX || e.movementY)) return
+  inputDevice(false)
+  const row = (e.target as Element).closest?.<HTMLButtonElement>('#options button, .actions button')
+  if (row) select(row)
+})
+on('focusin', (e) => {
+  if (e.target instanceof HTMLButtonElement && menuRows().includes(e.target)) select(e.target)
+})
 if (live) {
   // Browsers start audio suspended after a live reload until the next click or key press.
   const wakeSound = () => mode !== 'home' && sound.start()
@@ -1214,14 +1288,28 @@ if (live) {
 on('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
-  if (e.repeat) return
+  if (e.repeat) {
+    // A key held from before a page opened must not choose from it.
+    if (modal && e.code === 'Enter') e.preventDefault()
+    return
+  }
   if (settings.key(e.code)) return e.preventDefault()
   const k = modal || mode === 'home' ? e.code : bindings.key(place(), e.code)
   inputDevice(false)
   // On foot, V builds and M takes out the multimeter (src/build); in the air they mute and talk.
   if (mode === 'walk' && !modal && field.key(k)) return e.preventDefault()
-  if (k === 'KeyM') return mute()
+  if (k === 'KeyM') {
+    sound.muted = !sound.muted
+    if (modal === 'settings') settings.soundChanged()
+    return
+  }
   if (k === 'KeyV' && live) return live.toggleMic()
+  if (modal || mode === 'home') {
+    const by = Number(k === 'ArrowDown') - Number(k === 'ArrowUp')
+    if (by && modal === 'help') return $('overlay').querySelector('article')!.scrollBy({ top: by * 120, behavior: 'smooth' })
+    if (by) return selectButton(by)
+    if (k === 'ArrowLeft' || k === 'ArrowRight') return void stepRow(k === 'ArrowLeft' ? -1 : 1)
+  }
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
     if (k === 'KeyR' && mode !== 'home' && (modal === 'pause' || modal === 'result'))
@@ -1232,7 +1320,7 @@ on('keydown', (e) => {
   if (mode === 'walk' && k === 'KeyO') return workOrders()
   if (k === 'KeyH') return help()
   if (mode === 'home') {
-    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) $('resume').hidden ? launch() : carryOn()
+    if (k === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) selected?.click()
     return
   }
   if (k === 'Escape') return pause()

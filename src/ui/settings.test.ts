@@ -12,9 +12,10 @@ function desk() {
   const saved = new Map<string, string>()
   const store = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) } as Store
   const bindings = new Bindings(store), comfort = createComfort(store)
+  const computer = { muted: false, full: false, fill: async (full: boolean) => ((computer.full = full), true) }
   let page = { title: '', copy: '', choices: [] as Choice[], back: () => {}, at: 0 }
   let open = true
-  const settings = createSettings((title, copy, choices, back, at = 0) => (page = { title, copy, choices, back, at }), () => (open = false), bindings, comfort)
+  const settings = createSettings((title, copy, choices, back, at = 0) => (page = { title, copy, choices, back, at }), () => (open = false), bindings, comfort, computer)
   const pad = new Xbox()
   const read = (id?: number) =>
     pad.read([{ index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === id, value: Number(i === id), touched: false })) }])
@@ -36,7 +37,7 @@ function desk() {
     press(button.a)
   }
   settings.open()
-  return { bindings, comfort, settings, press, choose, store, saved, get page() { return page }, get open() { return open } }
+  return { bindings, comfort, computer, settings, press, choose, store, saved, get page() { return page }, get open() { return open } }
 }
 
 describe('settings with the controller alone', () => {
@@ -47,7 +48,7 @@ describe('settings with the controller alone', () => {
     expect(d.page.copy).toBe('Press a button. Menu keeps X.')
     d.press(button.b)
     expect(d.page.copy).toBe('Climb out is now B.\nRaise / lower chart had it, so that moved to X.')
-    expect(d.page.choices[d.page.at][0]).toBe('Climb out   ·   B')
+    expect(d.page.choices[d.page.at]).toMatchObject(['Climb out', expect.any(Function), { value: 'B' }])
     // A, B and the D-pad still work the menu itself.
     d.press(button.b)
     expect(d.page.title).toBe('Settings')
@@ -78,6 +79,40 @@ describe('settings with the controller alone', () => {
       for (let i = 1; i < times; i++) d.press(button.a)
       expect(d.comfort.now).toEqual(before)
     }
+  })
+})
+
+describe('settings that step', () => {
+  const row = (d: ReturnType<typeof desk>, name: string) => d.page.choices.find(([c]) => c === name)!
+  it('go quieter to the left and louder to the right, and stop at the ends', () => {
+    const d = desk(), at = () => row(d, 'Engine volume')[2]?.value
+    row(d, 'Engine volume')[1](1)
+    expect(at()).toBe('100%')
+    row(d, 'Engine volume')[1](-1)
+    expect(at()).toBe('80%')
+    for (let i = 0; i < 9; i++) row(d, 'Engine volume')[1](-1)
+    expect(at()).toBe('Off')
+    row(d, 'Engine volume')[1](1)
+    expect(at()).toBe('20%')
+    expect(d.page.choices[d.page.at][0]).toBe('Engine volume')
+  })
+  it('turn all sound off and fill the screen', async () => {
+    const d = desk()
+    row(d, 'Sound')[1]()
+    expect([d.computer.muted, row(d, 'Sound')[2]?.value]).toEqual([true, 'Off'])
+    row(d, 'Full screen')[1]()
+    await Promise.resolve().then(() => {})
+    expect([d.computer.full, row(d, 'Full screen')[2]?.value]).toEqual([true, 'On'])
+  })
+  it('say so when the browser keeps its window, unless the player has moved on', async () => {
+    const d = desk()
+    d.computer.fill = async () => false
+    await row(d, 'Full screen')[1]()
+    expect(d.page.copy).toContain('Press Enter')
+    const answer = row(d, 'Full screen')[1]()
+    d.choose('Keyboard, flying')
+    await answer
+    expect(d.page.title).toBe('Keyboard, flying')
   })
 })
 

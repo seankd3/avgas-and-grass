@@ -189,7 +189,7 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
-const perStack = 44
+const perStack = 72
 /** One torn scrap of smoke. Each puff turns it its own way, and thins it from the edges in. */
 function scrap() {
   const n = 64, rng = random(311), data = new Uint8Array(n * n * 4), lumps = Array.from({ length: 26 }, () => {
@@ -220,7 +220,7 @@ export function smokePlumes(parent: T.Group, stacks: Flue[]) {
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', puffs)
   geo.setAttribute('order', order)
-  const smoke = new T.Points(geo, new T.PointsMaterial({ map: scrap(), transparent: true, opacity: 0.5, depthWrite: false, size: 1 }))
+  const smoke = new T.Points(geo, new T.PointsMaterial({ map: scrap(), transparent: true, opacity: 0.3, depthWrite: false, size: 1 }))
   const drift = { value: new T.Vector3() }
   smoke.material.onBeforeCompile = (shader) => {
     shader.uniforms.drift = drift
@@ -244,7 +244,8 @@ export function smokePlumes(parent: T.Group, stacks: Flue[]) {
       ).replace(
         'gl_PointSize = size;',
         `
-      float wide=.36+(5.4+2.6*own.z)*pow(age,.8);
+      // Each puff reaches well past the next, so the smoke leaves the pipe as one ribbon.
+      float wide=.62+(6.2+2.6*own.z)*pow(age,.72);
       gl_PointSize = size*wide;
       float a=6.283*each+(each-.5)*drift.z*.3;
       spin=vec2(cos(a),sin(a));
@@ -258,7 +259,7 @@ export function smokePlumes(parent: T.Group, stacks: Flue[]) {
       at=mat2(spin.x,spin.y,-spin.y,spin.x)*at;
       float thick=texture2D(map,at+.5).a;
       // It thins from its edges, so an old puff is ragged where a new one is whole.
-      diffuseColor.a*=density*smoothstep(.34*(1.-density),.9,thick);
+      diffuseColor.a*=density*smoothstep(.2*(1.-density),1.,thick);
       diffuseColor.rgb*=vec3(.86,.88,.92)*mix(.8,1.06,thick);
       #ifdef WX_CLOUD_LIGHT
         // Lit by the sky about it, and brightest looking up at the sun through it.

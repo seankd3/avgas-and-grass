@@ -243,7 +243,11 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     near.box(iron, side + k * 0.12, 1.254, z + 0.66, 0.345, 0.028, 0.04)
     near.shape(chrome, block(0.15, 0.225, 0.075, 0.03, 2), side + k * 0.262, 1.339, z + 0.66, f.chrome)
     near.shape(0x8a9aa2, new T.PlaneGeometry(0.115, 0.19), side + k * 0.262, 1.339, z + 0.6215, f.glass).rotation.y = Math.PI
-    near.shape(0xa81c0d, block(0.13, 0.27, 0.05, 0.02), side - k * 0.07, 0.946, z - 2.612, f.body)
+    // The lamp is let into the corner behind a chromed ring, amber above white.
+    near.shape(chrome, block(0.155, 0.36, 0.04, 0.03, 2), side - k * 0.09, 0.93, z - 2.606, f.chrome)
+    near.shape(0x9c1a0e, block(0.12, 0.2, 0.05, 0.022, 2), side - k * 0.09, 0.985, z - 2.617, f.body)
+    near.shape(0xb9662a, block(0.12, 0.055, 0.05, 0.02, 2), side - k * 0.09, 0.85, z - 2.617, f.body)
+    near.shape(0xd8d6cc, block(0.12, 0.045, 0.05, 0.018, 2), side - k * 0.09, 0.795, z - 2.617, f.body)
     for (const end of sides) {
       const wheel = z + 1.68 * end
       // Rounded shoulders, recessed steel wheel and a separate rolled lip.

@@ -483,6 +483,12 @@ export type Contact = {
 // Crush reaching toward the cabin hurts the pilot (judgement: the last 0.8 m of the reach).
 const intrusion = (crush: number, by: number, reach: number) =>
   Number.isFinite(reach) ? (by / 0.8) * 100 * smooth(reach - 0.8, reach, crush) : 0
+// The ground's push up on a point `solid` metres into it and rising at `up`, N: a stiff spring and a
+// damper that takes out nearly all of the closing speed, so what the ground stops it does not throw back.
+const bearing = (solid: number, up: number, mass: number, dt: number, most: number) => {
+  const damper = (0.6 * mass) / dt
+  return clamp(Math.min(Math.min(400000, (0.25 * mass) / (dt * dt)) * solid, damper * settling) - damper * up, 0, most)
+}
 export function contacts(s: State, t: Tracker, c: Contact) {
   const before = { ...s.parts }
   const stopped = t.stalled
@@ -512,16 +518,12 @@ export function contacts(s: State, t: Tracker, c: Contact) {
     const force: V3 = [0, 0, 0]
     let floating = 0 // buoyancy: it holds the point up without crushing it
     // The airframe as this point feels it: a wingtip is light to push up, the belly heavy. The
-    // contact's spring, damper and friction are held to what a step can integrate stably for it. The
-    // damper takes out nearly all of the closing speed, and the spring only ever settles it.
+    // contact's push and friction are held to what a step can integrate stably for it.
     const lift = c.effective(arm, [0, 1, 0])
     const slide = Math.hypot(v[0], v[2])
     const across = slide > 1e-4 ? c.effective(arm, [v[0] / slide, 0, v[2] / slide]) : lift
-    const spring = Math.min(400000, (0.25 * lift) / (c.dt * c.dt))
     if (solid > 0) {
-      // A stiff spring and damper along the ground's up, and sliding friction along it.
-      const damper = (0.6 * lift) / c.dt
-      const normal = clamp(Math.min(spring * solid, damper * settling) - damper * v[1], 0, folded * h.strength)
+      const normal = bearing(solid, v[1], lift, c.dt, folded * h.strength)
       force[1] += normal
       const mu = Math.min(0.5 * normal, (0.5 * across * slide) / c.dt)
       const f = slide > 1e-4 ? mu / slide : 0
@@ -631,13 +633,13 @@ function propeller(s: State, t: Tracker, c: Contact, stopped: boolean) {
     else t.owe('prop', 'prop', at, bend, 0.05)
     if (s.parts.engine >= 0.85 && first) t.emit('stop', at, 1)
   }
-  // The blade digs in: a drag at the tip as it ploughs, solid or wet.
+  // The blade digs in: it bends rather than springs, and drags at the tip as it ploughs.
   if (solid > 0) {
     const v = c.velocity(tip)
-    const normal = Math.min(4000, 150000 * solid - 4000 * v[1])
+    const normal = bearing(solid, v[1], c.effective(tip, [0, 1, 0]), c.dt, 4000)
     const slide = Math.hypot(v[0], v[2])
-    const f = (0.6 * Math.max(0, normal)) / Math.max(slide, 0.3)
-    c.push(tip, [-v[0] * f, Math.max(0, normal), -v[2] * f])
+    const f = (0.6 * normal) / Math.max(slide, 0.3)
+    c.push(tip, [-v[0] * f, normal, -v[2] * f])
   }
 }
 

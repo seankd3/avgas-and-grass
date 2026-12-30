@@ -117,10 +117,10 @@ export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1
 const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate: 10, hold: 6 }
 
 // The feet on held brakes, tuned on this model by stopping from 10 to 40 kt on both tyres, the stick
-// at rest and held back (tests/brakes.test.ts): the tailwheel's height off the ground at which they
+// at rest and held back, in calm and crosswind (tests/brakes.test.ts): the tailwheel's height off the ground at which they
 // begin to let up and are off, m, how far ahead they feel it coming, s, over its arm, m; and how
 // hard the heels and the pedals check a swing, per rad/s, and how fast they bring it back, 1/s.
-const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 1, heel: 8, pedal: 3 }
+const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 5, heel: 8, pedal: 8 }
 
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot

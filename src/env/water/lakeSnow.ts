@@ -105,7 +105,7 @@ export const fragmentShader = /* glsl */ `
       color = mix(color,water,wet);
     }
     cover *= 1.-.7*(1.-wet)*clamp(track.a*2.5,0.,1.);
-    gl_FragColor = vec4(color,cover*smoothstep(0.,.06,depth)*smoothstep(0.,.03+fwidth(inside),inside));
+    gl_FragColor = vec4(color,cover*smoothstep(0.,.03+fwidth(inside),inside));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

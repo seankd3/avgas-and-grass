@@ -116,6 +116,7 @@ export const fragmentShader = /* glsl */ `
   vec4 stream4;
   // What a pixel to the right and one up cover of still water's mirror, in texels.
   vec2 mirrorX, mirrorY;
+  // How much of the way over the shore one pixel spans.
   float insidePixel;
   ${sierraOptics}
   ${sunkenSolids}
@@ -374,11 +375,12 @@ export const fragmentShader = /* glsl */ `
   float fromAfar(float dist){
     return max(lake,tributary)*smoothstep(290.,410.,dist)*(1.-smoothstep(9000.,12000.,dist));
   }
-  // A cell with one foot on land would carry the lake up its bank. Cut it along
-  // the true shore instead. A flood moves the banks of a stream, so leave those.
-  float shoreFade(float dist, float depth, float insidePixel){
+  // Cells beyond some 900 m end short of the shore, nearer ones on it. A cell with
+  // one foot on land would carry the lake up its bank, so cut it along the true
+  // shore. A flood moves the banks of a stream, so leave those.
+  float shoreFade(float dist, float depth){
     float cut = mix(1.,clamp(inside/max(.02,insidePixel)+.5,0.,1.),lake*(1.-step(12000.,dist)));
-    return cut*mix(1.,smoothstep(0.,.5,lake)*smoothstep(0.,.5,depth),fromAfar(dist));
+    return cut*mix(1.,smoothstep(0.,.5,lake)*smoothstep(0.,mix(.02,.5,smoothstep(800.,1000.,dist)),depth),fromAfar(dist));
   }
 
   // What the mirror shows along a ray, averaged over the pixel and over the
@@ -845,7 +847,7 @@ export const fragmentShader = /* glsl */ `
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
     opacity = mix(opacity,creekCoverage(depth,depthPixel),creek);
-    opacity *= shoreFade(dist,min(depth,max(0.,channel.z)),insidePixel);
+    opacity *= shoreFade(dist,min(depth,max(0.,channel.z)));
     return vec4(water,opacity);
   }
 
@@ -872,7 +874,7 @@ export const fragmentShader = /* glsl */ `
     float broad2 = .5*(textureGrad(field,slew*p,slew*dx,slew*dy).b+textureGrad(field,wide2*p,wide2*dx,wide2*dy).b);
     vec4 blots = textureGrad(field,p/8.3,dx/8.3,dy/8.3), grain = textureGrad(field,p/1.3,dx/1.3,dy/1.3);
     float pixel = sqrt(max(dot(dx,dx),dot(dy,dy)));
-    float shoreward = 1.-smoothstep(.15,.9,depth+.5*(blots.b-.5));
+    float shoreward = 1.-smoothstep(.04,.30,inside+.22*(blots.b-.5));
     float white = smoothstep(.455,.545,.30*floes.b+.40*broad2+.12*reach.b+.12*blots.b+.06*grain.b-.004+.25*shoreward);
     // Cracks wander, and run for tens of metres between smaller ones.
     vec2 q = p+2.6*(floes.rg-.5)+.5*(blots.rg-.5);
@@ -889,7 +891,7 @@ export const fragmentShader = /* glsl */ `
     }
     vec2 tilt = (grain.rg-.5)*mix(.020,.22,white)+(blots.rg-.5)*mix(.018,.09,white);
     // The sheet heaves and breaks where it meets the bank.
-    float heaved = shoreward*smoothstep(.0,.10,depth);
+    float heaved = shoreward;
     tilt += heaved*.55*(textureGrad(field,p/3.1,dx/3.1,dy/3.1).rg-.5);
     vec3 n = normalize(vec3(-tilt.x,1.,-tilt.y));
     float lit = .47+.53*beam*clamp(1.+1.7*(dot(n,sun)-sun.y),.4,1.5);
@@ -910,8 +912,9 @@ export const fragmentShader = /* glsl */ `
     vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
     wxReflW = fresnel;
     wxReflCol = sky;
-    float edge = smoothstep(.0,.05,depth-.10*smoothstep(.30,.70,.40*blots.b+.25*floes.b+.35*grain.b));
-    return vec4(color,edge*shoreFade(dist,depth,insidePixel));
+    // It ends on the shore. The bed is far too flat and stepped to follow its depth.
+    float edge = smoothstep(.0,.012+insidePixel,inside-.05*smoothstep(.30,.70,.40*blots.b+.25*floes.b+.35*grain.b));
+    return vec4(color,edge*mix(1.,shoreFade(dist,depth),fromAfar(dist)));
   }
 
   // Where a stream goes over an edge its surface stands on end. It mirrors

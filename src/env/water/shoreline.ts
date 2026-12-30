@@ -11,7 +11,10 @@ const coarsest = 256
 export const wetSteps = (spacing: number) => coarsest / spacing
 
 export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {
-  const depth = signedInland(x, z)
+  let depth = signedInland(x, z)
+  // Beside a shallow lake a dry corner would pull the sheet under the bed long
+  // before the shore. Hold it at the ground. The shader cuts the sheet there.
+  if (depth < 0 && landAt(x, z) && freshwaterKind(x, z) === 'lake') depth = Math.max(depth, -0.002)
   if (spacing <= 8) return depth
   // The shore still shows in cells of 16 m, and the shader cuts the sheet along it.
   if (spacing <= 16 && landAt(x, z)) return freshwaterKind(x, z) === 'stream' ? Math.min(depth, -0.05) : depth

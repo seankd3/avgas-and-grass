@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { turned } from './hardware'
 import { altitude, localPoint, random } from '../land'
+import { loft, type Spot } from './loft'
 import { finish as f } from './materials'
 import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
@@ -29,9 +30,19 @@ export function tarp(y: Parts, x: number, top: number, z: number, w: number, d: 
 
 /** A salmon split and scored, hung by the tail over a pole that runs along Z. */
 export function salmon(y: Parts, rng: () => number, x: number, h: number, z: number) {
-  const long = 0.4 + rng() * 0.2, turn = (rng() - 0.5) * 0.9, meat = [0xb4553a, 0xa3452e, 0x8a3a28, 0xbd6a48][Math.floor(rng() * 4)]
-  // Two sides joined at the tail.
-  for (const k of sides) y.box(meat, x + k * 0.045, h - long / 2, z, 0.022, long, 0.1).rotation.set(0, turn, k * 0.07)
+  const long = 0.42 + rng() * 0.16, turn = (rng() - 0.5) * 0.7, meat = [0x8f3c28, 0x853423, 0x74291c, 0x97452f][Math.floor(rng() * 4)]
+  // Two sides joined at the tail, meat outward. Each hangs slack, curls as it dries and gapes where it was scored.
+  for (const k of sides) {
+    const curl = 0.012 + 0.022 * rng(), wring = (rng() - 0.5) * 0.7, drop = long * (0.94 + 0.1 * rng())
+    const ring = ([t, wide]: readonly number[], across: [number, number][]) => across.map(([v, o]): Spot => {
+      const w = v * wide / 2, off = k * (0.036 * Math.min(1, t * 14) + (0.03 + curl * v * v) * t + o), a = turn + wring * t
+      return [off * Math.cos(a) + w * Math.sin(a), 0.036 - t * drop, w * Math.cos(a) - off * Math.sin(a)]
+    })
+    // Down the side: how far, how wide, how thick.
+    const cut = [[0, 0.03, 0.006], [0.12, 0.048, 0.012], [0.32, 0.09, 0.022], [0.37, 0.086, 0.01], [0.42, 0.106, 0.024], [0.68, 0.118, 0.024], [0.92, 0.092, 0.017], [1, 0.045, 0.008]] as const
+    y.shape(meat, loft(cut.map(c => ring(c, [[-1, 0], [0, c[2]], [1, 0], [0, -0.004]]))), x, h, z)
+    y.shape(0x55574f, loft([1, 2, 5, 6, 7].map(i => ring(cut[i], [[-0.97, -0.008], [0, -0.008], [0.97, -0.008], [0, -0.013]])), false), x, h, z)
+  }
 }
 
 export function fuelLoad(y: Yard, x: number, z: number, covered = false, floor = 0) {

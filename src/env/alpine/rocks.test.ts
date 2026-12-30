@@ -6,7 +6,7 @@ import { ecology, inland } from '../../worldsim'
 import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
-import { brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
+import { heldBlock, heldShapes, brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
 import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn, wallPieces } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
@@ -158,7 +158,8 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
   const white = { value: new T.DataArrayTexture(new Uint8Array(4), 1, 1, 1) }
   const scene = new T.Scene(), field = rockField(scene, { albedo: white, normal: white })
   const meshes = scene.children as T.InstancedMesh[]
-  expect(meshes.length).toBe(15)
+  // Near, far and scree, and beside them the blocks that hold in walls, near and far.
+  expect(meshes.length).toBe(3 * shapes + 2 * heldShapes)
   let mixed = 0
   for (const [i, j] of [country[0][900], country[1][900], contact(0, 1), contact(1, 0), contact(2, 0)]) {
     const x = i * 16 + 8, z = j * 16 + 8, eye = new T.Vector3(x, altitude(x, z) + 1.7, z)
@@ -337,7 +338,7 @@ it('sets blocks into walls and ledges, half buried, squared to the joints and of
     expect(wallPieces(i, j).map(r => r.matrix.elements)).toEqual(plot.map(r => r.matrix.elements))
     for (const r of plot) {
       expect(approach(r.x, r.z)).toBe(false)
-      expect(r.shape).toBeLessThan(shapesHere(r.x, r.z))
+      expect(r.shape).toBeLessThan(heldShapes)
       // Never clear of the rock it belongs to: its middle lies in the wall or on the ledge under it.
       let gap = Infinity
       for (let a = 0; a < 6.28; a += 0.5) for (const d of [0, 0.7, 1.6, 3, 4.5, 6]) {
@@ -350,4 +351,17 @@ it('sets blocks into walls and ledges, half buried, squared to the joints and of
   expect(walls).toBeGreaterThan(60)
   expect(pieces / walls).toBeGreaterThan(3)
   expect(pieces / walls).toBeLessThan(26)
+})
+
+it('keeps the blocks of a wall flat faced and inside their bounds', () => {
+  for (let shape = 0; shape < heldShapes; shape++) {
+    const g = heldBlock(shape), p = g.getAttribute('position'), n = g.getAttribute('normal')
+    expect(g.boundingSphere!.radius).toBeLessThan(1.3)
+    for (let i = 0; i < p.count; i++) expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i))).toBe(true)
+    // Half of it and more faces squarely along one of the three joints.
+    let square = 0
+    for (let i = 0; i < n.count; i++) if (Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i))) > 0.99) square++
+    expect(square / n.count).toBeGreaterThan(0.5)
+    g.dispose()
+  }
 })

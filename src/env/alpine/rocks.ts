@@ -9,7 +9,7 @@ import { clearFootprint } from './footprint'
 import { cliffFace } from './cliff'
 import { fabrics } from './strata'
 import { granite, kinds, rockKind, type Rock as Kind } from './bedrock'
-import { cleavage, fracturedRock, large, looks, rest, shapes, shapesHere } from './fracture'
+import { cleavage, fracturedRock, heldBlock, heldShapes, large, looks, rest, shapes, shapesHere } from './fracture'
 
 // Broken rock lying on the high slopes, from fist-sized scree to boulders
 // taller than the pilot. Each one is an instance of a few shapes cut from the
@@ -84,8 +84,9 @@ export const seenTo = (size: number) => size < litterSize ? 9 + size * 75 : Math
 
 // How the blocks of each kind are built: length, height and depth against their size.
 const builds: Record<Kind, readonly [number, number, number]> = {
-  0: [1.5, 0.62, 1.15], 1: [1.05, 1.2, 1], 2: [1.45, 0.75, 0.9], 3: [0.7, 1.5, 0.7],
+  0: [1.5, 0.75, 1.15], 1: [1.05, 1.25, 1], 2: [1.45, 0.75, 0.9], 3: [0.7, 1.6, 0.7],
 }
+const dips = Object.values(fabrics).map(({ bed }) => new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), bed.clone().normalize()))
 const setting = new T.Quaternion(), upright = new T.Euler(), place = new T.Vector3(), stretch = new T.Vector3()
 /**
  * Blocks that still hold in the cliffs of a plot. The land is a height field and its faces can
@@ -97,34 +98,36 @@ export function wallPieces(i: number, j: number): Rock[] {
   const heights = [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].map(([u, v]) => altitude(left + u * cell, top + v * cell))
   if (Math.max(...heights) - Math.min(...heights) < 11 || Math.min(...heights) < 40) return pieces
   const rng = random(Math.imul(i, 60013) ^ Math.imul(j, 28411) ^ 9173)
-  for (let k = 0; k < 34; k++) {
+  for (let k = 0; k < 18; k++) {
     const x = left + rng() * cell, z = top + rng() * cell
     const pick = rng(), stay = rng(), turn = rng() - 0.5, tint = rng(), cut = rng(), lean = rng() - 0.5
     const gx = (altitude(x + 2, z) - altitude(x - 2, z)) / 4, gz = (altitude(x, z + 2) - altitude(x, z - 2)) / 4
     const slope = Math.hypot(gx, gz), y = altitude(x, z)
     // Blocks come in clusters, where the rock is most broken.
     const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
-    let size = 0.45 + 1.5 * pick ** 3
+    let size = 0.8 + 2.7 * pick ** 2.4
     if (slope > 1.1) {
-      if (stay > 0.75 * broken) continue
+      if (stay > 0.15 + 0.8 * broken) continue
       const face = cliffFace(x, y, z), len = Math.hypot(gx, 1, gz)
       place.set(face?.x ?? x, face?.y ?? y, face?.z ?? z)
-      // Two fifths of it stand clear.
-      place.x += (gx / len) * 0.3 * size
-      place.y -= (1 / len) * 0.3 * size
-      place.z += (gz / len) * 0.3 * size
+      // Its middle lies in the face, so only corners stand clear.
+      const sunk = 0.22 * size
+      place.x += (gx / len) * sunk
+      place.y -= (1 / len) * sunk
+      place.z += (gz / len) * sunk
     } else {
       // On a level place it must be the lip of a drop.
       const edge = bearings.find(([c, s]) => altitude(x + 3 * c, z + 3 * s) < y - 3.2)
       if (!edge || stay > 0.25 + 0.6 * broken) continue
-      size *= 0.8
-      place.set(x + 0.5 * size * edge[0], y - 0.12 * size, z + 0.5 * size * edge[1])
+      // Set back into the ledge, for a block out on the very tip would look balanced there.
+      size *= 0.75
+      place.set(x + 0.15 * size * edge[0], y - 0.3 * size, z + 0.15 * size * edge[1])
     }
     if (barren(x, z) || ice(x, z) > 0.2 || clearOfFalls(x, z) < 1 || !clearFootprint(x, z, size)) continue
     const kind = rockKind(x, z), [length, height, depth] = builds[kind]
-    setting.setFromEuler(upright.set(0.16 * lean, -fabrics[kind].joint + 0.3 * turn + (cut > 0.5 ? Math.PI / 2 : 0), 0.14 * turn, 'YXZ'))
+    setting.setFromEuler(upright.set(0.1 * lean, -fabrics[kind].joint + 0.2 * turn + Math.floor(cut * 4) * Math.PI / 2, 0.08 * turn, 'YXZ')).premultiply(dips[kind])
     pieces.push({
-      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * shapesHere(x, z)), tint: 0.25 + 0.3 * tint, proud: 0.5, fast: true,
+      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.05 + 0.25 * tint, proud: 0.99, fast: true,
       matrix: new T.Matrix4().compose(place, setting, stretch.set(length * size, height * size, depth * size)),
     })
   }
@@ -351,7 +354,7 @@ function plots(radius: number, fine: boolean, inside = -1) {
   }
 }
 
-const capacity = { near: 420, far: 2600, scree: 5200 }
+const capacity = { near: 420, far: 2600, scree: 5200, held: 300, heldFar: 1300 }
 
 export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>, land?: Cover) {
   const material = drown(rockMaterial(pbr), land)
@@ -359,15 +362,16 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
   // Every kind is cut once, before the first frame. A mesh takes up whichever
   // shape is in sight, so there are never more draws than shapes of one kind.
   const details = { near: 7, far: 2, scree: 1 }
-  const layers = (['near', 'far', 'scree'] as const).map((layer) => {
-    const cuts = Array.from({ length: kinds * shapes }, (_, k) =>
+  const blocks = Array.from({ length: heldShapes }, (_, k) => heldBlock(k))
+  const layers = (['near', 'far', 'scree', 'held', 'heldFar'] as const).map((layer) => {
+    const cuts = layer === 'held' || layer === 'heldFar' ? blocks : Array.from({ length: kinds * shapes }, (_, k) =>
       fracturedRock(Math.floor(k / shapes) as Kind, k % shapes, details[layer]))
-    const meshes = Array.from({ length: shapes }, (_, k) => {
+    const meshes = Array.from({ length: Math.min(shapes, cuts.length) }, (_, k) => {
       const mesh = new T.InstancedMesh(cuts[k], material, capacity[layer])
       mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(capacity[layer] * 3), 3)
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
       mesh.receiveShadow = true
-      mesh.castShadow = layer === 'near'
+      mesh.castShadow = layer === 'near' || layer === 'held'
       mesh.customDepthMaterial = cast
       mesh.frustumCulled = false
       mesh.matrixAutoUpdate = false
@@ -378,13 +382,13 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     })
     return { cuts, meshes }
   })
-  const [near, far, scree] = layers
+  const [near, far, scree, held, heldFar] = layers
   const all = layers.flatMap(layer => layer.meshes)
   const coarse = plots(nearPlots, false), beyond = plots(farPlots, false, nearPlots), litter = plots(3, true)
   const last = new T.Vector3(Infinity, 0, 0)
   let complete = false
   function put({ cuts, meshes }: (typeof layers)[number], rock: Rock) {
-    const cut = cuts[rock.kind * shapes + rock.shape]
+    const cut = cuts[rock.fast ? rock.shape : rock.kind * shapes + rock.shape]
     let mesh = meshes.find(m => m.geometry === cut)
     if (!mesh) {
       mesh = meshes.find(m => !m.count)
@@ -395,7 +399,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     rock.matrix.toArray(mesh.instanceMatrix.array as Float32Array, mesh.count * 16)
     const c = mesh.instanceColor!.array as Float32Array
     c[mesh.count * 3] = rock.tint
-    c[mesh.count * 3 + 1] = clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
+    c[mesh.count * 3 + 1] = rock.fast ? 0 : clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
     c[mesh.count * 3 + 2] = rock.kind + clamp(rock.proud, 0.01, 0.99)
     mesh.count++
   }
@@ -410,7 +414,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
       const show = (plot: Rock[]) => {
         for (const rock of plot) {
           const d = Math.hypot(rock.x - eye.x, rock.y - eye.y, rock.z - eye.z)
-          if (d < seenTo(rock.size)) put(d < 5 + rock.size * 13 ? near : d < 130 ? far : scree, rock)
+          if (d < seenTo(rock.size)) put(rock.fast ? d < 48 ? held : heldFar : d < 5 + rock.size * 13 ? near : d < 130 ? far : scree, rock)
         }
       }
       // The live shadow map ends 40 m out. Past it the ground has to be told.

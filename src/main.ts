@@ -1146,7 +1146,8 @@ void chart().then(({ sheet }) => {
   for (const [at, color] of [[0, '#1c120ce0'], [0.12, '#2a1c1296'], [0.6, '#2a1c1255'], [1, '#2a1c1230']] as const) shade.addColorStop(at, color)
   c.fillStyle = shade
   c.fillRect(0, 0, leaf.width, leaf.height)
-}, () => {}) // Without a print the fold stays blank paper.
+  leaf.className = 'printed'
+}, () => {}) // Without a print the cover stands alone.
 $('resume').onclick = carryOn
 $('start').onclick = () => launch(0, false, 'running')
 $('cold').onclick = () => launch(0, false, 'cold')

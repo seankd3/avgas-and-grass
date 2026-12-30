@@ -314,7 +314,7 @@ export const terrainLighting = /* glsl */ `
       float nh = saturate(dot(n,halfDir));
       // Schlick for the water/ice film (F0 about .02).
       float edge = 1.-saturate(dot(v,halfDir));
-      fresnel = mat.specular*(.021+.979*edge*pow2(pow2(edge)));
+      fresnel = .021*mat.specular+.979*min(1.,mat.specular)*edge*pow2(pow2(edge));
       reflected.directSpecular += flux*(fresnel*terrainGGX(mat.alpha,nl,nv,nh)*smoothstep(0.,.12,nv));
     }
     reflected.directDiffuse += flux*mat.diffuseColor*(1.-fresnel);
@@ -325,7 +325,7 @@ export const terrainLighting = /* glsl */ `
     // Broad sky reflection is driven by live hemisphere irradiance, so
     // glancing ice and wet shingle go dark with the rest of the valley.
     float grazing = 1.-saturate(dot(n,v));
-    float sky = mat.specular*(1.-mat.alpha)*(.021+.28*pow2(pow2(grazing)));
+    float sky = (1.-mat.alpha)*(.021*mat.specular+.28*min(1.,mat.specular)*pow2(pow2(grazing)));
     vec3 flux = irradiance*RECIPROCAL_PI;
     reflected.indirectDiffuse += flux*mat.diffuseColor*(1.-sky);
     reflected.indirectSpecular += flux*sky;

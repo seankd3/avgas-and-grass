@@ -324,6 +324,7 @@ export const iceGround = /* glsl */ `
     fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*1.05+crystal*(1.-crack),iceBlend);
     iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.14*crack*(1.-floorOf)+.30*lip+.10*blue+.18*stream+.25*iceCleft);
     snow = mix(snow,neve*(1.-debris)*(1.-crack),iceBlend);
+    icy = iceBlend*(1.-debris);
     }
     rock = max(rock,extent);
 `

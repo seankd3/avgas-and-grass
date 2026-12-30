@@ -387,7 +387,7 @@ function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 
   const run = new Function('mix', 'smoothstep', 'clamp', 'site', `
     const { ${Object.keys(site).join(', ')} } = site;
     let surfaceRoughness = initRoughness, bump = 1;
-    const land = { w: ice }, iceCover = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
+    const land = { w: ice }, iceCover = ice, icy = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
     const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
     const wxDust = 0, wxSoaked = 0, slick = 0, standing = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
     ${aggregate}
@@ -411,14 +411,16 @@ it('preserves native wet-rock sheen and blends snow and ice continuously near th
   // Wet alpine rock (roughness 0.42) at 16 m in dry weather must keep its sheen.
   const wetRock = groundFilm({ gravel: 0, rock: 1, baseRoughness: .42, dist: 16 })
   expect(wetRock.perceptual).toBeCloseTo(.42, 6)
-  expect(wetRock.sheen).toBeCloseTo(clamp((.88 - .42) * 1.8), 6)
+  expect(wetRock.sheen).toBeCloseTo(1.9, 6)
+  // Dry rock has a surface as well: a dielectric reflects four hundredths head on, however rough.
+  expect(groundFilm({ gravel: 0, rock: 1, baseRoughness: .94 }).sheen * .021).toBeCloseTo(.04, 3)
+  expect(groundFilm({ gravel: 0, rock: 1, baseRoughness: .94, snow: 1 }).sheen * .021).toBeCloseTo(.021, 3)
   expect(wetRock.puddle).toBe(0)
 
   // Mixed rock/snow across snow = 0.5 must have no sheen discontinuity.
   const before = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .49, dist: 16 })
   const after = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .51, dist: 16 })
-  expect(Math.abs(before.sheen - after.sheen)).toBeLessThan(1e-6)
-  expect(before.sheen).toBeCloseTo(clamp((.88 - .57) * 1.8), 6)
+  expect(Math.abs(before.sheen - after.sheen)).toBeLessThan(.02)
 
   // Rainy mixed ground across snow/ice transitions blends puddle and sheen smoothly.
   for (const field of ['snow', 'ice'] as const) {

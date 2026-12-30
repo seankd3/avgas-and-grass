@@ -208,10 +208,11 @@ export const highCountry = /* glsl */ `
     colour *= 1.+.5*blockTone;
     colour = mix(colour,vec3(.40,.385,.355),.75*quartz);
     // Water off each ledge leaves dark streaks down the face.
-    float washed = cliff*(1.-smoothstep(.3,1.2,foot));
+    float washed = cliff*(1.-smoothstep(.3,1.2,foot)), trickle = 0.;
     if(washed>0.){
       float runs = landNoise(vec2(.83*(inRock.x+inRock.y),.055*inRock.z))+.5*landNoise(vec2(2.9*(inRock.x-inRock.y),.13*inRock.z));
-      colour *= 1.-.42*washed*smoothstep(.78,1.12,runs);
+      trickle = washed*smoothstep(.78,1.12,runs);
+      colour *= 1.-.42*trickle;
     }
     vec3 stone = colour*photoRock;
 
@@ -319,7 +320,13 @@ export const highCountry = /* glsl */ `
     stone *= 1.-.22*bareRib;
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
-    float stoneRoughness = .94-.52*wetRock*(1.-fan);
+    // Dry rock still turns the light of the sun at every facet. Slate and schist part into
+    // smooth plates, granite is crystals, and whatever lies in a hollow is dull with grit.
+    float stoneRoughness = (country==2 ? .60 : country==1 ? .72 : country==3 ? .70 : .77)
+      -.12*(midPbr.a-.669)-.10*(finePbr.x-.67)-.07*blockTone+.20*fault+.10*fan;
+    stoneRoughness = clamp(stoneRoughness,.46,.95);
+    // Where water runs or stands on it, it shines.
+    stoneRoughness = mix(stoneRoughness,.26,max(.62*wetRock*(1.-fan),.9*trickle*dampSlope+.45*trickle));
     // At walking distance a second, closer scale shows individual chips.
     // Leave the snow and talus masks alone.
     float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
@@ -368,6 +375,8 @@ export const highCountry = /* glsl */ `
       crust *= .88+.14*rough.b+.09*cornice-.06*hollow;
       snowGrad *= 1.+.65*max(cornice,hollow);
     }
+    // Melt creeps out from under a patch of snow and wets the rock below it, in tongues.
+    stoneRoughness = mix(stoneRoughness,.27,.85*smoothstep(.10,.34,pack)*smoothstep(.40,.60,rough.b+.5*(grain.b-.5)+.6*(.62-rockCav))*(1.-smoothstep(1500.,4000.,dist)));
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
     // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
     // On bare rock and turf it melts back in smooth bays.

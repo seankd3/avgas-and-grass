@@ -341,7 +341,7 @@ export function terrain(
           gravel = heightSplat(gravel,edgeRise+.42*(grain.a-.5),contrast);
         }
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
-        float rock = 0., snow = 0., glint = 0.;
+        float rock = 0., snow = 0., glint = 0., icy = 0.;
         // Level ground that frost has broken into a sheet of loose stones.
         float rubble = 0.;
         float surfaceRoughness = .94;
@@ -912,7 +912,9 @@ export function terrain(
         perceptual = mix(perceptual,min(perceptual,.33),slick);
         perceptual = mix(perceptual,.07+.2*ice+.1*smoothstep(60.,600.,dist),standing);
         puddle = max(puddle,standing*(1.-.3*ice));
-        float sheen = clamp((.88-perceptual)*1.8,0.,1.)*groundShare;
+        // Soil and plants scatter all they get. Rock, snow and ice have a surface: F0 .04 for
+        // stone, .02 for ice (pbrTerrain.ts), however rough it is.
+        float sheen = max(clamp((.88-perceptual)*1.8,0.,1.),mix(1.9,1.,max(snow,icy))*rock)*groundShare;
         vec2 relief = (rough.rg-.5)*.78 + (broad.rg-.5)*.62*upland + groundPbrNorm*mix(.82*(1.-canopy*.72),.65,gravel);
         // Compaction softens metre-scale relief while keeping aggregate and ruts crisp past 15 m.
         relief *= 1.-.48*gravel;

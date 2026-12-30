@@ -1,3 +1,4 @@
+import { ecology as treesAt } from '../ecology'
 import { apron, bank, clamp, random, smooth, stripDistance, stripsBy } from '../../land'
 
 // Where shallow water stands in a bog. The ground shader paints these pools
@@ -28,7 +29,7 @@ export function fieldAt(u: number, v: number) {
 
 /** Share of open water at a place, 0 on firm ground to 1 in the middle of a pool. `y` is its height and `grade` its slope. */
 export function pool(x: number, z: number, y: number, grade: number, { moisture, canopy }: { moisture: number; canopy: number }) {
-  if (grade > .1 || y > 225 || moisture < .4 || canopy > .2) return 0
+  if (grade > .1 || y > 225 || moisture < .4) return 0
   const u = x + .38 * y, v = z - .69 * y, broad = fieldAt(u / 1610, v / 1610)
   // Ponds gather where peat has sunk. Most bogs have none.
   if (broad < .44) return 0
@@ -47,5 +48,8 @@ export function pool(x: number, z: number, y: number, grade: number, { moisture,
   const strings = clamp(.5 + (.31 * Math.sin(a * 1.08 + b * .58 + bend) + .14 * Math.sin(b * 1.27 - a * .44 + 4 * (rough - .5))) * ribs +
     (.5 - .2 * ribs) * (rough - .5) + (1.2 - ribs) * (.5 - broad) + .38 * (grain - .5))
   const hollow = 1 - smooth(.18, .44, smooth(.45, .73, strings))
-  return hollow * smooth(.56, .82, bog + .22 * (grain - .52)) * (1 - smooth(.04, .21, canopy)) * smooth(.9945, .9997, slope) * (.05 + .95 * sunk)
+  if (!hollow) return 0
+  // Trees cut back for a flight path or a yard shade nothing.
+  const crowns = canopy > .04 ? Math.min(canopy, treesAt(x, z).canopy) : canopy
+  return hollow * smooth(.56, .82, bog + .22 * (grain - .52)) * (1 - smooth(.04, .21, crowns)) * smooth(.9945, .9997, slope) * (.05 + .95 * sunk)
 }

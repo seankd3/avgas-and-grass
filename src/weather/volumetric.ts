@@ -216,7 +216,7 @@ const rebuildFrag = /* glsl */ `
     vec3 ray=wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd;
     vec3 d=normalize(ray);
     vec2 span, kinds;
-    wxDeckSpan(wxDeckRay(d),span,kinds);
+    wxDeckSpan(d,span,kinds);
     vec3 last=wxLastSeen(d,clamp(mix(span.x,span.y,.25),100.,wxReach));
     if(last.z<.5){
       gl_FragColor=marched ? fresh : around;

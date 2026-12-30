@@ -295,7 +295,7 @@ export const air = /* glsl */ `
   // bring them down to the edge of the drawn ground, as a deck over a round Earth comes down.
   vec3 wxDeckRay(vec3 d){
     float y=abs(cameraPosition.y);
-    return vec3(d.x,wxBend(d.y,wxDeck.x/(.9*wxReach)*smoothstep(0.,150.,wxDeck.x-y)),d.z);
+    return vec3(d.x,wxBend(d.y,wxDeck.x/(.9*wxReach)*smoothstep(0.,40.,wxDeck.x-y)),d.z);
   }
 
   vec4 wxMarch(vec3 eye,vec3 d,float limit,float mu,float sunward,out vec2 deck,out float path,out float hitT){

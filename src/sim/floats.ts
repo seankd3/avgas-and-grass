@@ -287,7 +287,8 @@ export class Floats {
         const pen = here.bed - y
         if (pen > 0) {
           this.aground = true
-          const normal = Math.max(0, strength.spring * Math.min(pen, 0.25) - 3500 * py)
+          // A bottom beaten in stays in: it settles back out, and never throws the airplane.
+          const normal = Math.max(0, strength.spring * Math.min(pen, 0.25) * (1 - smooth(0.5, 1.5, py)) - 3500 * py)
           const slip = Math.hypot(px, pz)
           // Aluminium on gravel and wet moss; held to what a step can stop without turning it back.
           const rub = slip > 1e-6 ? Math.min(0.45 * normal, 5000 * slip) / slip : 0

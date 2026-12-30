@@ -507,16 +507,17 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
 })
 
 it('keeps standing water visible across takeoff without splashing in the air', () => {
-  const { p, weather, effects, tick, instances } = rig()
+  const { p, scene, weather, effects, tick, instances } = rig()
   weather.wetness = 1
   tick()
-  const [pools] = instances()
-  expect(pools.instanceCount).toBeGreaterThan(0)
+  const pools = scene.getObjectByName('rain puddles')!
+  expect(pools.visible).toBe(true)
   p.ground = false
   p.y += 5
   p.speed = 21
   tick()
-  expect(instances()).toEqual([pools])
+  expect(pools.visible).toBe(true)
+  expect(instances()).toEqual([])
   effects.dispose()
 })
 

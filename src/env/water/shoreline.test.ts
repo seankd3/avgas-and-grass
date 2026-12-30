@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { altitude, bank, contactHeight, smooth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
-import { freshwaterKind, inland, signedInland } from '../../worldsim'
+import { freshwaterKind, inland, region, seaWander, shoreDistance, signedInland } from '../../worldsim'
 import { drawnRuns } from '../parts'
 import { lake, nearest, slope, stream as creek } from '../../../tests/spots'
 import { cells, row } from '../patch'
@@ -282,4 +282,35 @@ it('feathers the edge of a creek', () => {
   expect(coverage(smooth, .1, .1)).toBeGreaterThan(0)
   expect(coverage(smooth, .1, .1)).toBeLessThan(.4)
   expect(coverage(smooth, .33, .05)).toBe(1)
+})
+
+it('rounds the edge of the sea and gives it bays, without holes, islets or a step anywhere', () => {
+  const land = region!
+  let shores = 0, kept = 0, moved = 0, corners = 0, turns = 0
+  for (let x = -20000; x < 20000; x += 190) for (let z = -20000; z < 20000; z += 190) {
+    if (Math.abs(shoreDistance(land, x, z)) > 25) continue
+    // Down the slope of the distance to the sea it must fall all the way: one shore, not three.
+    const gx = shoreDistance(land, x + 30, z) - shoreDistance(land, x - 30, z), gz = shoreDistance(land, x, z + 30) - shoreDistance(land, x, z - 30)
+    const l = Math.hypot(gx, gz)
+    if (l < 45) continue
+    let crossings = 0, last = shoreDistance(land, x - 60 * gx / l, z - 60 * gz / l)
+    for (let t = -59; t <= 60; t++) {
+      const d = shoreDistance(land, x + t * gx / l, z + t * gz / l)
+      expect(Math.abs(d - last)).toBeLessThan(3)
+      if (d > 0 !== last > 0) crossings++
+      last = d
+    }
+    shores++
+    if (crossings <= 1) kept++
+    if (Math.abs(seaWander(x, z)) > 2) moved++
+    // How sharply the way to the sea turns within three metres.
+    const way = (u: number, v: number) => Math.atan2(shoreDistance(land, u, v + 1) - shoreDistance(land, u, v - 1), shoreDistance(land, u + 1, v) - shoreDistance(land, u - 1, v))
+    const turned = Math.abs(way(x + 1.5, z) - way(x - 1.5, z))
+    turns++
+    if (Math.min(turned, 2 * Math.PI - turned) > 0.6) corners++
+  }
+  expect(shores).toBeGreaterThan(80)
+  expect(kept / shores).toBeGreaterThan(0.97)
+  expect(moved / shores).toBeGreaterThan(0.25)
+  expect(corners / turns).toBeLessThan(0.03)
 })

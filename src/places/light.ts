@@ -300,11 +300,11 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     vec4 none=vec4(0.,0.,.5,.5);
     vec4 big=seenBig>0. ? lumps(st*4.3) : none, small=seenSmall>0. ? lumps(st*13.+7.) : none, tiny=seenTiny>0. ? lumps(st*36.+3.) : none;
     // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
-    float blocks=smoothstep(.0,.06,big.w)*step(.62-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
+    float blocks=smoothstep(.0,.06,big.w)*step(.7-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
     vec4 one=mix(small,big,blocks);
     float seen=mix(seenSmall,seenBig,blocks);
     stoneLean=vec3(one.x,0.,one.y)*2.4*seen+vec3(tiny.x,0.,tiny.y)*.5*seenTiny+vec3(grain.r-.5,0.,grain.a-.5)*1.1*seenTiny;
-    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.28,1.,smoothstep(.0,.15,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
+    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.42,1.04,smoothstep(.0,.3,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
     diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.105,.05)*(.5+one.z),.55*smoothstep(.56,.72,broad.g+.2*(one.z-.5)));
   }
@@ -456,10 +456,20 @@ float night=afterDark;
     float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
     dirty+=(coat==${f.glass} ? .1 : .27)*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
+    float streaks=.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g;
     // Project the sightline along the actual pane tangent. Opposite
     // elevations have opposite parallax, even on rotated strips.
     vec2 view=vec2(dot(ray.xz,vec2(face.z,-face.x)),ray.y);
     vec2 back=pane+.21*view;
+    if(coat==${f.glass}){
+      // A cab is glazed all round. Look through it and out at the far side, past its pillars and sills.
+      streaks=.97+.06*film.b;
+      vec2 through=pane+view/max(.3,abs(dot(ray,face)))*vec2(1.5,2.4);
+      vec2 gap=min(through,1.-through);
+      float open=smoothstep(0.,.05,gap.x+.04)*smoothstep(-.12,-.06,gap.y);
+      vec3 beyond=mix(skyTint*vec3(.085,.09,.075),skyTint*vec3(.5,.56,.62),smoothstep(-.01,.05,ray.y-.06*texture2D(wear,ray.xz*2.).g));
+      room=mix(skyTint*.022,beyond*.72,open)*day;
+    }
     if(coat==${f.bayGlass}){
       float truss=step(.455,abs(fract(back.x*2.+back.y)-.5));
       float reflector=1.-smoothstep(.04,.43,length((back-vec2(.48,.61))*vec2(1.,1.6)));
@@ -508,7 +518,7 @@ float night=afterDark;
       room=mix(room,dye*fold*skyTint*.3*day,cloth);
       room+=night*lamp*mix(vec3(1.,.52,.2)*bulb,vec3(1.05,.6,.27)*dye*fold*1.15,cloth)*(.6+.55*pane.y);
     }
-    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
+    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*streaks;
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
     outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
   }

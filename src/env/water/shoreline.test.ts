@@ -91,7 +91,7 @@ it('moves unresolved slopes monotonically into mirror blur and glint roughness',
   expect(values[0]).toBe(0)
   expect(values.at(-1)).toBe(1)
   expect(values.every((v, i) => Number.isFinite(v) && (!i || v >= values[i - 1]))).toBe(true)
-  expect(fragmentShader).toMatch(/float scattered = min\(1\.,variance/)
+  expect(fragmentShader).toMatch(/float scattered = variance\*/)
   expect(fragmentShader).toMatch(/float rough = .*\+ [\d.]+\*variance;/)
   for (const [, a, b] of fragmentShader.matchAll(/smoothstep\(([-.\d]+),([-.\d]+),/g))
     expect(Number(a)).toBeLessThan(Number(b))

@@ -898,7 +898,7 @@ export const fragmentShader = /* glsl */ `
     vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
     wxReflW = fresnel;
     wxReflCol = sky;
-    float edge = smoothstep(.0,.05,depth-.42*smoothstep(.28,.72,.45*blots.b+.35*floes.b+.2*grain.b));
+    float edge = smoothstep(.0,.05,depth-1.05*smoothstep(.30,.70,.40*blots.b+.45*floes.b+.15*grain.b));
     return vec4(color,edge*shoreFade(dist,depth));
   }
 

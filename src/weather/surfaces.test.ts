@@ -343,13 +343,14 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   expect(sceneShader).toContain('textureLod(wxSkyCloud,skyUv,0.)')
 
   // cameraImage composites terrain clouds before resolveImage(sharpness),
-  // skips already-clouded sky (z >= skyCut), reuses wxSkyCloud past slab exit,
+  // skips already-clouded sky (z >= skyCut), leaves land past the slab to the scene's
+  // cloud (the sky's carries the haze to the horizon and drew a hard edge there),
   // and falls back smoothly to wxSkyCloud on thin peak tips (wSum <= 1e-4).
   for (const temporal of [false, true]) {
     const camFrag = cameraImage(temporal)
     expect(camFrag.indexOf('applySceneCloud')).toBeLessThan(camFrag.indexOf('resolveImage'))
     expect(camFrag).toContain('if (z >= skyCut || z <= wxMinBound) return c;')
-    expect(camFrag).toContain('if (z >= zBound.y')
+    expect(camFrag).not.toContain('if (z >= zBound.y')
     expect(camFrag).toContain('float frac = smoothstep(zBound.x, zBound.y, z);')
   }
 

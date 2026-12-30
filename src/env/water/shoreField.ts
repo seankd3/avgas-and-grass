@@ -100,14 +100,15 @@ export function shorePlot(i: number, j: number): Plot {
 // one another and with dark gaps between. Height of the mat, 0 to 1.
 const weedMat = /* glsl */ `
   float weedMat(vec2 u){
-    vec2 bend = vec2(shellNoise(u*2.3+4.),shellNoise(u*2.1+31.))-.5;
-    u += .34*bend;
-    float clump = shellNoise(vec2(u.x*7.,u.y*4.));
-    // Each clump lies over the next, thick at its lower end.
-    float shag = fract(u.y*2.6+1.7*clump+.6*bend.x);
-    float strand = shellNoise(vec2(u.x*47.+5.*bend.y,u.y*8.+9.*clump));
-    float blade = shellNoise(vec2(u.x*96.,u.y*27.+3.*clump));
-    return clamp((.30+.42*clump)*(1.15-shag)+.50*strand*(1.-.5*shag)+.18*blade,0.,1.);
+    u += .10*(vec2(shellNoise(u*2.9+4.),shellNoise(u*3.1+31.))-.5);
+    float clump = shellNoise(vec2(u.x*9.,u.y*5.));
+    float strand = shellNoise(vec2(u.x*62.+6.*clump,u.y*11.+9.*clump));
+    float blade = shellNoise(vec2(u.x*118.,u.y*34.+5.*clump));
+    // Each clump lies over the next. It is thick at its root and frays out
+    // below, where the dark of the one beneath shows between its ends.
+    float shag = fract(u.y*4.3+2.4*clump+.55*strand);
+    float layer = smoothstep(0.,.16,shag)*(1.-.85*shag);
+    return clamp(layer*(.42+.30*clump+.34*strand)+.14*blade,0.,1.);
   }
 `
 
@@ -148,7 +149,7 @@ function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
         weedH = weedMat(flat2);
         // Slope of the mat, in the axes of the side it hangs on.
         float e = max(.006,pixelM);
-        hang = (vec2(weedMat(flat2+vec2(e,0.)),weedMat(flat2+vec2(0.,e)))-weedH)/e*.055*band.x*weedy;
+        hang = (vec2(weedMat(flat2+vec2(e,0.)),weedMat(flat2+vec2(0.,e)))-weedH)/e*.022*band.x*weedy;
         bumps = mix(bumps,vec3(0.),.8*band.x);
         bumps -= planes.y>.5 ? vec3(hang.x,0.,hang.y) : planes.x>planes.z ? vec3(0.,hang.y,hang.x) : vec3(hang,0.);
         bumps -= rn*dot(rn,bumps);
@@ -171,8 +172,8 @@ function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           float edgeOn = pow(1.-clamp(dot(normal,wetView),0.,1.),4.);
           reflectedLight.indirectDiffuse += soaked*irradiance*(.012+.10*edgeOn)*clamp(.5+.5*normal.y,0.,1.);
           #if NUM_DIR_LIGHTS > 0
-            float spark = pow(clamp(dot(normal,normalize(directionalLights[0].direction+wetView)),0.,1.),70.);
-            reflectedLight.directDiffuse += soaked*directLight.color*spark*(.10+.5*edgeOn);
+            float spark = pow(clamp(dot(normal,normalize(directionalLights[0].direction+wetView)),0.,1.),34.);
+            reflectedLight.directDiffuse += soaked*directLight.color*spark*(.035+.3*edgeOn);
           #endif
     `)
   }

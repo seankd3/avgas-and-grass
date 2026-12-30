@@ -853,10 +853,13 @@ export const fragmentShader = /* glsl */ `
   vec4 iceSheet(vec3 view, float dist, float depth, vec4 reach, vec2 dx, vec2 dy){
     vec2 p = world.xz;
     vec4 floes = textureGrad(field,p/41.+.3*(reach.rg-.5),dx/41.,dy/41.);
+    // Turned and longer again, so that no print of it lines up from the air.
+    const mat2 slew = mat2(.0079,.0052,-.0052,.0079), wide2 = mat2(.0011,-.0015,.0015,.0011);
+    float broad2 = .5*(textureGrad(field,slew*p,slew*dx,slew*dy).b+textureGrad(field,wide2*p,wide2*dx,wide2*dy).b);
     vec4 blots = textureGrad(field,p/8.3,dx/8.3,dy/8.3), grain = textureGrad(field,p/1.3,dx/1.3,dy/1.3);
     float pixel = sqrt(max(dot(dx,dx),dot(dy,dy)));
     float shoreward = 1.-smoothstep(.15,.9,depth+.5*(blots.b-.5));
-    float white = smoothstep(.43,.60,.44*floes.b+.30*reach.b+.17*blots.b+.09*grain.b-.015+.30*shoreward);
+    float white = smoothstep(.455,.545,.30*floes.b+.40*broad2+.12*reach.b+.12*blots.b+.06*grain.b-.004+.25*shoreward);
     // Cracks wander, and run for tens of metres between smaller ones.
     vec2 q = p+2.6*(floes.rg-.5)+.5*(blots.rg-.5);
     float cracks = iceCracks(q/17.,pixel/17.,.0030);
@@ -864,9 +867,11 @@ export const fragmentShader = /* glsl */ `
     if(dist<60.) cracks = max(cracks,.5*iceCracks(p/.9,pixel/.9,.010)*smoothstep(.5,.62,blots.r)*(1.-smoothstep(30.,60.,dist)));
     // Gas from the bed freezes in as strings of pale discs.
     float gas = 0.;
-    if(dist<45.){
-      vec3 froth = textureGrad(frothMap,p*1.1,dx*1.1,dy*1.1).rgb;
-      gas = smoothstep(.80,.93,froth.g)*smoothstep(.53,.62,.6*blots.g+.4*floes.r)*(1.-smoothstep(20.,45.,dist));
+    if(dist<45.) for(int k=0;k<2;k++){
+      vec2 u = (p+7.*float(k))/(.30+.34*float(k));
+      vec3 h = dropHash(floor(u),7.+float(k));
+      float r = length(fract(u)-.5-.5*(h.xy-.5)), wide = .05+.19*h.z*h.z;
+      gas = max(gas,(1.-smoothstep(.7*wide,wide+2.*pixel,r))*step(.5,fract(h.z*7.3)+.9*(floes.r-.5))*(1.-smoothstep(25.,45.,dist)));
     }
     vec2 tilt = (grain.rg-.5)*mix(.020,.22,white)+(blots.rg-.5)*mix(.018,.09,white);
     // The sheet heaves and breaks where it meets the bank.
@@ -874,9 +879,9 @@ export const fragmentShader = /* glsl */ `
     tilt += heaved*.55*(textureGrad(field,p/3.1,dx/3.1,dy/3.1).rg-.5);
     vec3 n = normalize(vec3(-tilt.x,1.,-tilt.y));
     float lit = .47+.53*beam*clamp(1.+1.7*(dot(n,sun)-sun.y),.4,1.5);
-    vec3 dark = mix(vec3(.012,.026,.032),vec3(.030,.060,.066),floes.a*.6+.4*blots.b)*lit;
-    dark = mix(dark,vec3(.36,.44,.47)*lit,max(.72*cracks,.6*gas));
-    vec3 dull = mix(vec3(.27,.34,.38),vec3(.50,.56,.60),smoothstep(.3,.7,.5*grain.b+.3*blots.b+.2*floes.b))*lit*(1.-.22*cracks);
+    vec3 dark = mix(vec3(.010,.017,.019),vec3(.030,.048,.050),.6*floes.b+.4*blots.b)*lit;
+    dark = mix(dark,vec3(.36,.44,.47)*lit,max(.8*cracks,.42*gas));
+    vec3 dull = mix(vec3(.27,.34,.38),vec3(.50,.56,.60),smoothstep(.3,.7,.5*grain.b+.3*blots.b+.2*floes.b))*lit*(1.-.38*cracks);
     vec3 body = mix(dark,dull,white);
     vec2 toEye = view.xz/max(.0001,length(view.xz));
     float scattered = mix(.00012,.02,white)+.0006*grain.a+.01*heaved;

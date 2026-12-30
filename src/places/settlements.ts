@@ -132,9 +132,9 @@ function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number,
     return [x + (r + rough) * Math.cos(t), -0.5 + (h + 0.5) * v + (j < up ? 0 : 0.2 * Math.sin(3 * t + turn)), z + (r + rough) * Math.sin(t)]
   }))
   shell.shape(color, loft(rings), 0, 0, 0, f.spoil)
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 90; i++) {
     const t = rng() * 2 * Math.PI, low = rng() ** 2.2, size = (0.12 + 0.55 * rng() ** 3) * (1.15 - 0.6 * low), r = foot * swell(t) * (1.04 - 0.75 * low) + (rng() - 0.3) * 0.7 * (1 - low)
-    const rock = (size > 0.34 ? shell : near).shape(new T.Color(color).multiplyScalar(0.72 + 0.4 * rng()).getHex(), stone(rng),
+    const rock = (size > 0.3 ? shell : near).shape(new T.Color(color).multiplyScalar(0.72 + 0.4 * rng()).getHex(), stone(rng),
       x + r * Math.cos(t), Math.max(0.02, (1 - r / (foot * swell(t))) * h * 1.04) + size * 0.12, z + r * Math.sin(t), f.gravel)
     rock.scale.set(size, size * (0.55 + 0.4 * rng()), size * (0.7 + 0.5 * rng()))
     rock.rotation.set(rng() * 6, rng() * 6, rng() * 6)

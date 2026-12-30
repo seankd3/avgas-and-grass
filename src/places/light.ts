@@ -293,15 +293,15 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     vec2 st=laidAt.xz+.35*laidAt.y;
     float texel=length(fwidth(st));
     vec4 broad=texture2D(wear,st*.11), grit=texture2D(wear,st*.9);
-    float seenBig=1.-smoothstep(.25,.8,texel*2.1), seenSmall=1.-smoothstep(.25,.8,texel*7.7);
-    vec4 big=seenBig>0. ? lumps(st*2.1+.35*(grit.rg-.5)) : vec4(0.,0.,.5,.5);
-    vec4 small=seenSmall>0. ? lumps(st*7.7+.5*(grit.ba-.5)) : vec4(0.,0.,.5,.5);
+    float seenBig=1.-smoothstep(.25,.8,texel*3.3), seenSmall=1.-smoothstep(.25,.8,texel*9.), seenTiny=1.-smoothstep(.2,.7,texel*27.);
+    vec4 none=vec4(0.,0.,.5,.5);
+    vec4 big=seenBig>0. ? lumps(st*3.3) : none, small=seenSmall>0. ? lumps(st*9.+7.) : none, tiny=seenTiny>0. ? lumps(st*27.+3.) : none;
     // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
-    float blocks=smoothstep(.38,.56,broad.r+.22*(grit.r-.5)+.12*(1.-smoothstep(0.,2.5,laidAt.y)));
+    float blocks=smoothstep(.0,.06,big.w)*step(.52-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
     vec4 one=mix(small,big,blocks);
     float seen=mix(seenSmall,seenBig,blocks);
-    stoneLean=vec3(one.x,0.,one.y)*mix(1.5,1.9,blocks)*seen+vec3(small.x,0.,small.y)*.5*blocks*seenSmall;
-    diffuseColor.rgb*=(.72+.56*one.z)*mix(.8,mix(.34,1.,smoothstep(.0,.2,one.w)),seen);
+    stoneLean=vec3(one.x,0.,one.y)*1.9*seen+vec3(tiny.x,0.,tiny.y)*.55*seenTiny;
+    diffuseColor.rgb*=(.74+.52*one.z)*mix(.86,mix(.5,1.,smoothstep(.0,.16,one.w)),seen)*(1.+.3*seenTiny*(tiny.z-.5));
     diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.105,.05)*(.5+one.z),.55*smoothstep(.56,.72,broad.g+.2*(one.z-.5)));
   }
@@ -312,9 +312,9 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
     if(coat==${f.alloy}){
       // Skins lap with a line of rivets, dull with oxide and stained below the laps.
-      vec2 sheet=fract(vMapUv*vec2(6.,4.))*vec2(9.,6.), lap=abs(fract(sheet)-.5), wide=fwidth(sheet);
+      vec2 sheet=fract(vMapUv*vec2(6.,4.))*vec2(7.,4.), lap=abs(fract(sheet)-.5), wide=fwidth(sheet);
       float line=max(smoothstep(.485-wide.x,.495,lap.x),smoothstep(.485-wide.y,.495,lap.y))*(1.-smoothstep(.1,.35,max(wide.x,wide.y)));
-      diffuseColor.rgb*=(.9+.4*(grit.r-.5)+.22*(chips.g-.5)+.16*close*(fine.b-.5))*(1.-.5*line);
+      diffuseColor.rgb*=(.9+.4*(grit.r-.5)+.22*(chips.g-.5)+.16*close*(fine.b-.5))*(1.-.24*line);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.105,.08),.45*smoothstep(.55,.8,grit.a+.2*(chips.g-.5)));
       dull=.42+.4*grit.g;
     }else{
@@ -443,7 +443,7 @@ float night=afterDark;
     vec4 film=texture2D(wear,vec2(pos.x+pos.z,pos.y)*1.8);
     if(coat==${f.glass}) film.g=film.b;
     float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
-    dirty+=.27*smoothstep(.54,.86,film.g*.8+film.a*.2);
+    dirty+=(coat==${f.glass} ? .1 : .27)*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
     // Project the sightline along the actual pane tangent. Opposite
     // elevations have opposite parallax, even on rotated strips.
@@ -500,7 +500,7 @@ float night=afterDark;
     // Enamel and bare metal hold the sky too, less where they are dull.
     vec3 ray=normalize(sight), r=reflect(ray,face);
     float graze=pow(1.-abs(dot(ray,face)),4.), metal=coat==${f.alloy} ? 1. : 0.;
-    outgoingLight+=mix(vec3(.05,.045,.035),skyTint,smoothstep(-.12,.22,r.y))*day*(1.-dull)*(.05+.14*metal+.5*graze);
+    outgoingLight+=mix(vec3(.05,.045,.035),skyTint,smoothstep(-.12,.22,r.y))*day*(1.-dull)*(.04+.14*metal+.32*graze);
   }
   if(coat==${f.chrome} || coat==${f.lens}) {
     vec3 r=reflect(normalize(sight),face);

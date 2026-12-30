@@ -62,7 +62,11 @@ export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferA
   if (id === finish.batten || id === finish.battenOld) id = finish.ply
   if (id === finish.shake) id = finish.plain
   if (id === finish.frame || id === finish.body || id === finish.muddy || id === finish.alloy) id = finish.paint
-  if (id === finish.spoil) id = finish.gravel
+  // The shader lays the stones. One plain texel keeps a panel's grain from stretching down the heap.
+  if (id === finish.spoil) {
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5)
+    id = finish.plain
+  }
   if (id === finish.clad) id = finish.tin
   if (id === finish.bayGlass) id = finish.glass
   if (id === finish.rubber) id = finish.plain

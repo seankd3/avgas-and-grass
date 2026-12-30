@@ -206,7 +206,7 @@ export class Yard {
     const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
     for (let i = 0; i < uv.count; i++) {
       const edge = Math.min((0.5 - Math.abs(uv.getX(i) - 0.5)) * w, (0.5 - Math.abs(uv.getY(i) - 0.5)) * d)
-      color.setXYZW(i, 0.6, 0.585, 0.54, strength * Math.min(1, edge / 0.2))
+      color.setXYZW(i, 0.52, 0.505, 0.465, strength * Math.min(1, edge / 0.32))
     }
     patch.setAttribute('color', color)
     this.footprints.push(patch)
@@ -215,8 +215,15 @@ export class Yard {
   // Share the contact draw. Red above .5 without blue is light, and with
   // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
-    const patch = new T.PlaneGeometry(w, d)
-    patch.rotateX(-Math.PI / 2).translate(x, y, z)
+    this.lit(new T.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, y, z))
+  }
+
+  /** Lamplight on a wall that faces +X, round a bulb at height `y`. */
+  glow(x: number, y: number, z: number, size: number) {
+    this.lit(new T.PlaneGeometry(size, size).rotateY(Math.PI / 2).translate(x, y, z))
+  }
+
+  private lit(patch: T.PlaneGeometry) {
     const color = new T.BufferAttribute(new Float32Array(16), 4)
     for (let i = 0; i < 4; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)
     patch.setAttribute('color', color)
@@ -340,7 +347,7 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       vec4 stone=texture2D(wear,dirtUV*3.7+.2*close.rg);
       float held=.36*broad.r+.24*broad.a+.24*close.b+.16*close.a+.34*(stone.b-.5);
       float laid=diffuseColor.a;
-      diffuseColor.a=smoothstep(.4,.62,held+(laid-.52)*.62)*min(1.,laid*1.5)*.9;
+      diffuseColor.a=smoothstep(.36,.66,held+(laid-.74)*.62)*min(1.,laid*1.5)*.86;
       diffuseColor.rgb*=.72+.34*close.b+.3*(stone.a-.5);
       #ifdef WX_CLOUD_LIGHT
         diffuseColor.rgb*=1.-.35*max(wxHaze.z,.85*wxLying.y);
@@ -365,7 +372,7 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
     }else if(diffuseColor.r>0.){
       // Bent by slow swells and dealt from two turns of the field, so no patch shows its repeats.
       vec4 swell=texture2D(wear,dirtUV*.037+.31);
-      vec2 bent=dirtUV+3.1*(swell.rb-.5);
+      vec2 bent=dirtUV+.4*(swell.rb-.5);
       vec4 dirt=texture2D(wear,bent*.23);
       vec4 fleck=texture2D(wear,vec2(.81*bent.x-.59*bent.y,.59*bent.x+.81*bent.y)*1.13);
       // Stones as small as a fingertip, and between them the grass they lie in.
@@ -385,7 +392,14 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
         diffuseColor.rgb*=1.-.5*rained;
       #endif
       float puddle=smoothstep(.66-.05*rained,.69-.05*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
-      vec3 sheen=mix(vec3(.030,.030,.027),vec3(.24,.3,.36),.05+.8*pow(1.-clamp(eyeRise,0.,1.),3.));
+      float glance=1.-clamp(eyeRise,0.,1.);
+      vec3 above=vec3(.24,.3,.36);
+      #ifdef WX_CLOUD_LIGHT
+        vec3 mirror=normalize(wxRay);
+        mirror.y=max(-mirror.y,.02);
+        above=mix(skyScatter(normalize(mirror))*gain/max(wxLight,vec3(.004)),wxAirColor(0.),wxHaze.w);
+      #endif
+      vec3 sheen=mix(vec3(.034,.028,.021),above,.021+.979*glance*glance*glance*glance*glance);
       diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);
       diffuseColor.a=mix(diffuseColor.a,.94,puddle);
     }

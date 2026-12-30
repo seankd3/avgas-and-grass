@@ -67,12 +67,10 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
           near.rod(0xb9bcb8, [x - 0.02 * k, high + 0.12, z + k * (half + 0.02)], [x - wide * 0.96, 0, z + k * (half + 0.06)], 0.013)
           near.rod(0xb9bcb8, [x + 0.02 * k, high + 0.12, z + k * (half + 0.02)], [x + wide * 0.96, 0, z + k * (half + 0.06)], 0.013)
           near.rod(cream, [x, high + 0.02, z + k * half], [x, 0.02, z + k * (half + 1.9)], 0.005, 0.005, 4)
-          near.box(iron, x, 0.05, z + k * (half + 1.92), 0.02, 0.2, 0.03).rotation.x = k * 0.35
+          near.box(iron, x, 0.05, z + k * (half + 1.92), 0.02, 0.2, 0.03, f.paint).rotation.x = k * 0.35
           for (const v of [-1.9, 0, 1.9]) {
             near.rod(cream, [x + k * wide * 0.98, 0.07, z + v], [x + k * (wide + 0.45), 0.01, z + v], 0.005, 0.005, 4)
-            near.box(iron, x + k * (wide + 0.46), 0.04, z + v, 0.03, 0.16, 0.02).rotation.z = -k * 0.4
-            // Snow shovelled onto the skirt keeps the wind out.
-            near.shape(0xdfe6ec, block(0.5, 0.2, 1.3, 0.09, 2), x + k * (wide + 0.02), 0.03, z + v * 0.75, f.cloth)
+            near.box(iron, x + k * (wide + 0.46), 0.04, z + v, 0.03, 0.16, 0.02, f.paint).rotation.z = -k * 0.4
           }
           const door = plate([[-wide * 0.94, 0.03], [wide * 0.94, 0.03], [0, high - 0.12]], 0.012)
           shell.shape(new T.Color(cloth).multiplyScalar(0.82).getHex(), door, x, 0, z + k * (half - 0.05), f.tarp)

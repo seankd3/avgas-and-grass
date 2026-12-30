@@ -226,8 +226,8 @@ export function trails(scene: T.Scene, field: T.Texture) {
 // waves in metres, so the shader that draws it and the wheel that splashes in it read one shape.
 const waves = [
   [0.21, 2.3, 1.1, 1],
-  [0.14, -3.7, 2.6, 2.1],
-  [0.08, 6.9, 5.3, 3.7],
+  [0.15, -4.1, 3.2, 2.1],
+  [0.1, 9.3, 6.1, 3.7],
 ] as const
 /** How far (u, v) lies inside a pool with half sizes a and b, brim full. Negative is dry. */
 function lies(u: number, v: number, a: number, b: number, phase: number) {
@@ -244,13 +244,19 @@ const liesLib = /* glsl */ `
 const most = 72, brim = 1.45
 
 export function puddles(scene: T.Scene, field: T.Texture) {
-  const place = new T.InstancedBufferAttribute(new Float32Array(most * 4), 4)
-  const size = new T.InstancedBufferAttribute(new Float32Array(most * 4), 4)
-  const geometry = new T.InstancedBufferGeometry()
-  geometry.setAttribute('position', new T.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3))
-  geometry.setIndex([0, 2, 1, 0, 3, 2])
+  const place = new T.BufferAttribute(new Float32Array(most * 16), 4)
+  const size = new T.BufferAttribute(new Float32Array(most * 16), 4)
+  const corners = new T.BufferAttribute(new Float32Array(most * 12), 3)
+  const index: number[] = []
+  for (let i = 0; i < most; i++) {
+    for (const [k, [x, z]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entries()) corners.setXYZ(4 * i + k, x, 0, z)
+    index.push(...[0, 2, 1, 0, 3, 2].map(k => 4 * i + k))
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', corners)
   geometry.setAttribute('place', place)
   geometry.setAttribute('size', size)
+  geometry.setIndex(index)
   const uniforms = {
     field: { value: field },
     /** How much of each low spot is under water. */
@@ -318,7 +324,7 @@ export function puddles(scene: T.Scene, field: T.Texture) {
         float damp=smoothstep(-.34,-.02,depth)*(1.-water);
         if(water+damp<.004) discard;
         vec2 slope=.012*(vec2(texture2D(field,ground*.6+seconds*.021).r,texture2D(field,ground*.6-seconds*.017).r)-.5);
-        float fine=1.-smoothstep(5.,17.,away);
+        float fine=1.-smoothstep(8.,26.,away);
         if(falling>0. && fine>0.) slope+=.17*fine*falling*(rings(ground*4.3,1.7,0.)+rings(ground*4.3+.5,1.4,5.)+.7*rings(ground*7.1,2.1,11.));
         vec3 n=normalize(vec3(-slope.x,1.,-slope.y)), mirror=reflect(look,n);
         mirror.y=max(mirror.y,.012);
@@ -377,11 +383,13 @@ export function puddles(scene: T.Scene, field: T.Texture) {
       const turn = s.heading + spread() * (rut ? 0.05 : 0.6)
       const pool = { x, z, a, b, sin: Math.sin(turn), cos: Math.cos(turn), phase: rng() * 40 }
       pools.push(pool)
-      place.setXYZW(i, x - s.x, 0, z - s.z, pool.phase)
-      size.setXYZW(i, a, b, pool.cos, pool.sin)
+      for (let k = 4 * i; k < 4 * i + 4; k++) {
+        place.setXYZW(k, x - s.x, 0, z - s.z, pool.phase)
+        size.setXYZW(k, a, b, pool.cos, pool.sin)
+      }
     }
     place.needsUpdate = size.needsUpdate = true
-    geometry.instanceCount = count
+    geometry.setDrawRange(0, 6 * count)
     mesh.position.set(s.x, s.y + 0.007, s.z)
     mesh.updateMatrixWorld()
     let canopy = 0

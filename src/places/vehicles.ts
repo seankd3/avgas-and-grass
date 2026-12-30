@@ -243,7 +243,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     near.box(iron, side + k * 0.12, 1.254, z + 0.66, 0.345, 0.028, 0.04)
     near.shape(chrome, block(0.15, 0.225, 0.075, 0.03, 2), side + k * 0.262, 1.339, z + 0.66, f.chrome)
     near.shape(0x8a9aa2, new T.PlaneGeometry(0.115, 0.19), side + k * 0.262, 1.339, z + 0.6215, f.glass).rotation.y = Math.PI
-    near.shape(0xa81c0d, block(0.13, 0.27, 0.05, 0.02), side - k * 0.07, 0.946, z - 2.612, f.lens)
+    near.shape(0xa81c0d, block(0.13, 0.27, 0.05, 0.02), side - k * 0.07, 0.946, z - 2.612, f.body)
     for (const end of sides) {
       const wheel = z + 1.68 * end
       // Rounded shoulders, recessed steel wheel and a separate rolled lip.
@@ -321,15 +321,15 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
       near.shape(paint, new T.TubeGeometry(path, 16, 0.026, 5, false), x + k * 0.996, 0, wheel, finish)
     }
     // Bumpers bow a little and wrap the corners.
-    near.shape(chrome, loft([-1.06, -1.05, -0.98, -0.8, -0.4, 0, 0.4, 0.8, 0.98, 1.05, 1.06].map(a => rounded(Math.abs(a) > 1.055 ? 0.02 : 0.07, Math.abs(a) > 1.055 ? 0.12 : 0.185, 0.035)
-      .map(([d, v]): Spot => [x + a, 0.51 + v, z + k * (2.68 - 0.17 * Math.abs(a) ** 5 + d)]))), 0, 0, 0, f.chrome)
+    near.shape(chrome, loft([-1.06, -1.05, -1.02, -0.97, -0.9, -0.8, -0.65, -0.4, 0, 0.4, 0.65, 0.8, 0.9, 0.97, 1.02, 1.05, 1.06].map(a => rounded(Math.abs(a) > 1.055 ? 0.02 : 0.07, Math.abs(a) > 1.055 ? 0.12 : 0.185, 0.035)
+      .map(([d, v]): Spot => [x + a, 0.51 + v, z + k * (2.68 - 0.12 * Math.abs(a) ** 6 + d)]))), 0, 0, 0, f.chrome)
     for (const j of sides) near.box(iron, x + j * 0.42, 0.5, z + k * 2.56, 0.07, 0.1, 0.2)
     near.box(0x61532d, x, 0.478, z + k * 2.724, 0.31, 0.153, 0.012)
     // One round sealed beam each side in a plated ring, over an amber lamp.
     near.shape(paint, block(0.36, 0.42, 0.06, 0.025), x + k * 0.755, 0.885, z + 2.55, finish)
     near.shape(chrome, turned([[0.128, 0], [0.13, 0.03], [0.115, 0.045], [0.098, 0.03]], 24), x + k * 0.755, 0.935, z + 2.575, f.chrome).rotation.x = Math.PI / 2
     near.shape(0xf1ecd6, turned([[0.104, 0.02], [0.08, 0.04], [0.045, 0.052], [0.001, 0.056]], 20), x + k * 0.755, 0.935, z + 2.575, f.lens).rotation.x = Math.PI / 2
-    near.shape(0xd0721f, block(0.24, 0.07, 0.035, 0.015), x + k * 0.755, 0.745, z + 2.585, f.lens)
+    near.shape(0xd0721f, block(0.24, 0.07, 0.035, 0.015), x + k * 0.755, 0.745, z + 2.585, f.body)
   }
   near.box(black, x, 0.869, z + 2.547, 1.107, 0.476, 0.053)
   for (let i = 0; i < 6; i++)
@@ -447,11 +447,11 @@ export function runabout(y: Yard, x: number, z: number, snow: boolean, broken = 
       for (const k of sides) far.shape(paint, loft(arc.map((t): Spot[] => {
         const r = 0.37 + 0.03 * Math.cos(2 * t), u = x + j * 0.62 + r * Math.cos(t), h = 0.36 + r * Math.sin(t) * 1.04, s = Math.cos(t), v = Math.sin(t)
         return [[u, h, z + k * 0.14], [u - 0.05 * s, h - 0.05 * v, z + k * 0.56], [u - 0.07 * s, h - 0.07 * v, z + k * 0.56], [u - 0.025 * s, h - 0.025 * v, z + k * 0.14]]
-      })), 0, 0, 0, f.muddy)
+      })), 0, 0, 0, f.body)
       far.shape(paint, block(0.52, 0.1, 0.34, 0.04), x + j * 0.62, 0.72, z, f.body)
       deck(x + j * 0.66, 0.9, 0.46, 0.72)
-      for (const k of sides) far.rod(0x232325, [x + j * 0.62, 0.285, z + k * 0.34], [x + j * 0.62, 0.285, z + k * 0.52], 0.26, 0.26, 10)
-      for (const k of sides) balloon(y, x + j * 0.62, 0.285, z + k * 0.43, 0.29, 0.25, k, j > 0 ? 0xb9b8b0 : 0xb9b8b0)
+      for (const k of sides) far.rod(0x232325, [x + j * 0.62, 0.285, z + k * 0.35], [x + j * 0.62, 0.285, z + k * 0.5], 0.26, 0.26, 10)
+      for (const k of sides) balloon(y, x + j * 0.62, 0.285, z + k * 0.43, 0.29, 0.25, k, 0x82817a)
       y.rod(iron, [x + j * 0.62, 0.285, z - 0.36], [x + j * 0.62, 0.285, z + 0.36], 0.03)
     }
     far.shape(paint, loft([[-0.12, 0.13, 0.22], [0, 0.22, 0.3], [0.22, 0.25, 0.32], [0.42, 0.16, 0.26]].map(([u, h, w]) =>
@@ -565,6 +565,13 @@ function wing(chord: number, span: number, thick: number, from = 0, to = 1) {
   }))
 }
 
+/** The registration cut from the middle of its panel, clear of the frame. */
+function letters() {
+  const geo = new T.PlaneGeometry(0.92, 0.2), { uv } = geo.attributes
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * 0.36, 0.5 + (uv.getY(i) - 0.5) * 0.66)
+  return geo
+}
+
 export function wreck(y: Yard, x: number, z: number, fabric?: number) {
   const alloy = fabric ?? 0xb9bab4, skin = fabric === undefined ? f.alloy : f.body
   const at = (u: number, v: number, w: number): Spot => [x + u, v, z + w]
@@ -581,7 +588,7 @@ export function wreck(y: Yard, x: number, z: number, fabric?: number) {
     y.rod(alloy, at(2.22, 1.06, k * 0.47), at(1.58, 1.72, k * 0.48), 0.034, 0.034, 8, skin)
     y.rod(0x2d2f31, at(0.2, 1.17, k * 0.52), at(2.24, 1.08, k * 0.52), 0.014, 0.014, 6)
     // A faded cheat line down the side.
-    y.shape(red, loft([[-3.4, 1.12, 0.17], [-2.2, 1.06, 0.292], [-1.0, 1.0, 0.415], [0.2, 0.96, 0.532], [2.2, 0.86, 0.562]].map(([u, v, w]): Spot[] =>
+    y.shape(red, loft([[-3.28, 1.12, 0.186], [-2.2, 1.06, 0.294], [-1.41, 1.02, 0.376], [-0.4, 0.98, 0.474], [0.2, 0.96, 0.534], [1.2, 0.91, 0.568], [2.2, 0.85, 0.563]].map(([u, v, w]): Spot[] =>
       [at(u, v - 0.05, k * w), at(u, v + 0.05, k * w), at(u, v + 0.05, k * (w + 0.008)), at(u, v - 0.05, k * (w + 0.008))])), 0, 0, 0, skin)
     // One blade stayed straight. The other bent back round the cowl.
     const blade = Array.from({ length: 7 }, (_, i): Spot[] => {
@@ -628,7 +635,7 @@ export function wreck(y: Yard, x: number, z: number, fabric?: number) {
     y.rod(0x8a8d8a, at(-3.0, 0.98, k * 0.16), at(-2.95, 1.18, k * 0.95), 0.014, 0.014, 6, skin)
   }
   if (fabric === undefined)
-    for (const k of sides) y.shape(cream, new T.PlaneGeometry(1.25, 0.26), x - 1.62, 0.93, z + k * 0.374, f.tail).rotation.set(-k * 0.02, k > 0 ? -0.108 : Math.PI + 0.108, 0)
+    for (const k of sides) y.shape(0xb4bac0, letters(), x - 1.75, 0.87, z + k * 0.349, f.tail).rotation.set(-k * 0.02, k > 0 ? -0.108 : Math.PI + 0.108, 0)
   y.solid(x, z, 6.88, 1.71, 1.35)
   y.solid(x + 1.15, z - 2.82, 1.74, 1.54, 5.67)
   // Follow the broken panel with short boxes on the sand.

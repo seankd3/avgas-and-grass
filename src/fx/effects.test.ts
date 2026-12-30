@@ -472,7 +472,7 @@ it('shares rainwater locations with the splash test and removes dry puddles', ()
     field = new T.Texture(),
     rain = puddles(scene, field)
   rain.update(strips[0], 1)
-  const pool = scene.children[0] as T.Mesh, { place } = (pool.geometry as T.InstancedBufferGeometry).attributes
+  const pool = scene.children[0] as T.Mesh, { place } = pool.geometry.attributes
   const start = new T.Vector3(place.getX(0), 0, place.getZ(0)).add(pool.position)
   expect(pool.visible).toBe(true)
   expect(rain.touches(start)).toBe(true)
@@ -640,7 +640,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
     (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry,
   )
   // Snow the propeller lifts and clods of mud have pools of their own.
-  expect(pools).toHaveLength(7)
+  expect(pools).toHaveLength(6)
   const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))

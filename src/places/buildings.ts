@@ -436,6 +436,7 @@ export function cabin(
   near.rod(0x48564e, [step + 0.346, floor + 2.161, lamp], [step + 0.346, floor + 2.283, lamp], 0.178, 0.049, 10)
   near.rod(cream, [step + 0.346, floor + 2.085, lamp], [step + 0.346, floor + 2.165, lamp], 0.045, 0.074, 8, f.lamp)
   near.spill(step + 1.66, z, 3.22, 2.7)
+  near.glow(step + 0.27, floor + 1.9, lamp, 3)
   for (const k of sides) near.spill(front + 1.14, z + k * width * 0.32, 2.8, width > 10 ? 3.3 : 2.1)
   const count = floor > 0.3 ? 4 : 1
   for (let j = 0; j < count; j++) {

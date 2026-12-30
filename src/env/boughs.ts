@@ -96,13 +96,16 @@ class Shoots {
       const links = Math.max(1, Math.round(reach / (0.8 * size)))
       const up = new V().crossVectors(axis, way).normalize()
       if (up.y < 0) up.negate()
+      // Each side branch leaves at its own tilt and hangs toward its end, so
+      // a fan seen along its edge is as deep as a hand and not a ruled line.
+      way.addScaledVector(up, 0.5 * (rng() - 0.5)).normalize()
       for (let j = 0; j < links; j++) {
         const q = j / links
         const length = links === 1 ? Math.max(0.55 * size, Math.min(size, reach * 1.1)) : size * (0.82 + 0.36 * rng())
         const swing = (j === links - 1 ? 0.3 : 0.75) * (rng() - 0.5)
         const along = way.clone().addScaledVector(axis, swing).addScaledVector(up, 0.42 * (rng() - 0.42))
         const face = up.clone().addScaledVector(axis, 1.1 * (rng() - 0.5)).addScaledVector(way, 0.7 * (rng() - 0.5))
-        this.card(from.clone().addScaledVector(way, reach * q), along, face, length, normal, tone(0.45 * f + 0.55 * (q + 1 / links)))
+        this.card(from.clone().addScaledVector(way, reach * q).addScaledVector(up, -0.22 * reach * q * q), along, face, length, normal, tone(0.45 * f + 0.55 * (q + 1 / links)))
       }
     }
     if (!tip) return
@@ -114,6 +117,9 @@ class Shoots {
   /** The bare wood of a branch, round and tapering. */
   limb(line: T.Vector3[], radius: number, shade: number) {
     const sides = 5, path = line.map((p) => p.clone().setY(p.y / this.ratio)), first = this.flex.length
+    // Wood grows from joint to joint, a little to one side and then the other.
+    const bent = path[path.length - 1].distanceTo(path[0]) * 0.011
+    for (let i = 1; i < path.length - 1; i++) for (const axis of ['x', 'y', 'z'] as const) path[i][axis] += bent * (2 * this.rng() - 1)
     let run = 0
     path.forEach((p, i) => {
       const axis = path[Math.min(path.length - 1, i + 1)].clone().sub(path[Math.max(0, i - 1)]).normalize()
@@ -123,7 +129,8 @@ class Shoots {
       for (let k = 0; k <= sides; k++) {
         const a = k * 2 * Math.PI / sides
         const n = s.clone().multiplyScalar(Math.cos(a)).addScaledVector(t, Math.sin(a))
-        this.point(p.clone().addScaledVector(n, r), n, [shade, shade, shade], run * 4, Math.abs(1 - 2 * k / sides), -1, 0, path[0])
+        // The instance stretches a normal's height away. Give it back first.
+        this.point(p.clone().addScaledVector(n, r), n.clone().setY(n.y / this.ratio), [shade * 1.12, shade * 0.9, shade * 0.7], run * 4, Math.abs(1 - 2 * k / sides), -1, 0, path[0])
       }
     })
     for (let i = 0; i < path.length - 1; i++)
@@ -455,7 +462,7 @@ export function prototype(kind: Kind, id: number, foliage = 1, shoots?: Shoots) 
         }
         shoots?.clothe(spine, eave.map((p, i) => p.clone().sub(spine[i])), slope, [color.r * 0.86, color.r * 1.7 * shelf], side > 0)
       }
-      shoots?.limb([0, 0.25, 0.5, 0.75, 1].map((f) => {
+      shoots?.limb([0, 0.13, 0.27, 0.4, 0.52, 0.65, 0.78, 0.9, 1].map((f) => {
         const [a, b] = f < 0.52 ? [0, f / 0.52] : [1, (f - 0.52) / 0.48]
         return spine[a].clone().lerp(spine[a + 1], b)
       }), 0.0011 + 0.0075 * length, 0.7)

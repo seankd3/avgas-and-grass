@@ -31,7 +31,7 @@ const nearStart = 30, nearEnd = 52,
   nearRadius = nearEnd + 1
 // Within the first span the photographed boughs of a spruce give way to its
 // own shoots. The shoots let go over the second, once the boughs are whole.
-const boughsIn = [5.5, 8], shootsOut = [8.5, 11]
+const boughsIn = [6.5, 9], shootsOut = [9.5, 12]
 const span = (metres: number[]) => metres.map((m) => m.toFixed(2)).join(',')
 type Stand = { x: number; z: number; trees: Stem[] }
 
@@ -452,8 +452,10 @@ const brushPose = /* glsl */ `
 // Coverage in whole samples. Between them the card dithers, and the dots show.
 const wholeSamples = 'floor(4.*diffuseColor.a+.5)*.25'
 
-// Snow on a leafy surface: it lodges on what faces the sky, bridges the gaps
-// between shoots and ends in soft clumps. From below the bough stays dark.
+// Snow on a leafy surface: it lies in pillows along what faces the sky,
+// bridges the gaps between shoots and leaves the needles at the rim bare.
+// Boughs droop, so their backs and the thickness of the snow show from below
+// too, until the eye is well under them.
 // `mass` is the coverage of the shoots over about a hand's breadth.
 const boughSnow = /* glsl */ `
   float snowClump(vec2 p) {
@@ -463,12 +465,13 @@ const boughSnow = /* glsl */ `
     return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
   }
   // \`p\` counts clumps along the card.
-  float boughSnow(float load, vec3 plane, vec3 toward, float mass, vec2 p) {
-    // Shoots of one bough lie every way. Judge from below or above by the bough.
-    float above=dot(toward,mix(plane*sign(plane.y),vec3(0.,1.,0.),.75));
-    float clump=.62*snowClump(p)+.38*snowClump(p*2.7+7.);
-    return load*smoothstep(.12,.72,abs(plane.y))*smoothstep(-.12,.2,above)
-      *smoothstep(.3,.55,mass-.7*clump+.12);
+  float boughSnow(float load, vec3 plane, vec3 toward, float mass, vec2 p, float open) {
+    float above=dot(toward,mix(plane*sign(plane.y),vec3(0.,1.,0.),.5));
+    // Small clumps are gone before they are finer than a pixel.
+    float fine=1.-smoothstep(.15,.6,length(fwidth(p))*2.7);
+    float clump=.7*snowClump(p*.45)+.3*mix(.5,snowClump(p*2.7+7.),fine);
+    return load*smoothstep(.1,.6,abs(plane.y))*smoothstep(-.62,.02,above)*open
+      *smoothstep(.2,.78,mass-.6*clump+.2);
   }
 `
 
@@ -512,7 +515,7 @@ export function branchMaterial(
     shader.uniforms.leafRelief = { value: detail.relief ?? null }
     if (shade) Object.assign(shader.uniforms, trodUniforms, { treeShade: { value: shade } })
     else if (stand) shader.uniforms.treeShade = stand
-    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight, held, hem;\n')
+    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight, held, hem, lodge;\n')
     shader.vertexShader =
       vars + 'uniform sampler2D treeShade; attribute float flex;\n' + (shoots ? 'attribute vec3 joint;\n' : '') + plantMotion + (ground ? trodLib + brushPose : treePose + crownHue + crownShelter + standLight) +
       shader.vertexShader.replace(
@@ -578,6 +581,8 @@ export function branchMaterial(
       }
       float reach = length(position.xz);
       hem = max(0.,-limb.w);
+      // Snow comes down on the outer boughs. The inner ones lie under a roof.
+      lodge = max(smoothstep(.72,.98,crownShelter(position,limb.x<7.5)),smoothstep(.5,.75,position.y));
       held = ${shoots ? '1.' : `flex==0. ? smoothstep(${span(boughsIn)},distance(cameraPosition,root+offset)) : 1.`};
       ${shoots ? `
         // An old tree carries wide fans of shoots, a young one single sprays.
@@ -680,9 +685,11 @@ export function branchMaterial(
             float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
             if(load>0. && leaf>.01) {
               float mass=texture2D(map,vMapUv,${shoots ? '2.5' : '1.5'}).a;
+              // Needles stand through the snow and shade it between them.
+              mass=mix(mass,sprig.a*(.55+3.*sprig.g),${shoots ? '.45' : '.2'});
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
-              snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,vMapUv*${shoots ? 'vec2(56.,28.)' : '150.'});
-              diffuseColor.a=max(diffuseColor.a,snowSeat*mix(1.,spray,.5));
+              snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,vMapUv*${shoots ? 'vec2(28.,14.)' : '110.'},lodge);
+              diffuseColor.a=max(diffuseColor.a,smoothstep(.35,.8,snowSeat)*mix(1.,spray,.5));
             } else if(load>0.) snowSeat=load*.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y);
           #endif
         `,

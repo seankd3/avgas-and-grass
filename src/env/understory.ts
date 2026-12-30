@@ -197,9 +197,10 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
                 vec3 woodTone = mix(mix(cedar,silver,bleached),barkTint,barkPatch*.64);
                 diffuseColor.rgb *= mix(vec3(1.),woodTone,closeUp*filterMed);
                 // Moss creeps along the back of a log in cushions.
-                float moss = smoothstep(.56,.66, .55*coarse+.33*fine+.24*(f3-.5)+.12*f2) * smoothstep(.45,.9,face.y) * closeUp;
-                diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb,vec3(.4))*vec3(.62,.84,.2)*(.5+1.1*f3), moss);
-                fiber *= 1.-.6*moss;
+                float tuft = rockGrain(vec3(p*46.,7.3)), frond = mix(.5,rockGrain(vec3(p*170.,4.1)),filterFine);
+                float moss = smoothstep(.56,.62, .5*coarse+.3*fine+.3*(tuft-.5)+.14*(frond-.5)+.09) * smoothstep(.3,.8,face.y+.4*(tuft-.5)) * closeUp;
+                diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb,vec3(.4))*vec3(.62,.68,.26)*(.25+.7*tuft+.7*frond), moss);
+                fiber *= 1.-.9*moss;
                 grain *= max(.3, 1. + fiber * closeUp);
                 // Fibrous circumferential normal perturbation along trunk grain.
                 vec3 along = dx * du.x + dy * dv.x;

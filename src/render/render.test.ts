@@ -323,7 +323,7 @@ it('notes every part the passes would draw, however hidden, and puts the scene b
     render(stage: T.Object3D, camera: T.Camera) {
       stage.traverseVisible((o) => {
         const mesh = o as T.Mesh<T.BufferGeometry, T.Material>
-        if (mesh.isMesh && !mesh.frustumCulled) this.renderBufferDirect(camera, stage, box, mesh.material, mesh)
+        if (mesh.isMesh && !mesh.frustumCulled && mesh.layers.test(camera.layers)) this.renderBufferDirect(camera, stage, box, mesh.material, mesh)
       })
     },
   }
@@ -340,6 +340,12 @@ it('notes every part the passes would draw, however hidden, and puts the scene b
   // Showing the camp must not light its lamp: that would be a different shader.
   expect(parts.every((p) => p.lights.length === 1 && p.lights[0] === sun)).toBe(true)
   expect(drawn).toEqual(['ShaderMaterial'])
+  // Asked again, only the newcomer has anything to learn.
+  const late = new T.Mesh(box, new T.MeshLambertMaterial()), cast = new Set<T.Object3D>([near, twin, far, bed])
+  scene.add(late)
+  expect(rehearse(renderer as unknown as T.WebGLRenderer, scene, () => renderer.render(scene, new T.Camera()), cast)
+    .map((p) => p.object)).toEqual([late])
+  expect(near.layers.mask).toBe(1)
   expect([camp.visible, far.visible, unlit.visible, near.frustumCulled, far.frustumCulled]).toEqual([false, false, true, true, false])
   expect(renderer.render).toBe(render)
   expect(renderer.renderBufferDirect).toBe(direct)

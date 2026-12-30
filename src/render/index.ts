@@ -489,19 +489,26 @@ export function createPipeline(
     camera.updateProjectionMatrix()
     await post?.precompile?.()
     await clouds?.precompile?.(renderer, camera)
-    async function build() {
-      for (const cockpit of [true, false]) await buildShaders(renderer, scene, rehearse(renderer, scene, () => render(camera, cockpit)))
+    async function build(know?: ReadonlySet<T.Object3D>) {
+      for (const cockpit of [true, false])
+        await buildShaders(renderer, scene, rehearse(renderer, scene, () => render(camera, cockpit), know))
     }
+    const cast = new Set<T.Object3D>()
+    scene.traverse((o) => cast.add(o))
     await build()
     // Shaders kept from last time are ready at once. Give the land a moment all the same.
     await shadersReady(renderer, 700, land)
     // Again for what came in meanwhile.
-    await build()
+    await build(cast)
     await shadersReady(renderer)
     const mine = foreground ? [aircraft, foreground] : [aircraft]
     await sendTextures(renderer, mine)
     // The shadow maps were cleared for the rehearsal and never drawn.
     lastWorldFocus.x = lastNearPos.x = Infinity
+    // One frame for real, with the whole cabin in it and none of what the title will show.
+    camera.copy(view, false)
+    camera.fov += 8
+    camera.updateProjectionMatrix()
     const putBack = mine.map(bringOut)
     try {
       render(camera, true)

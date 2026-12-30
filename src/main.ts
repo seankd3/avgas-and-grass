@@ -2578,14 +2578,13 @@ if (!carried.scene) {
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
   await stage('Laying out the land…')
-  world.update(camera, initialFocus)
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  await stage('Waiting for the light…')
   tapePlayers.update(0, tapeFrame, false) // puts the tapes in
+  // The first of the land is the longest of it, so the shaders are built meanwhile.
   await pipeline.prepare(camera, (done) => {
-    $('loading').textContent = `Waiting for the light… ${Math.floor(100 * done)}%`
     world.update(camera, initialFocus)
+    $('loading').textContent = `Waiting for the light… ${Math.floor(100 * done)}%`
   })
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,

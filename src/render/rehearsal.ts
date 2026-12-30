@@ -42,8 +42,9 @@ const offscreen = new T.WebGLRenderTarget(1, 1)
  * out, in the world, in the sun's shadow maps and in the water's mirror. Going through the
  * real passes is what makes each shader the very one that will be used. Helpers with a
  * stage of their own draw as usual, since some of them draw a map once and keep it.
+ * Those who `know` their part sit this one out.
  */
-export function rehearse(renderer: T.WebGLRenderer, scene: T.Scene, pass: () => void): Part[] {
+export function rehearse(renderer: T.WebGLRenderer, scene: T.Scene, pass: () => void, know?: ReadonlySet<T.Object3D>): Part[] {
   const parts = new Map<string, Part>()
   const { render, renderBufferDirect } = renderer
   let lights: T.Light[] = []
@@ -71,11 +72,17 @@ export function rehearse(renderer: T.WebGLRenderer, scene: T.Scene, pass: () => 
     // Empty so far. Its plants or stones may come with colours of their own.
     if (drawn.isInstancedMesh && !drawn.count && !drawn.instanceColor) note(Object.create(object, { instanceColor: { value: true } }))
   }
-  const restore = bringOut(scene)
+  const restore = bringOut(scene), away: { o: T.Object3D; mask: number }[] = []
+  for (const o of know ?? []) {
+    if ((o as T.Light).isLight) continue
+    away.push({ o, mask: o.layers.mask })
+    o.layers.disableAll()
+  }
   try {
     pass()
   } finally {
     restore()
+    for (const { o, mask } of away) o.layers.mask = mask
     renderer.render = render
     renderer.renderBufferDirect = renderBufferDirect
   }

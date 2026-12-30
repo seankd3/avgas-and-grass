@@ -128,16 +128,20 @@ export const highCountry = /* glsl */ `
       piece = great = vec3(0.);
       blockTone = bedTone = 0.;
     }
+    // Blocks a few pixels wide would lie on a mountain like the pieces of a puzzle.
+    blockTone *= 1.-.8*smoothstep(.05,.30,foot);
     // A photograph of a cliff gives the grain. Each block shows another part of
     // it. Before its repeat could show, a larger print takes over, shifted
     // from one great block to the next, and that one runs out in its turn.
-    vec3 rockPlanes = face*face;
+    vec3 rockPlanes = normalize(mix(face,facet,.6*asDrawn));
+    rockPlanes *= rockPlanes;
     rockPlanes = trimWeights(rockPlanes*rockPlanes*rockPlanes,.05);
     vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);
-    float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(.45,1.5,foot);
+    float larger = smoothstep(.045,.14,foot), grained = 1.-smoothstep(4.,11.,foot);
     // From a low airplane the great print is only a smear, so a middling one stands between.
-    float greatest = smoothstep(.16,.42,foot);
+    // Past a kilometre one of cliffs and chutes takes over, or a mountain would look like clay.
+    float greatest = smoothstep(.16,.42,foot), widest = smoothstep(.5,1.4,foot);
     if(larger<1.){
       vec3 print;
       midPbr = mix(midPbr,cliffPhoto(drawnHere/10.+7.*piece,drawnDx/10.,drawnDy/10.,rockPlanes,print),1.-larger);
@@ -147,12 +151,16 @@ export const highCountry = /* glsl */ `
       vec4 scan = vec4(0.);
       vec3 lean3 = vec3(0.), print;
       if(greatest<1.){
-        scan += (1.-greatest)*cliffPhoto(drawn.zxy/25.+3.*great.zxy+.35*piece,drawnDx.zxy/25.,drawnDy.zxy/25.,rockPlanes.zxy,print);
+        scan += (1.-greatest)*cliffPhoto(drawn.zxy/25.+.5*rough.brg,drawnDx.zxy/25.,drawnDy.zxy/25.,rockPlanes.zxy,print);
         lean3 += (1.-greatest)*print.yzx;
       }
-      if(greatest>0.){
-        scan += greatest*cliffPhoto(drawn.yzx/61.+5.*great,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print);
-        lean3 += greatest*print.zxy;
+      if(greatest>0. && widest<1.){
+        scan += greatest*(1.-widest)*cliffPhoto(drawn.yzx/61.+1.3*broad.rgb+.12*rough.brg,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print);
+        lean3 += greatest*(1.-widest)*print.zxy;
+      }
+      if(widest>0.){
+        scan += widest*cliffPhoto(.00535*drawn+.9*broad.brg,.00535*drawnDx,.00535*drawnDy,rockPlanes,print);
+        lean3 += widest*1.35*print;
       }
       midPbr += larger*(mix(vec4(.233,.145,.084,.669),scan,grained)-vec4(.233,.145,.084,.669));
       midGrad += .80*larger*grained*lean3;
@@ -234,7 +242,7 @@ export const highCountry = /* glsl */ `
     if(washed>0.){
       float runs = landNoise(vec2(.83*(inRock.x+inRock.y),.055*inRock.z))+.5*landNoise(vec2(2.9*(inRock.x-inRock.y),.13*inRock.z));
       trickle = washed*smoothstep(.78,1.12,runs);
-      colour *= 1.-.42*trickle;
+      colour *= 1.-.34*trickle;
     }
     vec3 stone = colour*photoRock;
 
@@ -278,7 +286,7 @@ export const highCountry = /* glsl */ `
 
     // Cavity AO from both photogrammetry crevices and terrain concavities.
     float macroAO = mix(.66+.42*macroPbr.a,.44+.64*macroPbr.a,cliff);
-    float creviceAO = clamp(macroAO*(.62+.46*midPbr.a)*(.74+.32*finePbr.x)*(1.-.28*fault*cliff)*(1.-.22*hollow),.24,1.22);
+    float creviceAO = clamp(macroAO*(.62+.46*midPbr.a)*(.74+.32*finePbr.x)*(1.-.28*fault*cliff)*(1.-.22*hollow),.40,1.22);
     // Shape the sampled bedding around the packed cavity midpoint. Keep
     // the floor under deep cracks and lift the sun-facing broken edges.
     float facets = 1.-smoothstep(.65,.94,slope);
@@ -340,18 +348,20 @@ export const highCountry = /* glsl */ `
     float bareRib = smoothstep(.18,.77,windward+.36*(bedding-.5));
     snow *= min(1.,(1.-.91*bareRib)/max(1.-cliffShed,.001));
     stone *= 1.-.22*bareRib;
+    // No snow stays on a face too steep to stand on, however level the ledge its corner reaches.
+    snow *= mix(1.,smoothstep(.30,.52,facet.y),asDrawn);
     float wetRock = dampSlope*chute;
     float firn = smoothstep(930.,1530.,line);
     // Dry rock still turns the light of the sun at every facet. Slate and schist part into
     // smooth plates, granite is crystals, and whatever lies in a hollow is dull with grit.
     float stoneRoughness = (country==2 ? .60 : country==1 ? .72 : country==3 ? .70 : .77)
       -.12*(midPbr.a-.669)-.10*(finePbr.x-.67)-.07*blockTone+.20*fault+.10*fan;
-    stoneRoughness = clamp(stoneRoughness,.46,.95);
+    stoneRoughness = clamp(stoneRoughness,.58,.95);
     // Where water runs or stands on it, it shines.
-    stoneRoughness = mix(stoneRoughness,.26,max(.62*wetRock*(1.-fan),.9*trickle*dampSlope+.45*trickle));
+    stoneRoughness = mix(stoneRoughness,.26,max(.62*wetRock*(1.-fan),trickle*smoothstep(.15,.6,dampSlope)));
     // At walking distance a second, closer scale shows individual chips.
     // Leave the snow and talus masks alone.
-    float closeWall = facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
+    float closeWall = max(facets,.75)*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
     closeWall *= 1.-smoothstep(.006,.02,foot);
     if(closeWall>0.){
       vec3 scale = vec3(1.);

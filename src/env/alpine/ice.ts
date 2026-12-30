@@ -279,10 +279,13 @@ export const iceGround = /* glsl */ `
       ice = mix(ice,mix(vec3(.19,.31,.37),vec3(.150,.158,.155),smoothstep(.35,.7,rough.b)),.55*runnel);
     }
     // The bands lie level, so they cross a tongue in arcs, close together where it is steep.
-    float season = ground.y/2.9+2.1*(rough.b-.5)+1.3*(flutes.b-.5)+.7*(grain.b-.5);
+    // Nor every year, nor everywhere, or the whole glacier would wear one fingerprint.
+    float season = ground.y/2.9+3.4*(broad.b-.5)+1.1*(rough.b-.5)+.9*(flutes.b-.5)+.7*(grain.b-.5);
+    float dusty = smoothstep(.50,.66,.55*broad.b+.45*rough.b+.10*(flutes.a-.5))*(1.-smoothstep(.9925,.9985,slope));
+    dusty *= .35+.65*smoothstep(.35,.65,fract(sin(floor(season+.75)*12.9898)*43758.5));
     float bandFoot = (abs(yDx)+abs(yDy))/2.9;
     float summer = smoothstep(.55,.92,.5+.5*sin(6.2832*season))*(1.-smoothstep(.12,.45,bandFoot));
-    ice *= mix(vec3(1.),vec3(.70,.69,.66),bared*summer*smoothstep(.03,.25,below)*(.45+.55*smoothstep(.3,.6,grain.b+.4*(rough.b-.5))));
+    ice *= mix(vec3(1.),vec3(.70,.69,.66),bared*dusty*summer*smoothstep(.03,.25,below)*(.45+.55*smoothstep(.3,.6,grain.b+.4*(rough.b-.5))));
 
     // Underfoot: cups between dirty rims, wells where dark grit has sunk in,
     // coarse crystals, and the flash of single faces.

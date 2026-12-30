@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
-import { altitude } from '../src/land'
+import { altitude, strips } from '../src/land'
+import { patch } from '../src/env/patch'
 import { elevation, landAt, moveRegion, returnHome } from '../src/worldsim'
 
 /** The most and the median that loose rock adds to steep ground about a place, in metres. */
@@ -48,4 +49,14 @@ it('leaves no crease in a cliff along the lines of the survey', () => {
   const worst = (n: number[]) => n.sort((a, b) => a - b)[Math.floor(0.9 * n.length)]
   expect(on.length).toBeGreaterThan(300)
   expect(worst(on)).toBeLessThan(2 * worst(off))
+})
+
+it('tells every tile that holds a field where it lies, up to four kilometres wide', () => {
+  const s = strips[3]
+  for (const size of [512, 2048, 4096]) {
+    const x = Math.floor(s.x / size) * size, z = Math.floor(s.z / size) * size, field = patch(x, z, size).getAttribute('airfield')
+    expect(field.getZ(0)).toBe(s.width / 2)
+    // The same place has the same coordinates in the field, whichever tile draws it.
+    expect(field.getX(0)).toBeCloseTo((x - s.x) * s.cos + (z - s.z) * s.sin, 1)
+  }
 })

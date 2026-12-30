@@ -93,7 +93,9 @@ export function patch(x: number, z: number, size: number) {
   // At most one airfield within a detailed tile. Interpolate signed local
   // coordinates so the fragment shader doesn't loop over the entire gazetteer.
   const s =
-    size <= 1024 &&
+    // Seen from the air a field is a scar long before its tile is fine. Its own coordinates run
+    // straight across any tile, so a coarse one draws it as true. stripsBy() reaches 4 km.
+    size <= 4096 &&
     stripsBy(x + size / 2, z + size / 2).find((s) => {
       if (s.staked) return false
       const halfX = Math.abs(s.cos) * (s.width / 2) + Math.abs(s.sin) * (s.length / 2) + 80

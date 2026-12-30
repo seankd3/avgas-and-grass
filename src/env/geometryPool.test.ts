@@ -208,3 +208,21 @@ it('draws solid tiles nearest first, from wherever the camera stands', () => {
   expect(order(from(0, 60, 200, 0, 0, -2000))).toEqual([2, 0, 4, 3, 1])
   expect(order(from(0, 60, -1200, 0, 0, 2000))).toEqual([1, 3, 4, 0, 2])
 })
+
+it('sends its empty buffers with the first picture, and hides again until a chunk comes near', () => {
+  const card = screen(), scene = new T.Scene()
+  const pool = mergedGeometryPool(specs, true, 64, 64)
+  const mesh = new T.Mesh(pool.geometry)
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  pool.flush(mesh)
+  expect(mesh.visible).toBe(true)
+  const first = card.render(scene, from(0, 60, 200, 0, 0, 0))
+  expect(first.bytes).toBeGreaterThan(0)
+  expect(first.draws.reduce((n, d) => n + d.count, 0)).toBe(0)
+  pool.flush(mesh)
+  expect(mesh.visible).toBe(false)
+  pool.add(chunk(1, 4, 0, 0), Uint16Array.from({ length: 12 }, (_, i) => i))
+  pool.flush(mesh)
+  expect(card.render(scene, from(0, 60, 200, 0, 0, 0)).bytes).toBeLessThan(first.bytes)
+})

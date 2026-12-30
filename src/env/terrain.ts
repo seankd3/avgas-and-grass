@@ -234,7 +234,13 @@ export function terrain(
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
-        vec2 sheer = wallShare(axis);
+        // Which side a pattern is laid on from goes by the triangle as it is drawn. Cliffs stand out
+        // from the smooth ground (cliff.ts), and by that alone their sides would be smeared.
+        vec3 facet = cross(drawnDy,drawnDx);
+        float facetArea = length(facet);
+        facet = facetArea>1e-9 ? facet*(facet.y<0. ? -1. : 1.)/facetArea : axis;
+        float asDrawn = 1.-smoothstep(500.,1300.,dist);
+        vec2 sheer = wallShare(normalize(mix(axis,facet,.65*asDrawn)));
         vec4 rough = submerged || sheer.x>=1. ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx/171.,stDy/171.);
         if(!submerged && sheer.x>0.){
           vec4 face = vec4(0.);
@@ -279,7 +285,7 @@ export function terrain(
             // Bars of river gravel are bare too, but round and washed.
             bareHigh = max(bareHigh,soilGone*reliefRegion*(1.-smoothstep(.5,.8,textureLod(cover,vec3((off+22010.)/44020.,0.),0.).a)));
           #endif
-          float bareStrip = kind>=3. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
+          float bareStrip = kind>=3. && kind!=4. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
           // High ground is broken rock, not the rounded gravel of a river.
           // Turf holds on gentle benches until the last of the soil runs out.
           float scree = bareHigh*(1.-gravel)*(1.-bareStrip)
@@ -310,6 +316,8 @@ export function terrain(
             }
           }
           grit = textureGrad(bed,vec3(uv,under),dx,dy);
+          // Sand lies smooth, with nothing in it but a shell or two.
+          if(kind==3.) grit = mix(grit,vec4(.5),.78*bareStrip);
           ${turfPatch}
           float edgeRise = grit.b-.5;
           if(mineral>.01 && mineral<.99){

@@ -209,7 +209,7 @@ export const cumulus = /* glsl */ `
         tAccum+=w*t;
         tWeight+=w;
         trans*=1.-opacity;
-        if(trans<.015) break;
+        if(trans<.03) break;
       }
     }
     if(tWeight>1e-4) hitT=tAccum/tWeight;

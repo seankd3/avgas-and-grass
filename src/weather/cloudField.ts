@@ -193,7 +193,8 @@ export const cloudField = /* glsl */ `
     float u=x/1480., v=y/1480., w=z/1480.;
     float puff=wxBillow(u,v,w,max(0.,lod))-.54;
     float lump=wxBillow(w*3.4+.21,u*3.4+.47,v*3.4+.13,clamp(lod+1.77,0.,5.))-.54;
-    float shred=wxBillow(v*11.+.33,w*11.+.71,u*11.+.05,clamp(lod+3.46,0.,5.))-.54;
+    // Well inside, the smallest no longer changes anything.
+    float shred=edge>1.3 ? 0. : wxBillow(v*11.+.33,w*11.+.71,u*11.+.05,clamp(lod+3.46,0.,5.))-.54;
     relief=.62*puff+.46*lump+.28*shred;
     float breaks=smoothstep(-.06,.06,rank-1.02+1.08*cover);
     return max(0.,smoothstep(-.15,.27,edge+relief+.42*curl)*(.76+.46*puff+.36*cell)*breaks);

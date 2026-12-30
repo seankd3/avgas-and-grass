@@ -294,9 +294,9 @@ export const air = /* glsl */ `
     float width=min(clamp(.16*wxRim()/max(.12,abs(d.y)),12.,140.),20.+.1*span.x);
     float start=span.x;
     float stop=min(span.y,limit);
-    for(int i=0;i<28 && start<stop;i++){
+    for(int i=0;i<22 && start<stop;i++){
       float end=min(stop,start+width);
-      width*=1.12+.26*smoothstep(500.,1800.,start-span.x);
+      width*=1.17+.24*smoothstep(500.,1800.,start-span.x);
       float stride=end-start;
       float t=start+g*stride;
       path+=trans*stride;
@@ -337,9 +337,9 @@ export const air = /* glsl */ `
       tAccum+=w*t;
       tWeight+=w;
       trans*=1.-opacity;
-      if(trans<.012) break;
+      if(trans<.03) break;
     }
-    if(trans>=.012) path+=trans*(limit-start);
+    if(trans>=.03) path+=trans*(limit-start);
     if(tWeight>1e-4) hitT=tAccum/tWeight;
     return wxShut(scatter,trans);
   }

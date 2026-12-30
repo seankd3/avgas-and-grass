@@ -363,7 +363,7 @@ export const highCountry = /* glsl */ `
     stoneRoughness = mix(stoneRoughness,.26,max(.62*wetRock*(1.-fan),trickle*smoothstep(.15,.6,dampSlope)));
     // At walking distance a second, closer scale shows individual chips.
     // Leave the snow and talus masks alone.
-    float closeWall = max(facets,.75)*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
+    float closeWall = max(facets,.75)*(1.-.3*fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist));
     closeWall *= 1.-smoothstep(.006,.02,foot);
     if(closeWall>0.){
       vec3 scale = vec3(1.);

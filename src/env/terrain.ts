@@ -274,7 +274,9 @@ export function terrain(
         }
         // How far a face is too steep to hold snow, by the smooth slope and frayed by the grain.
         // Judged by single triangles it would cut the snow into a chequerboard.
-        float sheerFace = (1.-smoothstep(.34,.52,slope+.16*(grain.b-.5)+.10*(rough.b-.5)))*(1.-smoothstep(500.,1300.,dist));
+        // Each point also tells whether it touches a wall (patch.ts), so a ledge keeps its snow back from the edge.
+        float sheerFace = max(1.-smoothstep(.34,.52,slope+.16*(grain.b-.5)+.10*(rough.b-.5)),
+          smoothstep(.35,.95,-species.y+.4*(grain.b-.5)+.25*(rough.b-.5)))*(1.-smoothstep(500.,1300.,dist));
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
         float mineral = 0.;
         vec2 shiftNear = vec2(0.);

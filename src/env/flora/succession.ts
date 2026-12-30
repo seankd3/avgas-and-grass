@@ -2,7 +2,7 @@
 // fire. The survey packs 1 - years/42 (zero is mature). Outside it, grove
 // severity stands in for recency, with the freshest ground at the core.
 export const succession = /* glsl */ `
-  float burn = species.y;
+  float burn = max(species.y,0.);
   #ifdef TERRAIN_FIELDS
     // Filtered age can bleed across a channel. The grove supplies the
     // finer unburned boundary and exceeds packed recency at all three ages.

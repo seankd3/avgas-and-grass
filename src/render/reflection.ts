@@ -1,5 +1,7 @@
 import * as T from 'three'
 import type { Reflector } from 'three/addons/objects/Reflector.js'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { fullscreen } from './upscale'
 
 // The mirror uses an oblique near plane. Its depth cannot be decoded with
 // the main camera's near/far values. The last row of the inverse projection
@@ -10,16 +12,57 @@ export function depthRow(projection: T.Matrix4, out: T.Vector4) {
   return out.set(e[3], e[7], e[11], e[15])
 }
 
+// Distances behind the mirror, as 1 / clip.w, averaged over a few texels and
+// mipped. They average well: sky is zero, and a far silhouette is almost so.
+const distances = /* glsl */ `
+  uniform highp sampler2D depth;
+  uniform vec4 row;
+  varying vec2 vUv;
+  void main(){
+    ivec2 size = textureSize(depth,0), p = ivec2(gl_FragCoord.xy)*4;
+    float sum = 0.;
+    for(int j=0;j<2;j++) for(int i=0;i<2;i++){
+      ivec2 at = min(p+ivec2(i,j)*2+1,size-1);
+      float d = texelFetch(depth,at,0).r;
+      vec2 uv = (vec2(at)+.5)/vec2(size);
+      if(d<.999999) sum += clamp(dot(row,vec4(vec3(uv,d)*2.-1.,1.)),0.,1.);
+    }
+    gl_FragColor = vec4(.25*sum,0.,0.,1.);
+  }`
+
+/**
+ * Where a ray off the water ends in the mirror. `flat2` is the point on the
+ * still water in the mirror's clip space, and `turn` how far the picture moves
+ * for something infinitely far off. What stands close to the water moves less,
+ * by its distance: the foot of a rock stays on its shore.
+ */
 export const reflectionUV = /* glsl */ `
-  vec2 reproject(vec4 ray, out float shift) {
-    vec2 uv = ray.xy / max(.001, ray.w);
-    float depth = textureLod(mirrorDepth, clamp(uv, .001, .999), 0.).r;
-    vec4 ndc = vec4(vec3(uv, depth) * 2. - 1., 1.);
-    // A point on the water stays fixed. A point at infinity follows the
-    // eye completely. Reconstruct the parallax of intermediate features.
-    shift = depth >= .999999 ? 1. : clamp(1. - ray.w * dot(inverseRow, ndc), 0., 1.);
-    ray += shift * eyeOffset;
-    return ray.xy / max(.001, ray.w);
+  vec2 mirrored(vec4 flat2, vec4 turn, float lod, out float away){
+    vec2 uv = flat2.xy/max(.001,flat2.w);
+    away = clamp(1.-flat2.w*textureLod(mirrorNear,clamp(uv,.002,.998),lod).r,0.,1.);
+    vec4 ray = flat2+away*turn;
+    uv = ray.xy/max(.001,ray.w);
+    away = mix(away,clamp(1.-flat2.w*textureLod(mirrorNear,clamp(uv,.002,.998),lod).r,0.,1.),.65);
+    ray = flat2+away*turn;
+    return ray.xy/max(.001,ray.w);
+  }
+  // The mirror averaged over a footprint: the pixel's own, widened by waves too
+  // small to see. s holds its second moments xx, xy, yy in texels. Such a
+  // footprint is long and thin, so look along it.
+  vec3 mirrorOver(vec2 uv, vec3 s){
+    vec2 size = vec2(textureSize(tDiffuse,0));
+    float mean = .5*(s.x+s.z), apart = length(vec2(.5*(s.x-s.z),s.y));
+    float wide = sqrt(mean+apart), thin = sqrt(max(.25,mean-apart));
+    vec2 axis = apart<.0001 ? vec2(0.,1.) : s.x>s.z ? normalize(vec2(mean+apart-s.z,s.y)) : normalize(vec2(s.y,mean+apart-s.x));
+    vec2 leap = axis*wide*.85/size;
+    float lod = log2(max(1.2*thin,.75*wide));
+    // Off the edge of the picture only its broad colours still hold.
+    vec2 over = max(vec2(0.),abs(uv-.5)-.5);
+    lod += 14.*max(over.x,over.y);
+    if(wide<1.1) return textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb;
+    return .4*textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb
+      + .24*(textureLod(tDiffuse,clamp(uv+leap,.001,.999),lod).rgb+textureLod(tDiffuse,clamp(uv-leap,.001,.999),lod).rgb)
+      + .06*(textureLod(tDiffuse,clamp(uv+2.*leap,.001,.999),lod).rgb+textureLod(tDiffuse,clamp(uv-2.*leap,.001,.999),lod).rgb);
   }`
 
 export const reflectLayer = 3
@@ -29,9 +72,24 @@ export function reflection(water: Reflector, useReflectLayer = false) {
   target.depthTexture = new T.DepthTexture(target.width, target.height)
   const material = water.material as T.ShaderMaterial
   const inverseRow = new T.Vector4(), eyeOffset = new T.Vector4()
+  const near = new T.WebGLRenderTarget(Math.ceil(target.width / 4), Math.ceil(target.height / 4), {
+    format: T.RedFormat, type: T.HalfFloatType, depthBuffer: false,
+    generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter,
+  })
+  const measure = new T.ShaderMaterial({
+    vertexShader: fullscreen, fragmentShader: distances, depthTest: false, depthWrite: false, toneMapped: false,
+    blending: T.NoBlending, uniforms: { depth: { value: target.depthTexture }, row: { value: inverseRow } },
+  })
+  const quad = new FullScreenQuad(measure)
+  function dispose() {
+    material.removeEventListener('dispose', dispose)
+    near.dispose()
+    measure.dispose()
+    quad.dispose()
+  }
+  material.addEventListener('dispose', dispose)
   Object.assign(material.uniforms, {
-    mirrorDepth: { value: target.depthTexture },
-    inverseRow: { value: inverseRow },
+    mirrorNear: { value: near.texture },
     eyeOffset: { value: eyeOffset },
   })
   const last = new T.Vector3(), rotation = new T.Quaternion()
@@ -72,6 +130,10 @@ export function reflection(water: Reflector, useReflectLayer = false) {
       if (filterLayer) mirrorCamera.layers.set(reflectLayer)
       water.onBeforeRender(renderer, scene, camera, geometry, material, group!)
       depthRow(mirrorCamera.projectionMatrix, inverseRow)
+      const world = renderer.getRenderTarget()
+      renderer.setRenderTarget(near)
+      quad.render(renderer)
+      renderer.setRenderTarget(world)
       eyeOffset.set(0, 0, 0, 0)
       last.copy(eye)
       rotation.copy(camera.quaternion)

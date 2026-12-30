@@ -86,14 +86,12 @@ it('keeps dry samples clear and the omitted bed opaque through wave extrema', ()
 
 it('moves unresolved slopes monotonically into mirror blur and glint roughness', () => {
   const body = fragmentShader.match(/float unresolvedWaves\([^)]*\)\s*\{([^}]+)\}/)![1]
-  const variance = new Function('smoothstep', 'max', 'dist', 'elevation', body)
-  for (const elevation of [0, .1, .4, 1]) {
-    const values = [0, 100, 400, 800, 2000, 8000].map(d => variance(smooth, Math.max, d, elevation))
-    expect(values[0]).toBe(0)
-    expect(values.at(-1)).toBe(1)
-    expect(values.every((v, i) => Number.isFinite(v) && (!i || v >= values[i - 1]))).toBe(true)
-  }
-  expect(fragmentShader).toMatch(/float blur = .*\+ [\d.]+\*variance;/)
+  const variance = new Function('clamp', 'log2', 'max', 'span', body)
+  const values = [0, .05, .4, 2, 9, 40].map(span => variance(T.MathUtils.clamp, Math.log2, Math.max, span))
+  expect(values[0]).toBe(0)
+  expect(values.at(-1)).toBe(1)
+  expect(values.every((v, i) => Number.isFinite(v) && (!i || v >= values[i - 1]))).toBe(true)
+  expect(fragmentShader).toMatch(/float scattered = min\(1\.,variance/)
   expect(fragmentShader).toMatch(/float rough = .*\+ [\d.]+\*variance;/)
   for (const [, a, b] of fragmentShader.matchAll(/smoothstep\(([-.\d]+),([-.\d]+),/g))
     expect(Number(a)).toBeLessThan(Number(b))

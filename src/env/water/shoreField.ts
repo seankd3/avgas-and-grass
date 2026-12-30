@@ -9,6 +9,7 @@ import { nearPier } from '../alpine/footprint'
 import { fracturedRock, rest, shapes, shapesHere } from '../alpine/fracture'
 import { rockMaterial } from '../alpine/rocks'
 import { seat } from '../close/seat'
+import { reflectLayer } from '../../render/reflection'
 import type { PbrTerrain } from '../pbrTerrain'
 import { cragginess, inlandFrom, tideBands } from './tideline'
 
@@ -262,6 +263,9 @@ export function shoreField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'nor
     }
     for (const mesh of all) {
       mesh.visible = mesh.count > 0
+      // They stand in the water's edge, and show there to someone low enough.
+      if (height < 90 && !pebble.meshes.includes(mesh)) mesh.layers.enable(reflectLayer)
+      else mesh.layers.disable(reflectLayer)
       if (!mesh.count) continue
       for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
         attribute.clearUpdateRanges()

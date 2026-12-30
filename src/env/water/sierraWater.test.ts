@@ -365,7 +365,7 @@ it('couples controls to local wind and optics while preserving frozen state', ()
   const version = u.windMap.value.version
   river(3, eye, wx)
   river.prepare(renderer, scene, camera)
-  expect(reflect).toHaveBeenCalledTimes(1)
+  expect(reflect).toHaveBeenCalledTimes(2)
   expect(u.windMap.value.version).toBe(version + 1)
   const released = [u.stones.value, u.waves.value, u.windMap.value, field].map((map) =>
     vi.spyOn(map, 'dispose'),

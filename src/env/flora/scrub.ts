@@ -333,7 +333,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             float own=fract((onSprig.z-2.)*2.5);
             vec4 frond=fernFrond(onSprig.xy,fine,floor(own*97.)/97.);
             // A load of snow bridges the gaps from one leaflet to the next.
-            frond.x=max(frond.x,min(3.*snowOn-2.+.8*(snowLump-.5),2.*(frondReach(along)-side)-.1));
+            frond.x=max(frond.x,min(3.*snowOn-2.2+1.7*(snowLump-.5),2.*(frondReach(along)-side)-.1));
             leafInside=clamp(4.*frond.x,0.,1.);
             leafHeight=.012*metres*frond.y;
             diffuseColor.rgb*=frond.z;
@@ -390,7 +390,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         normal=leafBump(normal*faceDirection,leafHeight);
         if(snowOn>0.) {
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.94,.97)*(1.-.2*wxLain.y),snowOn);
-          normal=normalize(mix(normal,leafBump(viewMatrix[1].xyz,.03*snowLump),.75*snowOn));
+          normal=normalize(mix(normal,leafBump(viewMatrix[1].xyz,.03*snowLump+.02*snowOn),.75*snowOn));
         }
       `)
   }

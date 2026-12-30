@@ -61,12 +61,20 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       // Two bent leaves break the silhouette above four low blades.
       // Keep the tip narrow and the lower fan broad at grazing angles.
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
-      pair(0, 0, -sunk, .19, .9, .49)
-      if (i < 2 && bent) {
-        pair(.4, .13 * offset, h * .49, .36, .86, .94)
-        pair(.72, .46 * offset, h * .82, .66, .56, 1.22)
-      } else if (i < 2) pair(.57, .29 * offset, h * .65, .48, .68, 1.12)
-      vertex(1, offset, h, .92, 0, 1.46)
+      if (i < 2) {
+        // An even arc from the foot to the tip, so that no joint shows as an elbow.
+        const n = bent ? 3 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
+        for (let j = 0; j <= n; j++) {
+          const t = j / n, pitch = start + (end - start) * t
+          const out = offset * (Math.cos(start) - Math.cos(pitch)) / (Math.cos(start) - Math.cos(end))
+          const y = (h + sunk) * (Math.sin(pitch) - Math.sin(start)) / (Math.sin(end) - Math.sin(start)) - sunk
+          if (j < n) pair(t, out, y, pitch, .9 + .5 * t - 1.35 * t * t, .49 + 1.05 * t)
+          else vertex(t, out, y, pitch, 0, 1.46)
+        }
+      } else {
+        pair(0, 0, -sunk, .19, .9, .49)
+        vertex(1, offset, h, .92, 0, 1.46)
+      }
     } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
@@ -115,7 +123,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
 
 // From above, grass gives way to its colour on the ground a layer at a time. Past
 // `level` metres up, every metre more counts as this many metres further off.
-const level = 9, climb = 2.4
+const level = 9, climb = 1.3
 
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })

@@ -226,7 +226,7 @@ export const highCountry = /* glsl */ `
     if(country==0) colour *= mix(vec3(.50,.54,.60),vec3(1.24,1.15,1.02),smoothstep(-.42,.42,bedTone));
     else if(country==2) colour *= mix(vec3(.66,.74,.78),vec3(1.26,1.22,1.12),smoothstep(-.4,.4,bedTone));
     else if(country==3) colour *= mix(vec3(1.),vec3(1.35,1.02,.9),smoothstep(.25,.6,bedTone));
-    colour *= 1.+.5*blockTone;
+    colour *= 1.+.32*blockTone;
     // Where a block has come away the rock is clean and pale. The rest has stood for ages: black
     // crust where water seeps, grey-green lichen in the lee, and a rare splash of orange.
     float broke = smoothstep(.80,.88,piece.z)*wallRock*(1.-smoothstep(1.2,3.,foot));
@@ -325,8 +325,10 @@ export const highCountry = /* glsl */ `
     float cornice = crest*lee;
     // Collect snow consistently in rock crevices, joints, bedding seams and
     // horizontal ledges instead of pushing it onto raised stone crowns.
-    float rockHollow = .62 - rockCav;
-    float crevice = .2*cleft + .24*(.55 - joint.b) + .35*ledgeShelf + .22*bedSeam + .26*(.66 - finePbr.x);
+    // The print of the rock jumps at the edge of a block, and snow must not be cut off there with it.
+    float laidCav = clamp(.36*macroPbr.a+.43+.24*(rough.b-.5)+.20*(grain.b-.5),0.,1.);
+    float rockHollow = .62 - laidCav;
+    float crevice = .2*cleft + .24*(.55 - joint.b) + .35*ledgeShelf + .22*bedSeam + .26*(.5 - grain.b);
     // The 2 m grain fades out with distance (233 * .52 = 121.16 in terrain.ts).
     // Remove its exact contribution from the snow line so snowfields stay fixed on approach.
     float line = ground.y+233.*m-121.16*(grain.b-.5)-181.*axis.z+205.*hollow+135.*chute
@@ -343,8 +345,8 @@ export const highCountry = /* glsl */ `
     // packing crisp drifts into couloirs and rock ledges without fuzzy grey halos
     // or expanding snow texture fetches into previously bare pixels.
     float windward = crest*(1.-lee);
-    float baseDrifts = .82*(.62-midPbr.a)+.62*(.60-macroPbr.a)+.48*chute-.62*crest-.54*cliff;
-    float cliffShed = .88*cliff*smoothstep(.08,.56,crest+.58*midPbr.a);
+    float baseDrifts = .82*(.62-laidCav)+.62*(.60-macroPbr.a)+.48*chute-.62*crest-.54*cliff;
+    float cliffShed = .88*cliff*smoothstep(.08,.56,crest+.58*laidCav);
     float baseSnow = smoothstep(.38,.62,snow+1.75*snow*(1.-snow)*baseDrifts)*(1.-cliffShed);
     float leeBias = .55*hollow+.65*cornice-.33*windward;
     snow = clamp(baseSnow+smoothstep(.02,.22,baseSnow)*(1.-baseSnow)*leeBias,0.,1.);

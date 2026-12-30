@@ -1,13 +1,13 @@
 import * as T from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { expect, it } from 'vitest'
-import { altitude, approach, bank, random, setCloseRelief } from '../../land'
-import { inland } from '../../worldsim'
+import { altitude, approach, bank, random, setCloseRelief, surveyAltitude } from '../../land'
+import { ecology, inland } from '../../worldsim'
 import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
 import { brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
-import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo } from './rocks'
+import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
 
@@ -308,4 +308,20 @@ it.skipIf(!canCompile)('sinks rock into the lasting snow of the land around it, 
     validate(shader.vertexShader, '#define USE_INSTANCING\n#define USE_INSTANCING_COLOR\nin mat4 instanceMatrix; in vec3 instanceColor;', 'vert')
   }
   field.dispose()
+})
+
+it('heaps rubble at the foot of a wall, whatever the soils of the survey say', () => {
+  let feet = 0, bare = 0, stones = 0
+  for (let i = -620; i < 620 && feet < 60; i += 9) for (let j = -640; j < 200 && feet < 60; j += 9) {
+    const x = 16 * i + 8, z = 16 * j + 8
+    if (surveyAltitude(x, z) < 240 || shedOn(x, z) < 0.7 || (ecology(x, z)?.scree ?? 1) > 0.1) continue
+    if (Math.hypot(surveyAltitude(x + 8, z) - surveyAltitude(x - 8, z), surveyAltitude(x, z + 8) - surveyAltitude(x, z - 8)) / 16 > 0.7) continue
+    const n = rockPlot(i, j, false).length
+    feet++
+    stones += n
+    if (!n) bare++
+  }
+  expect(feet).toBeGreaterThan(20)
+  expect(stones / feet).toBeGreaterThan(3)
+  expect(bare / feet).toBeLessThan(0.45)
 })

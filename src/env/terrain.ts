@@ -249,15 +249,8 @@ export function terrain(
         vec4 broad = vec4(.5);
         if(!submerged && boundary> -4.) broad = textureGrad(field,st/1610.,stDx/1610.,stDy/1610.);
         vec2 drift = vec2(51.,-65.)*(broad.b-.5)*upland;
-        // The triangle as it is drawn. Cliffs stand out from the smooth ground (cliff.ts), so their
-        // sides face another way than the ground's own slope tells.
-        vec3 facet = cross(drawnDy,drawnDx);
-        float facetArea = length(facet);
-        facet = facetArea>1e-9 ? facet*(facet.y<0. ? -1. : 1.)/facetArea : axis;
-        float asDrawn = 1.-smoothstep(500.,1300.,dist);
         // Noise that sets colours must not jump from one triangle to the next, so it goes by the smooth slope.
         vec2 sheer = wallShare(axis);
-        float sheerFace = asDrawn*(1.-smoothstep(.32,.54,facet.y));
         vec4 rough = submerged || sheer.x>=1. ? vec4(.5) : textureGrad(field,(st+drift)/171.,stDx/171.,stDy/171.);
         if(!submerged && sheer.x>0.){
           vec4 face = vec4(0.);
@@ -279,6 +272,9 @@ export function terrain(
           }
           grain = mix(laid,grain,smoothstep(550.,1850.,dist));
         }
+        // How far a face is too steep to hold snow, by the smooth slope and frayed by the grain.
+        // Judged by single triangles it would cut the snow into a chequerboard.
+        float sheerFace = (1.-smoothstep(.34,.52,slope+.16*(grain.b-.5)+.10*(rough.b-.5)))*(1.-smoothstep(500.,1300.,dist));
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
         float mineral = 0.;
         vec2 shiftNear = vec2(0.);

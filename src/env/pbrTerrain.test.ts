@@ -532,7 +532,7 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
   const mask = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
     const cornice = crest * lee, bedding = .6;
-    const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
+    const laidCav = .66, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
     ${drift.replaceAll('float ', 'const ')}
     return { baseSnow, snow };
   `)
@@ -554,6 +554,11 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
   const result = mask(smooth, clamp, 1, incoming, 0, 1, 1, cliff)
   expect(result.baseSnow).toBeCloseTo(after, 8)
   expect(result.snow).toBeLessThanOrEqual(.02)
+  // The print of the rock jumps from block to block. Snow must not be cut off with it.
+  const snowline = highCountry.slice(highCountry.indexOf('float laidCav'), highCountry.indexOf('stone *= 1.-.22*bareRib'))
+  expect(snowline).not.toMatch(/midPbr|finePbr|rockCav/)
+  // Nor may anything be judged by the flat face of a single triangle, or it comes out as a chequerboard.
+  expect(terrainSource + highCountry).not.toMatch(/cross\(drawnD|facet\.y/)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {

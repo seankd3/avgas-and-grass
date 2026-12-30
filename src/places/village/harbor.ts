@@ -82,7 +82,7 @@ export function buildHarbor(shell: Yard, near: Yard, smoke: Flue[], harbor: Harb
     }
     shell.solid((a + b) / 2, (c + d) / 2, b - a, 0.6, d - c, deck - 0.6, false)
   }
-  const plank = (u: number, v: number, w: number) => near.box([0x8f7f6b, 0x7c6e5d, 0x998a76, 0x857461][Math.floor(rng() * 4)], u, deck - 0.03 + 0.008 * rng(), v, 0.268, 0.06, w - 0.02, f.boards).rotation.y = Math.PI / 2
+  const plank = (u: number, v: number, w: number) => near.box([0x8f7f6b, 0x7c6e5d, 0x998a76, 0x857461][Math.floor(rng() * 4)], u, deck - 0.03 + 0.008 * rng(), v, w - 0.02, 0.06, 0.266)
   for (let v = -33.86; v < 38; v += 0.28) {
     const cut = 4 + 10 * (0.35 + 0.3 * (Math.round(v / 0.28) % 2 ? 1 : 0))
     plank((4 + cut) / 2, v, cut - 4)
@@ -123,7 +123,7 @@ export function buildHarbor(shell: Yard, near: Yard, smoke: Flue[], harbor: Harb
   shell.box(0x847562, (foot - 9) / 2, (low + deck) / 2 - 0.12, 26, run, 0.16, 6).rotation.z = slope
   for (let i = 0; i < run / 0.3; i++) {
     const t = (i + 0.5) * 0.3 / run
-    near.box([0x8f7f6b, 0x7c6e5d, 0x998a76][i % 3], foot + (-9 - foot) * t, low + (deck - low) * t - 0.015, 26, 0.292, 0.06, 6, f.boards).rotation.z = slope
+    near.box([0x8f7f6b, 0x7c6e5d, 0x998a76][i % 3], foot + (-9 - foot) * t, low + (deck - low) * t - 0.015, 26, 0.288, 0.06, 6).rotation.z = slope
   }
   for (const k of sides) {
     shell.box(0x6c5d4b, (foot - 9) / 2, (low + deck) / 2 + 0.16, 26 + k * 2.86, run - 0.3, 0.22, 0.22, f.boards).rotation.z = slope
@@ -232,7 +232,7 @@ function slips(shell: Yard, near: Yard, pile: (u: number, v: number, top: number
     const across = w > d, n = Math.round((across ? w : d) / 0.31)
     for (let i = 0; i < n; i++) {
       const t = ((i + 0.5) / n - 0.5) * (across ? w : d)
-      near.box([0x968874, 0x857764, 0xa09280][(i * 7) % 3], u + (across ? t : 0), float - 0.012, v + (across ? 0 : t), 0.29, 0.03, across ? d - 0.04 : w - 0.04, f.boards).rotation.y = across ? 0 : Math.PI / 2
+      near.box([0x968874, 0x857764, 0xa09280][(i * 7) % 3], u + (across ? t : 0), float - 0.012, v + (across ? 0 : t), across ? 0.292 : w - 0.04, 0.03, across ? d - 0.04 : 0.292)
     }
     for (const k of sides) shell.box(0x6a5b49, u + (across ? 0 : k * (w / 2 - 0.06)), float + 0.04, v + (across ? k * (d / 2 - 0.06) : 0), across ? w : 0.11, 0.12, across ? 0.11 : d)
     shell.solid(u, v, w, 0.5, d, float - 0.5, false)

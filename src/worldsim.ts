@@ -460,7 +460,7 @@ function bed(data: Region, i: number) {
 // report how much bare rock to add, and where it is a wall past 45 degrees.
 // Zero over the whole of any cell that touches water.
 export function ruggedness(data: Region, x: number, z: number) {
-  const none = { crag: 0, wall: 0, rise: 0 }
+  const none = { crag: 0, wall: 0, room: 0, rise: 0 }
   const u = (x - data.left) / step, v = (z - data.top) / step
   const a = Math.floor(u), b = Math.floor(v)
   if (a < 2 || b < 2 || a > width - 4 || b > width - 4) return none
@@ -488,6 +488,8 @@ export function ruggedness(data: Region, x: number, z: number) {
     ease(clip((Math.hypot(h[k + 1] - h[k - 1], h[k + width] - h[k - width]) / (20 * step) - from) / over, 0, 1))
   let crag = blend(past(0.42, 0.5))
   const wall = crag && blend(past(1, 0.35))
+  /** Metres that the mountain stands over a place, within 50 m. */
+  let room = 0
   if (crag) {
     // Ribs and beds need a mountainside. On a short steep bank they would stand as fangs.
     const reach = Math.min(5, a, b, width - 3 - a, width - 3 - b), down = reach * width
@@ -496,11 +498,12 @@ export function ruggedness(data: Region, x: number, z: number) {
       return ease(clip((high - Math.min(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - 200) / 400, 0, 1))
     }
     crag *= blend(tall)
+    room = blend(k => Math.max(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - h[k]) * 0.1
   }
   const across = (k: number) => cubic(h[k - 1], h[k], h[k + 1], h[k + 2], tx)
   const curved = cubic(across(i - width), across(i), across(i + width), across(i + 2 * width), tz)
   const flat = mix(h[i], h[i + 1], h[i + width], h[i + width + 1])
-  return { crag, wall, rise: dry * (curved - flat) * 0.1 }
+  return { crag, wall, room, rise: dry * (curved - flat) * 0.1 }
 }
 
 export function elevation(data: Region, x: number, z: number, waterDepth = Math.max(0, signedInland(x, z, data))) {

@@ -116,7 +116,7 @@ export function terrain(
           float outer = smoothstep(21480.,21870.,max(abs(off.x),abs(off.y)));
           species.w *= outer;
           float openSky = textureLod(worldRelief,(off+22005.)/44010.,0.).a;
-          lightResponse.x *= mix(mix(.36,1.,openSky),1.,outer);
+          lightResponse.x *= mix(mix(.46,1.,openSky),1.,outer);
         #endif
         transformed.y += canopyLift(range,biome.z,grove.x);
         // The mesh follows the ground simulated nearby.
@@ -992,8 +992,11 @@ export function terrain(
         #include <lights_fragment_end>
         float skyView = clamp(.5+.5*wNorm.y,0.,1.);
         float skyAO = lightResponse.x*(1.-.50*recess)*(1.-.61*skyCover);
+        // A wall in shade still faces a whole sunlit valley. However many hollows it has, each only
+        // dims it a little further, and never to black.
+        skyAO = mix(skyAO,max(skyAO,.42+.30*skyAO),rock);
         float wall = rock*(1.-sunlit*.84);
-        vec3 bounce = mix(vec3(1.),vec3(.68,.83,1.06)*(.38+.91*skyView),wall);
+        vec3 bounce = mix(vec3(1.),vec3(.86,.92,1.02)*(.52+.77*skyView),wall);
         reflectedLight.indirectDiffuse *= skyAO*bounce
           * (1.+vec3(.12,.24,.36)*snow*lightResponse.y);
         reflectedLight.indirectSpecular *= skyAO*skyView*(1.-standing);

@@ -206,7 +206,7 @@ export const fold = (x: number, z: number) => 34 * noise(x / 430, z / 390) + 7 *
 // survey can hold. `crag` runs from 0 on easy ground to 1 on a face. Turn each
 // octave off the last so the lattice of the noise never lines up.
 const rib = (u: number, v: number) => 1 - Math.abs(2 * noise(u, v) - 1)
-function crags(x: number, z: number, y: number, crag: number, wall: number) {
+function crags(x: number, z: number, y: number, crag: number, wall: number, room: number) {
   const bend = 9 * (noise(x / 47, z / 53) - 0.5)
   const u = 0.8 * x + 0.6 * z, v = 0.8 * z - 0.6 * x
   const face = crag * crag
@@ -228,7 +228,10 @@ function crags(x: number, z: number, y: number, crag: number, wall: number) {
   // Small ribs come out of the mesh as spikes on a wall. Its blocks break it
   // up instead (src/env/alpine/cliff.ts), and its beds lie as they are painted.
   if (bare) out += bare * (ribs + beds(x, z, y + ribs + fold(x, z) + 0.12 * x - 0.08 * z, face, 0.46, 0.8))
-  return out
+  // A rib leans on the mountain behind it. Right at the crest there is none, and it would
+  // stand up over the ridge as a lone cone.
+  const most = 3 + 1.2 * room
+  return out > 0 ? most * (1 - Math.exp(-out / most)) : out
 }
 // Hard beds stand as bands of cliff with a ledge of rubble above each.
 // They pinch out sideways and wander, so no contour runs far.
@@ -260,7 +263,7 @@ function surveyed(x: number, z: number, data: Region) {
   if (!depth) {
     const rock = ruggedness(data, x, z)
     y += (noise(x / 13, z / 13) - 0.5) * (0.08 + 1.6 * smooth(80, 800, h)) * (1 - ice(x, z)) + rock.rise
-    if (rock.crag) y += crags(x, z, h + rock.rise, rock.crag * (1 - ice(x, z)), rock.wall) * clearOfFalls(x, z)
+    if (rock.crag) y += crags(x, z, h + rock.rise, rock.crag * (1 - ice(x, z)), rock.wall, rock.room) * clearOfFalls(x, z)
   }
   // The beach slopes evenly out of the sea into whatever ground lies behind.
   return Math.max(0.05, blend(Math.min(d * 0.16, Math.max(h, 0.05)), y, smooth(8, 40, d)))

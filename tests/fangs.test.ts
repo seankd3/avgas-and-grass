@@ -60,3 +60,15 @@ it('tells every tile that holds a field where it lies, up to four kilometres wid
     expect(field.getX(0)).toBeCloseTo((x - s.x) * s.cos + (z - s.z) * s.sin, 1)
   }
 })
+
+it('stands no lone cone on the crest of a ridge', () => {
+  // One stood 17 m over all the ground about it here, on the skyline above Needle Pass.
+  let most = 0
+  for (let x = -3900; x < -3700; x += 4) for (let z = -9100; z < -8940; z += 4) {
+    let ring = 0
+    for (let k = 0; k < 8; k++) ring += altitude(x + 8 * Math.cos(k * 0.785), z + 8 * Math.sin(k * 0.785)) / 8
+    if (elevation(landAt(x, z)!, x, z, 0) > 2800) most = Math.max(most, altitude(x, z) - ring)
+  }
+  expect(most).toBeGreaterThan(1)
+  expect(most).toBeLessThan(11)
+})

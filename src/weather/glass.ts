@@ -339,6 +339,19 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     flow.set(weather.time, flow.y + dt * velocity.y, ram, flow.w + dt * velocity.z)
     streak.set(rain, streak.y - dt * velocity.x)
   }
+  async function precompile(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+    if (!renderer.compileAsync) return
+    const prevTarget = renderer.getRenderTarget?.() ?? null
+    const geom = new T.PlaneGeometry(1, 1)
+    const mesh = new T.Mesh(geom, material)
+    try {
+      renderer.setRenderTarget(null)
+      await renderer.compileAsync(mesh, camera)
+    } finally {
+      renderer.setRenderTarget(prevTarget)
+      geom.dispose()
+    }
+  }
   function dispose() {
     mask(false)
     opaque.clear()
@@ -350,5 +363,5 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     panes.length = 0
     material.dispose()
   }
-  return Object.assign(update, { dispose })
+  return Object.assign(update, { precompile, dispose })
 }

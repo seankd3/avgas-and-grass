@@ -3,42 +3,48 @@ import { expect, it } from 'vitest'
 import { shaderFunction } from '../../tests/shaderProbe'
 import { weather } from '../env/weather'
 import { compile, hasCompiler } from '../render/shaderTest'
-import { carriedForward, refreshOrder } from './volumetric'
+import { carriedForward, refreshOrder, settlePasses } from './volumetric'
 
 function setup() {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 30000)
   const { system, clouds } = weather(scene, new T.Texture())
   system.update(camera)
-  const passes: { width: number; height: number; material: T.ShaderMaterial; turn?: number[] }[] = []
+  const passes: { width: number; height: number; material: T.ShaderMaterial; turn?: number[]; valid: number }[] = []
   let target: T.WebGLRenderTarget | null = null
   const renderer = {
     autoClear: true, getRenderTarget: () => target, setRenderTarget: (t: T.WebGLRenderTarget | null) => { target = t },
     render: (m: T.Mesh<T.BufferGeometry, T.ShaderMaterial>) =>
-      passes.push({ width: target!.width, height: target!.height, material: m.material, turn: m.material.uniforms.wxTurn?.value.toArray() }),
+      passes.push({ width: target!.width, height: target!.height, material: m.material, turn: m.material.uniforms.wxTurn?.value.toArray(), valid: m.material.uniforms.wxHistoryValid?.value }),
   } as unknown as T.WebGLRenderer
   return { system, camera, renderer, sky: clouds.volumetric, passes, draw: () => clouds.volumetric.renderSky(renderer, camera, 1920, 1080) }
 }
 
 it('draws the sky as sharp as the land from a quarter of the rays, and forgets it all after a cut', () => {
   const { system, camera, draw, passes } = setup()
-  const remembers = () => passes.at(-1)!.material.uniforms.wxHistoryValid.value
+  const remembers = () => passes.at(-1)!.valid
   draw()
-  expect(remembers()).toBe(0)
+  // The first picture may stay up for minutes, so it settles at once.
+  expect(passes).toHaveLength(2 * settlePasses)
+  expect(passes[0].valid).toBe(0)
+  expect(passes.at(-1)!.valid).toBe(1)
+  passes.length = 0
   for (let i = 0; i < 4; i++) draw()
   expect(remembers()).toBe(1)
-  expect(passes.slice(2).map(p => [p.width, p.height])).toEqual(Array(4).fill([[960, 540], [1920, 1080]]).flat())
-  const turns = passes.filter(p => p.width === 960).slice(1).map(p => p.turn!.join())
+  expect(passes.map(p => [p.width, p.height])).toEqual(Array(4).fill([[960, 540], [1920, 1080]]).flat())
+  const turns = passes.filter(p => p.width === 960).map(p => p.turn!.join())
   expect(new Set(turns).size).toBe(4)
   expect(new Set(refreshOrder.map(o => o.join())).size).toBe(4)
+  const forgets = () => {
+    passes.length = 0
+    draw()
+    return passes[0].valid === 0
+  }
   camera.position.x += 500
-  draw()
-  expect(remembers()).toBe(0)
-  draw()
-  expect(remembers()).toBe(1)
+  expect(forgets()).toBe(true)
+  expect(forgets()).toBe(false)
   system.set('rain', 0)
   system.update(camera)
-  draw()
-  expect(remembers()).toBe(0)
+  expect(forgets()).toBe(true)
 })
 
 it('follows the eye from the last frame to this one', () => {
@@ -88,6 +94,7 @@ it.skipIf(!hasCompiler)('compiles every cloud pass', () => {
   const { camera, sky, renderer, draw, passes } = setup()
   draw()
   sky.renderScene(renderer, camera, new T.DepthTexture(1920, 1080), 1920, 1080)
-  expect(passes).toHaveLength(4)
-  for (const { material } of passes) expect(compile(material.fragmentShader, 'frag')).toBe('')
+  const programs = new Set(passes.map(p => p.material))
+  expect(programs.size).toBe(4)
+  for (const material of programs) expect(compile(material.fragmentShader, 'frag')).toBe('')
 })

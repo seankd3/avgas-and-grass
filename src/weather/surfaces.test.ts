@@ -314,6 +314,7 @@ it('uses half-res cloud buffers, clipped grazing march steps, one ray for land a
   system.update(camera)
   const depth = new T.DepthTexture(1280, 720)
   volume.renderSky(renderer, camera, 1280, 720)
+  draws.splice(2)
   volume.renderScene(renderer, camera, depth, 1280, 720)
   // Rays are marched at half size. The sky is put together at full size, and what stands before
   // the land settles at half.

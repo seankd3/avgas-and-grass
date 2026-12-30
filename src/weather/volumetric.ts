@@ -165,6 +165,8 @@ const history = /* glsl */ `
     return movePx<.05 ? textureLod(wxPrevCloud,uv,0.) : wxHistorySample(uv,.5*wxSkyTexel,1.-.5*wxSkyTexel);
   }
 `
+/** Passes drawn at once after a cut. The title and a paused game may show that one frame for minutes. */
+export const settlePasses = 12
 // The sky is as sharp as the land. One pixel of every 2 by 2 block is marched each frame, in an
 // order that jumps across the block, and the rest are carried forward from where they last stood.
 export const refreshOrder = [[0, 0], [1, 1], [1, 0], [0, 1]] as const
@@ -453,7 +455,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     },
   })
 
-  let qW = 0, qH = 0, frame = 0, hasHistory = false, kept = 0, still = 0
+  let qW = 0, qH = 0, frame = 0, hasHistory = false, still = 0
   let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
 
   function ensureSize(worldW: number, worldH: number) {
@@ -528,39 +530,49 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       camDelta.subVectors(camPos, prevPos)
       driftDelta.subVectors(drift, prevDrift)
       const turn = 1 - Math.max(0, camFwd.dot(prevFwd))
-      kept++
       still = turn < 1e-7 && camDelta.lengthSq() < 0.01 ? Math.min(still + 1, 80) : 0
-      // Average plainly after a cut, then remember longer the longer the eye rests.
-      const settled = Math.max(1 / (2 + (kept >> 2)), T.MathUtils.lerp(0.12, 0.05, still / 80))
-      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(settled, 0.42, T.MathUtils.smoothstep(turn, 0.0005, 0.008))
-    } else kept = still = 0
+      // Remember longer the longer the eye rests.
+      skyUniforms.wxHistoryBlend.value = T.MathUtils.lerp(T.MathUtils.lerp(0.12, 0.05, still / 80), 0.42,
+        T.MathUtils.smoothstep(turn, 0.0005, 0.008))
+    } else still = 0
     skyUniforms.wxHistoryValid.value = valid ? 1 : 0
-    skyUniforms.wxPrevCloud.value = skyRead.texture
-
-    frame = (frame + 1) & 1023
-    // Each pixel is marched every fourth frame. Step the offset once a round, so that its own
-    // samples fill the gaps between them evenly.
-    uniforms.wxJitter.value = ((frame >> 2) * 0.61803398875) % 1
     const prevTarget = renderer.getRenderTarget()
     const prevClear = renderer.autoClear
     renderer.autoClear = false
     try {
-      phase.fromArray(refreshOrder[frame & 3])
-      quad.material = sparseMat
-      renderer.setRenderTarget(sparse)
-      quad.render(renderer)
-      quad.material = rebuildMat
-      renderer.setRenderTarget(skyWrite)
-      quad.render(renderer)
+      for (let pass = valid ? settlePasses - 1 : 0; pass < settlePasses; pass++) {
+        if (!valid && pass) {
+          // The same view again, averaged plainly with what is there.
+          camDelta.setScalar(0)
+          driftDelta.set(0, 0)
+          prevRight.copy(camRight)
+          prevUp.copy(camUp)
+          prevFwd.copy(camFwd)
+          prevFrustum.copy(frustum)
+          skyUniforms.wxHistoryValid.value = 1
+          skyUniforms.wxHistoryBlend.value = 1 / (1 + (pass >> 2))
+        }
+        frame = (frame + 1) & 1023
+        // Each pixel is marched every fourth pass. Step the offset once a round, so that its own
+        // samples fill the gaps between them evenly.
+        uniforms.wxJitter.value = ((frame >> 2) * 0.61803398875) % 1
+        phase.fromArray(refreshOrder[frame & 3])
+        skyUniforms.wxPrevCloud.value = skyRead.texture
+        quad.material = sparseMat
+        renderer.setRenderTarget(sparse)
+        quad.render(renderer)
+        quad.material = rebuildMat
+        renderer.setRenderTarget(skyWrite)
+        quad.render(renderer)
+        const tmp = skyRead
+        skyRead = skyWrite
+        skyWrite = tmp
+      }
     } finally {
       renderer.autoClear = prevClear
       renderer.setRenderTarget(prevTarget)
       uniforms.wxJitter.value = 0
     }
-    const tmp = skyRead
-    skyRead = skyWrite
-    skyWrite = tmp
-
     prevDrift.copy(drift)
     prevBase = deck.x
     prevCover = deck.z

@@ -247,7 +247,14 @@ export function terrain(
         vec4 grain = vec4(.5), grit = vec4(.5);
         if(!submerged && dist<1850.){
           vec2 habitat = p+vec2(7.9,-5.6)*(rough.b-.5);
-          grain = mix(textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9)),grain,smoothstep(550.,1850.,dist));
+          vec4 laid = vec4(0.);
+          if(sheer.x<1.) laid += (1.-sheer.x)*textureGrad(field,habitat/vec2(24.7,38.9),pDx/vec2(24.7,38.9),pDy/vec2(24.7,38.9));
+          // Laid on from above it would run down a cliff in long smears, so a wall takes it from the side.
+          if(sheer.x>0.){
+            if(sheer.y>0.) laid += sheer.x*sheer.y*textureGrad(field,ground.zy/vec2(24.7,38.9),vec2(pDx.y,yDx)/vec2(24.7,38.9),vec2(pDy.y,yDy)/vec2(24.7,38.9));
+            if(sheer.y<1.) laid += sheer.x*(1.-sheer.y)*textureGrad(field,ground.xy/vec2(24.7,38.9),vec2(pDx.x,yDx)/vec2(24.7,38.9),vec2(pDy.x,yDy)/vec2(24.7,38.9));
+          }
+          grain = mix(laid,grain,smoothstep(550.,1850.,dist));
         }
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
         float mineral = 0.;
@@ -787,7 +794,9 @@ export function terrain(
           crownWeight *= (1.-rockBase)*(1.-extent);
           glint = iceLight;
           if(kind>=2.){
-            float runway = 1.-smoothstep(-.5,1.65,max(edge.x,edge.y)+2.5*(grain.b-.5));
+            // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
+            float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
+            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             float track = abs(delta.x-1.07+.29*(rough.b-.5)+.05*(grain.b-.5));
             float rut = (1.-smoothstep(.045,.17+dist*.0006,track))*runway;
@@ -797,9 +806,9 @@ export function terrain(
             grain.r += .35*rut*sign(delta.x-1.07)*sign(strip.x);
             float wear = .15*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
             vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
-              kind==4. ? vec3(.505,.661,.723) : stones*1.34;
+              kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
-            surfaceRoughness = mix(surfaceRoughness,kind==4. ? .43 : .9,runway);
+            surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);
             cavity *= 1.-runway;
             rock *= 1.-runway;
             glint *= 1.-runway;

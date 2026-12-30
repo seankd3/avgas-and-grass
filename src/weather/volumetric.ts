@@ -85,7 +85,8 @@ const skyRay = /* glsl */ `
   vec4 wxSkyRay(vec2 at,out bool hitSlab,out float hitT){
     vec3 viewRay=vec3(at*wxFrustum.xy+wxFrustum.zw,-1.);
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
-    float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
+    vec3 toDeck=wxDeckRay(d);
+    float sdy=abs(toDeck.y)<1e-6 ? 1e-6 : toDeck.y;
     vec2 dt=wxSlabRel/sdy;
     vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     hitSlab=bound.y>bound.x && (wxDeck.z>.001 || wxDeck.w>.001);
@@ -98,7 +99,7 @@ const skyRay = /* glsl */ `
     float path=wxReach;
     hitT=wxReach;
     vec4 cloud=vec4(0.,0.,0.,1.);
-    if(hitSlab) cloud=wxMarch(eye,d,wxReach,mu,sunward,deck,path,hitT);
+    if(hitSlab) cloud=wxMarch(eye,toDeck,wxReach,mu,sunward,deck,path,hitT);
     if(cloud.a<1.) cloud.rgb*=wxCloudBow(d);
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
@@ -648,5 +649,29 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     get deck() { return uniforms.wxDeck.value as T.Vector4 },
     get solarElevation() { return (uniforms.wxSun.value as T.Vector3).y },
     get haze() { return uniforms.wxHaze.value as T.Vector4 },
+    async precompile(renderer: T.WebGLRenderer) {
+      if (disabled || !renderer.compileAsync) return
+      const prevTarget = renderer.getRenderTarget?.() ?? null
+      const plane = new T.PlaneGeometry(2, 2)
+      const mesh = new T.Mesh(plane, skyMat)
+      const ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+      try {
+        const passes: [T.ShaderMaterial, T.WebGLRenderTarget][] = [
+          [skyMat, skyWrite],
+          [sceneMat, sceneTarget],
+        ]
+        if (quarter) {
+          passes.push([sparseMat ??= skyPass(sparseFrag), sparse], [rebuildMat ??= skyPass(rebuildFrag), skyWrite])
+        }
+        for (const [mat, target] of passes) {
+          mesh.material = mat
+          renderer.setRenderTarget(target)
+          await renderer.compileAsync(mesh, ortho)
+        }
+      } finally {
+        renderer.setRenderTarget(prevTarget)
+        plane.dispose()
+      }
+    },
   }
 }

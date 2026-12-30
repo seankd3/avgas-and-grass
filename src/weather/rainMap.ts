@@ -199,6 +199,29 @@ export class RainMap {
     this.target.dispose()
     for (const m of [...Object.values(this.solid), ...this.waters.values()]) m.dispose()
   }
+
+  /** Warm soil, solid, instanced/batched, and water capture shaders during startup precompile. */
+  async precompile(renderer: T.WebGLRenderer) {
+    if (!renderer.compileAsync) return
+    const cast: T.Object3D[] = []
+    const gather = (o: T.Object3D) => {
+      if (o.userData.pilot) return
+      const kind = struck(o)
+      if (kind !== undefined) cast.push(this.double(o, kind))
+      for (const child of o.children) gather(child)
+    }
+    gather(this.scene)
+    if (!cast.length) return
+    const prevTarget = renderer.getRenderTarget()
+    try {
+      renderer.setRenderTarget(this.target)
+      this.stage.children = cast
+      await renderer.compileAsync(this.stage, this.camera)
+    } finally {
+      this.stage.children = []
+      renderer.setRenderTarget(prevTarget)
+    }
+  }
 }
 
 export const rainMapLib = /* glsl */ `

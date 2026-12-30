@@ -462,5 +462,9 @@ export function skyDome(
     viewVisibility.set(camera, debug ? 0 : visibility)
     return visibility
   }
-  return { sky, update, volumetric, incident: uniforms.wxLight.value }
+  async function precompile(renderer: T.WebGLRenderer) {
+    await rainMap.precompile(renderer)
+    await volumetric.precompile(renderer)
+  }
+  return { sky, update, volumetric, precompile, incident: uniforms.wxLight.value }
 }

@@ -2,7 +2,7 @@ import { Coat, type Point } from './coat'
 
 const back = 0x4b3628, hump = 0x5c4433, flank = 0x3a281e, belly = 0x2b1e18
 const face = 0x453026, bridge = 0x5d4738, muzzle = 0x7a6657, wet = 0x2b231f
-const beam = 0x5e4732, bone = 0x8d7255, tip = 0xd9c8a6
+const beam = 0x5e4732, bone = 0x9c7040, tip = 0xd9c8a6
 
 /** A bull in September: high shoulders, a long drooping face and broad cupped antlers. */
 export function bull(trunk = new Coat(), head = new Coat()) {

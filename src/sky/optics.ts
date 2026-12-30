@@ -166,7 +166,6 @@ const beam = '(4.4/12.566)'
 export const bows = /* glsl */ `
   ${table}
   uniform vec3 disc;
-  uniform float gain;
   vec3 wxBow(vec3 d,vec2 span){
     float x=opticAngle(d,-wxSun);
     // Nothing is drawn inside the bow that the falling rain does not already show.
@@ -188,14 +187,16 @@ export const bows = /* glsl */ `
     }
     return ${beam}*disc*gain*(1.-wxThick.z)*sent*light*(1.-smoothstep(.6,.8,wxSnow));
   }
-  // Sunlit cloud below: rings about the place the airplane's own shadow falls, and a wide pale bow.
-  vec3 wxCloudBow(vec3 d){
+  // Sunlit cloud below: faint rings about the place the airplane's own shadow falls, and a wide pale
+  // bow. Only a thick bank of even drops shows them, and only while its top is close.
+  vec3 wxCloudBow(vec3 d,float through,float far){
     float above=smoothstep(0.,90.,cameraPosition.y-wxDeck.x-.6*wxDeck.y)*smoothstep(.03,.12,wxSun.y);
+    above*=smoothstep(.2,.03,through)*(1.-smoothstep(500.,2200.,far));
     if(above<=0. || d.y>=0.) return vec3(1.);
     float x=opticAngle(d,-wxSun);
     if(x>62.) return vec3(1.);
     vec3 rings=${read('glory')}, bow=${read('mist')};
-    return 1.+above*(.85*(rings-.16)*(1.-smoothstep(6.,11.,x))+.22*bow*smoothstep(20.,34.,x));
+    return 1.+above*(.11*(rings-.16)*(1.-smoothstep(4.,9.,x))+.05*bow*smoothstep(20.,34.,x));
   }
 `
 

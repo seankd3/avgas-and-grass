@@ -91,6 +91,14 @@ export function cloudVolume() {
 // self-shadow and warm, translucent rims against the cool undersides.
 export const cumulus = /* glsl */ `
   uniform float wxJitter;
+  uniform vec4 wxBeam; // towards the sun, or after dark the moon, and how much of its light arrives
+  uniform float wxFill; // what the rest of the sky gives a cloud, against its daylight share
+  // The march stops a little short of opaque. Close what is left, or the sky and the land behind
+  // thick cloud leak through it by different amounts.
+  vec4 wxShut(vec3 scatter,float trans){
+    float left=max(0.,trans-.03)/.97;
+    return vec4(scatter*((1.-left)/max(1.-trans,1e-4)),left);
+  }
   float grain(vec2 pixel){
     // Non-periodic integer hash avoids horizontal/diagonal beat stripes in grazing clouds.
     uint h=uint(pixel.x)+8192u*uint(pixel.y);
@@ -117,12 +125,13 @@ export const cumulus = /* glsl */ `
     // when the eye is close to the deck. A pilot in cloud has to see the cloud they are in.
     // Most samples meet open air, which costs two reads, so steps are cheap.
     float steps=mix(22.,60.,smoothstep(660.,6500.,spanLen));
-    float crowd=max(0.,log(spanLen/(steps*max(36.,.018*start))));
+    float crowd=max(0.,log(spanLen/(steps*max(14.,.018*start))));
     float bend=max(.01,crowd*(2.-.17*crowd));
     float reachOut=spanLen/(exp(bend)-1.);
     float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y,cameraPosition.z-wxDrift.y);
-    float backlight=pow(mu,12.);
+    float backlight=pow(max(0.,dot(d,wxBeam.xyz)),12.)*wxBeam.w;
+    float climb=max(.14,wxBeam.y);
     float shade=wxHaze.w;
     float next=start;
     for(int i=0;i<61;i++){
@@ -156,26 +165,38 @@ export const cumulus = /* glsl */ `
         // Close by, break the skin into puffs a few metres across. They are too small to fly into,
         // so the physics leaves them out.
         float fine=1.-smoothstep(60.,140.,stride);
-        if(fine>0. && density<.35){
-          density-=.17*fine*(1.-smoothstep(.1,.35,density))*max(0.,.68-billows(q.yzx*11.+.29,clamp(lod+1.,.4,3.)));
+        if(fine>0. && density<.6){
+          density-=.36*fine*(1.-smoothstep(.2,.6,density))*max(0.,.68-billows(q.yzx*11.+.29,clamp(lod+1.,.4,3.)));
           if(density<=0.) continue;
         }
         // Probe the same two shape octaves along the light path. A thin
         // fringe facing the sun transmits a bright rim while a second lobe
         // above it keeps even a sparse edge in shade.
-        float reach=min(280.,(1.-h)*depth/max(.14,wxSun.y));
-        vec3 beam=wxSun*(reach/4740.);
+        float open=(1.-h)*depth/climb, reach=min(280.,open);
+        vec3 beam=wxBeam.xyz*(reach/4740.);
         float closeN=billows(p+beam*.27,max(0.,lod-1.35));
         float closeD=billows(q+beam.zxy*.856,max(0.,lod-.24));
         float farN=billows(p+beam,max(.6,lod-.5));
         float nearMass=max(0.,body+nWeight*(closeN-.54)+erode*(closeD-.54));
         float farMass=max(0.,body+nWeight*(farN-.54)-.08);
         float direct=exp(-reach*(.027*nearMass+.015*farMass));
-        float rim=exp(-density*9.)*direct;
+        // Past that, ask the map of cloud groups whether another stands between here and the sun.
+        // Without it a loose lobe on a cloud's dark side shines like one on the sunny side.
+        float beyond=min(1100.,open);
+        if(beyond>reach){
+          float over=wxRank(at.xz+wxBeam.xz*(.5*(reach+beyond)),1.5), high=h+.5*(reach+beyond)*climb/depth;
+          float wall=1.5*(over-1.+here.g)+.2-mix(.34,.6,wxTower(over))*high*high;
+          direct*=exp(-(beyond-reach)*.02*max(0.,wall));
+        }
+        direct*=wxBeam.w;
+        float rim=exp(-density*4.)*direct;
         float under=(1.-smoothstep(.0,.45,h))*core;
         vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade);
         vec3 lit=mix(vec3(1.42,1.22,1.01),wxAir*1.24,shade);
-        vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under));
+        // Thin cloud has little in it to throw light back. Without this a loose shred outshines the
+        // solid face behind it.
+        float mass=1.-.42*exp(-density*5.);
+        vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under)*mass);
         light+=vec3(1.,.78,.56)*backlight*(.22+1.85*rim)*(1.-shade);
         // Fragments stay thin enough to show the light through their ends.
         // The last partial ray used to draw a flat line at the march
@@ -188,10 +209,10 @@ export const cumulus = /* glsl */ `
         tAccum+=w*t;
         tWeight+=w;
         trans*=1.-opacity;
-        if(trans<.015) break;
+        if(trans<.03) break;
       }
     }
     if(tWeight>1e-4) hitT=tAccum/tWeight;
-    return vec4(scatter,trans);
+    return wxShut(scatter,trans);
   }
 `

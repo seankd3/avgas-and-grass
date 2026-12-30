@@ -59,7 +59,7 @@ it('keeps every table finite and white on the whole', () => {
 })
 
 it.runIf(hasCompiler)('compiles in the cloud pass and in the dome', () => {
-  expect(compile(`${air} ${shadowSampling} ${bows} void main(){ gl_FragColor=vec4(wxBow(wxSun,vec2(0.,1.))+wxCloudBow(wxSun),1.); }`, 'frag')).toBe('')
+  expect(compile(`${air} ${shadowSampling} ${bows} void main(){ gl_FragColor=vec4(wxBow(wxSun,vec2(0.,1.))+wxCloudBow(wxSun,0.,900.),1.); }`, 'frag')).toBe('')
   expect(compile(`${air} ${dome} void main(){ gl_FragColor=vec4(radiance(ray),1.); }`, 'frag', '#define WX_SKY 1')).toBe('')
 })
 

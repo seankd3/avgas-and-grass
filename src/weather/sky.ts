@@ -10,7 +10,7 @@ import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
 import { groundDusting, groundRipples, groundRain } from './groundResponse'
-import { air, airSurface } from './fog'
+import { air, airSurface, sunReached } from './fog'
 import { scattering } from '../sky/dome'
 import { lightningSky, skyFlash } from './lightning'
 import { RainMap } from './rainMap'
@@ -193,7 +193,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (shared) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D field, ', '#define field wxField\nuniform sampler2D ')
       // The first few metres include the shifted cockpit and instruments.
       shader.fragmentShader =
-        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air + (ground ? scattering : '') : airSurface) + shadowSampling + (wets ? wetFilm : '') + (solid ? capLib : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
+        vars + (ground ? '#define WX_TERRAIN 1\n' : '') + (debug ? air + (ground ? scattering : '') : airSurface) + shadowSampling + (debug ? '' : sunReached) + (wets ? wetFilm : '') + (solid ? capLib : '') + (muddy ? mudLib : '') + '#define WX_CLOUD_LIGHT 1\n' +
         shader.fragmentShader
           .replace('#include <fog_fragment>', '')
           .replace('#include <tonemapping_fragment>', `
@@ -288,6 +288,8 @@ export function skyDome(
     wxThick: { value: map.deck },
     wxSun: { value: clock.sun },
     wxSolar: { value: 0 },
+    wxBeam: { value: new T.Vector4() },
+    wxFill: { value: 1 },
     wxAir: { value: tint },
     wxDeck: { value: new T.Vector4(base, depth, cover, 0) },
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
@@ -396,7 +398,8 @@ export function skyDome(
         gl_FragColor=vec4(outCol,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor.rgb+=(grain(gl_FragCoord.yx)-.5)/255.;
+        // The picture keeps six bits of each colour's fraction, five of blue. Hide the steps between them.
+        gl_FragColor.rgb*=1.+(grain(gl_FragCoord.yx)-.5)*vec3(1./64.,1./64.,1./32.);
       }`,
     }),
   )
@@ -417,8 +420,8 @@ export function skyDome(
   sky.layers.enable(reflectLayer)
   scene.add(sky)
   const clear = tint.clone(),
-    grey = new T.Color(0xafbdc6),
-    dark = new T.Color(0x92a0aa)
+    grey = new T.Color(0xb4bcc2),
+    dark = new T.Color(0x979fa6)
   const white = new T.Color(0xe3e9e9)
   let bound: ReturnType<typeof surfaces> | undefined
   function update(camera: T.Camera) {
@@ -445,6 +448,12 @@ export function skyDome(
     storm.update(camera, hemi)
     // Basic foliage has no Three light uniforms. Normalize the warm direct
     // channel to a clear afternoon beam, independently of diffuse wxLight.
+    // Clouds outlast the ground's sunset by a little. After dark the moon lights them, if it is up.
+    const sunUp = smooth(-0.06, 0.01, clock.sun.y), night = smooth(-0.04, -0.16, clock.sun.y)
+    const moonlit = night * smooth(0, 0.28, clock.moon.y) * (0.5 - 0.5 * clock.moon.dot(clock.sun)) ** 2
+    const { x, y, z } = sunUp > 0 ? clock.sun : clock.moon
+    uniforms.wxBeam.value.set(x, y, z, Math.max(sunUp, moonlit))
+    uniforms.wxFill.value = 1 - night * (0.72 - 0.4 * moonlit)
     uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)
     bound.update()
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, sheetWeight(c.cover))

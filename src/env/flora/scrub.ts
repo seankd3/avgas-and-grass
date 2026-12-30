@@ -437,21 +437,29 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   let waited = 0
   const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => beds.lay(i, j, k), beds.remote ? Infinity : l.budget, beds.stale))
   let cached = grids(), settled = false, land = region
+  // Asked for a refresh whatever the way gone. One under way is left to finish,
+  // or land that keeps coming in would put them all off.
+  let anew = true
   const last = new T.Vector3(Infinity, 0, 0), before = new T.Vector3()
   // How far to go before the next refresh. From the air it can be longer: nothing there is close enough to tell.
   // `slack` adds the way flown while that refresh is under way.
   let step = 2, slack = 3
   let work: Iterator<number> | undefined
+  // The whole plants underfoot have by far the most to draw, so they are handed
+  // out on their own, all at once and with less to spare.
+  const [whole, ...plain] = batches, close = 2, stood = new T.Vector3(Infinity, 0, 0)
+  type Laid = { plot: Plot; i: number; j: number; k: number; range: number }
+  let laid: Laid[] = []
   // A refresh is spread over about this many frames by the plants looked at, as many as the last one took in all.
   const frames = 8
   let load = 30000
   function again() {
     cached = grids()
-    last.x = Infinity
-    work = undefined
+    anew = true
   }
+  type Batch = typeof batches[number][number]
 
-  function room(b: typeof batches[number][number], more: number) {
+  function room(b: Batch, more: number) {
     if (b.n + more <= b.array.length) return
     let size = 2 * b.array.length
     while (size < b.n + more) size *= 2
@@ -460,16 +468,17 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     b.array = grown
   }
   /** Hand the plants of one plot to every model that may have to draw them. Tells how many it looked at. */
-  function take({ plants, ends, low, high }: Plot, left: number, top: number, pitch: number, reach: number) {
-    const x = Math.max(left - last.x, last.x - left - pitch, 0), y = Math.max(low - last.y, last.y - high, 0), z = Math.max(top - last.z, last.z - top - pitch, 0)
+  function take({ plot: { plants, ends, low, high }, i, j, k }: Laid, rows: Batch[][], from: T.Vector3, slack: number) {
+    const { pitch, reach } = layers[k], left = i * pitch, top = j * pitch
+    const x = Math.max(left - from.x, from.x - left - pitch, 0), y = Math.max(low - from.y, from.y - high, 0), z = Math.max(top - from.z, from.z - top - pitch, 0)
     const near = Math.sqrt(x * x + y * y + z * z) - slack
     let looked = 5
     if (near > reach) return looked
-    const far = Math.hypot(Math.max(last.x - left, left + pitch - last.x), Math.max(last.y - low, high - last.y), Math.max(last.z - top, top + pitch - last.z)) + slack
+    const far = Math.hypot(Math.max(from.x - left, left + pitch - from.x), Math.max(from.y - low, high - from.y), Math.max(from.z - top, top + pitch - from.z)) + slack
     // Plants with less in them than this have all thinned out here.
     const least = (near / reach - .45) / .55
     for (let kind = 0; kind + 1 < ends.length; kind++) {
-      const from = ends[kind] * stride
+      const start = ends[kind] * stride
       let to = ends[kind + 1] * stride
       // They lie in that order, so halve the way to the last one that is left.
       for (let low = ends[kind]; low < to / stride;) {
@@ -477,20 +486,20 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         if (plants[mid * stride + 6] < least) to = mid * stride
         else low = mid + 1
       }
-      if (to === from) continue
-      for (const row of batches) {
+      if (to === start) continue
+      for (const row of rows) {
         const b = row[kind]
         if (far < b.near || near > b.far) continue
-        room(b, to - from)
-        looked += (to - from) / stride
+        room(b, to - start)
+        looked += (to - start) / stride
         if (near >= b.near && far <= b.far) {
-          b.array.set(plants.subarray(from, to), b.n)
-          b.n += to - from
+          b.array.set(plants.subarray(start, to), b.n)
+          b.n += to - start
           continue
         }
         const { array } = b, inner = Math.max(0, b.near - slack) ** 2, outer = (b.far + slack) ** 2
-        for (let at = from; at < to; at += stride) {
-          const u = plants[at] - last.x, v = plants[at + 1] - last.y, w = plants[at + 2] - last.z, range2 = u * u + v * v + w * w
+        for (let at = start; at < to; at += stride) {
+          const u = plants[at] - from.x, v = plants[at + 1] - from.y, w = plants[at + 2] - from.z, range2 = u * u + v * v + w * w
           if (range2 < inner || range2 > outer) continue
           for (let c = 0; c < stride; c++) array[b.n++] = plants[at + c]
         }
@@ -499,34 +508,9 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return looked
   }
 
-  /**
-   * Hand out all plants anew, a plot at a time. What is drawn meanwhile stays
-   * right: each model holds more than it shows, and the shader picks by distance.
-   */
-  function* gather(above: number) {
-    for (const row of batches) for (const b of row) b.n = 0
-    let whole = true
-    const near: { plot: Plot; i: number; j: number; k: number; range: number }[] = []
-    cached.forEach((plots, k) => {
-      const { pitch, reach } = layers[k]
-      // From the air the short layers would only be planted to be thrown away.
-      if (above > reach) return
-      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => {
-        if (plot.plants.length) near.push({ plot, i, j, k, range: Math.hypot((i + .5) * pitch - last.x, (j + .5) * pitch - last.z) })
-      })
-      whole &&= complete
-    })
-    // What stands in front is drawn first, and hides the rest before it costs anything.
-    near.sort((a, b) => a.k - b.k || a.range - b.range)
-    yield Infinity
-    let all = 0
-    for (const { plot, i, j, k } of near) {
-      const looked = take(plot, i * layers[k].pitch, j * layers[k].pitch, layers[k].pitch, layers[k].reach)
-      all += looked
-      yield looked
-    }
-    load = Math.max(1000, all)
-    for (const row of batches) for (const b of row) {
+  /** Show what has been gathered. */
+  function show(rows: Batch[][]) {
+    for (const row of rows) for (const b of row) {
       b.g.instanceCount = b.n / stride
       b.mesh.visible = b.n > 0
       if (b.data.array !== b.array) {
@@ -539,7 +523,40 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       b.data.addUpdateRange(0, b.n)
       b.data.needsUpdate = true
     }
-    settled = whole
+  }
+
+  /**
+   * Hand out all but the whole plants anew, a plot at a time. What is drawn
+   * meanwhile stays right: each model holds more than it shows, and the shader
+   * picks by distance.
+   */
+  function* gather(above: number) {
+    for (const row of plain) for (const b of row) b.n = 0
+    let complete = true
+    const near: Laid[] = []
+    cached.forEach((plots, k) => {
+      const { pitch, reach } = layers[k]
+      // From the air the short layers would only be planted to be thrown away.
+      if (above > reach) return
+      complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => {
+        if (plot.plants.length) near.push({ plot, i, j, k, range: Math.hypot((i + .5) * pitch - last.x, (j + .5) * pitch - last.z) })
+      }) && complete
+    })
+    // What stands in front is drawn first, and hides the rest before it costs anything.
+    near.sort((a, b) => a.k - b.k || a.range - b.range)
+    // As far as whole plants show from anywhere before the next refresh.
+    laid = near.filter(({ k, range }) => range < whole[0].far + close + 1 + layers[k].pitch * Math.SQRT1_2 + 2 * slack)
+    stood.x = Infinity
+    yield Infinity
+    let all = 0
+    for (const one of near) {
+      const looked = take(one, plain, last, slack)
+      all += looked
+      yield looked
+    }
+    load = Math.max(1000, all)
+    show(plain)
+    settled = complete
   }
 
   return (eye: T.Vector3, tint: number, bare: boolean, reset: boolean) => {
@@ -555,23 +572,24 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     before.copy(eye)
     if (land !== region) {
       land = region
-      last.x = Infinity
-      work = undefined
+      anew = true
     }
     beds.send(eye)
     if (!work) {
-      const moved = last.distanceToSquared(eye) > step * step
+      const moved = anew || last.distanceToSquared(eye) > step * step
       // Gather a few plots that have come back before taking them in.
       const arrived = beds.fresh.size > 0 && (!beds.busy || ++waited > 6)
-      if (!moved && settled && !arrived) return
-      beds.fresh.clear()
-      waited = 0
-      const above = eye.y - surveyAltitude(eye.x, eye.z)
-      last.copy(eye)
-      step = clamp(.12 * above, 2, 20)
-      slack = step + clamp(frames * pace, 1, 12)
-      settled = false
-      work = gather(above)
+      if (moved || !settled || arrived) {
+        beds.fresh.clear()
+        anew = false
+        waited = 0
+        const above = eye.y - surveyAltitude(eye.x, eye.z)
+        last.copy(eye)
+        step = clamp(.12 * above, 2, 20)
+        slack = step + clamp(frames * pace, 1, 12)
+        settled = false
+        work = gather(above)
+      }
     }
     // Without a worker the plots keep to a budget of their own.
     for (let done = 0; work && (done < load / (frames - 2) || !beds.remote);) {
@@ -579,5 +597,10 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       if (next.done) work = undefined
       else done += next.value
     }
+    if (stood.distanceToSquared(eye) <= close * close) return
+    stood.copy(eye)
+    for (const b of whole) b.n = 0
+    for (const one of laid) take(one, [whole], stood, close + 1)
+    show([whole])
   }
 }

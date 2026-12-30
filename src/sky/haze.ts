@@ -14,6 +14,18 @@ const air = `vec3(${clean.rayleigh.map(k => float(k * shrink / 1000))})`
 const dust = float(clean.mie * shrink / 1000)
 const airTop = float(airHeight * 1000 / shrink), dustTop = float(dustHeight * 1000 / shrink)
 
+// The drawn ground ends below eye level, by more the higher the eye. Lower the foot of the sky onto
+// that edge and ease back to the true direction above it, so no bare strip shows between them.
+export const skyBend = /* glsl */ `
+  #ifndef WX_BEND
+  #define WX_BEND
+  float wxBend(float slope,float drop){
+    float above=slope+drop;
+    return slope+drop*(1.-smoothstep(0.,max(8.*drop,1.e-6),above));
+  }
+  #endif
+`
+
 // Uses wxExpSpan, the exact integral of thinning air that also folds
 // mirrored rays at the water.
 export const clearHaze = /* glsl */ `

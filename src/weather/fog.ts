@@ -1,5 +1,5 @@
 import { scattering } from '../sky/dome'
-import { clearHaze, drawnGround } from '../sky/haze'
+import { clearHaze, drawnGround, skyBend } from '../sky/haze'
 import { cloudField } from './cloudField'
 import { cumulus } from './clouds'
 import { regionField } from './weatherMap'
@@ -290,6 +290,14 @@ export const air = /* glsl */ `
     return vec4(scatter,trans);
   }
 
+  ${skyBend}
+  // The deck is flat and its last clouds fade out short of its range, above eye level. From below,
+  // bring them down to the edge of the drawn ground, as a deck over a round Earth comes down.
+  vec3 wxDeckRay(vec3 d){
+    float y=abs(cameraPosition.y);
+    return vec3(d.x,wxBend(d.y,wxDeck.x/(.9*wxReach)*smoothstep(0.,150.,wxDeck.x-y)),d.z);
+  }
+
   vec4 wxMarch(vec3 eye,vec3 d,float limit,float mu,float sunward,out vec2 deck,out float path,out float hitT){
     vec2 kinds;
     wxDeckSpan(d,deck,kinds);
@@ -331,7 +339,11 @@ export const air = /* glsl */ `
     float rim=wxRim();
     vec2 deck;
     float path, hitT;
-    vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
+    #ifdef WX_SKY
+      vec4 cloud=wxMarch(eye,wxDeckRay(d),limit,mu,sunward,deck,path,hitT);
+    #else
+      vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
+    #endif
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;

@@ -1,3 +1,4 @@
+import { drawnGround, skyBend } from './haze'
 import { haloes } from './optics'
 
 // Sample the same smooth background along a dome or a distant surface ray.
@@ -6,9 +7,10 @@ export const scattering = /* glsl */ `
   uniform sampler2D skyView;
   uniform vec3 solar;
   uniform float gain;
+  ${skyBend}
   vec3 skyScatter(vec3 d){
     float az=dot(d.xz,solar.xz)*inversesqrt(max(1.e-8,dot(d.xz,d.xz)*dot(solar.xz,solar.xz)));
-    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,d.y)));
+    vec2 uv=sqrt(max(vec2(0.),vec2(.5-.5*az,wxBend(d.y,abs(cameraPosition.y)/${drawnGround.toFixed(1)}))));
     return textureLod(skyView,uv*(31./32.)+.5/32.,0.).rgb;
   }
 `

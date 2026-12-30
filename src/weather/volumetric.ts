@@ -82,7 +82,8 @@ const skyRay = /* glsl */ `
   vec4 wxSkyRay(vec2 at,out bool hitSlab,out float hitT){
     vec3 viewRay=vec3(at*wxFrustum.xy+wxFrustum.zw,-1.);
     vec3 d=normalize(wxCamRight*viewRay.x+wxCamUp*viewRay.y+wxCamFwd);
-    float sdy=abs(d.y)<1e-6 ? 1e-6 : d.y;
+    vec3 toDeck=wxDeckRay(d);
+    float sdy=abs(toDeck.y)<1e-6 ? 1e-6 : toDeck.y;
     vec2 dt=wxSlabRel/sdy;
     vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     hitSlab=bound.y>bound.x && (wxDeck.z>.001 || wxDeck.w>.001);
@@ -95,7 +96,7 @@ const skyRay = /* glsl */ `
     float path=wxReach;
     hitT=wxReach;
     vec4 cloud=vec4(0.,0.,0.,1.);
-    if(hitSlab) cloud=wxMarch(eye,d,wxReach,mu,sunward,deck,path,hitT);
+    if(hitSlab) cloud=wxMarch(eye,toDeck,wxReach,mu,sunward,deck,path,hitT);
     if(cloud.a<1.) cloud.rgb*=wxCloudBow(d);
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
@@ -215,7 +216,7 @@ const rebuildFrag = /* glsl */ `
     vec3 ray=wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd;
     vec3 d=normalize(ray);
     vec2 span, kinds;
-    wxDeckSpan(d,span,kinds);
+    wxDeckSpan(wxDeckRay(d),span,kinds);
     vec3 last=wxLastSeen(d,clamp(mix(span.x,span.y,.25),100.,wxReach));
     if(last.z<.5){
       gl_FragColor=marched ? fresh : around;

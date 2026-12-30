@@ -44,7 +44,7 @@ export function freight(near: Yard, x: number, z: number, seed: number) {
 export function airfield(shell: Yard, near: Yard, smoke: Flue[], { side: k, inner, outer, road, way, planes }: Pad) {
   const { s } = shell, out = (u: number) => k * u, slot = (i: number) => road + way * (15 + 13.2 * i), end = slot(planes)
   const seed = Math.abs(Math.round(s.x * 7 + s.z * 3)), port = s.type === 'port', middle = (road + end) / 2, long = Math.abs(end - road) + 20
-  lay(shell, [{ x: out(inner - 6), z: middle }, { x: out(outer + 3), z: middle }], long, 0.96)
+  lay(shell, [{ x: out(inner - 6), z: middle }, { x: out(outer + 3), z: middle }], long, 0.96, packed, s.y > 80 ? 1.25 : 2.4)
   // Wheels have cut darker lanes in from the strip and along the row.
   for (let i = 0; i < planes; i++) {
     const z = slot(i), from = z - way * 11

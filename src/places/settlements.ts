@@ -156,7 +156,7 @@ function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number,
 export function mine(shell: Yard, near: Yard) {
   // Tracks and boots have torn the whole camp down to grey muck, and trucks cut the way in from the strip.
   const muck = [0.15, 0.128, 0.105] as const, rut = [0.083, 0.066, 0.05] as const
-  lay(shell, [{ x: -38, z: -57 }, { x: -38.5, z: 0 }, { x: -38, z: 51 }], 47, 0.97, muck)
+  lay(shell, [{ x: -38, z: -57 }, { x: -38.5, z: 0 }, { x: -38, z: 51 }], 47, 0.97, muck, 1.25)
   for (const z of [-12, 13]) {
     const haul = [[-12, z * 1.9], [-20, z * 1.5], [-27, z], [-37, z * 1.03], [-46, z * 1.15], [-50, z * 1.6]].map(([x, z]) => ({ x, z }))
     lay(shell, haul, 6.5, 0.9, muck, 1.8)

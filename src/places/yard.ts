@@ -163,7 +163,7 @@ export class Yard {
     for (let i = 1; i < points.length; i++) line.add(new T.LineCurve(new T.Vector2(points[i - 1].x, points[i - 1].z), new T.Vector2(points[i].x, points[i].z)))
     const length = line.getLength()
     if (length < 0.5) return
-    const steps = Math.max(1, Math.ceil(length / step)), across = Math.max(4, Math.ceil(width / 2))
+    const steps = Math.max(1, Math.ceil(length / step)), across = Math.max(4, Math.ceil(width / Math.min(2, step)))
     const ribbon = new T.PlaneGeometry(1, 1, across, steps), { position, uv } = ribbon.attributes
     const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4), a = new T.Vector2(), b = new T.Vector2()
     for (let j = 0; j <= steps; j++) {

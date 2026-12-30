@@ -66,7 +66,14 @@ export function bridges(scene: T.Scene, obstacles: Obstacle[], materials: { mate
     const sin = Math.sin(b.heading), cos = Math.cos(b.heading), road = (z: number) => surveyAltitude(b.x - z * sin, b.z + z * cos)
     // Each end lies on its own bank, a few metres back from the edge.
     const [from, to] = sides.map(k => road(k * (b.span / 2 + 4)) + 0.08), slope = (to - from) / b.span
-    const y = Math.max((from + to) / 2, water + 1)
+    // Where the bank stands higher than that beside the deck, the deck goes up to clear it.
+    const low = Math.max((from + to) / 2, water + 1)
+    let y = low
+    for (let i = 2; i <= 22; i++) for (const x of [-b.half - 0.6, 0, b.half + 0.6]) {
+      const z = (i / 24 - 0.5) * b.span
+      y = Math.max(y, surveyAltitude(b.x + x * cos - z * sin, b.z + x * sin + z * cos) + 0.2 - slope * z)
+    }
+    y = Math.min(y, low + 1.3)
     root.name = `Bridge ${i + 1}`
     root.position.set(b.x, y, b.z)
     root.rotation.set(-Math.atan(slope), -b.heading, 0, 'YXZ')

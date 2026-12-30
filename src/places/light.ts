@@ -304,7 +304,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
     float blocks=smoothstep(.0,.06,big.w)*step(.7-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
     vec4 one=mix(small,big,blocks);
-    float seen=mix(seenSmall,seenBig,blocks);
+    float seen=mix(seenSmall*smoothstep(.3,.6,broad.b+.3*(grit.r-.5)),seenBig,blocks);
     stoneLean=vec3(one.x,0.,one.y)*2.4*seen+vec3(tiny.x,0.,tiny.y)*.5*seenTiny+vec3(grain.r-.5,0.,grain.a-.5)*1.1*seenTiny;
     diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.42,1.04,smoothstep(.0,.3,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
     diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;

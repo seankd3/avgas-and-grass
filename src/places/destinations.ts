@@ -263,7 +263,9 @@ export function smokePlumes(parent: T.Group, stacks: Flue[]) {
       diffuseColor.rgb*=vec3(.86,.88,.92)*mix(.8,1.06,thick);
       #ifdef WX_CLOUD_LIGHT
         // Lit by the sky about it, and brightest looking up at the sun through it.
-        diffuseColor.rgb*=wxLight*(.82+.5*pow(max(0.,dot(normalize(wxRay),wxSun)),5.));
+        // Once the sun is off the land only the blue of the sky is left on it.
+        vec3 dim=dot(wxLight,vec3(.3,.6,.1))*vec3(.36,.42,.52);
+        diffuseColor.rgb*=mix(dim,wxLight,smoothstep(.01,.16,wxSun.y))*(.82+.5*pow(max(0.,dot(normalize(wxRay),wxSun)),5.));
       #endif`,
       )
   }

@@ -110,9 +110,11 @@ function subjectMaterial(map: T.Texture) {
         // The sun and the sky fall on it when it is drawn, as on the mesh.
         float shade=leaf>.5 ? crownShelter(vPoint,conifer) : 1.;
         vec3 tone=texel.rgb*vColor;
+        float clad=conifer && leaf<.5 ? smoothstep(.07,.26,vPoint.y) : 0.;
         // Needles crowd the upper bole of a spruce from every side. Drawn as
         // bark it reads from afar as a pole nailed to the front of the crown.
-        if(conifer && leaf<.5) tone=mix(tone,vec3(.045,.075,.03),.8*smoothstep(.07,.26,vPoint.y));
+        tone=mix(tone,vec3(.045,.075,.03),.8*clad);
+        facet=normalize(facet+vec3(0.,.8*clad,0.));
         albedo=vec4(tone*shade,1.);
         relief=vec4(facet*.5+.5,leaf);
       }

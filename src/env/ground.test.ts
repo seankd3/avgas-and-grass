@@ -55,6 +55,32 @@ it('spreads a wooded plot over frames, shows it whole, and sends only that plot 
   field.texture.dispose()
 })
 
+it('redraws a wooded plot as soon at a low frame rate as at a high one', () => {
+  const saved = sunlight.clone()
+  const trees = Array.from({ length: 6000 }, (_, k) => ({ x: (k * 7.3) % plotSize, z: (k * 3.1) % plotSize, h: 12, width: 4 }))
+  function redraw(frame: number) {
+    let now = 0
+    const field = shadeField(() => {}, (i, j) => (!i && !j ? trees : []), () => (now += 0.2)), eye = new T.Vector3(1, 0, 1)
+    sunlight.set(-1, 0.6, 0).normalize()
+    while (field.pending()) field.update(eye)
+    sunlight.set(0, 0.6, 1).normalize()
+    const { version } = field.texture, start = now
+    for (let next = now; field.texture.version === version; ) {
+      now = next += frame
+      field.update(eye)
+    }
+    field.texture.dispose()
+    return now - start
+  }
+  try {
+    const quick = redraw(16)
+    expect(quick).toBeGreaterThan(160)
+    expect(redraw(125)).toBeLessThan(quick + 125)
+  } finally {
+    sunlight.copy(saved)
+  }
+})
+
 it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {
   const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
   const { data, width } = field.texture.image, step = shadeSpan / width, eye = new T.Vector3(40, 0, 60)

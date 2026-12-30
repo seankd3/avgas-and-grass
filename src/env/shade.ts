@@ -13,6 +13,8 @@ export const shadeSpan = plotSize * side
 const STEP = plotSize / pixels
 /** Milliseconds of a frame to spend drawing shade: in passing, and on ground that has none yet. */
 const calm = 1.5, bare = 6
+/** The least part of the time to spend on it, so that shade keeps up with the eye when frames are few and long. */
+const share = 0.1
 const wrap = (n: number) => n & (side - 1)
 
 /** An upright box on the ground: a building, or something the pilot has built. Turned by `yaw` about +Y if given. */
@@ -254,7 +256,8 @@ export function shadeField(
   let lastU = Infinity,
     lastV = Infinity,
     baked = revision,
-    cursor = 0
+    cursor = 0,
+    before = Infinity
   let job: Generator<void, boolean> | undefined
   function startOver() {
     cursor = 0
@@ -264,6 +267,8 @@ export function shadeField(
     texture,
     pending: () => offsets.length - cursor,
     update(p: T.Vector3) {
+      const start = clock(), due = share * Math.min(250, start - before)
+      before = start
       shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
       if (!(bakedSun.dot(shadow) >= 0.999)) {
         bakedSun.copy(shadow)
@@ -303,7 +308,7 @@ export function shadeField(
             }
           job = bake(i, j, around)
         }
-        const start = clock(), budget = drawn.has(slot) ? calm : bare
+        const budget = Math.max(due, drawn.has(slot) ? calm : bare)
         let step = job.next()
         while (!step.done && clock() - start < budget) step = job.next()
         if (!step.done) return
@@ -311,8 +316,11 @@ export function shadeField(
         show(slot, i, j, step.value)
         owners.set(slot, plotOf(i, j))
         drawn.add(slot)
-        cursor++
-        return
+        // On to the next with what is left of a long frame, or of a plot with little on it.
+        if (clock() - start >= Math.max(due, calm)) {
+          cursor++
+          return
+        }
       }
     },
   }

@@ -1,5 +1,5 @@
 import { Group, Mesh, Scene, Vector2, Vector3 } from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { floats as drawFloats } from '../src/airframe/floats'
 import { Plane, kt, neutral, step, type Controls } from '../src/flight'
 import { altitude, clamp, runway, strips } from '../src/land'
@@ -12,6 +12,7 @@ import { compile } from '../src/sim/parts/compile'
 import { group, mat } from '../src/shapes'
 import { contact } from '../src/wilderness/water'
 import { baseline, type Season } from '../src/wilderness/seasons'
+import { canvasStub } from './canvas'
 import { sea } from './spots'
 
 const deg = Math.PI / 180
@@ -340,7 +341,9 @@ describe('changing wheels for floats', () => {
 it('draws each hull outside in, on the lines the water meets', () => {
   const root = group(new Scene())
   const paint = new Proxy({}, { get: () => mat(0x888888) }) as Parameters<typeof drawFloats>[1]
+  canvasStub()
   const pose = drawFloats(root, paint)
+  vi.unstubAllGlobals()
   const p = afloat()
   pose(p)
   expect(root.children[0].visible).toBe(true)

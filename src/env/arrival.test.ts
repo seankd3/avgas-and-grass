@@ -113,3 +113,11 @@ it('builds the shadow shader of a thing that has its own', () => {
   // The same faces the shadow map itself will draw.
   expect(shadow.side).toBe(T.BackSide)
 })
+
+it('leaves out what is only there to cast a shadow', () => {
+  const f = flight()
+  f.place('camp', 0, -3000)
+  f.scene.children[0].children[0].layers.set(2)
+  for (let k = 0; k < 50; k++) f.frame()
+  expect(f.log).toEqual([])
+})

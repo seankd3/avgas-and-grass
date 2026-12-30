@@ -502,6 +502,13 @@ export function createPipeline(
     // Again for what came in meanwhile.
     await build(cast)
     await shadersReady(renderer)
+    // Under load the world is drawn smaller and then enlarged, which takes one more shader.
+    const full = currentScale
+    if (full) {
+      resize(full / 2)
+      rehearse(renderer, scene, () => render(camera, true), cast)
+      resize(full)
+    }
     const mine = foreground ? [aircraft, foreground] : [aircraft]
     await sendTextures(renderer, mine)
     // The shadow maps were cleared for the rehearsal and never drawn.

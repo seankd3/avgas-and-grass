@@ -49,6 +49,7 @@ export function arrivals(scene: T.Scene, view: T.Camera, course: Course, clock =
     root.traverse(object => {
       const mesh = object as T.Mesh
       if (!mesh.isMesh && !(object as T.Points).isPoints) return
+      if (!object.layers.test(view.layers)) return // only there to cast a shadow
       let fresh = false
       const kind = [object.type, ...Object.keys(mesh.geometry.attributes)].join()
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {

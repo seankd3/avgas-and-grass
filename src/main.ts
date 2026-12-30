@@ -2672,7 +2672,7 @@ if (!carried.scene) {
   // The first of the land is the longest of it, so the shaders are built meanwhile.
   await pipeline.prepare(camera, (done) => {
     world.update(camera, initialFocus)
-    $('loading').textContent = `Waiting for the light… ${Math.floor(100 * done)}%`
+    $('loading').textContent = done < 1 ? `Waiting for the light… ${Math.floor(100 * done)}%` : 'Checking the wind…'
   })
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,

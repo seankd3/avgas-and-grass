@@ -36,6 +36,25 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.texture.dispose()
 })
 
+it('spreads a wooded plot over frames, shows it whole, and sends only that plot again', () => {
+  const trees = Array.from({ length: 2000 }, (_, k) => ({ x: (k * 7.3) % plotSize, z: (k * 3.1) % plotSize, h: 12, width: 4 }))
+  let now = 0
+  const field = shadeField(() => {}, (i, j) => (!i && !j ? trees : []), () => (now += 1))
+  const eye = new T.Vector3(1, 0, 1), { data } = field.texture.image, version = field.texture.version
+  field.texture.onUpdate!(field.texture)
+  let frames = 0
+  while (field.texture.version === version && frames < 1000) {
+    expect(data!.every((v) => v === 255)).toBe(true)
+    field.update(eye)
+    frames++
+  }
+  expect(frames).toBeGreaterThan(5)
+  expect(data!.some((v) => v < 255)).toBe(true)
+  const texels = field.texture.updateRanges.reduce((sum, r) => sum + r.count / 4, 0)
+  expect(texels).toBe(field.texture.image.width ** 2 / 64)
+  field.texture.dispose()
+})
+
 it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {
   const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
   const { data, width } = field.texture.image, step = shadeSpan / width, eye = new T.Vector3(40, 0, 60)

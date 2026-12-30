@@ -109,6 +109,8 @@ function createRenderer() {
     antialias: true,
     powerPreference: 'high-performance',
   })
+  // Asking whether a shader compiled waits for it.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   return renderer
@@ -140,7 +142,16 @@ if (!keepWorld) {
     throw error
   }
 }
+/** Say what is being made ready, and let the page show it before getting on with it. */
+const stage = (doing: string) => {
+  if (carried.scene) return
+  $('loading').textContent = doing
+  // A hidden page draws nothing, so there is nothing to wait for.
+  return document.hidden ? undefined : new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)))
+}
+await stage('Raising the mountains…')
 const world = keepWorld ? carried.world! : landscape(scene, renderer, activeQuality)
+await stage('Rolling out the airplane…')
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
 if (keepWorld && !keepAircraft && carried.aircraftModel) {
   carried.aircraftModel.root.removeFromParent()
@@ -196,6 +207,7 @@ const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
 /** Standing on the land or on lake ice. */
 const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
+await stage('Opening the office…')
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
@@ -355,6 +367,7 @@ off.push(
     sound.levels = c
   }),
 )
+await stage('Waking the valley…')
 // Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
 const wildlife = createWildlife(scene, {
   altitude, obstacles: world.obstacles, sound, solids, ways, trails, kills: () => (career.model().state.kills ??= []),
@@ -2652,10 +2665,15 @@ if (!carried.scene) {
   aircraftModel.pose(p, systems.read, 0, false, false)
   const initialFocus = new T.Vector3(p.x, p.y, p.z)
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
-  world.update(camera, initialFocus)
+  await stage('Laying out the land…')
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  await pipeline.precompile(camera)
+  tapePlayers.update(0, tapeFrame, false) // puts the tapes in
+  // The first of the land is the longest of it, so the shaders are built meanwhile.
+  await pipeline.prepare(camera, (done) => {
+    world.update(camera, initialFocus)
+    $('loading').textContent = `Waiting for the light… ${Math.floor(100 * done)}%`
+  })
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.

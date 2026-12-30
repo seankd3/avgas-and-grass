@@ -54,7 +54,9 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
   mesh.frustumCulled = false
   const state = rings.map(({ texel, ceiling }, layer) => ({
     // Nothing but worn ground shows from so far away.
-    layer, texel, ceiling, marks: texel < 1, width: texel * size, i: NaN, j: NaN, drawn: false,
+    layer, texel, ceiling, marks: texel < 1,
+    // The finest moves with the next, a metre at a time.
+    step: Math.max(stride, 1 / texel), width: texel * size, i: NaN, j: NaN, drawn: false,
   }))
   type Ring = (typeof state)[number]
   let ax = 0, az = 0
@@ -144,7 +146,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     const redraw: Ring[] = [], extend: Ring[] = []
     for (const ring of state) {
       const near = above < ring.ceiling && (ring.marks || !!worn) && !(ring.texel < 0.01 && pace > trenchPace[0])
-      const i = corner(eye.x, ring.texel), j = corner(eye.z, ring.texel)
+      const i = corner(eye.x, ring.texel, size, ring.step), j = corner(eye.z, ring.texel, size, ring.step)
       const uniform = trackUniforms.trackRing.value[ring.layer]
       if (!near) {
         ring.i = NaN

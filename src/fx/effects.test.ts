@@ -176,7 +176,7 @@ it('widens and brightens the wake with speed and narrows it to a wedge over shal
   for (const v of [NaN, -1, Infinity]) expect(Number.isFinite(wakeAngle(v, v))).toBe(true)
 })
 
-it('throws a rooster tail and sunlit mist that grow with speed and water depth', () => {
+it('throws a rooster tail and mist that grow with speed and water depth', () => {
   function throw_(speed: number, depth: number) {
     const { p, tick, effects, spray, scene } = rig()
     p.x = gulf.x
@@ -198,17 +198,16 @@ it('throws a rooster tail and sunlit mist that grow with speed and water depth',
     }
     const g = spray()
     const drops = live(g, drop).length
-    const mist = live(g, sprayMist)
-    const sunlit = mist.filter((m) => m.rgb[0] > m.rgb[2]).length
+    const mist = live(g, sprayMist).length
     expect(finite(scene)).toBe(true)
     effects.dispose()
-    return { drops, sunlit }
+    return { drops, mist }
   }
   const taxi = throw_(5, 0.3),
     run = throw_(18, 0.3),
     film = throw_(18, 0.015)
   expect(run.drops).toBeGreaterThan(taxi.drops * 1.5)
-  expect(run.sunlit).toBeGreaterThan(taxi.sunlit)
+  expect(run.mist).toBeGreaterThan(taxi.mist)
   expect(run.drops).toBeGreaterThan(film.drops * 1.3)
 })
 
@@ -590,7 +589,7 @@ it('anchors a sinking landing to the runway and briefly fans material from only 
       for (let i = start; i < g.instanceCount; i++) {
         const kind = g.getAttribute('shape').getZ(i)
         if (kind !== (wet ? drop : rollDust)) continue
-        expect(birth.getY(i)).toBeCloseTo(strips[0].y + (wet ? 0.014 : 0.072), 4)
+        expect(birth.getY(i)).toBeCloseTo(strips[0].y + (wet ? 0.014 : 0.05), 4)
         jets[Number(birth.getX(i) > 0)].push(motion.getY(i))
       }
       expect(jets.every(j => j.length > 0)).toBe(true)

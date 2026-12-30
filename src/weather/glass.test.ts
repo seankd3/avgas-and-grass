@@ -270,3 +270,23 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
     sky.material.dispose()
   },
 )
+
+it('precompiles the windshield shader against the default framebuffer and restores target', async () => {
+  const glass = windshield(new T.Texture(), new Atmosphere())
+  const prevTarget = { id: 'world' } as unknown as T.WebGLRenderTarget
+  let currentTarget: T.WebGLRenderTarget | null = prevTarget
+  const compiled: { target: T.WebGLRenderTarget | null; mat: unknown }[] = []
+  const renderer = {
+    getRenderTarget: () => currentTarget,
+    setRenderTarget: (t: T.WebGLRenderTarget | null) => { currentTarget = t },
+    compileAsync: async (obj: T.Object3D) => {
+      compiled.push({ target: currentTarget, mat: (obj as T.Mesh).material })
+    },
+  } as unknown as T.WebGLRenderer
+  await glass.precompile(renderer, new T.PerspectiveCamera())
+  expect(compiled).toHaveLength(1)
+  expect(compiled[0].target).toBeNull()
+  expect((compiled[0].mat as T.ShaderMaterial).isShaderMaterial).toBe(true)
+  expect(currentTarget).toBe(prevTarget)
+  glass.dispose()
+})

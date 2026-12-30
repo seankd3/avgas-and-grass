@@ -6,7 +6,7 @@ import { weather } from '../env/weather'
 import { smooth } from '../land'
 import { airHeight, altitude, clean, dustHeight, dustScatter, earth, gathered } from './air'
 import { scattering } from './dome'
-import { drawnGround, shrink as airShrink } from './haze'
+import { drawnGround, shrink as airShrink, skyBend } from './haze'
 import { multipleScattering } from './multiple'
 import { skyRadiance, sunlight } from './scattering'
 
@@ -211,4 +211,21 @@ it('stays close to a full march through the same air', () => {
 it('ends the drawn land where the terrain does', () => {
   const tiles = readFileSync('src/env/tiles.ts', 'utf8')
   expect(Number(tiles.match(/const horizon = (\d+)/)![1])).toBe(drawnGround)
+})
+
+it('brings the foot of the sky down to the edge of the drawn ground without folding or moving the sky above', () => {
+  const body = skyBend.match(/float above=[^]*?return [^;]+;/)![0].replace('float ', 'let ')
+  const bend = new Function('smoothstep', 'max', 'slope', 'drop', body).bind(null, smooth, Math.max) as (slope: number, drop: number) => number
+  for (const eye of [0, 2, 810, 2400, 5000]) {
+    const drop = eye / drawnGround
+    expect(bend(-drop, drop)).toBeCloseTo(0, 9)
+    expect(bend(8 * drop, drop)).toBeCloseTo(8 * drop, 9)
+    expect(bend(1, drop)).toBe(1)
+    let last = -Infinity
+    for (let y = -1; y <= 1; y += 0.0005) {
+      const now = bend(y, drop)
+      expect(now).toBeGreaterThan(last)
+      last = now
+    }
+  }
 })

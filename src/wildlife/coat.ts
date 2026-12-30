@@ -81,6 +81,7 @@ export class Coat {
     const curve = new T.CatmullRomCurve3(path.map(v), false, 'catmullrom')
     const frames = curve.computeFrenetFrames(steps, false)
     const axis = flatAxis && v(flatAxis).normalize()
+    const n = new T.Vector3(), p = new T.Vector3(), c = new T.Color()
     for (let i = 0; i <= steps; i++) {
       const t = i / steps,
         f = t * (path.length - 1)
@@ -92,12 +93,11 @@ export class Coat {
         base = this.positions.length / 3
       for (let k = 0; k < sides; k++) {
         const a = (k * 2 * Math.PI) / sides
-        const n = frames.normals[i]
-          .clone()
+        n.copy(frames.normals[i])
           .multiplyScalar(Math.cos(a))
           .addScaledVector(frames.binormals[i], Math.sin(a))
-        const c = new T.Color(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.4))
-        const p = center.clone().addScaledVector(n, radius)
+        c.setHex(color).multiplyScalar((0.75 + t * 0.43 + n.y * 0.18) * (1 - groove * 0.4))
+        p.copy(center).addScaledVector(n, radius)
         if (ridges) n.addScaledVector(frames.tangents[i], [0, -0.28, 0, 0.36][i % 4]).normalize()
         if (axis) {
           // Flatten antler palms and feather vanes. Darken the thin margin
@@ -219,7 +219,10 @@ export class Coat {
     const p = new T.Vector3(),
       n = new T.Vector3(),
       tip = new T.Vector3(),
-      tangent = new T.Vector3()
+      tangent = new T.Vector3(),
+      c = new T.Color(),
+      c2 = new T.Color(),
+      frostTint = new T.Color(0xdac6a4)
     const random = this.rng
     for (let i = 0; i < sides * rows; i++) {
       const j = (i + 1) % sides ? i + 1 : i + 1 - sides
@@ -242,10 +245,9 @@ export class Coat {
         const ruff = mantle ? smooth(-0.84, 0.31, p.z) * smooth(0.94, 0.58, p.z) * smooth(-0.6, 0.15, n.y) : 0
         const guard = random() < 0.32 + 0.22 * ruff
         const h = length * (1 + 0.36 * ruff) * (0.42 + 0.47 * random() + 0.34 * clump) * (guard ? 1.43 : 1)
-        const c = colors[i]
-          .clone()
+        c.copy(colors[i])
           .lerp(colors[j], u)
-          .lerp(colors[i + sides].clone().lerp(colors[j + sides], u), w)
+          .lerp(c2.copy(colors[i + sides]).lerp(colors[j + sides], u), w)
           .multiplyScalar((0.58 + random() * 0.68) * (0.58 + clump))
         const b = this.positions.length / 3
         // Project the lay of the hair onto the local skin. Even on the nose
@@ -267,7 +269,7 @@ export class Coat {
           const frost = mantle
             ? ruff * (0.59 + 0.41 * smooth(-0.1, 0.74, n.y))
             : smooth(-0.4, 0.65, n.y) * smooth(-0.77, 0.36, p.z)
-          c.lerp(new T.Color(0xdac6a4), frost * (0.24 + random() * 0.64))
+          c.lerp(frostTint, frost * (0.24 + random() * 0.64))
         }
         this.vertex(tip, n, c, 0, Math.min(1, h * 10))
         this.fibres.push(b, b + 1, b + 2)
@@ -288,7 +290,11 @@ export class Coat {
     g.setAttribute('surface', new T.Uint8BufferAttribute(this.surface, 2, true))
     // Medium LOD shares the indexed skin but stops before the individual hairs.
     g.userData.skin = this.indices.length
-    g.setIndex(this.indices.concat(this.fibres))
+    const total = this.indices.length + this.fibres.length
+    const index = this.vertexCount > 65535 ? new Uint32Array(total) : new Uint16Array(total)
+    index.set(this.indices, 0)
+    index.set(this.fibres, this.indices.length)
+    g.setIndex(new T.BufferAttribute(index, 1))
     return g
   }
 }

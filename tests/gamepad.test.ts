@@ -140,7 +140,7 @@ describe('rumble', () => {
 })
 
 describe('Y with the D-pad', () => {
-  it('reports a button’s release once, so a held Y can work the flaps before its tap counts', () => {
+  it('reports a button’s release once, so a held Y can work with the D-pad before its tap counts', () => {
     const pad = new Xbox()
     pad.read([standard([0, 0, 0, 0], { [button.y]: 1 })])
     expect(pad.pressed(button.y)).toBe(true)

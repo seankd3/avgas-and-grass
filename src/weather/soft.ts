@@ -78,6 +78,17 @@ export function softLayers(scene: T.Scene) {
         }
       }
     },
+    /** Warm deferred overlay shaders against the default framebuffer during startup precompile. */
+    async precompile(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+      if (!renderer.compileAsync || !layers.length) return
+      const prevTarget = renderer.getRenderTarget?.() ?? null
+      try {
+        renderer.setRenderTarget(null)
+        await renderer.compileAsync(over, camera)
+      } finally {
+        renderer.setRenderTarget(prevTarget)
+      }
+    },
   }
 }
 export type SoftLayers = ReturnType<typeof softLayers>

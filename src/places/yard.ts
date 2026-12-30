@@ -140,14 +140,15 @@ export class Yard {
     this.lamps.push(new T.Vector3(x, y, z))
   }
 
-  mud(x: number, z: number, w: number, d: number) {
+  /** Trodden earth. Under a `roof` the rain never reaches, it is thin and holds no water. */
+  mud(x: number, z: number, w: number, d: number, roof = false) {
     const patch = new T.PlaneGeometry(w, d, 12, 12)
     patch.rotateX(-Math.PI / 2).translate(x, 0.015, z)
     const uv = patch.attributes.uv
     const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
     for (let i = 0; i < uv.count; i++) {
       const r = Math.hypot(2 * uv.getX(i) - 1, 2 * uv.getY(i) - 1)
-      color.setXYZW(i, 0.081, 0.049, 0.026, Math.min(0.94, Math.max(0, (1 - r) * 2.7)))
+      color.setXYZW(i, 0.081, 0.049, 0.026, Math.min(roof ? 0.5 : 0.94, Math.max(0, (1 - r) * 2.7)))
     }
     patch.setAttribute('color', color)
     this.footprints.push(patch)

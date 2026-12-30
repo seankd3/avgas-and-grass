@@ -117,7 +117,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   const paint = abandoned ? 0x8c6450 : 0x3f7670,
     finish = abandoned ? f.rust : f.body, sills = abandoned ? f.rust : f.muddy
   const chrome = abandoned ? 0x807665 : 0xb5bab8
-  shell.mud(x, z, 3.35, 7)
+  shell.mud(x, z, 3.35, 7, true)
   shell.box(black, x, 0.48, z, 1.32, 0.23, 4.99)
   shell.box(paint, x, 0.842, z + 2.36, 1.89, 0.53, 0.37, finish)
   shell.box(paint, x, 0.842, z + 0.386, 1.89, 0.53, 1.44, finish)
@@ -270,7 +270,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
       }
       tire.computeVertexNormals()
       shell.shape(0x242325, tire, x + k * 0.862, 0.411, wheel).rotation.z = Math.PI / 2
-      if (!abandoned) shell.mud(x + k * 0.86, wheel - 0.95, 0.62, 1.15)
+      if (!abandoned) shell.mud(x + k * 0.86, wheel - 0.95, 0.62, 1.15, true)
       for (let i = 0; i < 32; i++) {
         const a = (i * Math.PI) / 16
         near.box(

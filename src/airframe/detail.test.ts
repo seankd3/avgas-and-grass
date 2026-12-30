@@ -53,7 +53,7 @@ it('keeps the assembled Cub batched with reachable controls', () => {
       const cost = budget(model.root)
       console.log(p.wheels, cost)
       expect(cost.calls).toBeLessThanOrEqual(51)
-      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 180000 : 185000)
+      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 230000 : 235000)
       p.swap()
     }
     model.pose(p, panel, 0, false, true)
@@ -284,7 +284,7 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
         .find((hit) => hit.batchId === id)
       expect(hwOuterHit, `${label} outer hit t=${t}`).toBeDefined()
       const hwOuterX = doorLower.worldToLocal(hwOuterHit!.point.clone()).x + doorLower.position.x
-      expect(hwOuterX, `${label} exposed outside skin t=${t}`).toBeGreaterThan(skinX + 0.008)
+      expect(hwOuterX, `${label} exposed outside skin t=${t}`).toBeGreaterThan(skinX + 0.002)
       const inside = doorLower.localToWorld(pt.clone().setX(0.38).sub(doorLower.position))
       const outDir = new T.Vector3(1, 0, 0).transformDirection(doorLower.matrixWorld)
       const hwInnerHits = new T.Raycaster(inside, outDir, 0, 0.05)

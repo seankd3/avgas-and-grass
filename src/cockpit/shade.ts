@@ -5,8 +5,8 @@
 import * as T from 'three'
 import { type ShadeJob } from './shadeBake'
 
-/** The cabin with its lining, in the airframe's own frame, m. */
-const cabin = new T.Box3(new T.Vector3(-0.45, -0.37, -0.95), new T.Vector3(0.45, 1.08, 1.06))
+/** The cabin with its lining, back to the wall of the package tray, in the airframe's own frame, m. */
+const cabin = new T.Box3(new T.Vector3(-0.45, -0.37, -0.95), new T.Vector3(0.45, 1.08, 1.3))
 
 /** What a fixed mesh gives the bake: opaque triangles in the cabin, and where its vertices start in the job. */
 export function shadeJob(fixed: T.Object3D) {

@@ -24,7 +24,7 @@ function airplane() {
   body.add(nose)
   root.add(body, hub)
   const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never)
-  return { view, hub, skin: nose.geometry.getAttribute('position') as T.BufferAttribute }
+  return { root, view, hub, skin: nose.geometry.getAttribute('position') as T.BufferAttribute }
 }
 const struck = (depth: number) => ({ at: [1.78, -0.36, 0] as [number, number, number], dir: [-1, 0, 0] as [number, number, number], depth, radius: 0.5 })
 
@@ -65,4 +65,23 @@ it('ends the same however slowly a dent deepens', () => {
   }
   const once = shape([0.5]), slowly = shape([0.1, 0.2, 0.35, 0.5])
   for (let i = 0; i < once.length; i++) expect(Math.abs(once[i] - slowly[i])).toBeLessThan(1e-5)
+})
+
+it('rubs the tape down onto the skin, however the skin curves', () => {
+  const { root, view } = airplane(), p = new Plane()
+  p.damage = intact()
+  for (const side of [-1, 1]) p.damage.tears.push({ at: [1.2, -0.1, side * 0.36], size: 0.4, taped: true })
+  view.update(p, 1)
+  const strips = root.getObjectByName('Damage: tears')!.children as T.Mesh[]
+  expect(strips).toHaveLength(4)
+  const v = new T.Vector3(), n = new T.Vector3()
+  for (const { geometry: { attributes: { position, normal }, index } } of strips) {
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).sub(new T.Vector3(0, -0.1, -1.2)).divide(new T.Vector3(1, 1, 2))
+      expect(Math.abs(v.length() - 0.4)).toBeLessThan(0.006)
+    }
+    // Both sides are wound to face out, so the light falls on them.
+    const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(position, index!.getX(k)))
+    expect(b.sub(a).cross(c.sub(a)).dot(n.fromBufferAttribute(normal, index!.getX(0)))).toBeGreaterThan(0)
+  }
 })

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 type Parent = T.Object3D
 const palette = new Map<number, T.MeshStandardMaterial>()
@@ -42,17 +43,43 @@ export function sphere(
   h: number,
   d: number,
 ) {
-  const m = mesh(p, new T.SphereGeometry(1, 20, 12), c, x, y, z)
+  const n = Math.max(12, 4 * Math.ceil(around(Math.max(w, h, d)) / 4))
+  const m = mesh(p, new T.SphereGeometry(1, n, 2 * Math.ceil(n * 0.3)), c, x, y, z)
   m.scale.set(w, h, d)
   return m
 }
-export function rod(p: Parent, c: Paint, a: number[], b: number[], r: number, r2 = r, sides = 10) {
+/** Sides that keep a round part within `off` of its true circle, m: under a pixel from the seat. */
+export const around = (r: number, off = 0.0004) => Math.min(28, Math.max(7, Math.ceil(Math.PI / Math.acos(1 - off / Math.max(r, 0.001)))))
+function between(p: Parent, g: T.BufferGeometry, c: Paint, a: number[], b: number[]) {
   const start = new T.Vector3(...a),
     end = new T.Vector3(...b)
   const mid = start.clone().lerp(end, 0.5)
-  const m = mesh(p, new T.CylinderGeometry(r2, r, start.distanceTo(end), sides), c, mid.x, mid.y, mid.z)
+  const m = mesh(p, g, c, mid.x, mid.y, mid.z)
   m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), end.sub(start).normalize())
   return m
+}
+const apart = (a: number[], b: number[]) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+export function rod(p: Parent, c: Paint, a: number[], b: number[], r: number, r2 = r, sides = around(Math.max(r, r2))) {
+  return between(p, new T.CylinderGeometry(r2, r, apart(a, b), sides), c, a, b)
+}
+/** A turned or moulded piece: a rod whose ends are broken to a small round edge that catches the light. */
+export function knob(p: Parent, c: Paint, a: number[], b: number[], r: number, r2 = r, edge = 0.0014) {
+  const length = apart(a, b), e = Math.min(edge, length * 0.45, r * 0.6, r2 * 0.6), h = length / 2
+  const small = Math.max(r, r2) < 0.007
+  // The ring just inside each edge keeps the flat ends and the barrel flat up to the round.
+  const half = (r: number) => (small ? [[0, 0], [r - e, 0], [r, e]] : [[0, 0], [r - 1.3 * e, 0], [r - 0.3 * e, 0.3 * e], [r, 1.3 * e]])
+  const section = [...half(r).map(([x, y]) => [x, y - h]), ...half(r2).map(([x, y]) => [x, h - y]).reverse()]
+  const sides = Math.max(small ? 14 : 16, around(Math.max(r, r2), 0.00025))
+  const g = new T.LatheGeometry(section.map(([x, y]) => new T.Vector2(Math.max(0, x), y)), sides)
+  // Unwrap it at true size, so the grain of the metal is not drawn out along the barrel.
+  const { uv } = g.attributes, round = Math.max(1, Math.round((2 * Math.PI * Math.max(r, r2)) / 0.05)) * 0.5
+  const run = section.map((_, i) => section.slice(1, i + 1).reduce((sum, q, k) => sum + Math.hypot(q[0] - section[k][0], q[1] - section[k][1]), 0) / 0.1)
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * round, run[i % section.length])
+  return between(p, g, c, a, b)
+}
+/** A small block with rounded edges, for a hand's own distance. */
+export function block(p: Parent, c: Paint, x: number, y: number, z: number, w: number, h: number, d: number, edge = 0.0015) {
+  return mesh(p, new RoundedBoxGeometry(w, h, d, 1, Math.min(edge, w * 0.49, h * 0.49, d * 0.49)), c, x, y, z)
 }
 // Batch static details by paint to keep the draw count down.
 export function bake(root: T.Group, keepUV = false) {

@@ -458,7 +458,7 @@ const wholeSamples = 'floor(4.*diffuseColor.a+.5)*.25'
 const boughSnow = /* glsl */ `
   float boughSnow(float load, vec3 plane, vec3 toward, float mass, float clump) {
     float above=dot(toward,plane)*sign(plane.y);
-    return load*smoothstep(.22,.62,abs(plane.y))*smoothstep(-.03,.1,above)
+    return load*smoothstep(.12,.72,abs(plane.y))*smoothstep(-.12,.2,above)
       *smoothstep(.3,.62,mass-.42*clump+.1);
   }
 `
@@ -670,8 +670,8 @@ export function branchMaterial(
           #ifdef WX_CLOUD_LIGHT
             float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
             if(load>0. && leaf>.01) {
-              float mass=texture2D(map,vMapUv,${shoots ? '3.5' : '1.5'}).a;
-              float clump=texture2D(map,vMapUv,${shoots ? '2.' : '.5'}).g*5.;
+              float mass=texture2D(map,vMapUv,${shoots ? '2.5' : '1.5'}).a;
+              float clump=texture2D(map,vMapUv,${shoots ? '1.' : '.5'}).g*5.;
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
               snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,min(1.,clump));
               diffuseColor.a=max(diffuseColor.a,snowSeat*mix(1.,spray,.5));

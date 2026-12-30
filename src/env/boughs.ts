@@ -123,7 +123,7 @@ class Shoots {
       for (let k = 0; k <= sides; k++) {
         const a = k * 2 * Math.PI / sides
         const n = s.clone().multiplyScalar(Math.cos(a)).addScaledVector(t, Math.sin(a))
-        this.point(p.clone().addScaledVector(n, r), n, [shade, shade, shade], run * 9, Math.abs(1 - 2 * k / sides), -1, 0, path[0])
+        this.point(p.clone().addScaledVector(n, r), n, [shade, shade, shade], run * 4, Math.abs(1 - 2 * k / sides), -1, 0, path[0])
       }
     })
     for (let i = 0; i < path.length - 1; i++)
@@ -501,12 +501,13 @@ export function prototype(kind: Kind, id: number, foliage = 1, shoots?: Shoots) 
     const place = ([x, y, z]: Point) => new V(x, y * ratio, z)
     // Tips end in a point. The taper leaves them a fortieth of the base.
     // White paper covers the limbs. The young wood beyond them is brown.
+    const elbow = kind === 'birch' ? bark.clone().multiply(new T.Color(0.7, 0.58, 0.5)) : bark
     const young = kind === 'birch' ? bark.clone().multiply(new T.Color(0.5, 0.4, 0.36)) : bark
     for (const { points, radius: r } of [limb, ...twigs])
       for (let i = 1; i < points.length; i++) {
         const last = i === points.length - 1
         tree.stem(place(points[i - 1]), place(points[i]), taper(r, (i - 1) / (points.length - 1)),
-          last ? 0 : taper(r, i / (points.length - 1)), points === limb.points && i === 1 ? bark : young, last ? 3 : 4, skin, branchRatio)
+          last ? 0 : taper(r, i / (points.length - 1)), points === limb.points && i === 1 ? elbow : young, last ? 3 : 4, skin, branchRatio)
       }
     // Many short shoots hang on the outer limb and its side branches, each at
     // its own angle. A crown is a cloud of these with sky between them.

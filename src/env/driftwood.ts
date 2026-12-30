@@ -19,7 +19,7 @@ type Sink = {
   fits(vertices: number, triangles: number): boolean
 }
 type Point = [number, number, number]
-const bark = new Color(0x624537), heart = new Color(0xb48e67)
+const bark = new Color(0x624537), heart = new Color(0xb48e67), torn = new Color(0xa89a86)
 
 export type Timber = {
   joint(t: number): Point
@@ -184,7 +184,7 @@ export function driftwood(
         const seat = heartwood ? radius * .72 : 0
         const tip = heartwood ? radius * (.6 - .52 * tall) : Math.max(.015 * radius, back.d - radius * (.08 + .7 * tall))
         // Rim wood is grey where it weathered and tan where it tore.
-        out.color.copy(base).lerp(heart, .3 + .4 * wear)
+        out.color.copy(base).lerp(torn, .45 + .4 * wear)
         const put = (q: typeof left, d: number, shrink: number, lift: number, value: number) =>
           out.vertex(x + dx * d - dz * q.u * shrink, cy + q.v * shrink + lift, z + dz * d + dx * q.u * shrink, value, -2 - d, q.arc, q.nx, q.ny, q.nz)
         const spots = [[back, foot], [left, seat || left.d], [right, seat || right.d], [end, tip]] as const

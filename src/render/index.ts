@@ -5,12 +5,14 @@ import { createPost, type PostQuality } from './post'
 import { screen } from './detail'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
+import { lampSlots } from './lamps'
+import { bringOut, buildShaders, rehearse, sendTextures } from './rehearsal'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
   low: { post: 'low', world: 768, cockpit: 1024, reflection: 320, highDetailCrowns: false },
   medium: { post: 'medium', world: 1024, cockpit: 1536, reflection: 448, highDetailCrowns: false },
-  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576, highDetailCrowns: true, lines: 1080 },
+  high: { post: 'high', world: 1536, cockpit: 2560, reflection: 576, highDetailCrowns: true, lines: 720 },
   ultra: { post: 'ultra', world: 2048, cockpit: 3072, reflection: 768, highDetailCrowns: true, lines: 1080 },
 } as const
 export const defaultQuality = quality.medium
@@ -66,11 +68,19 @@ export function createPipeline(
   const shadowLights = new Set<T.Light>()
   const reflectedLights = new Set<T.Light>()
   const cabinLights = new Set<T.Light>()
+  const lamps = lampSlots(scene, (stand) => {
+    for (const layer of [cabin, shadowLayer, reflectLayer]) stand.layers.enable(layer)
+    cabinLights.add(stand)
+  })
   function shareLight(o: T.Object3D) {
+    if (o instanceof T.PointLight) {
+      if (!lamps.has(o)) lamps.add(o)
+      return
+    }
     if (
       o === sun ||
       o === nearSun ||
-      !(o instanceof T.HemisphereLight || o instanceof T.PointLight || o instanceof T.SpotLight)
+      !(o instanceof T.HemisphereLight || o instanceof T.SpotLight)
     )
       return
     cabinLights.add(o)
@@ -104,7 +114,6 @@ export function createPipeline(
   let frame: T.FramebufferTexture | undefined
 
   const output = reconstruction()
-  let warmed = false
   let post: ReturnType<typeof createPost>
   let tier: PostQuality = settings.post, motion = false, currentScale = 0
   function setPostQuality(next: PostQuality, motionBlur = false) {
@@ -218,6 +227,7 @@ export function createPipeline(
     screen.pixelsPerMetre = (camera.projectionMatrix.elements[5] * worldInfo().height) / 2
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
+    lamps.update(camera.position)
     const { x, y, z } = aircraft.position
     const height = y - Math.max(0, altitude(x, z))
     // Fade out the local ground map once its receivers are beyond reach.
@@ -256,12 +266,6 @@ export function createPipeline(
     }
     if (frame) renderer.getViewport(viewport)
     try {
-      if (!warmed && !cockpit && renderer.compileAsync) {
-        // The menu sees only one side of the aircraft. Include hidden
-        // gauges, weather and wildlife before the pilot turns to face them.
-        warmed = true
-        void renderer.compileAsync(scene, camera)
-      }
       // Carry the first-person layer through the same native-resolution
       // depth clear as the cabin. Reuse the world shadow map on foot.
       if (hands) foreground!.traverse(moveToCabin)
@@ -458,6 +462,7 @@ export function createPipeline(
     shadowLights.clear()
     reflectedLights.clear()
     cabinLights.clear()
+    lamps.dispose()
     sun.shadow.camera.layers.disable(cabin)
     sun.shadow.camera.layers.disable(casterLayer)
     sun.shadow.autoUpdate = true
@@ -468,49 +473,29 @@ export function createPipeline(
     output.dispose()
     post?.dispose()
   }
-  // Precompile world, cabin, hands, and post shader programs against their exact
-  // render targets and light masks during startup so climbIn/climbOut and first
-  // weapon equip never trigger synchronous shader compiles mid-frame.
-  async function precompile(camera: T.PerspectiveCamera) {
-    warmed = true
-    if (!renderer.compileAsync) return
-    const prevTarget = renderer.getRenderTarget?.() ?? null
-    const prevMask = camera.layers.mask
-    const prevSunMask = sun.layers.mask
-    const prevNearVisible = nearSun.visible
+  /**
+   * Behind the loading screen, build every shader the world, its shadows, its mirror and the
+   * cabin can call for, in flight and on foot, and send the cabin to the graphics card. After
+   * this neither the first frame nor a first look at anything waits for a shader.
+   */
+  async function prepare(view: T.PerspectiveCamera, share?: (done: number) => void) {
+    // A lens of its own leaves no mirror or history that the first real frame would reuse.
+    const camera = new T.PerspectiveCamera().copy(view, false)
+    camera.fov += 8
+    camera.updateProjectionMatrix()
+    await post?.precompile?.()
+    await clouds?.precompile?.(renderer, camera)
+    const parts = [true, false].flatMap((cockpit) => rehearse(renderer, scene, () => render(camera, cockpit)))
+    await buildShaders(renderer, scene, parts, share)
+    const mine = foreground ? [aircraft, foreground] : [aircraft]
+    await sendTextures(renderer, mine)
+    // The shadow maps were cleared for the rehearsal and never drawn.
+    lastWorldFocus.x = lastNearPos.x = Infinity
+    const putBack = mine.map(bringOut)
     try {
-      // 1. World pass (HDR world FBO, NoToneMapping, layer 0, aircraft exterior + world)
-      nearSun.visible = false
-      camera.layers.set(0)
-      renderer.setRenderTarget(post ? post.world : null)
-      await renderer.compileAsync(scene, camera)
-
-      // 2. Cabin pass (default FBO, ACESFilmicToneMapping, cabin layer, nearSun + sharedLights)
-      aircraft.traverse(moveToCabin)
-      if (foreground) foreground.traverse(moveToCabin)
-      nearSun.visible = true
-      camera.layers.set(cabin)
-      renderer.setRenderTarget(null)
-      await renderer.compileAsync(aircraft, camera, scene)
-      if (foreground) await renderer.compileAsync(foreground, camera, scene)
-
-      // 3. On-foot hands pass (default FBO, cabin layer, world sun enabled on cabin, no nearSun)
-      if (foreground) {
-        nearSun.visible = false
-        sun.layers.enable(cabin)
-        await renderer.compileAsync(foreground, camera, scene)
-      }
-
-      // 4. Post fullscreen quad shaders and offscreen weather/cloud/rain-map shaders
-      await post?.precompile?.()
-      await clouds?.precompile?.(renderer, camera)
+      render(camera, true)
     } finally {
-      for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
-      nodes.length = masks.length = 0
-      nearSun.visible = prevNearVisible
-      sun.layers.mask = prevSunMask
-      camera.layers.mask = prevMask
-      renderer.setRenderTarget(prevTarget)
+      for (const restore of putBack) restore()
     }
   }
   function worldInfo() {
@@ -522,5 +507,5 @@ export function createPipeline(
       samples: 0,
     }
   }
-  return { render, resize, setPostQuality, setViewModel, precompile, worldInfo, dispose }
+  return { render, resize, setPostQuality, setViewModel, prepare, worldInfo, dispose }
 }

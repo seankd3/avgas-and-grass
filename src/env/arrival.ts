@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { prepareMotion } from '../render/post/velocity'
+import { texturesOf } from '../render/rehearsal'
 
 /** Places come into view at most this far away, in metres. */
 const sight = 2600
@@ -18,10 +20,6 @@ export function secondsToSight(place: T.Vector3, eye: T.Vector3, course: Course)
 }
 type Course = { vx: number; vz: number }
 type Job = { texture: T.Texture } | { mesh: T.Mesh }
-
-function* texturesOf(values: object) {
-  for (const value of Object.values(values)) if ((value as T.Texture | null)?.isTexture) yield value as T.Texture
-}
 
 /**
  * Get the next place ready before it is seen. Its shaders compile and its
@@ -59,8 +57,6 @@ export function arrivals(scene: T.Scene, view: T.Camera, course: Course, clock =
         if (!kinds.has(kind)) fresh = true
         kinds.add(kind)
         for (const texture of texturesOf(material)) wantTexture(texture)
-        for (const { value } of Object.values((material as T.ShaderMaterial).uniforms ?? {}))
-          if ((value as T.Texture | null)?.isTexture) wantTexture(value as T.Texture)
       }
       // Compiling walks the children too, and would count their lights twice.
       if (fresh && !object.children.length) jobs.push({ mesh })
@@ -95,7 +91,17 @@ export function arrivals(scene: T.Scene, view: T.Camera, course: Course, clock =
     while (jobs.length && clock() - start < budget) {
       const job = jobs.pop()!
       if ('texture' in job) renderer.initTexture(job.texture)
-      else renderer.compile(job.mesh, camera, scene)
+      else {
+        for (const material of [job.mesh.material].flat()) prepareMotion(material, job.mesh)
+        renderer.compile(job.mesh, camera, scene)
+        // three.js has shaders for the shadows of plain things. A thing with its own needs it built.
+        const { castShadow, customDepthMaterial: shadow } = job.mesh
+        if (castShadow && shadow) {
+          const { side, shadowSide } = [job.mesh.material].flat()[0]
+          shadow.side = shadowSide ?? (side === T.DoubleSide ? side : side === T.FrontSide ? T.BackSide : T.FrontSide)
+          renderer.compile(Object.create(job.mesh, { material: { value: shadow } }), camera, scene)
+        }
+      }
     }
     if (!jobs.length) next.set(place!, waiting ? start + 3000 : Infinity)
   }

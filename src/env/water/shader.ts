@@ -189,8 +189,9 @@ export const fragmentShader = /* glsl */ `
   }
   // Slope of the rings that raindrops leave. Each cell of three grids takes a
   // drop in its turn, and the ring has died before it reaches the next cell.
-  vec2 rainRings(vec2 p, float pixel){
-    vec2 slope = vec2(0.);
+  // In z the bright crown that each one throws up for a moment.
+  vec3 rainRings(vec2 p, float pixel){
+    vec3 slope = vec3(0.);
     vec2 q = p;
     for(int k=0;k<3;k++){
       float size = .13+.085*float(k), show = 1.-smoothstep(.05,.16,pixel/size);
@@ -204,7 +205,8 @@ export const fragmentShader = /* glsl */ `
       vec2 d = fract(u)-.5-.24*(h.xy-.5);
       float r = length(d), off = r-.34*age;
       float ring = sin(off*42.)*exp(-150.*off*off)*(1.-age)*(1.-age);
-      slope += d/max(.001,r)*ring*show*(.42-.07*float(k));
+      slope.xy += d/max(.001,r)*ring*show*(1.25-.2*float(k));
+      slope.z += show*(1.-smoothstep(.02,.055,r))*(1.-smoothstep(.0,.13,age));
     }
     return slope;
   }
@@ -548,7 +550,8 @@ export const fragmentShader = /* glsl */ `
       tilt += radial*(.114*pulse*resolve*influence/(1.+.25*impactR2));
     }
     tilt *= .48+.52*smoothstep(.01,.29,depth);
-    if(rain>0. && dist<40.) tilt += rainRings(p,span)*smoothstep(.0,.05,depth);
+    vec3 rings = rain>0. && dist<40. ? rainRings(p,span)*smoothstep(.0,.05,depth) : vec3(0.);
+    tilt += rings.xy;
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
 
@@ -564,7 +567,7 @@ export const fragmentShader = /* glsl */ `
     // or a lee keeps a third of the slope of the water the wind has reached.
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
     // The octaves just above a pixel are seen, but turn from one to the next.
-    float scattered = min(1.,variance+.22*smoothstep(.01,.06,span))*(windSlope(knots*.514)*mix(.34,1.25,patch2)*mix(.6,1.,open)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
+    float scattered = min(1.,variance+.45*smoothstep(.003,.03,span))*((windSlope(knots*.514)*mix(.6,1.,open)+.0034*force*force)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
       + .011*riffle) + .004*rain*smoothstep(6.,40.,dist);
     // Seen low, the facets that lean towards the eye hide those that lean away.
     vec2 toEye = view.xz/max(.0001,length(view.xz));
@@ -803,9 +806,10 @@ export const fragmentShader = /* glsl */ `
     // Foam is a net around its bubbles. Little of it leaves only the strands,
     // more of it closes the holes, and either way it covers its share. The
     // plunge under a fall is solid, and far away the net is finer than a pixel.
-    foamCover = mix(foamCover,smoothstep(.84-foamCover,1.16-foamCover,netting),foamNear*(1.-influence)*step(.001,foamCover));
+    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(.72-foamCover,1.28-foamCover,netting),foamNear*(1.-influence)*step(.001,foamCover));
     foamCover = min(mix(.86,1.,min(1.,influence)),foamCover);
-    water = mix(water,vec3(.74,.79,.78)*(.48+.52*clearSun)*mix(1.,.72+.4*netting,foamNear),foamCover);
+    water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.60+.5*netting,foamNear),foamCover);
+    water = mix(water,vec3(.52,.57,.59)*(.6+.4*clearSun),.5*min(1.,rings.z));
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.
     wxReflW = fresnel*(1.-foamCover);

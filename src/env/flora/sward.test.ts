@@ -168,7 +168,7 @@ it('keeps the middle layer planted across a walking step within the previous sur
     // The outer tufts fill over several calls, then stay within their own budget.
     const count = () => outer.geometry.instanceCount
     const first = count()
-    for (let i = 0; i < 40; i++) update(eye, baseline)
+    for (let i = 0; i < 400; i++) update(eye, baseline)
     expect(count()).toBeGreaterThan(first)
     expect(count() * outer.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(130000)
     const outerRoots = outer.geometry.getAttribute('root') as T.InterleavedBufferAttribute
@@ -251,6 +251,31 @@ it('grows bluejoint tall and thick on damp thawed ground, clear of the field, an
       expect(heights.at(-1)! / heights[Math.floor(n / 20)]).toBeGreaterThan(1.5)
     }
   }
+  for (const mesh of [near, ...near.children as (typeof near)[]]) mesh.geometry.dispose()
+  near.material.dispose()
+  shade.dispose()
+})
+
+it('gathers one layer of tall grass a frame on a run through a meadow, and has them all again soon after', () => {
+  const scene = new T.Scene(), shade = new T.Texture(), update = sward(scene, shade, new PlantWind())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const roots = (near.children.slice(2) as (typeof near)[]).map(m => m.geometry.getAttribute('root') as T.InterleavedBufferAttribute)
+  const eye = new T.Vector3(8980, altitude(8980, -9200) + 1.7, -9200)
+  const versions = () => roots.map(r => r.data.version)
+  for (let i = 0; i < 400; i++) update(eye, baseline)
+  let most = 0
+  for (let i = 0; i < 300; i++) {
+    const before = versions()
+    eye.x += .08
+    eye.y = altitude(eye.x, eye.z) + 1.7
+    update(eye, baseline)
+    most = Math.max(most, versions().filter((v, k) => v !== before[k]).length)
+  }
+  expect(most).toBe(1)
+  for (let i = 0; i < 60; i++) update(eye, baseline)
+  const settled = versions()
+  update(eye, baseline)
+  expect(versions()).toEqual(settled)
   for (const mesh of [near, ...near.children as (typeof near)[]]) mesh.geometry.dispose()
   near.material.dispose()
   shade.dispose()

@@ -23,7 +23,7 @@ const pitch = 4, step = pitch / 2, stride = 10
 const sunk = .09
 // Keep the sparse layer underfoot too. Its plants never have to appear,
 // move or change shape as the detailed shoots thin out on a walk.
-type Layer = { reach: number; inner: number; columns: number; rows: number; coarse: boolean; broad: number; budget: number; tall?: boolean }
+type Layer = { reach: number; inner: number; columns: number; rows: number; coarse: boolean; broad: number; budget: number; tall?: boolean; /** Metres the eye goes before it is gathered again. */ every?: number }
 const close: Layer = { reach: 9.3, inner: 0, columns: 12, rows: 8, coarse: false, broad: 1, budget: Infinity }
 const meadow: Layer = { reach: 21.5, inner: 0, columns: 6, rows: 4, coarse: true, broad: 2.18, budget: Infinity }
 // Loose, wider tufts carry the meadow to the trees, so it never ends in a
@@ -32,9 +32,9 @@ const beyond: Layer = { reach: 46, inner: 13, columns: 3, rows: 3, coarse: true,
 // Bluejoint stands over all of that, thick enough to hide the ground, and is
 // seen from much farther off. Its leaves are no wider for being so tall.
 const stands: Layer[] = [
-  { reach: 11, inner: 0, columns: 8, rows: 7, coarse: false, broad: .62, budget: Infinity, tall: true },
-  { reach: 36, inner: 0, columns: 6, rows: 4, coarse: true, broad: 1.15, budget: 30, tall: true },
-  { reach: 92, inner: 27, columns: 3, rows: 2, coarse: true, broad: 2.7, budget: 24, tall: true },
+  { reach: 11, inner: 0, columns: 8, rows: 7, coarse: false, broad: .62, budget: 6, tall: true, every: 2 },
+  { reach: 36, inner: 0, columns: 6, rows: 4, coarse: true, broad: 1.15, budget: 10, tall: true, every: 3 },
+  { reach: 92, inner: 27, columns: 3, rows: 2, coarse: true, broad: 2.7, budget: 14, tall: true, every: 4 },
 ]
 
 function blades({ coarse, reach, inner, broad, tall }: Layer) {
@@ -390,7 +390,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     const build = (x: number, z: number) => plot(x, z, spec)
     let plots = landPlots(pitch, radius, build, spec.budget)
     // Include one half diagonal for movement between buffer refreshes.
-    const visible2 = (spec.reach + step * Math.SQRT1_2) ** 2
+    const visible2 = (spec.reach + (spec.every ?? step) * Math.SQRT1_2) ** 2
     function populate(cx: number, cz: number, reset: boolean) {
       if (reset) plots = landPlots(pitch, radius, build, spec.budget)
       let n = 0
@@ -413,7 +413,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return { mesh, populate }
   }
   const fine = layer(close), field = layer(meadow), rest = layer(beyond)
-  const high = stands.map(layer), reached = high.map(() => true)
+  const high = stands.map(spec => ({ ...layer(spec), every: spec.every!, i: NaN, j: NaN, whole: true, reset: false }))
+  let turn = 0
   fine.mesh.add(field.mesh, rest.mesh, ...high.map(l => l.mesh))
   fine.mesh.visible = false
   scene.add(fine.mesh)
@@ -432,6 +433,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     const reset = stale
     stale = false
     const i = Math.floor(eye.x / step), j = Math.floor(eye.z / step)
+    if (land !== region) for (const l of high) l.i = NaN
     if (reset || i !== lastX || j !== lastZ || land !== region) {
       land = region
       lastX = i
@@ -440,12 +442,18 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       fine.populate(cx, cz, reset)
       field.populate(cx, cz, reset)
       settled = rest.populate(cx, cz, reset)
-      high.forEach((l, k) => { reached[k] = l.populate(cx, cz, reset) })
-    } else {
-      const cx = (i + .5) * step, cz = (j + .5) * step
-      if (!settled) settled = rest.populate(cx, cz, false)
-      const k = reached.indexOf(false)
-      if (k >= 0) reached[k] = high[k].populate(cx, cz, false)
+      if (reset) for (const l of high) l.reset = true
+    } else if (!settled) settled = rest.populate((i + .5) * step, (j + .5) * step, false)
+    // One layer of the tall grass a frame. A walk would stumble over all of them at once.
+    for (let k = 0; k < high.length; k++) {
+      const l = high[(turn + k) % high.length], a = Math.floor(eye.x / l.every), b = Math.floor(eye.z / l.every)
+      if (l.whole && !l.reset && l.i === a && l.j === b) continue
+      l.whole = l.populate((a + .5) * l.every, (b + .5) * l.every, l.reset)
+      l.reset = false
+      l.i = a
+      l.j = b
+      turn = (turn + k + 1) % high.length
+      break
     }
     let any = false
     for (const { mesh } of high) if (mesh.visible = mesh.geometry.instanceCount > 0) any = true

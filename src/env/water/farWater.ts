@@ -45,8 +45,13 @@ export const farWaterLib = /* glsl */ `
   // pixel wide, whatever the slant.
   vec2 shoreEdge(vec2 p, vec2 across, vec2 away){
     vec3 near = wetCover(p);
+    // The bank wanders by a set share of the cover. In a narrow braid the cover
+    // hardly falls off, and that would throw the bank about by many metres and
+    // tear it into teeth, so hold it to the metre or two of a full bank.
+    float wander = smoothstep(.0,.05,length(near.yz))*(1.-smoothstep(3.,11.,length(away)));
+    float bank = mix(.335,bankCover(p),wander);
     float soft = abs(dot(near.yz,across))+abs(dot(near.yz,away));
-    return vec2(clamp((near.x-bankCover(p))/max(soft,.003)+.5,0.,1.),near.x);
+    return vec2(clamp((near.x-bank)/max(soft,.003)+.5,0.,1.),near.x);
   }
   // Share of water and how far out from its bank, for a pixel at p. \`mean\` is
   // the filtered cover byte, all there is once a pixel spans many nodes.

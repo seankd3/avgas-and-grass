@@ -49,7 +49,8 @@ export const tideBands = /* glsl */ `
   }
   // speck is a fine pattern from 0 to 1 that breaks the belts into tufts and crusts.
   vec3 tideTone(vec3 rock, vec4 band, float speck){
-    vec3 weed = mix(vec3(.022,.018,.007),vec3(.128,.094,.027),speck);
+    // Fronds lie in dark wet clumps. Only their tips are olive.
+    vec3 weed = mix(vec3(.010,.009,.004),vec3(.082,.062,.018),speck*speck);
     vec3 barnacle = mix(rock*.62,vec3(.205,.196,.170),smoothstep(.36,.78,speck));
     vec3 lichen = rock*.22+vec3(.009,.010,.011);
     return band.x*weed+band.y*barnacle+band.z*lichen+band.w*rock;
@@ -106,7 +107,7 @@ export const tideline = /* glsl */ `
         speck = mix(speck,clamp(.5+2.4*(chip.a-.57)+.5*(speck-.5),0.,1.),close);
         tilt += 1.5*chipped*close;
       }
-      vec3 bare = mix(vec3(.066,.071,.077),vec3(.150,.141,.127),clamp(.25+.7*slab.a+.7*(mass.a-.5),0.,1.));
+      vec3 bare = mix(vec3(.076,.074,.071),vec3(.170,.154,.129),clamp(.25+.7*slab.a+.7*(mass.a-.5),0.,1.));
       bare *= .30+.70*clamp(luma,.2,1.9);
       // Old rock out of reach of the spray greys over with lichen.
       bare = mix(bare,vec3(.205,.204,.178)*(.6+.4*luma),.45*smoothstep(2.1,3.2,level)*smoothstep(.45,.7,speck));
@@ -136,8 +137,21 @@ export const tideline = /* glsl */ `
       // Sand the last tide wetted lies dark and smooth. Above it each tide has
       // dropped a line of weed, and the winter storms one more, higher up.
       float damp2 = 1.-smoothstep(.30-soft,.62+soft,level);
-      soil *= 1.-.34*damp2*sandy;
-      surfaceRoughness = mix(surfaceRoughness,.40,.8*damp2*sandy);
+      // Shingle, the same stones that the water lays along its edge
+      // (shader.ts), sorted in bands along the beach with grit between them.
+      vec2 su = p*vec2(.35,-.35), sx = pDx*vec2(.35,-.35), sy = pDy*vec2(.35,-.35);
+      vec4 pebble = textureGrad(pbrAlbedo,vec3(su*.46,1.),sx*.46,sy*.46);
+      vec4 pebbleN = textureGrad(pbrNormal,vec3(su*.46,1.),sx*.46,sy*.46);
+      float lumaP = dot(pebble.rgb,vec3(.3,.58,.12))/.096;
+      float bands = .5+.5*sin(level*7.5+3.*(broad.b-.5));
+      float stony = smoothstep(.30,.62,.42*bands+.36*rough.b+.24*grain.b+.12*(1.-damp2));
+      vec3 cobble2 = mix(vec3(.186,.170,.140),vec3(.236,.217,.180),grain.b)*mix(1.,clamp(lumaP,.18,2.4),.92);
+      vec3 grit2 = mix(vec3(.128,.112,.086),vec3(.182,.162,.126),grain.a)*(.86+.28*grit.b)*mix(1.,clamp(lumaP,.5,1.5),.35);
+      soil = mix(soil,mix(grit2,cobble2,stony),.92*sandy);
+      soil *= 1.-.42*damp2*sandy;
+      vec2 lumps2 = vec2(pebbleN.r-.5097,.4994-pebbleN.g)*2.6;
+      groundPbrNorm = mix(groundPbrNorm,lumps2,sandy*stony);
+      surfaceRoughness = mix(surfaceRoughness,.52,.85*damp2*sandy);
       float frayed = .20*(grain.b-.5)+.34*(rough.b-.5)+.10*(grit.b-.5);
       float torn = smoothstep(.36,.62,grain.a+.5*(grit.a-.5));
       float line = strand(abs(ground.y+frayed-.86),.045,.02+.5*heightPixel)

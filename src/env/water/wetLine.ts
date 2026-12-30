@@ -10,6 +10,6 @@ export const wetLine = /* glsl */ `
     return 1.-smoothstep(.02,top,height+${relief}*(2.*patchiness-1.)-${runup}*wash);
   }
   float beachCoverage(float height, float dist){
-    return smoothstep(-${wetLineBelow},-.02,height)*(1.-smoothstep(16.,64.,dist));
+    return smoothstep(-${wetLineBelow},-.02,height)*(1.-smoothstep(34.,64.,dist));
   }
 `

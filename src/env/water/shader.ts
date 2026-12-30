@@ -825,8 +825,9 @@ export const fragmentShader = /* glsl */ `
     // Foam is a net around its bubbles. Little of it leaves only the strands,
     // more of it closes the holes, and either way it covers its share. The
     // plunge under a fall is solid, and far away the net is finer than a pixel.
-    float strands = 1.-foamCover, frayed = .02+.26*smoothstep(0.,.4,foamCover);
-    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(strands-frayed,strands+frayed,netting),foamNear*(1.-influence)*smoothstep(0.,.06,foamCover));
+    // A strand is a film: clear at its rim, white only where bubbles pile up.
+    float strands = 1.-foamCover, frayed = .10+.18*smoothstep(0.,.4,foamCover);
+    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(strands-.3*frayed,strands+1.7*frayed,netting),foamNear*(1.-influence)*smoothstep(0.,.06,foamCover));
     foamCover = min(mix(.86,1.,min(1.,influence)),foamCover);
     water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.60+.5*netting,foamNear),foamCover);
     water = mix(water,vec3(.52,.57,.59)*(.6+.4*clearSun),.5*min(1.,rings.z));

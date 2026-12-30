@@ -153,6 +153,8 @@ it('draws a mixed herd in one go, each with its own pose, form and distance', ()
   // Its hair has not grown yet, so the nearest takes the skin meant for further off.
   expect(seen).toMatchObject({ 'caribou 1': 3, 'caribou 2': 0, 'caribou 3': 1 })
   const { value } = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.herd, { data, width } = value.image
+  // The renderer sends each range as a single row of the texture.
+  for (const { start, count } of value.updateRanges) expect(Math.floor(start / (width * 4))).toBe(Math.floor((start + count - 1) / (width * 4)))
   expect([0, 1, 2, 3].map((row) => data[(row + 1) * width * 4 - 4])).toEqual([1, 2, 4, 2])
   herd.dispose()
   expect(root.children.every((o) => !(o as T.Mesh).visible || (o as T.InstancedMesh).count)).toBe(true)

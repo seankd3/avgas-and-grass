@@ -23,7 +23,7 @@ export function ruff() {
   ], 0.023, true, (p, n, c) => {
     c.lerp(pale, smooth(-0.22, 0.6, n.z + 0.17 * Math.sin(p.x * 81)))
     c.multiplyScalar(0.51 + 0.49 * smooth(0.01, 0.048, Math.abs(p.y - 0.12)))
-  })
+  }, false, { density: 1.7, strand: 0.04 })
 
   // Rolled edges sit proud of the leather and compress the underlying ruff.
   const band = [

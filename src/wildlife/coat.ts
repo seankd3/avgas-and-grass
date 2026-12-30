@@ -118,7 +118,7 @@ export class Coat {
     vertical = false,
     pattern?: (p: T.Vector3, n: T.Vector3, c: T.Color) => void,
     silver = false,
-    { sides = 24, density = 1, mantle = false, subdivisions = 3 } = {},
+    { sides = 24, density = 1, mantle = false, subdivisions = 3, strand = 0.078 } = {},
   ) {
     const rows = (rings.length - 1) * subdivisions
     const base = this.positions.length / 3
@@ -211,7 +211,7 @@ export class Coat {
         tangent
           .crossVectors(n, tip)
           .normalize()
-          .multiplyScalar(guard ? 0.00083 : h * 0.078)
+          .multiplyScalar(guard ? 0.00083 : h * strand)
         tip
           .multiplyScalar(h * 0.8)
           .addScaledVector(n, h * (0.28 + random() * 0.35))

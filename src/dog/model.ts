@@ -25,7 +25,7 @@ function segment(bone: T.Bone, from: T.Vector3, to: T.Vector3, length: number) {
 
 /** The trunk and legs, ready to join the rest, each point held by up to four bones. */
 function hide() {
-  const [{ mesh }] = unpack(Uint8Array.from(atob(packed.skin), (c) => c.charCodeAt(0))), { position, normal, color, surface, joints, weights, index, skin } = comb(mesh, 11500)
+  const [{ mesh }] = unpack(Uint8Array.from(atob(packed.skin), (c) => c.charCodeAt(0))), { position, normal, color, surface, joints, weights, index, skin } = comb(mesh, 8800)
   // Hairs about the soles are trodden flat.
   for (let i = 1; i < position.length; i += 3) position[i] = Math.max(0, position[i])
   const g = new T.BufferGeometry(), n = position.length / 3, pick = (from: ArrayLike<number>, each: number, f: (v: number) => number) => Float32Array.from({ length: n * each }, (_, i) => f(from[Math.floor(i / each) * 4 + (i % each)]))

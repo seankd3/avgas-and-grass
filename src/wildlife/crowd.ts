@@ -235,7 +235,8 @@ export function crowd(parent: T.Object3D) {
       finish() {
         if (rows) {
           texture.clearUpdateRanges()
-          texture.addUpdateRange(0, rows * width * 4)
+          // One range uploads one row at most.
+          for (let row = 0; row < rows; row++) texture.addUpdateRange(row * width * 4, width * 4)
           texture.needsUpdate = true
         }
         for (const level of [...levels, feet]) if (level) {

@@ -6,9 +6,10 @@
 // propeller's thrust and the engine's power. Nothing here ends a flight by itself except a crash no
 // one walks away from, and that plays out in the physics before it ends.
 //
-// Contacts are penalty springs at hard points with a crush strength: the airframe pushes back up
-// to the force its structure holds, then yields, and the yield stays in it as a dent. That is the
-// light soft-body behaviour: a crumpled wingtip is shorter afterwards, a crushed nose sits lower.
+// Contacts are hard points with a crush strength: the airframe pushes back up to the force its
+// structure holds, then yields, and the yield stays in it as a dent. That is the light soft-body
+// behaviour: a crumpled wingtip is shorter afterwards, a crushed nose sits lower. What crushing
+// takes out of the motion is gone: nothing here springs back.
 // Forces and positions use the flight model's body axes: forward, up, right (m, N).
 import { clamp, smooth } from '../land'
 import { overload } from './floats'
@@ -89,9 +90,10 @@ type Hard = {
   float: number
   scrape: [Part, number][] // what each kJ of sliding wears through
   radius: number // the drawn dent's size
+  behind?: Point // what it is driven back into once it folds no further, and rides on
 }
 const tipY = wingtips[0][1]
-const hard = {
+const layout = {
   nose: { at: [1.78, -0.36, 0], strength: 70000, reach: 1.3, most: 1.6, inward: [-0.9, 0.44, 0], parts: [['engine', 1.4], ['frame', 0.6], ['windshield', 0.7], ['doors', 0.5]], width: 0.75, float: 0.35, scrape: [['frame', 0.004]], radius: 0.45 },
   belly: { at: [0.62, -0.58, 0], strength: 60000, reach: 0.6, most: 0.7, inward: [0, 1, 0], parts: [['frame', 1.8], ['fabricBody', 1.2], ['doors', 0.8]], width: 0.7, float: 1.1, scrape: [['fabricBody', 0.006]], radius: 0.5 },
   aft: { at: [-1.4, -0.42, 0], strength: 30000, reach: Infinity, most: 0.4, inward: [0, 1, 0], parts: [['frame', 1.2], ['fabricBody', 1.5]], width: 0.6, float: 0.8, scrape: [['fabricBody', 0.01]], radius: 0.5 },
@@ -101,12 +103,18 @@ const hard = {
   // Upside down: the cabin roof under the wing's centre section, and the top of the fin.
   top: { at: [0.1, 1.16, 0], strength: 35000, reach: 0.45, most: 0.6, inward: [0, -1, 0], parts: [['windshield', 1.6], ['tankLeft', 1], ['tankRight', 1], ['fabricLeft', 0.6], ['fabricRight', 0.6], ['frame', 1]], width: 1.5, float: 2.4, scrape: [['fabricLeft', 0.005], ['fabricRight', 0.005]], radius: 0.6 },
   // The spinner and crank flange: what the airplane stands on once it's up on its nose.
-  spinner: { at: [2.12, 0.03, 0], strength: 40000, reach: Infinity, most: 0.15, inward: [-1, 0, 0], parts: [['prop', 2], ['engine', 2]], width: 0.3, float: 0.05, scrape: [['prop', 0.01]], radius: 0.25 },
+  spinner: { at: [2.12, 0.03, 0], strength: 40000, reach: Infinity, most: 0.15, inward: [-1, 0, 0], parts: [['prop', 2], ['engine', 2]], width: 0.3, float: 0.05, scrape: [['prop', 0.01]], radius: 0.25, behind: 'nose' },
   fin: { at: [-4.62, 1.3, 0], strength: 8000, reach: Infinity, most: 0.5, inward: [0, -1, 0], parts: [['rudder', 2.5], ['fabricBody', 0.5]], width: 0.25, float: 0.15, scrape: [['rudder', 0.02]], radius: 0.35 },
-} satisfies Record<string, Hard>
-export type Point = keyof typeof hard
-const pointNames = Object.keys(hard) as Point[]
-export const points: Record<Point, Hard> = hard
+} satisfies Record<string, Omit<Hard, 'behind'> & { behind?: 'nose' }>
+export type Point = keyof typeof layout
+const pointNames = Object.keys(layout) as Point[]
+const hard: Record<Point, Hard> = layout
+export const points = hard
+// What a point gives before it yields, tubes flexing and turf denting (m), and how fast the ground
+// lifts out a point that is still in it (m/s). The second is all the bounce a wreck has. Judgement.
+const give = 0.03,
+  settling = 0.8,
+  folded = 3 // times its strength, what a point holds once it folds no further: past that the ground gives
 
 // The water. Planing lift on a wetted surface grows with speed squared, and a round tyre only
 // planes once it runs fast enough to throw the water aside instead of pushing it ahead: below about
@@ -263,7 +271,7 @@ export function strut(s: Strut, i: number, d: State, tyred = true): Strut {
     radius: s.radius * (1 - 0.35 * flat),
     spring: s.spring * soft,
     // With the cord gone the leg rides on its stops: soft, but it rubs rather than bounces.
-    damper: s.damper * (1 + bungee),
+    damper: s.damper * (1 + bungee) * (1 - 0.85 * fold),
     grip: s.grip * (1 - 0.4 * flat),
   }
 }
@@ -300,6 +308,15 @@ export type Event = {
   at: V3 // where, body axes
   strength: number // 0 a tap to 1 as hard as it gets
 }
+type Struck = 'cabin' | 'left' | 'right'
+// The body forward, up and right: its natural frequency (rad/s), damping, and the response in g
+// that badly hurts half of people, thrown toward the minus side and the plus side of the axis.
+const body = [
+  { stiff: 62.8, damping: 0.2, most: [46, 46] },
+  { stiff: 52.9, damping: 0.224, most: [15, 22.8] },
+  { stiff: 58, damping: 0.09, most: [22, 22] },
+]
+const yielding = 0.25 // m a trunk or a wall, and the pilot's straps, give besides
 // The transient side of damage on one airplane: what touched last step, the sounds and splashes
 // it owes, and the pilot's injuries. None of it is saved.
 export class Tracker {
@@ -310,8 +327,11 @@ export class Tracker {
   wet = 0 // how hard the airplane is in the water, 0..1, for spray
   stalled = false // this step a blade dug in and stopped the crank
   scraping = 0 // 0..1, for the scrape loop
-  private accel = 0 // filtered acceleration of the cabin, g
-  private v?: V3
+  private v?: V3 // the airplane's velocity as the last step left it
+  private struck?: { what: Struck; energy: number }
+  private blow = { a: [0, 0, 0] as V3, left: 0 } // how a strike slows the cabin, m/s², and for how much longer, s
+  private sway = [[0, 0], [0, 0], [0, 0]] // how far the body has sunk into the seat and straps, m, and how fast
+  private worst = 0 // the harm of the blow being felt
   private owed = new Map<string, number>()
   private heights = new Map<string, [number, number, Water]>()
   invalidateHeights() { this.heights.clear() }
@@ -337,13 +357,58 @@ export class Tracker {
       this.owed.set(key, 0)
     } else this.owed.set(key, total)
   }
-  // The cabin's acceleration: a body takes about 15 g for a moment without harm (DOT/FAA/AM-
-  // 95/7 human tolerance), and harm grows quickly beyond it (judgement for the curve).
-  feel(v: V3, dt: number, contact: boolean) {
+  /** Something solid took hold of `what` between steps, and could take `energy` J at the most. */
+  strike(what: Struck, energy: number) {
+    this.struck = { what, energy }
+  }
+  /**
+   * What the airplane lost to a strike since the last step ended, moving at `v` now and weighing
+   * `mass` kg: the part that was struck folds by the energy, and the cabin slows over that distance.
+   */
+  settle(s: State, v: V3, mass: number) {
+    const was = this.v
+    this.v = [...v]
+    if (!was || !this.struck) return
+    const lost: V3 = [v[0] - was[0], v[1] - was[1], v[2] - was[2]]
+    if (Math.hypot(...lost) < 1e-3) {
+      this.struck = undefined
+      return
+    }
+    const before = Math.hypot(...was), after = Math.hypot(...v)
+    const energy = Math.min(this.struck.energy, 0.5 * mass * Math.max(0, before * before - after * after))
+    const crush = crumple(s, this, this.struck.what, energy)
+    // Pressed on against it, whatever else it loses goes the same way.
+    this.struck.energy = Infinity
+    const left = Math.max(this.blow.left, (2 * (crush + yielding)) / Math.max(before + after, 0.1))
+    for (let k = 0; k < 3; k++) this.blow.a[k] = (this.blow.a[k] * this.blow.left + lost[k]) / left
+    this.blow.left = left
+  }
+  // The pilot in the seat as a sprung, damped mass on each axis: Brinkley's dynamic response model,
+  // by which seats and capsules are judged (NASA-STD-3001). A knock too short to move the body does
+  // no harm; what is held long enough does, soonest up the spine and sideways. At 1 on this scale
+  // about half are badly hurt. From there to no one living is judgement, after crash surveys: about
+  // 9 m/s straight down hurts, and twice that kills.
+  feel(v: V3, axes: readonly [V3, V3, V3], dt: number) {
     if (this.v) {
-      const a = Math.hypot(v[0] - this.v[0], v[1] - this.v[1], v[2] - this.v[2]) / dt / 9.81
-      this.accel += (a - this.accel) * Math.min(1, dt / 0.05)
-      if (contact && this.accel > 15) this.injury += (this.accel - 15) ** 1.5 * dt * 3
+      const a: V3 = [0, 0, 0]
+      for (let k = 0; k < 3; k++) a[k] = (v[k] - this.v[k]) / dt + (this.blow.left > 0 ? (this.blow.a[k] * Math.min(this.blow.left, dt)) / dt : 0)
+      this.blow.left = Math.max(0, this.blow.left - dt)
+      let strain = 0
+      for (let k = 0; k < 3; k++) {
+        const { stiff, damping, most } = body[k], sway = this.sway[k]
+        const push = a[0] * axes[k][0] + a[1] * axes[k][1] + a[2] * axes[k][2]
+        const n = Math.ceil(dt * 240)
+        for (let i = 0; i < n; i++) {
+          sway[1] += ((push - 2 * damping * stiff * sway[1] - stiff * stiff * sway[0]) * dt) / n
+          sway[0] += (sway[1] * dt) / n
+        }
+        const g = (stiff * stiff * sway[0]) / 9.81
+        strain += (g / (g > 0 ? most[1] : most[0])) ** 2
+      }
+      const harm = 100 * Math.max(0, (Math.sqrt(strain) - 0.75) / 0.85)
+      // One blow counts once, at its worst. The next, a breath later, counts again.
+      if (harm > this.worst) this.injury += harm - this.worst
+      this.worst = Math.max(harm, this.worst * (1 - dt))
     }
     this.v = [...v]
     if (this.injury >= 100) this.fatal = true
@@ -351,9 +416,10 @@ export class Tracker {
   reset() {
     this.events.length = 0
     this.touching.clear()
-    this.injury = this.accel = this.wet = this.scraping = 0
+    this.injury = this.worst = this.wet = this.scraping = this.blow.left = 0
     this.fatal = false
-    this.v = undefined
+    this.v = this.struck = undefined
+    for (const sway of this.sway) sway.fill(0)
     this.owed.clear()
     this.heights.clear()
   }
@@ -401,7 +467,9 @@ export type Water = [bed: number, surface: number]
 export type Contact = {
   world(b: V3): V3 // a body-axes offset to world axes
   position: V3 // the reference point, world
-  velocity(arm: V3): V3 // world velocity of a point at world offset `arm` from the reference point
+  // World velocity of a point at world offset `arm` from the reference point, as this step will leave
+  // it with every push so far: points side by side then share a blow instead of each stopping it all.
+  velocity(arm: V3): V3
   push(arm: V3, force: V3): void // a world force at a world offset from the reference point
   effective(arm: V3, dir: V3): number // the airframe's mass as felt at that point along a direction, kg
   ground(x: number, z: number): Water
@@ -411,6 +479,9 @@ export type Contact = {
   rpm: number
   dt: number
 }
+// Crush reaching toward the cabin hurts the pilot (judgement: the last 0.8 m of the reach).
+const intrusion = (crush: number, by: number, reach: number) =>
+  Number.isFinite(reach) ? (by / 0.8) * 100 * smooth(reach - 0.8, reach, crush) : 0
 export function contacts(s: State, t: Tracker, c: Contact) {
   const before = { ...s.parts }
   const stopped = t.stalled
@@ -420,6 +491,7 @@ export function contacts(s: State, t: Tracker, c: Contact) {
     const h = hard[name]
     const crush = s.crush[name]
     const local: V3 = [h.at[0] + h.inward[0] * crush, h.at[1] + h.inward[1] * crush, h.at[2] + h.inward[2] * crush]
+    if (h.behind) for (let k = 0; k < 3; k++) local[k] += hard[h.behind].inward[k] * s.crush[h.behind]
     const arm = c.world(local)
     const x = c.position[0] + arm[0],
       y = c.position[1] + arm[1],
@@ -439,14 +511,16 @@ export function contacts(s: State, t: Tracker, c: Contact) {
     const force: V3 = [0, 0, 0]
     let floating = 0 // buoyancy: it holds the point up without crushing it
     // The airframe as this point feels it: a wingtip is light to push up, the belly heavy. The
-    // contact's spring, damper and friction are held to what a step can integrate stably for it.
+    // contact's spring, damper and friction are held to what a step can integrate stably for it. The
+    // damper takes out nearly all of the closing speed, and the spring only ever settles it.
     const lift = c.effective(arm, [0, 1, 0])
     const slide = Math.hypot(v[0], v[2])
     const across = slide > 1e-4 ? c.effective(arm, [v[0] / slide, 0, v[2] / slide]) : lift
     const spring = Math.min(400000, (0.25 * lift) / (c.dt * c.dt))
     if (solid > 0) {
       // A stiff spring and damper along the ground's up, and sliding friction along it.
-      const normal = Math.max(0, spring * solid - Math.min(12000, (0.6 * lift) / c.dt) * v[1])
+      const damper = (0.6 * lift) / c.dt
+      const normal = clamp(Math.min(spring * solid, damper * settling) - damper * v[1], 0, folded * h.strength)
       force[1] += normal
       const mu = Math.min(0.5 * normal, (0.5 * across * slide) / c.dt)
       const f = slide > 1e-4 ? mu / slide : 0
@@ -464,24 +538,31 @@ export function contacts(s: State, t: Tracker, c: Contact) {
       t.wet = Math.max(t.wet, clamp(Math.hypot(v[0], v[2]) / 15) * clamp(wet / 0.3))
     }
     // What pushes the point in along the way it folds; buoyancy holds it up without crushing it.
+    // One that folds no further drives in the structure it stands on.
+    const into: Point = h.behind && crush >= h.most ? h.behind : name
+    const { strength, most, reach, parts: costs } = hard[into]
     const inward = c.world(h.inward)
     const load = force[0] * inward[0] + (force[1] - floating) * inward[1] + force[2] * inward[2]
-    // Beyond its strength the structure yields: the force holds at the strength, and the extra
-    // penetration it would have taken stays in it as crush, until it is down to what doesn't fold.
-    if (load > h.strength && crush < h.most) {
-      const yieldBy = Math.min((load - h.strength) / spring, h.most - crush)
-      const scale = h.strength / load
+    // Beyond its strength the structure yields: the force holds at the strength, and how far the
+    // point is still driven in stays in it as crush, until it is down to what doesn't fold.
+    const spare = most - s.crush[into]
+    if (load > strength && spare > 0) {
+      const scale = strength / load
       force[1] -= floating
       for (let k = 0; k < 3; k++) force[k] *= scale
       force[1] += floating
-      s.crush[name] = crush + yieldBy
-      for (const [part, perMetre] of h.parts) hurt(s, part, yieldBy * perMetre)
-      dent(s, h.at, h.inward, yieldBy, h.radius)
-      t.owe(name + 'crunch', 'crunch', local, yieldBy, 0.01)
-      if (s.crush[name] > h.reach) t.fatal = true
-      // Crush reaching toward the cabin hurts the pilot (judgement: the last 0.8 m of the reach).
-      if (Number.isFinite(h.reach)) t.injury += (yieldBy / 0.8) * 100 * smooth(h.reach - 0.8, h.reach, s.crush[name])
-    } else if (load > 0.55 * h.strength) t.owe(name + 'stress', 'stress', local, c.dt, 0.25)
+      const closing = -(v[0] * inward[0] + v[1] * inward[1] + v[2] * inward[2]) * c.dt
+      const driven = solid > 0 ? (solid - give) / Math.max(0.3, inward[1]) : closing
+      const yieldBy = clamp(driven, 0, spare)
+      if (yieldBy > 0) {
+        s.crush[into] += yieldBy
+        for (const [part, perMetre] of costs) hurt(s, part, yieldBy * perMetre)
+        dent(s, hard[into].at, h.inward, yieldBy, hard[into].radius)
+        t.owe(into + 'crunch', 'crunch', local, yieldBy, 0.01)
+        if (s.crush[into] > reach) t.fatal = true
+        t.injury += intrusion(s.crush[into], yieldBy, reach)
+      }
+    } else if (load > 0.55 * strength) t.owe(name + 'stress', 'stress', local, c.dt, 0.25)
     if (!t.touching.has(name)) {
       t.touching.add(name)
       const closing = Math.max(0, -v[1])
@@ -604,35 +685,43 @@ export function floatLoad(s: State, t: Tracker, side: number, load: number, slid
   if (slid) t.owe(part + 'scrape', 'scrape', at, slid, 400)
 }
 
-// Into a tree or a building at `speed` (m/s): the part that hit takes the energy that went into
-// it. `what` is the cabin or a wing. Returns how much of the airplane's motion it stopped (0..1).
-export function obstacle(s: State, t: Tracker, what: 'cabin' | 'left' | 'right', speed: number, mass: number) {
+// Into a tree, a building or an animal at `speed` (m/s), with `mass` (kg) behind the blow. `what` is
+// the cabin or a wing. Returns how much of the airplane's motion it stops (0..1) if it stands. What
+// it costs waits for the next step: a stem that snaps takes only what it took to snap it.
+export function obstacle(_: State, t: Tracker, what: Struck, speed: number, mass: number) {
   const energy = 0.5 * mass * speed * speed
+  t.strike(what, energy)
+  return clamp(energy / 60000, 0.3, 1)
+}
+// The part that was struck takes `energy` J, and folds as far as this says, m.
+function crumple(s: State, t: Tracker, what: Struck, energy: number) {
   const before = { ...s.parts }
+  let crush: number
   if (what === 'cabin') {
-    const crush = Math.max(0, Math.min(hard.nose.most - s.crush.nose, energy / hard.nose.strength))
-    s.crush.nose = Math.min(hard.nose.most, s.crush.nose + crush)
-    for (const [part, perMetre] of hard.nose.parts) hurt(s, part, crush * perMetre)
+    const { strength, most, reach, at, parts: costs } = hard.nose
+    crush = Math.min(most - s.crush.nose, energy / strength)
+    s.crush.nose += crush
+    for (const [part, perMetre] of costs) hurt(s, part, crush * perMetre)
     hurt(s, 'prop', crush * 3)
-    dent(s, hard.nose.at, [-1, 0, 0], crush, 0.5)
-    if (s.crush.nose > hard.nose.reach) t.fatal = true
-    t.injury += 100 * smooth(hard.nose.reach - 0.8, hard.nose.reach, s.crush.nose)
-    t.emit('crunch', hard.nose.at, energy / 40000)
+    if (crush > 0.005) dent(s, at, [-1, 0, 0], crush, 0.5)
+    if (crush > 0 && s.crush.nose > reach) t.fatal = true
+    t.injury += intrusion(s.crush.nose, crush, reach)
+    t.emit('crunch', at, energy / 40000)
   } else {
     const side = what === 'left' ? 'Left' : 'Right'
     const tip = hard[`tip${side}`]
     // A wing takes a tree on its leading edge: the bay and the strut fold well before the cabin.
-    const crush = Math.min(1.5, energy / 12000)
+    crush = Math.min(1.5, energy / 12000)
     hurt(s, `tip${side}`, crush * 1.2)
     hurt(s, `fabric${side}`, crush * 0.8)
     hurt(s, `strut${side}`, crush * 0.6)
     hurt(s, `aileron${side}`, crush * 0.6)
     hurt(s, `tank${side}`, crush * 0.4)
-    dent(s, [tip.at[0] + 0.5, tip.at[1], tip.at[2] * 0.7], [-1, 0, 0], crush * 0.4, 0.8)
+    if (crush > 0.005) dent(s, [tip.at[0] + 0.5, tip.at[1], tip.at[2] * 0.7], [-1, 0, 0], crush * 0.4, 0.8)
     t.emit('crunch', tip.at, energy / 20000)
   }
   tearing(s, t, before)
-  return clamp(energy / 60000, 0.3, 1)
+  return crush
 }
 
 // ── Repairs ──────────────────────────────────────────────────────────────────────────────────

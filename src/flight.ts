@@ -580,10 +580,11 @@ export class Plane {
     if (this.crash) c = { ...neutral, rpm: 0 }
     const dt = step
     const track = this.sim.track
+    const ms = this.refit()
+    track.settle(this.damage, [this.vx, this.vy, this.vz], ms.mass)
     const broken = Damage.effects(this.damage)
     this.input = c
     this.sim.stepped = { load: this.load, damage: this.damage }
-    const ms = this.refit()
     const craft = this.craft
     const mass = ms.mass
     const weight = mass * g
@@ -864,7 +865,12 @@ export class Plane {
       Damage.contacts(this.damage, track, {
         world,
         position: [this.x, this.y, this.z],
-        velocity: (arm) => spinning(sub(arm, cg)),
+        velocity: (arm) => {
+          const at = sub(arm, cg)
+          const roll = (M[0] * dt) / Ixx, pitch = (M[1] * dt) / Iyy, yaw = (M[2] * dt) / Izz
+          const w: V3 = [roll * f[0] + pitch * r[0] - yaw * u[0], roll * f[1] + pitch * r[1] - yaw * u[1], roll * f[2] + pitch * r[2] - yaw * u[2]]
+          return add(add(spinning(at), scale(F, dt / mass)), cross(w, at))
+        },
         push: (arm, force) => {
           for (let k = 0; k < 3; k++) F[k] += force[k]
           torque(sub(arm, cg), force)
@@ -1058,7 +1064,7 @@ export class Plane {
 
     const touching = contacts.length > 0 || wading || (airframe && track.touching.size > 0)
     if (touching && !this.ground) this.touchdown = impact
-    track.feel([this.vx, this.vy, this.vz], dt, touching)
+    track.feel([this.vx, this.vy, this.vz], [f, u, r], dt)
     if (c.empty) {
       track.injury = 0
       track.fatal = false

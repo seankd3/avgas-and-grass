@@ -430,3 +430,62 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   expect(porch.layers.isEnabled(4)).toBe(false)
   expect(hemi.layers.mask).toBe(1)
 })
+
+it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes and restores scene.children on throw', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  const world = new T.Group(), office = new T.Group(), porch = new T.PointLight(), hemi = new T.HemisphereLight()
+  porch.layers.enable(1)
+  office.add(porch)
+  scene.add(world, office, plane, sun, sun.target, hemi)
+  sun.position.set(0, 80, 40)
+  const camera = new T.PerspectiveCamera(72, 1.6, 0.045, 17000)
+  let fail = false
+  const seen: Record<string, boolean>[] = []
+  let bound: T.WebGLRenderTarget | null = null
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+    render(obj: T.Object3D, cam?: T.Camera) {
+      if (obj !== scene) return
+      seen.push({
+        isShadow: Boolean(cam?.layers.isEnabled(4)),
+        isCabin: Boolean(cam?.layers.isEnabled(1)),
+        hasWorld: scene.children.includes(world),
+        hasPlane: scene.children.includes(plane),
+        hasOffice: scene.children.includes(office),
+        hasHemi: scene.children.includes(hemi),
+      })
+      if (fail && cam?.layers.isEnabled(1)) throw new Error('cabin boom')
+    },
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
+  pipeline.resize(1)
+  // On ground: world pass sees world, ground shadowOnly pass keeps world, cabin pass prunes world.
+  pipeline.render(camera, true)
+  expect(seen).toEqual([
+    { isShadow: false, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: true, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
+  ])
+  // Airborne (>80m): both shadowOnly and cabin passes prune world.
+  seen.length = 0
+  plane.position.set(0, 4000, 0)
+  pipeline.render(camera, true)
+  expect(seen).toEqual([
+    { isShadow: false, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: true, isCabin: false, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
+  ])
+  // Throw inside cabin pass still restores full scene.children.
+  fail = true
+  expect(() => pipeline.render(camera, true)).toThrow('cabin boom')
+  expect(scene.children.includes(world)).toBe(true)
+  pipeline.dispose()
+})

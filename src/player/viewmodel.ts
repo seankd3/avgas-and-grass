@@ -166,8 +166,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
   // A stroke: driven in ahead of the feet, lifted loaded, and thrown off to the left.
   const strokes: [at: number, Pose][] = [
     [0, poses.shovel.hip],
-    [0.2, pose([0.01, -0.27, -0.76], [-0.6, 0.4, 0.1])],
-    [0.42, pose([0.0, -0.44, -0.9], [-0.86, 0.24, 0])],
+    [0.2, pose([0.0, -0.34, -0.8], [-0.5, 0.45, 0.1])],
+    [0.42, pose([0.0, -0.5, -0.92], [-0.82, 0.24, 0])],
     [0.62, pose([-0.01, -0.31, -0.84], [-0.2, 0.42, 0])],
     [0.8, pose([-0.08, -0.27, -0.8], [0.02, 0.85, 0.75])],
     [1, poses.shovel.hip],
@@ -203,7 +203,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
     shovel: { right: hold('toolbox', sh.handle.position.toArray(), [0, 0, halfPi]), left: hold('toolbox', sh.support.position.toArray(), cradle) },
     freight: { right: hold('rope', [0, 0, 0], carry), left: hold('rope', [0, 0, 0], [halfPi, -halfPi, 0]) },
   }
-  let freightWidth = 0.29
+  let freightWidth = 0.29, over = false
   const belt = pose([0.34, -0.254, -0.137], [-halfPi, -Math.PI, 0])
   const refill = pose([-0.21, -0.34, 0.058], [1.2, -0.174, 0.38])
   const loaderOffset = new T.Vector3(0, 0.035, -0.06).applyEuler(new T.Euler(...refill.rot))
@@ -302,12 +302,25 @@ export function viewModel(scene: T.Scene, m: Materials) {
       const set = poses.freight
       // Flat things are held out where the hands on them show; a tall one stays low, out of the way.
       const flat = 1 - ease(0.05, 0.15, y)
-      set.hip = set.aim = pose([0, -0.3 - y + 0.05 * flat, -0.36 - z - 0.12 * flat], [0.1 + 0.12 * flat, 0, 0])
+      set.hip = set.aim = pose([0, -0.3 - y + 0.09 * flat, -0.36 - z - 0.12 * flat], [0.1 + 0.12 * flat, 0, 0])
       set.sprint = pose([0, -0.36 - y, -0.32 - z - 0.1 * flat], [0.18, 0, 0])
       // Gloves on the sides, low down under the load's weight; a long load is held near its middle.
       const reach = Math.min(x, 0.36)
-      grips.freight.right.pos = [reach, -0.5 * y, 0]
-      grips.freight.left!.pos = [-reach, -0.5 * y, 0]
+      const { right, left } = grips.freight
+      right.pos = [reach, -0.5 * y, 0]
+      left!.pos = [-reach, -0.5 * y, 0]
+      right.rot = carry
+      left!.rot = [halfPi, -halfPi, 0]
+      right.grasp = left!.grasp = 'rope'
+      // Or, where it runs on past them, over the top with the fingers round the far edge.
+      over = x > reach + 0.1
+      if (over) {
+        for (const [hand, side] of [[right, 1], [left!, -1]] as const) {
+          hand.pos = [side * 0.24, y - 0.004, 0.012 - z]
+          hand.rot = [-0.12, 0, side * halfPi]
+          hand.grasp = 'sill'
+        }
+      }
       freightWidth = Math.max(0.29, reach + 0.15)
     },
     drop() {
@@ -541,7 +554,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
           .sub(holder.position).applyQuaternion(intoGrip))
       } else for (const [hand, side] of [[right, 1], [left, -1]] as const) {
         if (shown === 'shovel') a.set(0.4 * side, -0.52, 0.1)
-        else a.set(width * side, -0.315, 0.018)
+        else a.set(width * side, over && shown === 'freight' ? -0.2 : -0.315, 0.018)
         a.sub(holder.position).applyQuaternion(intoGrip)
         // A forearm is only so long, and no sleeve is stretched to reach.
         if (shown === 'shovel' || shown === 'freight') a.sub(hand.root.position).setLength(0.41).add(hand.root.position)

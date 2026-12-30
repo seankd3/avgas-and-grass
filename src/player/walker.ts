@@ -226,7 +226,7 @@ export function walker(scene: T.Object3D, m: Materials) {
         if (pitch > 0) f.shoe.position.addScaledVector(back, ball * (c - 1)).y += ball * s
         f.shoe.rotation.set(-pitch, -yaw, 0, 'YXZ')
         f.ankle.set(0, ankleUp, -0.021).applyQuaternion(f.shoe.quaternion).add(f.shoe.position)
-        if (i > 7 || pitch < 0 || f.ankle.distanceTo(f.hip) < (thigh + shin) * 0.995) break
+        if (i > 7 || pitch < 0 || f.shoe.position.z < hipZ || f.ankle.distanceTo(f.hip) < (thigh + shin) * 0.995) break
         pitch += 0.13
       }
       // Whatever is still too far off, the foot gives up.
@@ -310,12 +310,12 @@ export function walker(scene: T.Object3D, m: Materials) {
       const high = g.eye.y - g.ground, crouch = clamp((tall - g.depth - high) / (tall - low))
       // The chin comes down over the chest as the eyes do.
       const chin = smooth(-0.6, -1.4, g.pitch), lean = g.braced * 0.16
-      const neckZ = 0.14 + 0.055 * chin, hipZ = 0.17 + 0.05 * run + 0.33 * crouch + lean
+      const neckZ = 0.12 + 0.06 * chin, hipZ = 0.12 + 0.05 * run + 0.33 * crouch + lean
       const bow = Math.asin(clamp((hipZ - neckZ) / spine, -0.95, 0.95)), hipY = high - 0.16 - spine * Math.cos(bow)
       place(hipY, hipZ, bow)
       head.position.set(0, high, 0)
       if (g.sun) local(shade.copy(g.sun).multiplyScalar(-0.16).add(root.position))
-      walk(g, dt, 0.19 + 0.025 * run + 0.2 * crouch)
+      walk(g, dt, 0.11 + 0.025 * run + 0.24 * crouch)
       legs(g, hipY, hipZ)
       hands(g)
     },

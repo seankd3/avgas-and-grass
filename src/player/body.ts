@@ -268,7 +268,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
             : slide(desired.x, desired.z, free) ?? slide(-desired.x, -desired.z, free)
           if (step) {
             out.set(step[0], Math.max(0, m.y), step[1])
-            stalls = 0
+            stalls = 2 // and again next step, if it is still wedged
           }
         }
       } else stalls = 0

@@ -7,7 +7,7 @@ import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
 import { brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
-import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn } from './rocks'
+import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn, wallPieces } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
 
@@ -324,4 +324,30 @@ it('heaps rubble at the foot of a wall, whatever the soils of the survey say', (
   expect(feet).toBeGreaterThan(20)
   expect(stones / feet).toBeGreaterThan(3)
   expect(bare / feet).toBeLessThan(0.45)
+})
+
+it('sets blocks into walls and ledges, half buried, squared to the joints and off everything people use', () => {
+  let walls = 0, pieces = 0
+  // The walls about Needle Pass.
+  for (let i = -640; i < -560; i += 3) for (let j = -620; j < -540; j += 3) {
+    const plot = wallPieces(i, j)
+    if (!plot.length) continue
+    walls++
+    pieces += plot.length
+    expect(wallPieces(i, j).map(r => r.matrix.elements)).toEqual(plot.map(r => r.matrix.elements))
+    for (const r of plot) {
+      expect(approach(r.x, r.z)).toBe(false)
+      expect(r.shape).toBeLessThan(shapesHere(r.x, r.z))
+      // Never clear of the rock it belongs to: its middle lies in the wall or on the ledge under it.
+      let gap = Infinity
+      for (let a = 0; a < 6.28; a += 0.5) for (const d of [0, 0.7, 1.6, 3, 4.5, 6]) {
+        const u = r.x + d * Math.cos(a), v = r.z + d * Math.sin(a)
+        gap = Math.min(gap, Math.hypot(d, Math.max(0, r.y - surveyAltitude(u, v))))
+      }
+      expect(gap).toBeLessThan(6.5)
+    }
+  }
+  expect(walls).toBeGreaterThan(60)
+  expect(pieces / walls).toBeGreaterThan(3)
+  expect(pieces / walls).toBeLessThan(26)
 })

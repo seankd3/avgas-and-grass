@@ -2,10 +2,12 @@ import * as T from 'three'
 import { seat } from '../close/seat'
 import { castStones, type Block } from '../shade'
 import { bury, sunkStone } from '../snowCover'
-import { surveyAltitude as altitude, barren, clamp, ice, noise, random, smooth } from '../../land'
+import { surveyAltitude as altitude, barren, clamp, clearOfFalls, ice, noise, random, smooth } from '../../land'
 import { ecology } from '../../worldsim'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
+import { cliffFace } from './cliff'
+import { fabrics } from './strata'
 import { granite, kinds, rockKind, type Rock as Kind } from './bedrock'
 import { cleavage, fracturedRock, large, looks, rest, shapes, shapesHere } from './fracture'
 
@@ -17,6 +19,8 @@ export type Rock = {
   x: number; y: number; z: number; size: number; kind: Kind; shape: number; matrix: T.Matrix4; tint: number
   /** Height of its middle above the ground there, in its own size. */
   proud: number
+  /** Part of a cliff still, not lying on the ground. */
+  fast?: boolean
 }
 
 const cell = 16
@@ -77,6 +81,55 @@ const litterSize = 0.158
 const nearPlots = 11, farPlots = 27
 /** How far off a rock is drawn, in metres. It sinks into the ground over the last fifth. */
 export const seenTo = (size: number) => size < litterSize ? 9 + size * 75 : Math.min(24 + size * 230, (size < boulder ? nearPlots : farPlots) * cell - 8)
+
+// How the blocks of each kind are built: length, height and depth against their size.
+const builds: Record<Kind, readonly [number, number, number]> = {
+  0: [1.5, 0.62, 1.15], 1: [1.05, 1.2, 1], 2: [1.45, 0.75, 0.9], 3: [0.7, 1.5, 0.7],
+}
+const setting = new T.Quaternion(), upright = new T.Euler(), place = new T.Vector3(), stretch = new T.Vector3()
+/**
+ * Blocks that still hold in the cliffs of a plot. The land is a height field and its faces can
+ * only swell. These give a wall its corners: they stand out of the face and along the lips of
+ * ledges, sunk well into the rock and squared to the joints it splits on (strata.ts).
+ */
+export function wallPieces(i: number, j: number): Rock[] {
+  const left = i * cell, top = j * cell, pieces: Rock[] = []
+  const heights = [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].map(([u, v]) => altitude(left + u * cell, top + v * cell))
+  if (Math.max(...heights) - Math.min(...heights) < 11 || Math.min(...heights) < 40) return pieces
+  const rng = random(Math.imul(i, 60013) ^ Math.imul(j, 28411) ^ 9173)
+  for (let k = 0; k < 34; k++) {
+    const x = left + rng() * cell, z = top + rng() * cell
+    const pick = rng(), stay = rng(), turn = rng() - 0.5, tint = rng(), cut = rng(), lean = rng() - 0.5
+    const gx = (altitude(x + 2, z) - altitude(x - 2, z)) / 4, gz = (altitude(x, z + 2) - altitude(x, z - 2)) / 4
+    const slope = Math.hypot(gx, gz), y = altitude(x, z)
+    // Blocks come in clusters, where the rock is most broken.
+    const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
+    let size = 0.45 + 1.5 * pick ** 3
+    if (slope > 1.1) {
+      if (stay > 0.75 * broken) continue
+      const face = cliffFace(x, y, z), len = Math.hypot(gx, 1, gz)
+      place.set(face?.x ?? x, face?.y ?? y, face?.z ?? z)
+      // Two fifths of it stand clear.
+      place.x += (gx / len) * 0.3 * size
+      place.y -= (1 / len) * 0.3 * size
+      place.z += (gz / len) * 0.3 * size
+    } else {
+      // On a level place it must be the lip of a drop.
+      const edge = bearings.find(([c, s]) => altitude(x + 3 * c, z + 3 * s) < y - 3.2)
+      if (!edge || stay > 0.25 + 0.6 * broken) continue
+      size *= 0.8
+      place.set(x + 0.5 * size * edge[0], y - 0.12 * size, z + 0.5 * size * edge[1])
+    }
+    if (barren(x, z) || ice(x, z) > 0.2 || clearOfFalls(x, z) < 1 || !clearFootprint(x, z, size)) continue
+    const kind = rockKind(x, z), [length, height, depth] = builds[kind]
+    setting.setFromEuler(upright.set(0.16 * lean, -fabrics[kind].joint + 0.3 * turn + (cut > 0.5 ? Math.PI / 2 : 0), 0.14 * turn, 'YXZ'))
+    pieces.push({
+      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * shapesHere(x, z)), tint: 0.25 + 0.3 * tint, proud: 0.5, fast: true,
+      matrix: new T.Matrix4().compose(place, setting, stretch.set(length * size, height * size, depth * size)),
+    })
+  }
+  return pieces
+}
 
 // The rocks of one 16 m plot. The same plot always returns the same rocks, and
 // asked for its boulders alone, the same boulders.
@@ -287,7 +340,9 @@ function plots(radius: number, fine: boolean, inside = -1) {
           full = false
           continue
         }
-        built.set(key, (plot = rockPlot(a + i, b + j, fine, boulders)))
+        plot = rockPlot(a + i, b + j, fine, boulders)
+        if (!fine) for (const piece of wallPieces(a + i, b + j)) if (!boulders || piece.size >= boulder) plot.push(piece)
+        built.set(key, plot)
         fresh++
       }
       visit(plot)
@@ -362,7 +417,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
       const shades: Block[] = []
       complete = coarse(eye, deadline, plot => {
         show(plot)
-        for (const { x, z, size, proud } of plot) if (size > 0.42) shades.push({ x, z, w: 1.3 * size, d: 1.3 * size, h: size * (proud + 0.45) })
+        for (const { x, z, size, proud, fast } of plot) if (size > 0.42 && !fast) shades.push({ x, z, w: 1.3 * size, d: 1.3 * size, h: size * (proud + 0.45) })
       })
       if (complete) castStones('rocks', eye, shades, (nearPlots - 1) * cell)
       // Farther boulders are worked out once everything around the eye lies.

@@ -9,6 +9,8 @@ export type Ground = {
   depth(x: number, z: number, y: number): number
   clear(x: number, z: number, y: number): boolean
   sheltered?(x: number, z: number): boolean
+  /** Whether a tall shrub stands there. The dog goes round it, or through when there is no way round. */
+  thicket?(x: number, z: number): boolean
   shelter(player: Point): Point | undefined
   /** The next point on the way round to the player, when something stands between (wildlife/paths). */
   toward?(x: number, y: number, z: number, out: Point): boolean
@@ -90,11 +92,13 @@ export class Companion {
     const distance = Math.min(gap, dt * Math.min(8, 0.55 + gap * 1.3))
     // Fan out on both sides of the direct line. Keep the chosen side while
     // skirting a wall so a head-on approach doesn't alternate left and right.
-    for (let i = 0; i <= 10; i++) {
+    const within = ground.thicket?.(this.x, this.z)
+    for (const wary of ground.thicket && !within ? [true, false] : [false]) for (let i = 0; i <= (wary ? 7 : 10); i++) {
       const side = (this.turn || 1) * (i % 2 ? 1 : -1)
       const heading = target + side * Math.ceil(i / 2) * 0.38
       const x = this.x + Math.sin(heading) * distance
       const z = this.z + Math.cos(heading) * distance
+      if (wary && (ground.thicket!(x, z) || ground.thicket!(this.x + Math.sin(heading) * 0.3, this.z + Math.cos(heading) * 0.3))) continue
       if (!this.land(x, z, ground, distance)) continue
       this.turn = i ? side : 0
       const angle = heading - this.yaw

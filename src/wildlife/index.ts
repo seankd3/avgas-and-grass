@@ -660,6 +660,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
     notifyShot: startle,
     target,
     onHit,
+    /** The flocks of water birds, by the cell each belongs to. */
+    flocks: flocks.cells,
     /** Damage points for this update only. Consume once, after update. */
     get threat() {
       return threat

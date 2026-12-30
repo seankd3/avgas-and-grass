@@ -12,6 +12,7 @@ import { dogAudio, type Sound } from './audio'
 import { Companion, dogKg, type Conditions, type Frame, type Ground } from './behavior'
 import { breath } from './effects'
 import { dogModel, type Ride } from './model'
+import { thickets } from './thicket'
 
 type Environment = {
   blocked(p: T.Vector3): boolean
@@ -67,6 +68,7 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
       return true
     },
     sheltered: inside,
+    thicket: thickets(),
     toward: env.ways?.toward,
     shelter: player => inside(player.x, player.z) ? bed : undefined,
   }

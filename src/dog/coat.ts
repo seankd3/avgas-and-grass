@@ -1,13 +1,11 @@
 import * as T from 'three'
 import { random } from '../land'
 
-// A tile of combed underfur. Colour, slope and roughness come from the
-// same fibres so a glint moves across the light tips as the head turns.
+// A tile of combed underfur. Colour and roughness come from the same fibres.
 export function undercoat() {
   const size = 128, rng = random(928)
   const height = new Float32Array(size * size)
   const index = (x: number, y: number) => (x & (size - 1)) + (y & (size - 1)) * size
-  const at = (x: number, y: number) => height[index(x, y)]
   // Overlap tapered fibres in loose locks. Wrap both ends, including the
   // subpixel width, so the mip chain has no seam when it repeats on the back.
   height.fill(0.5)
@@ -23,50 +21,46 @@ export function undercoat() {
     }
   }
 
-  function texture(kind: 'colour' | 'normal' | 'roughness') {
-    const data = new Uint8ClampedArray(size * size * 4)
-    for (let y = 0; y < size; y++)
-      for (let x = 0; x < size; x++) {
-        const i = (x + y * size) * 4
-        const value = kind === 'roughness' ? 250 - 65 * at(x, y) : 132 + 158 * at(x, y)
-        data[i] = data[i + 1] = data[i + 2] = value
-        if (kind === 'colour') data[i + 1] = rng() * 255
-        if (kind === 'normal') {
-          data[i] = 128 + (at(x - 1, y) - at(x + 1, y)) * 141
-          data[i + 1] = 128 + (at(x, y - 1) - at(x, y + 1)) * 141
-          data[i + 2] = 250
-        }
-        data[i + 3] = 255
-      }
-    const map = new T.DataTexture(new Uint8Array(data.buffer), size, size)
-    map.wrapS = map.wrapT = T.RepeatWrapping
-    map.generateMipmaps = true
-    map.minFilter = T.LinearMipmapLinearFilter
-    map.magFilter = T.LinearFilter
-    map.needsUpdate = true
-    return map
+  const data = new Uint8Array(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    data[i * 4] = Math.max(0, Math.min(255, 132 + 158 * height[i]))
+    data[i * 4 + 1] = rng() * 255
+    data[i * 4 + 3] = 255
   }
+  const grain = new T.DataTexture(data, size, size)
+  grain.wrapS = grain.wrapT = T.RepeatWrapping
+  grain.generateMipmaps = true
+  grain.minFilter = T.LinearMipmapLinearFilter
+  grain.magFilter = T.LinearFilter
+  grain.anisotropy = 4
+  grain.needsUpdate = true
 
-  const map = texture('colour'), normalMap = texture('normal'), roughnessMap = texture('roughness')
-  const material = new T.MeshStandardMaterial({
-    vertexColors: true, side: T.DoubleSide, map, normalMap, roughnessMap,
-    normalScale: new T.Vector2(0.52, 0.52),
-  })
+  const material = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide })
   const exposure = new T.Vector2()
+  material.customProgramCacheKey = () => 'dog-coat'
   material.onBeforeCompile = (shader) => {
     shader.uniforms.dogWeather = { value: exposure }
-    const gloss = 'varying float dogGloss;\n'
-    shader.vertexShader = gloss + 'attribute vec2 surface;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n dogGloss=surface.x;')
-    shader.fragmentShader = gloss + 'uniform vec2 dogWeather;\n' + shader.fragmentShader
+    shader.uniforms.dogFibres = { value: grain }
+    const varyings = 'varying float dogGloss; varying vec3 dogAt; varying vec3 dogOut;\n'
+    shader.vertexShader = varyings + 'attribute vec2 surface;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n dogGloss=surface.x; dogAt=position; dogOut=normal;')
+    shader.fragmentShader = varyings + 'uniform vec2 dogWeather; uniform sampler2D dogFibres;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
-        vec2 dogGrain=texture2D(map,vMapUv).rg;
+        // Fibres run down and back over every part. Look at them from the side, from above and
+        // along their length, and take whichever faces this bit of skin, so none is ever stretched.
+        vec3 lie=vec3(dogAt.x,dot(dogAt.yz,vec2(.79,-.61)),dot(dogAt.yz,vec2(.61,.79)));
+        vec3 facing=vec3(dogOut.x,dot(dogOut.yz,vec2(.79,-.61)),dot(dogOut.yz,vec2(.61,.79)));
+        facing=pow(abs(facing),vec3(5.));
+        facing/=facing.x+facing.y+facing.z+1.e-4;
+        const vec2 fine=vec2(11.,4.6);
+        vec2 dogGrain=facing.x*texture2D(dogFibres,lie.yz*fine).rg+facing.y*texture2D(dogFibres,lie.xz*fine).rg
+          +facing.z*texture2D(dogFibres,lie.xy*fine).rg;
         float fur=1.-smoothstep(.03,.22,dogGloss);
         float cornea=smoothstep(.87,.99,dogGloss);
         // Leather and nose pores have no hair direction. Leave the iris
         // completely clear so it reflects the sky as the head rotates.
         float pores=1.+(dogGrain.g-.5)*.23*(1.-cornea);
-        diffuseColor.rgb*=mix(pores,dogGrain.r,fur);
+        diffuseColor.rgb*=mix(pores,.12+.95*dogGrain.r,fur);
       `)
       .replace('#include <color_fragment>', `
         #include <color_fragment>
@@ -76,14 +70,13 @@ export function undercoat() {
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.81,.86,.92),dust*.78);
       `)
       .replace('#include <roughnessmap_fragment>', `
-        #include <roughnessmap_fragment>
         float hide=mix(.83,.085,dogGloss)*pores;
-        roughnessFactor=mix(hide,roughnessFactor*(1.-.47*dogWeather.x),fur);
+        float roughnessFactor=mix(hide,(1.05-.28*dogGrain.r)*(1.-.47*dogWeather.x),fur);
       `)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
         // Each two-sided guard hair inherits the outward skin normal.
-        normal=normalize(mix(normalize(vNormal),normal*faceDirection,fur));
+        normal=normalize(vNormal);
       `)
       .replace('#include <opaque_fragment>', `
         float edge=1.-saturate(dot(normal,geometryViewDir));
@@ -96,9 +89,7 @@ export function undercoat() {
     material, exposure,
     dispose() {
       material.dispose()
-      map.dispose()
-      normalMap.dispose()
-      roughnessMap.dispose()
+      grain.dispose()
     },
   }
 }

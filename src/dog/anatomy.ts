@@ -6,29 +6,6 @@ import { DetailedCoat, eye, nose } from './detail'
 const charcoal = 0x302d30, sable = 0x967353, tan = 0xc49768, cream = 0xf3e3c5, black = 0x181519
 const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Color(tan)
 
-export function body() {
-  const coat = new Coat()
-  // Hip to withers. Tuck the abdomen up behind the deep rib cage.
-  coat.loft([
-    [-0.115, 0, 0.014, 0.025, sable],
-    [-0.075, 0, 0.089, 0.106, sable],
-    [0.012, 0.005, 0.115, 0.125, tan],
-    [0.123, 0.014, 0.093, 0.105, sable],
-    [0.235, -0.004, 0.103, 0.134, sable],
-    [0.34, -0.011, 0.122, 0.157, tan],
-    [0.418, -0.004, 0.112, 0.154, tan],
-    [0.481, 0, 0.082, 0.128, cream],
-    [0.516, 0.016, 0.008, 0.018, cream],
-  ], 0.031, false, (p, n, c) => {
-    const brindle = noise(p.x * 24 + p.y * 14, p.z * 16)
-    const bib = smooth(0.29, 0.48, p.z + (brindle - 0.5) * 0.052)
-    c.lerp(dark, smooth(-0.15, 0.51, n.y + 0.13 * Math.cos(p.z * 17) + (brindle - 0.5) * 0.46))
-    c.lerp(pale, Math.max(smooth(-0.38, -0.8, n.y), bib * smooth(0.43, -0.12, n.y)))
-    c.multiplyScalar(0.82 + 0.31 * brindle)
-  }, true)
-  return coat
-}
-
 export function ruff() {
   const coat = new DetailedCoat(p => {
     const tuck = smooth(0.023, 0.013, Math.abs(p.y - 0.121))
@@ -162,42 +139,6 @@ export function jaw() {
   j.oval([0, -0.004, 0.063], [0.04, 0.009, 0.069], black, 0, 0, 0.35)
   j.oval([0, 0.002, 0.079], [0.027, 0.007, 0.061], 0xa65359, 0.065, 0, 0.43)
   return j
-}
-
-export function leg(front: boolean) {
-  const thigh = new Coat(), shin = new Coat(), ankle = new Coat(), paw = new Coat()
-  thigh.loft([
-    [0.083, 0, 0.026, 0.045, sable],
-    [0, 0, 0.062, front ? 0.081 : 0.103, sable],
-    [-0.085, 0, 0.058, front ? 0.066 : 0.092, tan],
-    [-0.166, 0, 0.037, 0.046, tan],
-    [-0.19, 0, 0.026, 0.026, tan],
-  ], 0.018, true, (p, n, c) => {
-    const cap = smooth(-0.118, 0.056, p.y + n.z * (front ? 0.023 : -0.035))
-    c.lerp(dark, cap * 0.8)
-    c.lerp(pale, smooth(0.68, 1, n.z) * (front ? 0.55 : 0.12))
-  })
-  shin.loft([
-    [0.03, 0, 0.025, 0.029, tan],
-    [0, 0, 0.037, 0.043, tan],
-    [-0.072, -0.006, 0.032, 0.039, tan],
-    [-0.164, 0, 0.021, 0.024, cream],
-    [-0.18, 0, 0.016, 0.016, cream],
-  ], 0.011, true)
-  ankle.loft([
-    [0.018, 0, 0.016, 0.017, 0xe7cfad],
-    [0.001, -0.004, 0.025, 0.027, 0xefdabc],
-    [-0.048, 0, 0.02, 0.022, cream],
-    [-0.084, 0.004, 0.026, 0.025, cream],
-    [-0.1, 0.006, 0.023, 0.021, 0xcdb696],
-  ], 0.006, true, undefined, false, { sides: 12, density: 0.54 })
-  paw.oval([0, 0, 0.016], [0.035, 0.029, 0.047], 0xe2ceb1, 0, 0, 0, [12, 8])
-  for (let i = -1.5; i <= 1.5; i++) {
-    const z = 0.054 - i * i * 0.006
-    paw.oval([i * 0.017, -0.01, z], [0.013, 0.019, 0.023], 0xdcc7a7, 0, 0, 0, [10, 8])
-    paw.tine([i * 0.017, -0.013, z + 0.01], [i * 0.017, -0.022, z + 0.03], 0.005, 0.001, 0x59473c)
-  }
-  return [thigh, shin, ankle, paw]
 }
 
 export function brush() {

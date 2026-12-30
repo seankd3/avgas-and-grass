@@ -26,9 +26,9 @@ const ready = (async () => {
   const response = await fetch('/wildlife/animals.bin')
   if (!response.ok || !response.body) throw Error('Missing animals')
   const all = new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
-  for (const grown of unpack(all)) {
-    if (grown.level) send(grown)
-    else close.set(grown.species, grown.mesh)
+  for (const { name: species, level, mesh } of unpack<Mammal>(all)) {
+    if (level) send({ species, level, mesh })
+    else close.set(species, mesh)
   }
 })()
 

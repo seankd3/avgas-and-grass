@@ -94,7 +94,8 @@ describe('a band on a trail', () => {
     expect(Math.abs(band[0].p.x - start)).toBeGreaterThan(30)
     wildlife.dispose()
     const ways = new Set<number>()
-    for (let i = 3; i < 60; i++)
+    // Some of the ground under this made-up trail is glacier, where no herd goes.
+    for (let i = 3; i < 160; i++)
       for (const a of populate(i, row.caribou, 18, { altitude: () => 388, trails: winding }, () => true)) if (a.travel) ways.add(Math.sign(Math.sin(a.yaw)))
     expect(ways.size).toBe(2)
   })

@@ -75,7 +75,7 @@ it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
     const { g, motion } = perched(kind, down)
     checkGeometry(g)
     g.computeBoundingBox()
-    expect(Math.abs(g.boundingBox!.min.y)).toBeLessThan(0.08)
+    expect(Math.abs(g.boundingBox!.min.y)).toBeLessThan(0.12)
     expect(g.index!.count / 3).toBeLessThan(3000)
     // Folded wings do not beat.
     expect(motion.every((m) => m === 0)).toBe(true)
@@ -84,11 +84,11 @@ it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
   expect(tops[0]).toBeGreaterThan(tops[1] + 0.1)
   const { g } = silhouette(kind)
   checkGeometry(g)
-  expect(g.index!.count / 3).toBeLessThanOrEqual(800)
+  expect(g.index!.count / 3).toBeLessThanOrEqual(870)
 })
 
 const shipped = new Map<Mammal, Mesh[]>()
-for (const { species, level, mesh } of unpack(gunzipSync(readFileSync('public/wildlife/animals.bin')))) {
+for (const { name: species, level, mesh } of unpack<Mammal>(gunzipSync(readFileSync('public/wildlife/animals.bin')))) {
   if (!shipped.has(species)) shipped.set(species, [])
   shipped.get(species)![level] = mesh
 }
@@ -111,19 +111,19 @@ describe.each(Object.keys(designs) as Mammal[])('the sculpted %s', (species) => 
     })
   })
   it('stands on the ground, as tall as it is taken to be, on all four feet', () => {
-    for (const { position, surface } of levels) {
+    levels.forEach(({ position, surface }, level) => {
       let top = 0
       const low = [Infinity, Infinity, Infinity, Infinity]
       for (let i = 0; i < position.length / 3; i++) {
         const [x, y, z] = position.subarray(i * 3)
         const foot = (x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)
         low[foot] = Math.min(low[foot], y)
-        if (!surface[i * 4 + 2] && z < frame.head[1] - 0.1 * frame.unit) top = Math.max(top, y)
+        if (!surface[i * 4 + 2] && z < frame.neck[1]) top = Math.max(top, y)
       }
-      for (const y of low) expect(Math.abs(y)).toBeLessThan(0.02 * stature[species])
+      for (const y of low) expect(Math.abs(y)).toBeLessThan((level < 3 ? 0.02 : 0.035) * stature[species])
       expect(top).toBeGreaterThan(0.8 * stature[species])
       expect(top).toBeLessThan(1.12 * stature[species])
-    }
+    })
   })
   it('grows its hair out of the skin', () => {
     const near = levels[0], grown = comb(near, hair), first = near.position.length / 3

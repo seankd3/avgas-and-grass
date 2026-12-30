@@ -209,7 +209,7 @@ export function perched(kind: Fowl, down: boolean) {
   // The neck rises in an S, or reaches down to feed.
   const [sz, , sw] = shoulder, foot = lift + sz * tilt, thick = look.body[look.body.length - 4][2], r = look.head.r
   const reach = neck + 0.25, path: Point[] = down
-    ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, r * 1.5, sz + 0.52 * reach]]
+    ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, Math.max(r * 1.5, look.bill.long), sz + 0.52 * reach]]
     : [[0, foot - 0.05, sz - 0.2], [0, foot + 0.12 * neck, sz + 0.12], [0, foot + 0.55 * neck, sz + 0.05], [0, foot + neck, sz + 0.1]]
   bird.sweep(path, [sw * 1.05, Math.max(thick, sw * 0.62), thick, Math.max(thick, r * 0.8)], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
   const [, hy, hz] = path[3], lean = down ? 1.15 : 0.12

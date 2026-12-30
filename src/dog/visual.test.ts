@@ -8,14 +8,11 @@ import { dogModel } from './model'
 
 it('fits the original single skinned draw and triangle budget with 16-bit indices', () => {
   const dog = dogModel()
-  const { geometry, skeleton, material } = dog.mesh
+  const { geometry, skeleton } = dog.mesh
   expect(skeleton.bones).toHaveLength(31)
   expect(geometry.groups).toHaveLength(0)
   expect(geometry.index!.array).toBeInstanceOf(Uint16Array)
   expect(geometry.index!.count / 3).toBeLessThanOrEqual(42905)
-  for (const map of [material.map, material.normalMap, material.roughnessMap]) {
-    expect(map!.image).toMatchObject({ width: 128, height: 128 })
-  }
   dog.dispose()
 })
 
@@ -59,13 +56,6 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
         #define USE_SKINNING
         #define DOUBLE_SIDED
         #define USE_COLOR
-        #define USE_MAP
-        #define USE_NORMALMAP
-        #define USE_NORMALMAP_TANGENTSPACE
-        #define USE_ROUGHNESSMAP
-        #define MAP_UV uv
-        #define NORMALMAP_UV uv
-        #define ROUGHNESSMAP_UV uv
         #define varying ${vertex ? 'out' : 'in'}
         #define attribute in
         uniform mat4 viewMatrix, modelMatrix, modelViewMatrix, projectionMatrix;

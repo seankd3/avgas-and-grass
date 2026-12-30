@@ -126,8 +126,9 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     // Reindeer lichen lies pale among the berries where it is cold and dry.
     const pale = kind === 1 && e.permafrost * (1 - e.wetness) > 1.35 - ripe
     const tone = mix(pale ? lichen : mix(green, turned, hue), mix(openSoil, woodSoil, smooth(.2, .6, canopy)), blend), light = .84 + .34 * vigour
+    // Devil's club has few and broad leaves. Spread any wider they would lie there like sheets.
     data.push(x, y, z, small * (w0 + w1 * vigour), small * (h0 + h1 * vigour * (.6 + .4 * ripe)), turn, own, reach,
-      dx / 2, dz / 2, tone[0] * light, tone[1] * light, tone[2] * light, shapeOf[kind], spread)
+      dx / 2, dz / 2, tone[0] * light, tone[1] * light, tone[2] * light, shapeOf[kind], shapeOf[kind] === club ? Math.min(.8, spread) : spread)
   }
   return bundle(data)
 }

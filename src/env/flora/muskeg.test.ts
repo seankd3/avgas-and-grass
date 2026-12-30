@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { blend, clamp, smooth } from '../../land'
 import terrain from '../terrain.ts?raw'
 import { muskegBog, muskegFloor, muskegPool } from './muskeg'
+import { flark } from './pools'
 
 type Vec2 = [number, number]
 type Vec4 = { r: number; g: number; b: number; a: number; rg: Vec2 }
@@ -168,4 +169,29 @@ it('leaves the strings out of parts of a bog, so it never looks ploughed', () =>
   }
   expect(ribbed).toBeGreaterThan(20)
   expect(plain).toBeGreaterThan(20)
+})
+
+it('lets plants know of the same pools that are painted', () => {
+  let wet = 0, dry = 0
+  for (let k = 0; k < 4000; k++) {
+    // Evenly spread over all that matters, mostly where pools can be.
+    const at = (n: number, low: number, high: number) => low + (high - low) * ((k * n + .5) % 1)
+    const x = at(.7549, -4000, 4000), z = at(.5698, -4000, 4000), y = at(.8192, 0, 160)
+    const broad = at(.6711, .42, .8), rough = at(.5497, .25, .75), grain = at(.4503, .25, .75), slope = at(.3688, .994, 1)
+    const drainage = at(.3027, .4, 1), moisture = at(.2481, .4, 1), shore = at(.2036, 15, 90), toe = shore + at(.167, -4, 4)
+    const field = at(.137, 20, 200), canopy = at(.1124, 0, .15)
+    const mine = flark({ x, z, y, broad, rough, grain, slope, drainage, moisture, shore, toe, dry: field, canopy })
+    const painted = evalMuskeg(true, {
+      p: [x, z], h: y, broad: v4(.5, .5, broad), rough: v4(.5, .5, rough), grain: v4(.5, .5, grain), slope, drainage, hollowGround: 0,
+      water: v4(0, moisture), land: { x: shore, y: 250, z: canopy, w: 0 }, toe, strip: { x: field, y: 0, z: 1e-9, w: 0 },
+    }).pool
+    expect(Math.abs(mine - painted)).toBeLessThan(1e-6)
+    if (painted > .1) wet++
+    else dry++
+  }
+  expect(wet).toBeGreaterThan(100)
+  expect(dry).toBeGreaterThan(100)
+  // What goes into it: the scales of the noise, and how wet the ground is taken to be.
+  for (const read of ['smoothstep(48.,250.,ground.y)', 'mix(vec2(.38,-.69),vec2(.16,-.11),upland)', 'vec2(51.,-65.)*(broad.b-.5)*upland', 'vec2(7.9,-5.6)*(rough.b-.5)', 'textureGrad(field,st/1610.', 'textureGrad(field,(st+drift)/171.', 'habitat/vec2(24.7,38.9)', 'land.x+8.*(rough.b-.5)+3.*(grain.b-.38)',
+    '.54*rough.b+.46*broad.b+.26*hollowGround-.22*south', 'mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region)']) expect(terrain).toContain(read)
 })

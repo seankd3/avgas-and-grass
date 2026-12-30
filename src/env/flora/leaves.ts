@@ -38,16 +38,21 @@ export const leafShapes = /* glsl */ `
     return vec3(inside,height,vein);
   }
 
-  // Many leaves over one far piece, two deep and each turned its own way.
-  vec4 palmCrowd(vec2 at, float pixel) {
+  // A leaf too small to show its lobes: a spot that stops as much light.
+  float palmSpot(vec2 p) { return .58-length(p-vec2(.12,0.)); }
+
+  // Many leaves over one far piece, two deep and each turned its own way. They
+  // end raggedly inside the piece, so that no edge of it is ever seen.
+  vec4 palmCrowd(vec2 at, float pixel, float blur) {
     vec4 best=vec4(-1.,.5,0.,.5);
     for(int layer=0;layer<2;layer++) {
-      vec2 grid=1.65*at+vec2(5.5)+.5*float(layer), cell=floor(grid);
+      vec2 grid=1.9*at+vec2(5.5)+.5*float(layer), cell=floor(grid);
       float own=leafLot(cell.x+3.*float(layer),cell.y), turn=6.283*fract(own*7.7);
       vec2 p=2.*(grid-cell-.5)-.35*vec2(fract(own*13.3)-.5,fract(own*29.7)-.5);
-      if(length(cell-vec2(5.)-.5*float(layer))>1.9-own) continue;
+      if(length(cell-vec2(5.)-.5*float(layer))>1.75-.65*own) continue;
       p=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*p*(1.02+.5*fract(own*3.1))+vec2(.2,0.);
-      vec3 leaf=palmLeaf(p,own,3.3*pixel);
+      vec3 leaf=blur<1. ? palmLeaf(p,own,pixel) : vec3(0.,.5,0.);
+      leaf.x=mix(leaf.x,palmSpot(p),blur);
       if(leaf.x>best.x) best=vec4(leaf,own-.35*float(layer));
       if(best.x>0.) break;
     }

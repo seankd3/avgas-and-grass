@@ -309,7 +309,16 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         beds.fresh.delete(id)
         const cx = (l.i + .5) * every, cz = (l.j + .5) * every, buffer = instances.array
         let n = 0
-        l.whole = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), ({ data }) => {
+        l.whole = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), ({ data }, i, j) => {
+          if (!data.length) return
+          const west = i * pitch - cx, north = j * pitch - cz, east = west + pitch, south = north + pitch
+          if (Math.max(west, -east, 0) ** 2 + Math.max(north, -south, 0) ** 2 > visible2) return
+          // Most plots lie wholly in sight.
+          if (Math.max(east, -west) ** 2 + Math.max(south, -north) ** 2 < visible2) {
+            buffer.set(data, n)
+            n += data.length
+            return
+          }
           for (let k = 0; k < data.length; k += stride) {
             const dx = data[k] - cx, dz = data[k + 2] - cz
             if (dx * dx + dz * dz > visible2) continue
@@ -332,7 +341,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return l
   }
   const layers = grassLayers.map(layer), [fine, ...others] = layers, low = layers.slice(0, 3), high = layers.slice(3)
-  let turn = 0
+  const turns = [0, 0]
   fine.mesh.add(...others.map(l => l.mesh))
   fine.mesh.visible = false
   scene.add(fine.mesh)
@@ -356,13 +365,13 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     if (land !== region) for (const l of layers) l.i = NaN
     land = region
     for (const l of layers) if (range > l.reach) l.clear()
-    for (const l of low) if (range <= l.reach && l.due(eye)) l.gather(eye)
-    // One layer of the tall grass a frame. A walk would stumble over all of them at once.
-    for (let k = 0; k < high.length; k++) {
-      const l = high[(turn + k) % high.length]
+    // One layer of the short grass and one of the tall a frame. A walk would stumble over all of them at once.
+    for (const [q, some] of [low, high].entries()) for (let k = 0; k < some.length; k++) {
+      const l = some[(turns[q] + k) % some.length]
       if (range > l.reach || !l.due(eye)) continue
       l.gather(eye)
-      turn = (turn + k + 1) % high.length
+      if (!q && !beds.remote) continue
+      turns[q] = (turns[q] + k + 1) % some.length
       break
     }
     beds.send(eye)

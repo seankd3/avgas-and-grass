@@ -76,8 +76,8 @@ export function groundPlots(
             dz = matrices[base + 14] - cz
           if (dx * dx + dy * dy + dz * dz <= limit2) {
             const mesh = allMeshes[meshIdx[k]]
-            const dst = mesh.count++ * 16
-            ;(mesh.instanceMatrix.array as Float32Array).set(matrices.subarray(base, base + 16), dst)
+            const array = mesh.instanceMatrix.array, dst = mesh.count++ * 16
+            for (let c = 0; c < 16; c++) array[dst + c] = matrices[base + c]
           }
         }
       })

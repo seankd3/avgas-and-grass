@@ -14,10 +14,12 @@ type Order = Request & {
   reach: number
   settle: (result: object) => void
   drop: () => void
+  /** The worker could not lay it out. */
+  fail: () => void
 }
 
 let worker: Worker | undefined, jobs: ReturnType<typeof lanes<Order>> | undefined, broken = false
-const clients = new Set<() => void>(), orders = new Set<Order>()
+const clients = new Set<() => void>(), orders = new Set<Order>(), sent = new Set<Order>()
 let first: object | undefined
 /** Plots at the worker at a time, and where the eye last was. */
 const most = 12, eye = { x: NaN, z: NaN }
@@ -29,8 +31,12 @@ function open() {
   if (first) worker.postMessage(first)
   worker.onmessage = ({ data }: MessageEvent<{ id: number; failed?: boolean }>) => {
     jobs!.settle(data)?.settle(data)
-    // Keep it at work between frames too, a handful of plots at a time.
-    if (jobs!.size <= most / 2) dispatch()
+    for (const order of sent) if (!jobs!.has(order)) {
+      sent.delete(order)
+      if (data.failed) order.fail()
+    }
+    // Keep it at work between frames too.
+    dispatch()
   }
   worker.onerror = () => {
     broken = true
@@ -44,6 +50,7 @@ function close() {
   discharge(worker)?.terminate()
   worker = jobs = undefined
   orders.clear()
+  sent.clear()
 }
 
 /** What the plants of the ground cover need to know of their own shapes. */
@@ -54,7 +61,8 @@ export function sendFootprints(prints: Float32Array[]) {
 
 function dispatch() {
   const { x, z } = eye, near: { order: Order; range: number }[] = [], free = most - jobs!.size
-  if (!orders.size || !free) return
+  // Going through what is asked for is worth it for a handful of plots, not for one.
+  if (!orders.size || free < most / 2) return
   for (const order of orders) {
     const range = Math.max(Math.abs((order.i + .5) * order.pitch - x), Math.abs((order.j + .5) * order.pitch - z))
     // Passed by since it was asked for.
@@ -70,7 +78,10 @@ function dispatch() {
   }
   for (const { order } of near) {
     const { kind, i, j, layer } = order
-    if (jobs!.send(order, { kind, i, j, layer })) orders.delete(order)
+    if (jobs!.send(order, { kind, i, j, layer })) {
+      orders.delete(order)
+      sent.add(order)
+    }
   }
 }
 
@@ -97,11 +108,19 @@ export function nursery<R extends object>(kind: Kind, local: (i: number, j: numb
       if (!worker) return local(i, j, layer)
       const plot = empty(), size = pitch(layer)
       awaited.add(plot)
-      orders.add({
+      let tries = 0
+      const order: Order = {
         kind, i, j, layer, pitch: size, reach: reach(layer),
         drop() {
           awaited.delete(plot)
           dropped.add(plot)
+        },
+        fail() {
+          if (!awaited.has(plot)) return
+          // Once more, and then the ground stays bare until the eye has been elsewhere.
+          if (!tries++) return void orders.add(order)
+          awaited.delete(plot)
+          back?.()
         },
         settle(result) {
           // Not wanted any more.
@@ -112,7 +131,8 @@ export function nursery<R extends object>(kind: Kind, local: (i: number, j: numb
           fresh.add(layer)
           back?.()
         },
-      })
+      }
+      orders.add(order)
       return plot
     },
     /** Once a frame: hand over the plots nearest to the eye. */

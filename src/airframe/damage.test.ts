@@ -156,3 +156,35 @@ it('carries tape over a crease without the skin standing through it', () => {
   }
   expect(hits).toBeGreaterThan(40)
 })
+
+it('shoves the panel, its needles and the dash back together, and spares the cage', () => {
+  const root = new T.Group(), body = new T.Group(), needle = new T.Group(), gps = new T.Group(), bracket = new T.Group()
+  const face = new T.Mesh(new T.BoxGeometry(0.02, 0.02, 0.002).toNonIndexed().translate(0.2, 0.449, -0.565), new T.MeshStandardMaterial())
+  const header = new T.Mesh(new T.BoxGeometry(0.78, 0.02, 0.02).toNonIndexed().translate(0, 1.014, -0.563), new T.MeshStandardMaterial())
+  body.add(face, header)
+  needle.position.set(0.2, 0.449, -0.565)
+  needle.userData.interior = true
+  bracket.add(new T.Mesh(new T.BoxGeometry(0.1, 0.1, 0.02).translate(-0.3, 0.55, -0.5)))
+  gps.add(bracket)
+  root.add(body, needle, gps)
+  const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never), p = new Plane()
+  const centre = (mesh: T.Mesh) => new T.Box3().setFromBufferAttribute(mesh.geometry.getAttribute('position') as T.BufferAttribute).getCenter(new T.Vector3())
+  const pinned = () => needle.getWorldPosition(new T.Vector3()).distanceTo(centre(face))
+  p.damage = intact()
+  view.update(p, 1)
+  expect(pinned()).toBeLessThan(1e-3)
+  p.damage.crush.nose = 1.35
+  p.damage.dents.push({ at: [0.1, 1.16, 0], dir: [0, -1, 0], depth: 0.6, radius: 0.6 })
+  view.update(p, 1)
+  expect(centre(face).z).toBeGreaterThan(-0.46)
+  expect(pinned()).toBeLessThan(2e-3) // the needle still turns on its own dial
+  expect(bracket.position.length()).toBeGreaterThan(0.05)
+  // The roof comes down, but not onto the pilot's lap.
+  expect(centre(header).y).toBeLessThan(0.98)
+  expect(centre(header).y).toBeGreaterThan(0.85)
+  p.damage = intact()
+  view.update(p, 1)
+  expect(centre(face).z).toBeCloseTo(-0.565, 5)
+  expect(pinned()).toBeLessThan(1e-3)
+  expect(bracket.position.length()).toBeLessThan(1e-6)
+})

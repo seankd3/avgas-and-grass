@@ -175,17 +175,18 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     return smooth(0.397, 0.386, Math.abs(x)) * smooth(-0.3, -0.21, up) * smooth(0.44, 0.33, up) * smooth(-0.32, -0.05, off) * smooth(0.15, 0.08, off)
   }
   let shoved = 0
-  const skew = new T.Quaternion(), still = new T.Quaternion()
-  const shoveTo = (hard: number, x: number, y: number, z: number, out: T.Vector3) => {
-    skew.setFromEuler(new T.Euler(-0.2 * hard, 0.06 * hard, 0.085 * hard))
+  const still = new T.Quaternion(), knocked = new T.Quaternion()
+  const skewed = (hard: number) => new T.Quaternion().setFromEuler(new T.Euler(-0.28 * hard, 0.08 * hard, 0.13 * hard))
+  const shoveTo = (hard: number, skew: T.Quaternion, x: number, y: number, z: number, out: T.Vector3) => {
     out.set(x, y, z).sub(seat).applyQuaternion(skew).add(seat)
     out.x += 0.015 * hard
-    out.y -= 0.045 * hard
-    out.z += 0.13 * hard
+    out.y -= 0.05 * hard
+    out.z += 0.16 * hard
     return out.sub(a.set(x, y, z)).multiplyScalar(fascia(x, y, z))
   }
   const to = new T.Vector3(), from = new T.Vector3()
   function shove(hard: number) {
+    const now = skewed(hard), was = skewed(shoved)
     for (const s of skins) {
       if (!s.box.intersectsBox(cage)) continue
       const pos = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
@@ -194,7 +195,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       for (let i = 0; i < rest.length; i += 3) {
         const x = rest[i], y = rest[i + 1], z = rest[i + 2]
         if (z > -0.2 || z < -1 || y < 0.1 || y > 1 || Math.abs(x) > 0.397 || fascia(x, y, z) <= 0) continue
-        shoveTo(hard, x, y, z, to).sub(shoveTo(shoved, x, y, z, from))
+        shoveTo(hard, now, x, y, z, to).sub(shoveTo(shoved, was, x, y, z, from))
         arr[i] += to.x
         arr[i + 1] += to.y
         arr[i + 2] += to.z
@@ -232,13 +233,13 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       if (o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved') continue
       if (o.userData.interior) add(o, false)
       else if (o.type === 'Group' && !o.position.lengthSq())
-        for (const part of o.children) if (box.setFromObject(part).isEmpty() || fascia(...root.worldToLocal(box.getCenter(from)).toArray()) > 0.3) add(part, true)
+        for (const part of o.children) if (!box.setFromObject(part).isEmpty() && fascia(...root.worldToLocal(box.getCenter(from)).toArray()) > 0.3) add(part, true)
     }
+    const skew = skewed(shoved)
     for (const { frame, at, loose } of carriers.values()) {
       const w = fascia(at.x, at.y, at.z)
-      skew.setFromEuler(new T.Euler(-0.2 * shoved, 0.06 * shoved, 0.085 * shoved))
       frame.quaternion.slerpQuaternions(still, skew, w)
-      if (loose) frame.quaternion.multiply(skew.setFromEuler(new T.Euler(0.12 * shoved * w, -0.16 * shoved * w, 0.42 * shoved * w)))
+      if (loose) frame.quaternion.multiply(knocked.setFromEuler(new T.Euler(0.12 * shoved * w, -0.16 * shoved * w, 0.42 * shoved * w)))
       // Turned about its own middle, then moved with the place it stood.
       v.set(0, 0, 0)
       for (const dent of d.dents) {
@@ -246,7 +247,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         toModel(dent.dir, push).normalize()
         crush(at.x, at.y, at.z, spread(dent, dent.depth), dent.depth, 1, v)
       }
-      v.add(shoveTo(shoved, at.x, at.y, at.z, to))
+      v.add(shoveTo(shoved, skew, at.x, at.y, at.z, to))
       if (loose) v.y -= 0.03 * shoved * w
       frame.position.copy(at).add(v).sub(from.copy(at).applyQuaternion(frame.quaternion))
     }
@@ -542,7 +543,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   cracks.lineCap = cracks.lineJoin = 'round'
   const stroke = (from: number[], to: number[], wide: number) => {
     const lit = Math.abs(Math.sin(Math.atan2(to[1] - from[1], to[0] - from[0]) * 1.5 + 0.7)) ** 1.6
-    for (const [off, ink, w] of [[1.3, `rgba(16,22,24,${0.2 + 0.22 * lit})`, wide], [0, `rgba(238,244,248,${0.13 + 0.8 * lit})`, wide * (0.55 + 0.6 * lit)]] as const) {
+    for (const [off, ink, w] of [[1.6, `rgba(14,20,22,${0.3 + 0.25 * lit})`, wide * 1.3], [0, `rgba(246,250,252,${0.3 + 0.7 * lit})`, wide * (0.6 + 0.9 * lit)]] as const) {
       cracks.strokeStyle = ink
       cracks.lineWidth = w
       cracks.beginPath()
@@ -558,7 +559,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       turn = turn * 0.8 + (rng() - 0.5) * 0.09
       angle += turn * 0.5 + bend * step
       const next = [x + Math.cos(angle) * step, y + Math.sin(angle) * step]
-      stroke([x, y], next, 0.7 + wide * left)
+      stroke([x, y], next, 1 + wide * left)
       ;[x, y] = next
       gone += step
       path.push(next)
@@ -568,15 +569,15 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   }
   const star = (cx: number, cy: number, n: number, reach: number) => {
     const turn = rng() * 6
-    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.5 * rng()) / n) * 2 * Math.PI, reach * (0.35 + 1.1 * rng() ** 1.4), 1.9, 2))
+    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.5 * rng()) / n) * 2 * Math.PI, reach * (0.35 + 1.1 * rng() ** 1.4), 2.6, 2))
     // Short arcs join neighbouring runs, and the plastic is crazed and chalky under the blow itself.
     for (const at of [3, 6, 10, 16])
       for (let i = 0; i < n; i++) {
         const a = runs[i][at + Math.floor(rng() * 3)], b = runs[(i + 1) % n][at + Math.floor(rng() * 3)]
         if (!a || !b || rng() < 0.12 * at ** 0.6) continue
         const m = [(a[0] + b[0]) / 2 + 0.12 * ((a[0] + b[0]) / 2 - cx), (a[1] + b[1]) / 2 + 0.12 * ((a[1] + b[1]) / 2 - cy)]
-        stroke(a, m, 1)
-        stroke(m, b, 1)
+        stroke(a, m, 1.7)
+        stroke(m, b, 1.7)
       }
     for (let i = 0; i < 90; i++) {
       const a = rng() * 7, r = 46 * rng() ** 1.8, l = 2 + 7 * rng()

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { damageView } from './damage'
+import { cloth } from './finish'
 import { Plane } from '../flight'
 import { intact } from '../sim/damage'
 
@@ -19,7 +20,7 @@ function airplane() {
   prop.add(new T.Mesh(new T.BoxGeometry(0.1, 1.9, 0.02).toNonIndexed()))
   hub.position.set(0, 0.034, -2.101)
   hub.add(prop)
-  const nose = new T.Mesh(new T.SphereGeometry(0.4, 48, 48).toNonIndexed())
+  const nose = new T.Mesh(new T.SphereGeometry(0.4, 48, 48).toNonIndexed(), new T.MeshStandardMaterial({ name: cloth }))
   nose.geometry.scale(1, 1, 2).translate(0, -0.1, -1.2)
   body.add(nose)
   root.add(body, hub)
@@ -67,21 +68,91 @@ it('ends the same however slowly a dent deepens', () => {
   for (let i = 0; i < once.length; i++) expect(Math.abs(once[i] - slowly[i])).toBeLessThan(1e-5)
 })
 
+/** The whole way round, a strip's triangles face the way its skin does. */
+function facesOut({ geometry: { attributes: { position, normal }, index } }: T.Mesh) {
+  const n = new T.Vector3()
+  let area = 0
+  for (let i = 0; i < index!.count; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(position, index!.getX(i + k)))
+    const facing = b.sub(a).cross(c.sub(a)).dot(n.fromBufferAttribute(normal, index!.getX(i))) / 2
+    expect(facing).toBeGreaterThan(-1e-7)
+    area += facing
+  }
+  return area
+}
+
 it('rubs the tape down onto the skin, however the skin curves', () => {
   const { root, view } = airplane(), p = new Plane()
   p.damage = intact()
   for (const side of [-1, 1]) p.damage.tears.push({ at: [1.2, -0.1, side * 0.36], size: 0.4, taped: true })
-  view.update(p, 1)
   const strips = root.getObjectByName('Damage: tears')!.children as T.Mesh[]
+  // One tear a frame, so a crash that tears many never holds a frame up.
+  view.update(p, 1)
+  expect(strips).toHaveLength(2)
+  const first = strips[0]
+  view.update(p, 1)
   expect(strips).toHaveLength(4)
-  const v = new T.Vector3(), n = new T.Vector3()
-  for (const { geometry: { attributes: { position, normal }, index } } of strips) {
+  expect(strips[0]).toBe(first)
+  const v = new T.Vector3()
+  for (const piece of strips) {
+    const { position } = piece.geometry.attributes
     for (let i = 0; i < position.count; i++) {
       v.fromBufferAttribute(position, i).sub(new T.Vector3(0, -0.1, -1.2)).divide(new T.Vector3(1, 1, 2))
       expect(Math.abs(v.length() - 0.4)).toBeLessThan(0.006)
     }
-    // Both sides are wound to face out, so the light falls on them.
-    const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(position, index!.getX(k)))
-    expect(b.sub(a).cross(c.sub(a)).dot(n.fromBufferAttribute(normal, index!.getX(0)))).toBeGreaterThan(0)
+    expect(facesOut(piece)).toBeGreaterThan(0.01)
   }
+  // Repaired in the shop, nothing is left of it.
+  p.damage = intact()
+  view.update(p, 1)
+  expect(strips).toHaveLength(0)
+})
+
+it('cuts tape off at the edge of the cloth and lays none on the fittings', () => {
+  // Panels of cloth that end 0.05 m aft of each tear, with a metal plate standing over one corner.
+  const root = new T.Group(), body = new T.Group()
+  const sheet = (g: T.BufferGeometry, name: string, x: number, y: number, z: number) =>
+    body.add(new T.Mesh(g.toNonIndexed().translate(x, y, z), new T.MeshStandardMaterial({ name })))
+  sheet(new T.PlaneGeometry(8, 1).rotateX(-Math.PI / 2), cloth, 0, 1.1, -0.45)
+  sheet(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), '', 3.1, 1.15, -0.45)
+  for (const s of [-1, 1]) sheet(new T.PlaneGeometry(1, 1).rotateY((s * Math.PI) / 2), cloth, s * 0.3, 0, 1.55)
+  const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never), p = new Plane()
+  p.damage = intact()
+  // Turned three ways, on both wings and both sides.
+  for (let n = 0; n < 12; n++) {
+    const s = n % 2 ? 1 : -1
+    p.damage.tears.push({ at: n % 4 < 2 ? [0, 1.12, s * (2 + 0.1 * n)] : [-2, 0, s * 0.36], size: 0.4, taped: true })
+  }
+  for (let n = 0; n < 12; n++) view.update(p, 1)
+  const strips = root.getObjectByName('Damage: tears')!.children as T.Mesh[]
+  expect(strips).toHaveLength(24)
+  for (const piece of strips) {
+    piece.geometry.computeBoundingBox()
+    const { min, max } = piece.geometry.boundingBox!, wing = min.y > 1
+    expect(facesOut(piece)).toBeGreaterThan(0.01)
+    if (wing) expect(max.y).toBeLessThan(1.106), expect(max.z).toBeLessThan(0.0501)
+    else expect(Math.max(-min.x, max.x)).toBeLessThan(0.306), expect(max.z).toBeLessThan(2.0501)
+  }
+})
+
+it('carries tape over a crease without the skin standing through it', () => {
+  const root = new T.Group(), body = new T.Group(), ridge = 0.013
+  for (const s of [-1, 1]) {
+    const slope = new T.PlaneGeometry(8, 1).rotateX(-Math.PI / 2).translate(0, 0, s * 0.5).toNonIndexed()
+    const { position } = slope.attributes
+    for (let i = 0; i < position.count; i++) position.setXYZ(i, position.getX(i), 1.1 - 0.2 * Math.abs(position.getZ(i)), position.getZ(i) + ridge)
+    body.add(new T.Mesh(slope, new T.MeshStandardMaterial({ name: cloth })))
+  }
+  const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never), p = new Plane()
+  p.damage = intact()
+  p.damage.tears.push({ at: [0, 1.1, 2], size: 0.4, taped: true })
+  view.update(p, 1)
+  const strips = root.getObjectByName('Damage: tears')!.children
+  const down = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0))
+  let hits = 0
+  for (let x = 1.8; x < 2.2; x += 0.003) {
+    down.ray.origin.set(x, 2, ridge)
+    for (const { point } of down.intersectObjects(strips)) hits++, expect(point.y).toBeGreaterThan(1.1)
+  }
+  expect(hits).toBeGreaterThan(40)
 })

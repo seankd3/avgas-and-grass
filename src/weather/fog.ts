@@ -289,7 +289,9 @@ export const air = /* glsl */ `
     float trans=1.;
     float tWeight=0., tAccum=0.;
     float extinction=wxSheetExtinction(wxHaze.y);
-    float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
+    // Deep in the cloud the steps start at the eye and draw no edges. There, on the move, a wide
+    // spread would only show as grain.
+    float g=.5+mix(.2,1.,smoothstep(0.,150.,span.x))*(fract(fineGrain(gl_FragCoord.xy)+wxJitter)-.5);
     // Cross the ragged face in a few steps, however shallow the ray, but never outrun what the eye
     // can tell apart close by. Range over the whole step, or every ray cuts the same shells and
     // draws their edges as combed lines.

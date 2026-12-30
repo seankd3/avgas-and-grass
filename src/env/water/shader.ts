@@ -383,16 +383,18 @@ export const fragmentShader = /* glsl */ `
     vec2 size = vec2(textureSize(tDiffuse,0));
     // A facet that leans by an angle turns the ray by twice that, up and down
     // in full and sideways by the sine of its height. So lights stand in columns.
-    float reach = 2.*dist*away*sqrt(scattered), w = max(.001,mirror.w+away*turn.w);
+    float reach = dist*away, lean = 2.*sqrt(scattered), w = max(.001,mirror.w+away*turn.w);
     float s = max(0.,ray.y), c = sqrt(max(0.,1.-s*s));
     vec4 up = textureMatrix*vec4(toEye.x*s,-toEye.y*s,c,0.)*reach;
     vec4 side = textureMatrix*vec4(-toEye.y*s,-toEye.x*s,0.,0.)*reach;
-    vec2 u = (up.xy-uv*up.w)/w*size, v = (side.xy-uv*side.w)/w*size;
+    vec2 u = (up.xy-uv*up.w)/w*size, v = (side.xy-uv*side.w)/w*size*lean;
+    vec2 lift = u*c/max(.000001,dot(u,u));
+    u *= lean;
     // Water at another height than the mirror can only borrow its colours.
     float other = exp2(min(3.,.12*max(0.,abs(world.y-mirrorLevel)-2.)))-1.;
     vec3 spread = .3*vec3(mirrorX.x*mirrorX.x+mirrorY.x*mirrorY.x,mirrorX.x*mirrorX.y+mirrorY.x*mirrorY.y,mirrorX.y*mirrorX.y+mirrorY.y*mirrorY.y)
       + vec3(u.x*u.x+v.x*v.x,u.x*u.y+v.x*v.y,u.y*u.y+v.y*v.y)+other*other*vec3(1.,0.,1.);
-    return mirrorOver(uv,spread);
+    return mirrorOver(uv,spread,s,lift);
   }
 
   vec4 surface(vec3 view, float dist, float depth, vec4 reach, float depthPixel, float grade, vec2 pDx, vec2 pDy, vec2 depthGrad){
@@ -581,10 +583,12 @@ export const fragmentShader = /* glsl */ `
     float fresnel = filmFresnel(view,facing,path)*openWater;
 
     // Project the change in reflection direction through the cached mirror
-    // camera with a smooth rounded horizon clamp and wave-trough darkening.
+    // camera. The back of a wave throws some rays down onto the next wave, which
+    // sends them up again. Held at the horizon instead, they would all show the
+    // same pale strip of far beach.
     vec3 reflected = reflect(-view,facing);
-    float knee = max(0., .016 - abs(reflected.y - .007));
-    vec3 upward = vec3(reflected.x, max(reflected.y, .007) + 15.625 * knee * knee, reflected.z);
+    float dip = reflected.y*(reflected.y<0. ? 1.6 : 1.);
+    vec3 upward = vec3(reflected.x,sqrt(dip*dip+.00015),reflected.z);
     vec3 rawSky = mirrorSky(view, upward, toEye, scattered, dist);
     float fast = smoothstep(.28,1.9,speed);
     float escape = smoothstep(-.067,.072,reflected.y);

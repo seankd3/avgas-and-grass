@@ -10,7 +10,7 @@ import { sward } from './flora/sward'
 import { PlantWind } from './flora/wind'
 import { branchMaterial } from './forest'
 import { shoulders } from './shoulders'
-import { capLib, laySnow, snowUniforms, trodLib } from './snowCover'
+import { capLib, laySnow, Load, loaded, snowUniforms, trodLib } from './snowCover'
 import { understory } from './understory'
 import { weather } from './weather'
 
@@ -99,4 +99,40 @@ it('compiles every plant, log and rock with the weather, and gives them the one 
     validate(instance + tint + color + shader.vertexShader, 'precision highp sampler2DArray;\n' + lights + defines, 'vert')
     validate(shader.fragmentShader, 'precision highp sampler2DArray;\n' + lights + defines, 'frag')
   }
+})
+
+it('snows on the airplane while it stands, blows it clean on the roll and thaws it with the ground', () => {
+  const load = new Load(), air = { lying: { x: 0 }, slush: 0, speed: 0 }, run = (seconds: number) => {
+    for (let i = 0; i < seconds * 60; i++) load.update(air, 1 / 60)
+  }
+  run(1)
+  expect(load.uniform.value).toBe(0)
+  // A storm slept through lies as deep on the wing as on the ramp.
+  air.lying.x = 0.1
+  run(1)
+  expect(load.uniform.value).toBeCloseTo(0.1)
+  air.lying.x = 0.05
+  run(1)
+  expect(load.uniform.value).toBeCloseTo(0.05)
+  air.speed = 1.5
+  run(20)
+  expect(load.uniform.value).toBeCloseTo(0.05)
+  air.speed = 20
+  run(20)
+  expect(load.uniform.value).toBeLessThan(0.0005)
+  // Back on snowy ground under a clear sky it stays clean. A shower dusts it again.
+  air.speed = 0
+  run(30)
+  expect(load.uniform.value).toBeLessThan(0.0005)
+  air.slush = 1
+  run(30)
+  expect(load.uniform.value).toBeGreaterThan(0.01)
+})
+
+it('keeps the snow on every paint made from an outer paint', () => {
+  const paint = loaded(new T.MeshPhysicalMaterial()), copy = paint.clone().clone()
+  const shader = { uniforms: {}, fragmentShader: '#include <lights_physical_fragment>', vertexShader: '' }
+  copy.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms, {} as T.WebGLRenderer)
+  expect(shader.fragmentShader).toContain('wxPowder')
+  expect(copy.customProgramCacheKey()).toBe(paint.customProgramCacheKey())
 })

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
+import { loaded } from '../env/snowCover'
 import { random } from '../land'
 
 // One static, low-frequency reflection for the walkaround. Unlike the cabin's
@@ -178,7 +179,7 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   // Fabric and metal share the colour. The difference is in the surface:
   // enamel on formed metal is hard and glossy under a sharp clearcoat, doped
   // fabric is satin with no separate coat.
-  const enamel = fogged(cabin.yellow)
+  const enamel = loaded(fogged(cabin.yellow))
   enamel.color.setHex(0xffb012)
   enamel.envMap = envMap
   enamel.envMapIntensity = 1
@@ -201,7 +202,7 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   linen.normalMap = weave.normal
   // Exterior fittings see the same sky as the enamel. Preserve the cabin's
   // warm window reflections on the cockpit controls and the inside glass.
-  const metal = fogged(cabin.metal), rim = fogged(cabin.rim), glass = glazing(envMap),
+  const metal = loaded(fogged(cabin.metal)), rim = fogged(cabin.rim), glass = glazing(envMap),
     polish = fogged(cabin.polish)
   metal.envMap = rim.envMap = polish.envMap = envMap
   polish.roughnessMap = null
@@ -217,8 +218,8 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     metal,
     rim,
     seal: fogged(cabin.seal),
-    rubber: fogged(cabin.rubber),
-    red: fogged(cabin.red),
+    rubber: loaded(fogged(cabin.rubber)),
+    red: loaded(fogged(cabin.red)),
     glass,
     polish,
     linen,

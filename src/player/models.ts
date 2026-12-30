@@ -166,6 +166,8 @@ export function materials() {
     red = chipped('#9b291a')
   const std = (o: T.MeshStandardMaterialParameters) =>
     new T.MeshStandardMaterial({ envMap: env, envMapIntensity: 1, ...o })
+  // The kit that stands about outdoors is snowed on like timber and roofs (src/env/snowCover.ts).
+  const snowy = { userData: { snowCap: 'true' } }
   const m = {
     env,
     blued: std({ ...steel, vertexColors: true, metalness: 0.88, roughness: 0.47, envMapIntensity: 1.45 }),
@@ -189,6 +191,7 @@ export function materials() {
     glove: gloveFinish(),
     fabric: finish(true),
     olive: std({
+      ...snowy,
       map: olive,
       bumpMap: olive,
       bumpScale: 0.001,
@@ -198,6 +201,7 @@ export function materials() {
     }),
     stencil: std({ metalness: 0.3, roughness: 0.6, map: stencil }),
     red: std({
+      ...snowy,
       map: red,
       bumpMap: red,
       bumpScale: 0.001,
@@ -206,9 +210,9 @@ export function materials() {
       roughnessMap: grain,
     }),
     chrome: std({ color: 0xdadada, metalness: 0.89, roughness: 0.38, roughnessMap: grain }),
-    pine: std({ map: planks, bumpMap: planks, bumpScale: 0.0014, roughness: 0.82, roughnessMap: grain }),
+    pine: std({ ...snowy, map: planks, bumpMap: planks, bumpScale: 0.0014, roughness: 0.82, roughnessMap: grain }),
     batten: std({ color: 0x6d4f2e, roughness: 0.85, roughnessMap: grain }),
-    tarp: std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
+    tarp: std({ ...snowy, color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
     flash: new T.MeshBasicMaterial({
       color: 0xffddac,
       forceSinglePass: true,

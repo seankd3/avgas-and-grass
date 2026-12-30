@@ -159,6 +159,8 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
       uniform vec4 lanes[6], drift;
       uniform vec2 turning;
       uniform vec3 light;
+      uniform float close;
+      ${glslHeights}
       varying vec3 ray;
       varying vec4 land;
       ${sceneZ}
@@ -198,14 +200,21 @@ export function blowingSnow(layers: SoftLayers, weather: Atmosphere & { incident
         vec3 d=normalize(ray), ahead=-vec3(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z);
         // Everything here is measured from the eye. Whatever is drawn at this pixel ends the line.
         float end=useSceneDepth>.5 ? sceneZ()/max(.01,dot(d,ahead)) : land.x/min(d.y,-.001);
+        // The snow runs over the ground under whatever ends the line, which may be a tree far short of the disc.
+        vec2 under=land.xy;
+        if(end*length(d.xz)<r){
+          r=end*length(d.xz);
+          under=groundAt(cameraPosition.xz+d.xz*end,d.xz*end,close);
+          under.x-=cameraPosition.y;
+        }
         // Something standing in the snow does not carry the layer up with it.
-        float hit=d.y*end-land.x-.006*r;
-        float base=min(d.y*end,land.x+.05+.006*r), top=base+drift.y;
+        float hit=d.y*end-under.x-.006*r;
+        float base=min(d.y*end,under.x+.05+.006*r), top=base+drift.y;
         if(top<0. && d.y>=0.) discard;
         float start=top<0. ? top/min(d.y,-.0001) : 0.;
         if(end<=start) discard;
         start=max(start,end-14.);
-        float seen=land.y*smoothstep(.3,1.3,end)*(1.-smoothstep(${0.4 * reach}.,${0.97 * reach},r))*exp(-3.9*end/drift.z);
+        float seen=under.y*smoothstep(.3,1.3,end)*(1.-smoothstep(${0.4 * reach}.,${0.97 * reach},r))*exp(-3.9*end/drift.z);
         if(seen<.004 || wxRoofed(cameraPosition+d*end)>.5) discard;
         float foot=end*drift.w*(useSceneDepth>.5 ? invRes.y : .001)/sqrt(max(.04,-d.y));
         vec2 blown=stream(0,d*start,d*end,base,foot);

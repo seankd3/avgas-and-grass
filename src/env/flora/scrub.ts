@@ -252,12 +252,12 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       vec3 stands=position;
       stands.xz+=edge*(1.1*smoothstep(3.,11.,distance(cameraPosition,root.xyz)));
       // Snow bears leaves down, and most at the ends of what reaches out.
-      float burden=snowFrame.w>0. ? smoothstep(0.,.14,snowFrame.w*snowHeld) : 0.;
+      float burden=snowFrame.w>0. ? smoothstep(0.,.08,snowFrame.w*snowHeld) : 0.;
       stands.y*=1.-burden*(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5));
       vec3 transformed=vec3(facing*stands.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=stands.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
       // What creeps along the ground goes under it.
-      transformed.y-=burden*.12*smoothstep(.34,.22,form.x);
+      transformed.y-=burden*.14*(1.-smoothstep(.22,.34,form.x));
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
       // A wheel over any part of it breaks the whole plant down along the track.
       float pressed=trodNear(root.xz,min(.35,.35*root.w));
@@ -289,7 +289,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           float up=mix(inverseTransformDirection(looks,viewMatrix).y,.62,smoothstep(12.,40.,length(vViewPosition)));
           vec3 where=cameraPosition+wxRay;
           snowLump=textureLod(wxField,where.xz*.9+where.y*.61,0.).b;
-          snowOn=smoothstep(0.,.2,up-1.12+.62*lying+1.5*(snowLump-.5));
+          snowOn=smoothstep(.02,.3,lying)*smoothstep(0.,.2,up-1.12+.62*lying+1.5*(snowLump-.5));
         }
         if(onSprig.z>.5) {
           float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
@@ -514,7 +514,13 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       const { pitch, reach } = layers[k]
       // From the air the short layers would only be planted to be thrown away.
       if (above > reach) return
-      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => take(plot, i * pitch, j * pitch, pitch, reach))
+      const near: { plot: Plot; i: number; j: number; range: number }[] = []
+      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => {
+        if (plot.plants.length) near.push({ plot, i, j, range: Math.hypot((i + .5) * pitch - last.x, (j + .5) * pitch - last.z) })
+      })
+      // What stands in front is drawn first, and hides the rest before it costs anything.
+      near.sort((a, b) => a.range - b.range)
+      for (const { plot, i, j } of near) take(plot, i * pitch, j * pitch, pitch, reach)
       settled &&= complete
     })
     beds.send(eye)

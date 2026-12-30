@@ -26,7 +26,7 @@ export const leafShapes = /* glsl */ `
       float size=lobes[k].z, t=(p.x*way.x+side*way.y)/size, s=abs(side*way.x-p.x*way.y)/size;
       float wide=1.32*t*(1.-t)*(1.-.34*t);
       // Teeth point to the tip of their lobe, with small ones on the large.
-      wide+=seen*(.055*(.5-fract(9.*t))+.022*(.5-fract(27.*t+.3)))*smoothstep(.12,.4,t)*smoothstep(1.02,.85,t);
+      wide+=seen*(.055*(.5-fract(9.*t))+.022*(.5-fract(27.*t+.3)))*smoothstep(.12,.4,t)*(1.-smoothstep(.85,1.02,t));
       float here=(wide-s)*size;
       if(here>inside) { inside=here; ahead=t; beside=s; scale=size; }
     }
@@ -34,7 +34,7 @@ export const leafShapes = /* glsl */ `
     float row=7.5*ahead-5.2*beside, puff=fract(row)-.5, small=fract(3.*row+9.*beside)-.5;
     float rib=smoothstep(0.,.06,beside), between=1.-4.*puff*puff;
     float height=(.3+.7*rib)*(.35+.65*between)+.12*(1.-4.*small*small)*seen;
-    float vein=max(1.-smoothstep(.012,.035,beside*scale),.6*(1.-smoothstep(.05,.13,.5-abs(puff)))*smoothstep(.9,.5,ahead));
+    float vein=max(1.-smoothstep(.012,.035,beside*scale),.6*(1.-smoothstep(.05,.13,.5-abs(puff)))*(1.-smoothstep(.5,.9,ahead)));
     return vec3(inside,height,vein);
   }
 

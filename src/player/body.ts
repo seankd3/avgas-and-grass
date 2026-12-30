@@ -23,7 +23,7 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
-const arrivals = 24 // obstacles added in one step
+const turnover = 24 // obstacles that come into reach and leave it in one step
 const wading = 60 // m from a floatplane that the water is no bar to reaching it
 export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline, floating: () => boolean = () => false) {
   await R.init()
@@ -58,12 +58,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Trees and buildings near the player only, reloaded with the terrain patch: the open world has far
   // too many to register at once. Trees come in as broad boxes sized for the aircraft's canopy
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
-  // Walking on keeps the ones still in reach. What newly comes in reach waits its turn, nearest first,
-  // since a step after thousands arrive together takes a third of a second.
+  // Walking on keeps the ones still in reach. The rest come and go a few
+  // at a time, nearest first, since a step after thousands change together takes a third of a second.
   const nearby = new Map<Obstacle, R.Collider>()
-  let coming: Obstacle[] = []
+  let coming: Obstacle[] = [], leaving: Obstacle[] = []
   const away = (o: Obstacle, x: number, z: number) => Math.max(Math.abs(o.x - x) - o.w / 2, Math.abs(o.z - z) - o.d / 2)
-  function drop(o: Obstacle, c: R.Collider) {
+  function drop(o: Obstacle) {
+    const c = nearby.get(o)!
     tags.delete(c.handle)
     world.removeCollider(c, false)
     nearby.delete(o)
@@ -72,7 +73,11 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     nearby.set(o, tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }
   function obstaclesAround(x: number, z: number) {
-    for (const [o, c] of nearby) if (away(o, x, z) > chunk.reach || brokenStems.has(o.x, o.z)) drop(o, c)
+    leaving = []
+    for (const o of nearby.keys()) {
+      if (brokenStems.has(o.x, o.z)) drop(o)
+      else if (away(o, x, z) > chunk.reach) leaving.push(o)
+    }
     coming = []
     const want = (o: Obstacle) => {
       if (!nearby.has(o) && away(o, x, z) <= chunk.reach && !brokenStems.has(o.x, o.z)) coming.push(o)
@@ -327,7 +332,10 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
           item.wet = buoy(item.body, item.half, item.displaces, season, world.timestep)
         }
       }
-      for (let i = 0; i < arrivals && coming.length; i++) addObstacle(coming.pop()!)
+      for (let i = 0; i < turnover; i++) {
+        if (coming.length) addObstacle(coming.pop()!)
+        if (leaving.length) drop(leaving.pop()!)
+      }
       world.step()
     },
     // What the capsule overlaps right now, for diagnosing a stuck player.

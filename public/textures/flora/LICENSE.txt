@@ -3,10 +3,12 @@ Sources: Poly Haven (https://polyhaven.com/license) and ambientCG (https://docs.
 
 Cut out, recoloured and composed by tools/flora/pack-flora.py into leaves.webp
 (sRGB colour and coverage) and relief.webp (RG tangent normal, B live tissue):
-  Spruce: fir_tree_01 needles (Poly Haven)
   Birch, aspen, alder, blueberry: LeafSet001, 006, 007, 009, 024 (ambientCG), shrub_04 (Poly Haven)
   Dwarf birch: LeafSet015 (ambientCG)
   Willow, fireweed: shrub_02 (Poly Haven), LeafSet014 (ambientCG)
   Grass and sedge: grass_medium_01, grass_medium_02 (Poly Haven), Foliage001, 002, 003 (ambientCG)
   Moss and lichen: moss_01 (Poly Haven)
   Bark: Bark014 (ambientCG), sakura_bark (Poly Haven)
+
+The spruce boughs, shoots.webp and shoots-relief.webp are grown and drawn by
+tools/flora/spruce.py and take nothing from a scan.

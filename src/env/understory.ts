@@ -174,14 +174,21 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
                 detail -= .48*(1.-smoothstep(.002,.008,split))*smoothstep(.03,.14,radius);
                 grain *= 1.+detail*closeUp*(1.-smoothstep(.008,.026,pixel));
               } else {
-                float f1 = rockGrain(vec3(p.x*.48, grainLine*16., wPos.y*.65));
-                float f2 = rockGrain(vec3(p.x*1.25, grainLine*48. + f1*1.1, 2.3));
-                float f3 = rockGrain(vec3(p.x*3.2, grainLine*128. + f2*1.5, 5.7));
+                float f1 = rockGrain(vec3(p.x*.9, grainLine*16., wPos.y*.65));
+                float f2 = rockGrain(vec3(p.x*3.1, grainLine*48. + f1*1.1, 2.3));
+                float f3 = rockGrain(vec3(p.x*8.5, grainLine*150. + f2*1.5, 5.7));
                 float filterFine = 1.-smoothstep(.009,.028,pixel);
                 float filterMed = 1.-smoothstep(.028,.085,pixel);
-                float check = (1.-smoothstep(.12,.30,f3)) * filterFine;
+                // Threads of the wood itself, a millimetre or two across.
+                float thread = rockGrain(vec3(p.x*21., grainLine*560. + f3*2., 9.1)) - .5;
+                float filterThread = 1.-smoothstep(.0012,.004,pixel);
+                // Drying splits it along the grain: long narrow cracks that start and stop.
+                float seam = abs(rockGrain(vec3(p.x*1.6, grainLine*64. + f2*.5, 14.2)) - .5);
+                float gape = smoothstep(.42,.75, rockGrain(vec3(p.x*2.3, grainLine*9., 21.7)));
+                float crack = gape*(1.-smoothstep(.02,.11,seam)) * filterFine;
+                float check = max((1.-smoothstep(.12,.30,f3)) * filterFine*.7, crack*1.1);
                 float furrow = (1.-smoothstep(.18,.38,f2)) * filterMed;
-                float fiber = ((f1-.5)*.54 + (f2-.5)*.46*filterMed + (f3-.5)*.30*filterFine) - .48*check - .24*furrow;
+                float fiber = ((f1-.5)*.54 + (f2-.5)*.46*filterMed + (f3-.5)*.30*filterFine + thread*.34*filterThread) - .48*check - .24*furrow;
                 float barkPatch = smoothstep(.58,.82, f1*.62 + f2*.38 + .16*(coarse-.5));
                 float bleached = smoothstep(.18,.78, f1*.7 + .42*max(0.,face.y));
                 vec3 silver = vec3(1.18,1.16,1.14);
@@ -189,13 +196,17 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
                 vec3 barkTint = vec3(.52,.44,.38);
                 vec3 woodTone = mix(mix(cedar,silver,bleached),barkTint,barkPatch*.64);
                 diffuseColor.rgb *= mix(vec3(1.),woodTone,closeUp*filterMed);
-                grain *= 1. + fiber * closeUp;
+                // Moss creeps along the back of a log in cushions.
+                float moss = smoothstep(.56,.66, .55*coarse+.33*fine+.24*(f3-.5)+.12*f2) * smoothstep(.45,.9,face.y) * closeUp;
+                diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb,vec3(.4))*vec3(.62,.84,.2)*(.5+1.1*f3), moss);
+                fiber *= 1.-.6*moss;
+                grain *= max(.3, 1. + fiber * closeUp);
                 // Fibrous circumferential normal perturbation along trunk grain.
                 vec3 along = dx * du.x + dy * dv.x;
                 vec3 circ = cross(face, along);
                 float cl = dot(circ, circ);
                 if(cl > 1e-10){
-                  float bump = ((f2-.5)*.72 + (f3-.5)*.52*filterFine - .80*check - .45*furrow) * closeUp * filterMed;
+                  float bump = ((f2-.5)*.72 + (f3-.5)*.52*filterFine + thread*.5*filterThread - .80*check - .45*furrow) * closeUp * filterMed;
                   face = normalize(face + circ * (inversesqrt(cl) * bump * .58));
                 }
               }

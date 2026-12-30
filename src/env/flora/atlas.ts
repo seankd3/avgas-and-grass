@@ -21,29 +21,29 @@ export const tile = {
   reindeer: 15,
 } as const
 
-type Sheets = { leaves: ImageBitmap; relief: ImageBitmap }
+type Sheets = Record<'leaves' | 'relief' | 'shoots' | 'shootsRelief', ImageBitmap>
 let sheets: Sheets | undefined
 // Straight alpha keeps the leaf colour that the packer spreads past each edge,
 // so a mip never blends a leaf with black.
 const decoding: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
 
-async function sheet(name: string, full: boolean) {
+async function sheet(name: string, full: boolean, width = 1536, height = width) {
   const response = await fetch(`/textures/flora/${name}.webp`)
   if (!response.ok) throw Error(`Plant sheet ${name}: ${response.status}`)
   const blob = await response.blob()
   if (full) return createImageBitmap(blob, decoding)
-  const size = 1536
-  return createImageBitmap(blob, { ...decoding, resizeWidth: size, resizeHeight: size, resizeQuality: 'high' })
+  return createImageBitmap(blob, { ...decoding, resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
 }
 
 /** Decode the plant sheets before the forest is planted. */
 export async function loadPlants(full: boolean) {
-  const [leaves, relief] = await Promise.all([sheet('leaves', full), sheet('relief', full)])
-  sheets = { leaves, relief }
+  const [leaves, relief, shoots, shootsRelief] = await Promise.all([sheet('leaves', full), sheet('relief', full),
+    sheet('shoots', full, 1024, 512), sheet('shoots-relief', full, 1024, 512)])
+  sheets = { leaves, relief, shoots, shootsRelief }
 }
 
-export function closeAtlas() {
-  const map = new T.Texture(sheets?.leaves), relief = new T.Texture(sheets?.relief)
+function pair(color?: ImageBitmap, bumps?: ImageBitmap) {
+  const map = new T.Texture(color), relief = new T.Texture(bumps)
   map.colorSpace = T.SRGBColorSpace
   for (const texture of [map, relief]) {
     // An ImageBitmap is already flipped and straight.
@@ -51,6 +51,15 @@ export function closeAtlas() {
     texture.anisotropy = 4
     texture.needsUpdate = !!sheets
   }
+  return { map, relief }
+}
+
+export const closeAtlas = () => pair(sheets?.leaves, sheets?.relief)
+
+/** Single spruce shoots over a strip of twig bark that repeats along the twig (tools/flora/spruce.py). */
+export function shootAtlas() {
+  const { map, relief } = pair(sheets?.shoots, sheets?.shootsRelief)
+  map.wrapS = relief.wrapS = T.RepeatWrapping
   return { map, relief }
 }
 

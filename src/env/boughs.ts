@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { random } from '../land'
-import { brushAtlas, closeAtlas, tile } from './flora/atlas'
+import { brushAtlas, closeAtlas, shootAtlas, tile } from './flora/atlas'
 import { limbs as branch, sample, taper, treeForm, type Point } from './flora/treeForm'
 
 // Each row is a family of silhouettes. Width is crown diameter / height.
@@ -19,10 +19,129 @@ type Kind = keyof typeof species
 const V = T.Vector3
 // The rows of each tree cell that hold leaves, from the packer's layout.
 const sprayBand: Record<number, [number, number]> = {
-  [tile.white]: [0.17, 0.85], [tile.black]: [0.2, 0.8], [tile.birch]: [0.16, 0.8],
+  [tile.white]: [0.14, 0.86], [tile.black]: [0.12, 0.88], [tile.birch]: [0.16, 0.8],
   [tile.aspen]: [0.38, 0.86], [tile.alder]: [0.18, 0.74], [tile.willow]: [0.15, 0.75],
 }
 const pick = (p: T.Vector3): [number, number] => [p.x, p.z]
+
+// Spruce near enough to count its needles. The same boughs as the tree, set
+// with shoots a hand long that stand every way. Lengths are in crown widths,
+// for a tree of middling size. Each card keeps the point it grows from.
+const shootLength = { white: 0.07, black: 0.115 }
+class Shoots {
+  positions: number[] = []
+  normals: number[] = []
+  colors: number[] = []
+  uv: number[] = []
+  flex: number[] = []
+  sway: number[] = []
+  joints: number[] = []
+  indices: number[] = []
+  bough = { from: new V(), phase: 0 }
+  private rng: () => number
+
+  constructor(private id: number, private ratio: number, private size: number) {
+    this.rng = random(9043 + 67 * id)
+  }
+
+  // Everything here is laid out in crown widths along every axis.
+  private point(p: T.Vector3, n: T.Vector3, shade: number[], u: number, v: number, flex: number, free: number, joint: T.Vector3) {
+    const { from, phase } = this.bough
+    this.positions.push(p.x, Math.min(1.012, p.y * this.ratio), p.z)
+    this.normals.push(n.x, n.y, n.z)
+    this.colors.push(shade[0], shade[1], shade[2])
+    this.uv.push(u, v)
+    this.flex.push(flex)
+    this.sway.push(this.id, phase, Math.hypot(p.x - from.x, p.y - from.y / this.ratio, p.z - from.z), free)
+    this.joints.push(joint.x, joint.y * this.ratio, joint.z)
+  }
+
+  // One shoot, folded a little along its stem so it has a back and two sides.
+  private card(root: T.Vector3, along: T.Vector3, up: T.Vector3, length: number, normal: T.Vector3, shade: number) {
+    const rng = this.rng, i = this.flex.length
+    const way = along.normalize(), side = new V().crossVectors(up, way).normalize(), top = new V().crossVectors(way, side)
+    const fold = 0.04 + 0.3 * rng(), half = 0.2344 * length, flip = rng() < 0.5
+    const reach = half * Math.cos(fold), drop = -half * Math.sin(fold)
+    const lit = [shade * 0.92, shade * 1.14]
+    for (let k = 0; k < 6; k++) {
+      const out = k & 1, edge = (k >> 1) - 1
+      const p = root.clone().addScaledVector(way, out * length).addScaledVector(side, edge * reach)
+      if (edge) p.addScaledVector(top, drop)
+      const n = normal.clone().addScaledVector(side, edge * 0.45).normalize()
+      this.point(p, n, [lit[out], lit[out], lit[out]], out ? 0.998 : 0.002, 0.5 + (flip ? -edge : edge) * 0.5, 0, out, root)
+    }
+    this.indices.push(i, i + 1, i + 3, i, i + 3, i + 2, i + 2, i + 3, i + 5, i + 2, i + 5, i + 4)
+  }
+
+  /** Shoots along one side of a branch. `line` and `out` hold its path and its breadth at even steps. */
+  clothe(line: T.Vector3[], out: T.Vector3[], normal: T.Vector3, shade: [number, number], tip: boolean) {
+    const { rng, ratio, size } = this
+    const metric = (list: T.Vector3[]) => list.map((p) => p.clone().setY(p.y / ratio))
+    const path = metric(line), wide = metric(out)
+    const at = (list: T.Vector3[], f: number) => {
+      const x = f * (list.length - 1), i = Math.min(list.length - 2, Math.floor(x))
+      return list[i].clone().lerp(list[i + 1], x - i)
+    }
+    const span = path.reduce((s, p, i) => (i ? s + p.distanceTo(path[i - 1]) : 0), 0)
+    const stations = Math.max(2, Math.round(span / (0.68 * size)))
+    const tone = (f: number) => (shade[0] + (shade[1] - shade[0]) * f) * (0.86 + 0.28 * rng())
+    for (let k = 0; k < stations; k++) {
+      const f = 0.04 + 0.92 * (k + 0.9 * rng()) / stations
+      const from = at(path, f), across = at(wide, f), breadth = across.length()
+      const axis = at(path, Math.min(1, f + 0.05)).sub(at(path, Math.max(0, f - 0.05))).normalize()
+      const lean = 1.08 - 0.46 * f + 0.24 * (rng() - 0.5)
+      const way = across.normalize().multiplyScalar(Math.sin(lean)).addScaledVector(axis, Math.cos(lean)).normalize()
+      // The outline of the photographed bough: broad a third of the way out.
+      const reach = breadth * Math.min(0.55 + 1.9 * f, 1.22 * (1 - f) ** 0.8 + 0.08, 1) * (0.72 + 0.4 * rng())
+      const links = Math.max(1, Math.round(reach / (0.8 * size)))
+      const up = new V().crossVectors(axis, way).normalize()
+      if (up.y < 0) up.negate()
+      for (let j = 0; j < links; j++) {
+        const q = j / links
+        const length = links === 1 ? Math.max(0.55 * size, Math.min(size, reach * 1.1)) : size * (0.82 + 0.36 * rng())
+        const swing = (j === links - 1 ? 0.3 : 0.75) * (rng() - 0.5)
+        const along = way.clone().addScaledVector(axis, swing).addScaledVector(up, 0.42 * (rng() - 0.42))
+        const face = up.clone().addScaledVector(axis, 1.1 * (rng() - 0.5)).addScaledVector(way, 0.7 * (rng() - 0.5))
+        this.card(from.clone().addScaledVector(way, reach * q), along, face, length, normal, tone(0.45 * f + 0.55 * (q + 1 / links)))
+      }
+    }
+    if (!tip) return
+    const last = path[path.length - 1], axis = last.clone().sub(at(path, 0.86)).normalize()
+    const up = new V(0, 1, 0).addScaledVector(at(wide, 0.9).normalize(), 0.3 * (rng() - 0.5))
+    this.card(last.clone().addScaledVector(axis, -0.7 * size), axis, up, size, normal, shade[1])
+  }
+
+  /** The bare wood of a branch, round and tapering. */
+  limb(line: T.Vector3[], radius: number, shade: number) {
+    const sides = 5, path = line.map((p) => p.clone().setY(p.y / this.ratio)), first = this.flex.length
+    let run = 0
+    path.forEach((p, i) => {
+      const axis = path[Math.min(path.length - 1, i + 1)].clone().sub(path[Math.max(0, i - 1)]).normalize()
+      const s = new V(-axis.z, 0, axis.x).normalize(), t = new V().crossVectors(axis, s)
+      if (i) run += p.distanceTo(path[i - 1])
+      const r = radius * (1 - 0.86 * i / (path.length - 1))
+      for (let k = 0; k <= sides; k++) {
+        const a = k * 2 * Math.PI / sides
+        const n = s.clone().multiplyScalar(Math.cos(a)).addScaledVector(t, Math.sin(a))
+        this.point(p.clone().addScaledVector(n, r), n, [shade, shade, shade], run * 4, Math.abs(1 - 2 * k / sides), -1, 0, path[0])
+      }
+    })
+    for (let i = 0; i < path.length - 1; i++)
+      for (let k = 0; k < sides; k++) {
+        const a = first + i * (sides + 1) + k, b = a + sides + 1
+        this.indices.push(a, a + 1, b + 1, a, b + 1, b)
+      }
+  }
+
+  geometry() {
+    const g = new T.BufferGeometry()
+    for (const [name, values, size] of [
+      ['position', this.positions, 3], ['normal', this.normals, 3], ['color', this.colors, 3], ['uv', this.uv, 2],
+      ['flex', this.flex, 1], ['limb', this.sway, 4], ['joint', this.joints, 3],
+    ] as const) g.setAttribute(name, new T.Float32BufferAttribute(values, size))
+    return g.setIndex(this.indices)
+  }
+}
 // One mesh per prototype, including its wood and flexible sprays.
 class Branches {
   positions: number[] = []
@@ -35,6 +154,7 @@ class Branches {
   // the trunk in crown widths and how free the end of its shoot is.
   sway: number[] = []
   bough?: { from: T.Vector3; phase: number }
+  shoots?: Shoots
 
   constructor(private id?: number, private ratio = 1) {}
 
@@ -153,6 +273,14 @@ class Branches {
     const left = normal.clone().addScaledVector(side, -0.35).normalize()
     const right = normal.clone().addScaledVector(side, 0.35).normalize()
     this.quad(corners, [left, left, right, right], cell, shade, tip, [0.004, low, 0.985, high], [0, 1, 1, 0])
+    if (this.shoots) {
+      const line = [corners[0].clone().lerp(corners[3], 0.5), corners[1].clone().lerp(corners[2], 0.5)]
+      const wide = corners[3].clone().sub(corners[0]).multiplyScalar(0.5)
+      const light: [number, number] = [shade.r, shade.r * tip]
+      this.shoots.clothe(line, [wide, wide], right, light, true)
+      wide.negate()
+      this.shoots.clothe(line, [wide, wide], left, light, false)
+    }
     return length
   }
 
@@ -170,8 +298,9 @@ class Branches {
 }
 
 // `foliage` scales the leaves of a hardwood and never moves its wood.
-export function prototype(kind: Kind, id: number, foliage = 1) {
+export function prototype(kind: Kind, id: number, foliage = 1, shoots?: Shoots) {
   const tree = new Branches(id, species[kind].width)
+  tree.shoots = shoots
   const spruce = kind === 'white' || kind === 'black',
     sparse = kind === 'black',
     dead = kind === 'snag'
@@ -231,6 +360,19 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
       true,
     )
   }
+  if (spruce) {
+    // This year's leader: one slender shoot, needled all round, that stands
+    // clear of the last whorl.
+    const [x, top] = limbs[0].points[limbs[0].points.length - 1]
+    const foot = new V(x, top - 0.052, 0)
+    tree.bough = { from: foot, phase: id }
+    if (shoots) shoots.bough = tree.bough
+    for (const a of [0.4 + id, 1.97 + id]) {
+      const face = new V(Math.cos(a), 0, Math.sin(a))
+      tree.spray(foot, new V(0, 1, 0), face, 0.066 / ratio, sparse ? 0.075 : 0.05, ratio, sparse ? tile.black : tile.white,
+        new V(face.x, 0.6, face.z).normalize(), new T.Color().setScalar(1.05), 1.25)
+    }
+  }
   boughs.forEach((bough) => {
     const { start: from, angle, t, length, rise, shade, slump, bare, cone } = bough
     const start = new V(...from),
@@ -239,6 +381,7 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
     const end = start.clone().addScaledVector(radial, length)
     end.y += rise
     tree.bough = { from: start, phase: (angle * 3.1 + t * 17) % 6.28 }
+    if (shoots) shoots.bough = tree.bough
     if (bare) {
       const elbow = start.clone().lerp(end, 0.54).addScaledVector(radial, 0.035)
       elbow.y -= detail() * 0.011
@@ -277,7 +420,7 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
       const spine = along.map((f) => start.clone().lerp(end, f)
         .addScaledVector(across, length * 0.09 * roll * Math.sin(Math.PI * f))
         .add(new V(0, (-sag * Math.sin(Math.PI * f) + span * 0.05 * f * f) * ratio, 0)))
-      const breadth = Math.max(length * (0.4 + 0.3 * t * t), 0.02 + 0.06 * (1 - t)) * (sparse ? 1.2 : 1)
+      const breadth = Math.max(length * (0.4 + 0.3 * t * t), 0.006 + 0.074 * (1 - t)) * (sparse ? 1.2 : 1)
       const pitch = 0.42 + 0.42 * (1 - t) * slump
       const shelf = shelves() < 0.35 + 0.55 * t ? 1.12 : 0.9
       for (const side of [-1, 1]) {
@@ -306,19 +449,26 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
             side < 0 ? [slope, slope, normal, normal] : [normal, normal, slope, slope],
             needle, inner, i ? 1.22 : 1.42 * shelf / 0.86,
             [u[0], v0, u[1], v1],
+            // A negative end marks where the slope runs out past the wood.
+            side < 0 ? [0, 0, -1, -1] : [-1, -1, 0, 0],
           )
         }
+        shoots?.clothe(spine, eave.map((p, i) => p.clone().sub(spine[i])), slope, [color.r * 0.86, color.r * 1.7 * shelf], side > 0)
       }
+      shoots?.limb([0, 0.25, 0.5, 0.75, 1].map((f) => {
+        const [a, b] = f < 0.52 ? [0, f / 0.52] : [1, (f - 0.52) / 0.48]
+        return spine[a].clone().lerp(spine[a + 1], b)
+      }), 0.0011 + 0.0075 * length, 0.7)
       // Shoots that hang from the branch and stand on it. They close the
       // gaps between tiers and give the crown body when seen end-on.
-      const shoots = length > 0.17 || t > 0.45 ? 3 : 2
-      for (let k = 0; k < shoots; k++) {
+      const sprays = length > 0.17 || t > 0.45 ? 3 : 2
+      for (let k = 0; k < sprays; k++) {
         // The first shoot of an upper branch stands against the bole and
         // hides it. Young spruce are green right up to the leader.
         const clad = k === 0 && t > 0.3
-        const f = clad ? 0.02 : 0.16 + (0.66 * (k + detail() * 0.8)) / shoots
+        const f = clad ? 0.02 : 0.16 + (0.66 * (k + detail() * 0.8)) / sprays
         const side = (k + (roll > 0 ? 1 : 0)) % 2 ? 1 : -1
-        const hang = !clad && (k < shoots - 1 || t < 0.4)
+        const hang = !clad && (k < sprays - 1 || t < 0.4)
         const joint = start.clone().lerp(end, f)
         joint.y -= sag * Math.sin(Math.PI * f) * ratio
         const dir = radial.clone().multiplyScalar(0.72 + 0.3 * detail())
@@ -328,7 +478,7 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
         const face = across.clone().multiplyScalar(clad ? 0.3 * side : side)
           .addScaledVector(radial, clad ? 1.2 : 0.5 * (detail() - 0.5))
           .add(new V(0, 0.45 + 0.4 * detail(), 0))
-        const reach = Math.max(0.035 + 0.17 * Math.min(0.4, 1 - t), length * (0.5 + 0.16 * detail()))
+        const reach = Math.max(0.02 + 0.19 * Math.min(0.4, 1 - t), length * (0.5 + 0.16 * detail()))
         const n = normal.clone().addScaledVector(across, side * 0.8).add(new V(0, hang ? -0.25 : 0.4, 0)).normalize()
         tree.spray(joint, dir, face, reach, reach * 0.74, ratio, needle, n,
           color.clone().multiplyScalar(hang ? 0.8 : 1.2), hang ? 1.18 : 1.36)
@@ -351,12 +501,13 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
     const place = ([x, y, z]: Point) => new V(x, y * ratio, z)
     // Tips end in a point. The taper leaves them a fortieth of the base.
     // White paper covers the limbs. The young wood beyond them is brown.
+    const elbow = kind === 'birch' ? bark.clone().multiply(new T.Color(0.7, 0.58, 0.5)) : bark
     const young = kind === 'birch' ? bark.clone().multiply(new T.Color(0.5, 0.4, 0.36)) : bark
     for (const { points, radius: r } of [limb, ...twigs])
       for (let i = 1; i < points.length; i++) {
         const last = i === points.length - 1
         tree.stem(place(points[i - 1]), place(points[i]), taper(r, (i - 1) / (points.length - 1)),
-          last ? 0 : taper(r, i / (points.length - 1)), points === limb.points && i === 1 ? bark : young, last ? 3 : 4, skin, branchRatio)
+          last ? 0 : taper(r, i / (points.length - 1)), points === limb.points && i === 1 ? elbow : young, last ? 3 : 4, skin, branchRatio)
       }
     // Many short shoots hang on the outer limb and its side branches, each at
     // its own angle. A crown is a cloud of these with sky between them.
@@ -396,12 +547,16 @@ export function prototype(kind: Kind, id: number, foliage = 1) {
 }
 
 export function treeModels() {
-  const models: T.BufferGeometry[] = []
+  const models: T.BufferGeometry[] = [], shoots: T.BufferGeometry[] = []
   for (const kind of Object.keys(species) as Kind[]) {
     const { start, count } = species[kind]
-    for (let id = start; id < start + count; id++) models[id] = prototype(kind, id)
+    for (let id = start; id < start + count; id++) {
+      const close = kind === 'white' || kind === 'black' ? new Shoots(id, species[kind].width, shootLength[kind]) : undefined
+      models[id] = prototype(kind, id, 1, close)
+      if (close) shoots[id] = close.geometry()
+    }
   }
-  return { models, branches: brushAtlas(), detail: closeAtlas() }
+  return { models, shoots, branches: brushAtlas(), detail: closeAtlas(), close: shootAtlas() }
 }
 
 export function groundModels() {

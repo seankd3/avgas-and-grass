@@ -268,13 +268,13 @@ function white(id: number, radius: number): Form {
   stations.sort((a, b) => a.t - b.t)
   let cones = 5, snags = 4
   const boughs = stations.map(({ t: raw, angle, reach }) => {
-    const t = Math.min(0.985, Math.max(0, raw))
+    const t = Math.min(0.962, Math.max(0, raw))
     const y = base + t * (height - base)
     const start: Point = [lean * y * y, y, 0]
     // The mid-crown fills out where neighbouring whorls overlap. The
     // last few shoots remain short and do not blunt the leader.
     const shoulder = 1 + .21 * Math.sin(Math.PI * t) ** 2
-    const crown = .09 + .91 * shoulder * (1 - t) ** profile.taper
+    const crown = .03 + .97 * shoulder * (1 - t) ** profile.taper
     const length = Math.min(.49, .49 * crown * reach * (.84 + .23 * rng())) * shelter(angle, t, id)
     // Stand-grown trees keep a few dead limbs below the live skirt.
     if (base > 0.1 && t < 0.085 && form() < 0.42 && snags-- > 0)
@@ -387,11 +387,13 @@ function birch(id: number, radius: number): Form {
   const a0 = form() * tau, single = id % 2 === 0
   if (single) {
     const lean = (rng() - 0.5) * 0.1
-    const ys = [-0.03, 0.01, 0.05, 0.2, 0.4, 0.62, 0.8, 0.95]
+    // One slow curve and a slight return, as a stem that leaned for light.
+    const ys = [-0.03, 0.01, 0.05, 0.11, 0.17, 0.23, 0.29, 0.35, 0.41, 0.47, 0.54, 0.62, 0.71, 0.8, 0.88, 0.95]
+    const sweep = (y: number) => (0.03 * Math.sin(2.6 * y + 0.3) - 0.03 * Math.sin(0.3)) * Math.max(0, y) ** 0.5 + 0.007 * Math.sin(9 * y + a0)
     limbs.push({
-      points: ys.map((y, i) => [lean * y * y + 0.012 * Math.sin(3.1 * i), y, 0.012 * Math.sin(2.3 * i + a0)] as Point),
-      radii: [1.8, 1.38, 1.18, 1.02, 0.86, 0.6, 0.36, 0.08].map((w) => w * radius),
-      sides: 10,
+      points: ys.map((y) => [lean * y * y + Math.cos(a0) * sweep(y), y, Math.sin(a0) * sweep(y)] as Point),
+      radii: [1.8, 1.38, 1.18, 1.1, 1.05, 1, 0.95, 0.9, 0.85, 0.79, 0.7, 0.6, 0.48, 0.36, 0.22, 0.08].map((w) => w * radius),
+      sides: 8,
       dark: 1,
     })
     // The second leader leaves the bole inside the crown.

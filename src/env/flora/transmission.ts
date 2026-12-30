@@ -34,7 +34,7 @@ export const crownHue = /* glsl */ `
       float gold=clamp(.5+.6*turned+.8*(own-.5),0.,1.);
       return 1.2*vec3(mix(.8,1.32,gold)/ratio,mix(1.02,.93,gold),mix(.95,1.1,gold));
     }
-    vec3 needles=mix(vec3(.74,.86,1.02),vec3(1.12,1.07,.80),own);
+    vec3 needles=mix(vec3(.88,.93,.99),vec3(1.14,1.06,.82),own);
     return id<4. ? needles : needles*vec3(.88,.92,.96);
   }
 `

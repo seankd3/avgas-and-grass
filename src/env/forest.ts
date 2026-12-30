@@ -17,7 +17,7 @@ import type { Obstacle } from '../world'
 import { bakeCrowns } from './flora/crownBake'
 import { PlantWind, plantMotion } from './flora/wind'
 import { coarsest, obliqueUV, obliqueViews, obliqueWidth, tileHeight, tileWidth } from './flora/oblique'
-import { groundModels, species, treeModels } from './boughs'
+import { groundModels, reachShoots, species, treeModels } from './boughs'
 import { sampleStem, type Stem } from './plant'
 import { shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
@@ -31,7 +31,7 @@ const nearStart = 30, nearEnd = 52,
   nearRadius = nearEnd + 1
 // Within the first span the photographed boughs of a spruce give way to its
 // own shoots. The shoots let go over the second, once the boughs are whole.
-const boughsIn = [6.5, 9], shootsOut = [9.5, 12]
+const boughsIn = [5.5, 7.5], shootsOut = [7.8, 9.8]
 const span = (metres: number[]) => metres.map((m) => m.toFixed(2)).join(',')
 type Stand = { x: number; z: number; trees: Stem[] }
 
@@ -898,13 +898,18 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
       // Any spruce with a bough in reach, allowing for the metre until the next pass.
       shooting.forEach((mesh, id) => {
         const { instanceMatrix: from, instanceColor: hue, count } = near[id], at = from.array
-        const reach: [number, number][] = []
+        const reach: [number, number][] = [], limit = shootsOut[1] + 1
+        let low = 1, high = 0
         for (let i = 0; i < count; i++) {
           const k = 16 * i, breadth = Math.hypot(at[k], at[k + 2])
           const beside = Math.max(0, Math.hypot(at[k + 12] - camera.x, at[k + 14] - camera.z) - 0.75 * breadth)
           const above = Math.max(0, camera.y - at[k + 13] - at[k + 5])
           const away = Math.hypot(beside, above)
-          if (away < shootsOut[1] + 1) reach.push([away, i])
+          if (away >= limit) continue
+          reach.push([away, i])
+          const up = camera.y - at[k + 13], tall = at[k + 5]
+          low = Math.min(low, (up - limit) / tall)
+          high = Math.max(high, (up + limit) / tall)
         }
         reach.sort((a, b) => a[0] - b[0])
         for (const [, i] of reach.slice(0, mesh.instanceMatrix.count)) {
@@ -912,6 +917,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
           if (hue) mesh.setColorAt(mesh.count, color.fromArray(hue.array, 3 * i))
           mesh.count++
         }
+        if (reach.length) reachShoots(mesh.geometry, low, high)
       })
       scatter(camera)
       for (let i = 0; i < dynamic.length; i++) {

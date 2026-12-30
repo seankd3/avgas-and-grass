@@ -146,7 +146,11 @@ class Shoots {
       ['position', this.positions, 3], ['normal', this.normals, 3], ['color', this.colors, 3], ['uv', this.uv, 2],
       ['flex', this.flex, 1], ['limb', this.sway, 4], ['joint', this.joints, 3],
     ] as const) g.setAttribute(name, new T.Float32BufferAttribute(values, size))
-    return g.setIndex(this.indices)
+    // From the ground up, so the heights near the eye are one run of the index.
+    const height = (i: number) => this.joints[3 * this.indices[3 * i] + 1]
+    const order = Array.from({ length: this.indices.length / 3 }, (_, i) => i).sort((a, b) => height(a) - height(b))
+    g.userData.heights = Float32Array.from(order, height)
+    return g.setIndex(order.flatMap((i) => this.indices.slice(3 * i, 3 * i + 3)))
   }
 }
 // One mesh per prototype, including its wood and flexible sprays.
@@ -551,6 +555,22 @@ export function prototype(kind: Kind, id: number, foliage = 1, shoots?: Shoots) 
     }
   })
   return tree.geometry()
+}
+
+/** Draws only the shoots that grow between two heights, as shares of the tree. */
+export function reachShoots(g: T.BufferGeometry, low: number, high: number) {
+  const heights: Float32Array = g.userData.heights
+  const below = (y: number) => {
+    let lo = 0, hi = heights.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (heights[mid] < y) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  const first = below(low)
+  g.setDrawRange(3 * first, 3 * Math.max(0, below(high) - first))
 }
 
 export function treeModels() {

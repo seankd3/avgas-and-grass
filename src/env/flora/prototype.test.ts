@@ -96,6 +96,23 @@ it('sets every spruce with shoots that stay on their boughs', async () => {
   })
 })
 
+it('draws every shoot between two heights and little else', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { reachShoots, treeModels } = await import('../boughs')
+  for (const g of treeModels().shoots.filter(Boolean)) {
+    const joint = g.getAttribute('joint'), index = g.index!
+    reachShoots(g, .2, .45)
+    const { start, count } = g.drawRange
+    for (let i = 0; i < index.count; i += 3) {
+      const y = joint.getY(index.getX(i))
+      if (Math.abs(y - .2) < 1e-6 || Math.abs(y - .45) < 1e-6) continue
+      expect(i >= start && i < start + count).toBe(y > .2 && y < .45)
+    }
+    reachShoots(g, -1, 2)
+    expect(g.drawRange).toEqual({ start: 0, count: index.count })
+  }
+})
+
 it('never moves the wood of a hardwood when its leaves change', async () => {
   vi.stubGlobal('document', { createElement })
   const { prototype, species } = await import('../boughs')

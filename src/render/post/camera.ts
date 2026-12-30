@@ -44,10 +44,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
     vec2 zdt = wxSlabRel / swy;
     vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., ${drawnGround.toExponential(6)});
-    if (z >= zBound.y && zBound.y < ${(drawnGround - 1).toExponential(6)}) {
-      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-      return c * sky.a + sky.rgb;
-    }
+    // Land past the clouds takes the scene's cloud too: the sky's holds all the haze to the horizon.
     ivec2 qSizeI = textureSize(wxSceneCloud, 0);
     vec2 qSize = vec2(qSizeI);
     vec2 px = uv * qSize - .5, f = fract(px);

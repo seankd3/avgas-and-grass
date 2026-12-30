@@ -77,7 +77,7 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   density += erode * lobe * (lobe > 0 ? smooth(-0.06, 0.2, density) : 1)
   if (density < -0.0782) return 0
   const floret = billowAt(qy * 3.64, qz * 3.64, qx * 3.64) - 0.54
-  density += 0.17 * floret * (floret > 0 ? smooth(-0.02, 0.12, density) : 1)
+  density += 0.17 * floret * (floret > 0 ? smooth(-0.07, 0.07, density) : 1)
   if (density <= 0) return 0
   const shell = 1 - smooth(0.16, 0.3, density)
   if (shell > 0)
@@ -166,7 +166,7 @@ export const cloudField = /* glsl */ `
     density+=erode*lobe*(lobe>0. ? smoothstep(-.06,.2,density) : 1.);
     if(density < -.0782) return 0.;
     float floret=wxBillow(qy*3.64,qz*3.64,qx*3.64,clamp(lod+.84,0.,4.))-.54;
-    density+=.17*floret*(floret>0. ? smoothstep(-.02,.12,density) : 1.);
+    density+=.17*floret*(floret>0. ? smoothstep(-.07,.07,density) : 1.);
     if(density<=0.) return 0.;
     // Erode with the volume itself. A flat field drags every notch down through the whole cloud
     // and draws vertical streaks along its sides. The dense heart is opaque either way.

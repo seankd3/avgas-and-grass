@@ -348,9 +348,9 @@ it('uses half-res cloud buffers, clipped grazing march steps, one ray for land a
   for (const temporal of [false, true]) {
     const camFrag = cameraImage(temporal)
     expect(camFrag.indexOf('applySceneCloud')).toBeLessThan(camFrag.indexOf('resolveImage'))
-    expect(camFrag).toContain('if (z >= skyCut || z <= wxMinBound) return c;')
+    expect(camFrag).toContain('if (z <= wxMinBound) return c;')
     expect(camFrag).not.toContain('if (z >= zBound.y')
-    expect(camFrag).toContain('float frac = smoothstep(zBound.x, zBound.y, z);')
+    expect(camFrag).toContain('float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);')
   }
 
   depth.dispose()

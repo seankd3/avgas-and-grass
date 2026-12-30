@@ -165,14 +165,14 @@ export const cumulus = /* glsl */ `
         // Close by, break the skin into puffs a few metres across. They are too small to fly into,
         // so the physics leaves them out.
         float fine=1.-smoothstep(60.,140.,stride);
-        if(fine>0. && density<.35){
-          density-=.17*fine*(1.-smoothstep(.1,.35,density))*max(0.,.68-billows(q.yzx*11.+.29,clamp(lod+1.,.4,3.)));
+        if(fine>0. && density<.6){
+          density-=.36*fine*(1.-smoothstep(.2,.6,density))*max(0.,.68-billows(q.yzx*11.+.29,clamp(lod+1.,.4,3.)));
           if(density<=0.) continue;
         }
         // Probe the same two shape octaves along the light path. A thin
         // fringe facing the sun transmits a bright rim while a second lobe
         // above it keeps even a sparse edge in shade.
-        float out2=(1.-h)*depth/climb, reach=min(280.,out2);
+        float open=(1.-h)*depth/climb, reach=min(280.,open);
         vec3 beam=wxBeam.xyz*(reach/4740.);
         float closeN=billows(p+beam*.27,max(0.,lod-1.35));
         float closeD=billows(q+beam.zxy*.856,max(0.,lod-.24));
@@ -182,18 +182,21 @@ export const cumulus = /* glsl */ `
         float direct=exp(-reach*(.027*nearMass+.015*farMass));
         // Past that, ask the map of cloud groups whether another stands between here and the sun.
         // Without it a loose lobe on a cloud's dark side shines like one on the sunny side.
-        float beyond=min(1100.,out2);
+        float beyond=min(1100.,open);
         if(beyond>reach){
           float over=wxRank(at.xz+wxBeam.xz*(.5*(reach+beyond)),1.5), high=h+.5*(reach+beyond)*climb/depth;
-          float wall=1.5*(over-1.+here.g)+.2-mix(.34,.6,wxTower(over))*high*high;
+          float wall=1.5*(over-1.+here.g)+.18-mix(.34,.6,wxTower(over))*high*high;
           direct*=exp(-(beyond-reach)*.02*max(0.,wall));
         }
         direct*=wxBeam.w;
-        float rim=exp(-density*9.)*direct;
+        float rim=exp(-density*4.)*direct;
         float under=(1.-smoothstep(.0,.45,h))*core;
         vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade);
         vec3 lit=mix(vec3(1.42,1.22,1.01),wxAir*1.24,shade);
-        vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under));
+        // Thin cloud has little in it to throw light back. Without this a loose shred outshines the
+        // solid face behind it.
+        float mass=1.-.42*exp(-density*5.);
+        vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under)*mass);
         light+=vec3(1.,.78,.56)*backlight*(.22+1.85*rim)*(1.-shade);
         // Fragments stay thin enough to show the light through their ends.
         // The last partial ray used to draw a flat line at the march

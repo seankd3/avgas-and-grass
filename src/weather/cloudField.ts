@@ -66,7 +66,7 @@ export const showerShare = (rank: number) => 0.6 + 0.4 * smooth(0.3, 0.8, rank)
 
 function cumulus(x: number, y: number, z: number, h: number, rank: number, cover: number) {
   const tower = smooth(0.72, 0.96, rank)
-  const body = 1.5 * (rank - 1 + cover) + 0.27 * smooth(-0.04, 0.24, cover) - blend(0.34, 0.6, tower) * h * h - 0.16 * (1 - tower) * h
+  const body = 1.5 * (rank - 1 + cover) + 0.21 * smooth(-0.04, 0.24, cover) - blend(0.34, 0.6, tower) * h * h - 0.16 * (1 - tower) * h
   const solid = blend(0.42, 0.54, tower), erode = blend(0.5, 0.26, tower)
   if (body < -(solid + erode + 0.17) * 0.46) return 0
   const twist = cloudGrain((x + y * 0.63) / 1350, (z - y * 0.47) / 1350) - 0.5
@@ -82,6 +82,7 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const shell = 1 - smooth(0.16, 0.3, density)
   if (shell > 0)
     density -= 0.21 * shell * Math.max(0, 0.62 - billowAt(qx * 1.83 + 0.41, qz * 1.83 + 0.13, qy * 1.83 + 0.77))
+  density = Math.min(3 * density, 0.25 + density)
   return Math.max(0, density * smooth(0, blend(0.11, 0.045, tower), h - 0.16 * Math.max(0, twist + 0.12)) * (1 - smooth(blend(0.58, 0.8, tower), 1, h)))
 }
 
@@ -89,13 +90,13 @@ function sheet(x: number, y: number, z: number, depth: number, rim: number, rank
   const cell = 0.4 * (rank - 0.5)
   const h = y - 1.32 * rim * cell
   const edge = Math.min(h, depth - h) / rim
-  if (edge <= -0.97) return 0
+  if (edge <= -1) return 0
   const curl = cloudGrain((x + y * 0.63) / 902.8, (z - y * 0.47) / 902.8) - 0.5
   const u = x / 1480, v = y / 1480, w = z / 1480
   const puff = billowAt(u, v, w) - 0.54, lump = billowAt(w * 3.4 + 0.21, u * 3.4 + 0.47, v * 3.4 + 0.13) - 0.54
   const shred = billowAt(v * 11 + 0.33, w * 11 + 0.71, u * 11 + 0.05) - 0.54
   const breaks = smooth(-0.06, 0.06, rank - 1.02 + 1.08 * cover)
-  return Math.max(0, smooth(-0.15, 0.27, edge + 0.62 * puff + 0.42 * curl + 0.42 * lump + 0.2 * shred) * (0.76 + 0.46 * puff + 0.36 * cell) * breaks)
+  return Math.max(0, smooth(-0.15, 0.27, edge + 0.62 * puff + 0.42 * curl + 0.46 * lump + 0.28 * shred) * (0.76 + 0.46 * puff + 0.36 * cell) * breaks)
 }
 
 export type CloudDeck = { base: number; depth: number; cover: number; mist: number }
@@ -140,7 +141,7 @@ export const cloudField = /* glsl */ `
   float wxTower(float rank){ return smoothstep(.72,.96,rank); }
   float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float body,out float twist){
     float tower=wxTower(rank);
-    body=1.5*(rank-1.+cover)+.27*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
+    body=1.5*(rank-1.+cover)+.21*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
     float solid=mix(.42,.54,tower);
     float erode=mix(.50,.26,tower);
     twist=0.;
@@ -171,6 +172,8 @@ export const cloudField = /* glsl */ `
     // and draws vertical streaks along its sides. The dense heart is opaque either way.
     float shell=1.-smoothstep(.16,.3,density);
     if(shell>0.) density-=.21*shell*max(0.,.62-wxBillow(qx*1.83+.41,qz*1.83+.13,qy*1.83+.77,clamp(lod+.6,0.,4.)));
+    // The skin of a cumulus thickens within a few tens of metres.
+    density=min(3.*density,.25+density);
     // Bases are level, but hang in shreds.
     return max(0.,density*smoothstep(0.,mix(.11,.045,tower),h-.16*max(0.,twist+.12))*(1.-smoothstep(mix(.58,.8,tower),1.,h)));
   }
@@ -183,15 +186,15 @@ export const cloudField = /* glsl */ `
     float cell=.4*(rank-.5);
     float h=y-1.32*rim*cell;
     float edge=min(h,depth-h)/rim;
-    // The most the noise can add is .78.
-    if(edge<=-.97) return 0.;
+    // The most the noise can add is .84.
+    if(edge<=-1.) return 0.;
     curl=wxGrain((x+y*.63)/902.8,(z-y*.47)/902.8,max(0.,lod+1.))-.5;
-    if(edge+.42*curl<=-.76) return 0.;
+    if(edge+.42*curl<=-.78) return 0.;
     float u=x/1480., v=y/1480., w=z/1480.;
     float puff=wxBillow(u,v,w,max(0.,lod))-.54;
     float lump=wxBillow(w*3.4+.21,u*3.4+.47,v*3.4+.13,clamp(lod+1.77,0.,5.))-.54;
     float shred=wxBillow(v*11.+.33,w*11.+.71,u*11.+.05,clamp(lod+3.46,0.,5.))-.54;
-    relief=.62*puff+.42*lump+.2*shred;
+    relief=.62*puff+.46*lump+.28*shred;
     float breaks=smoothstep(-.06,.06,rank-1.02+1.08*cover);
     return max(0.,smoothstep(-.15,.27,edge+relief+.42*curl)*(.76+.46*puff+.36*cell)*breaks);
   }

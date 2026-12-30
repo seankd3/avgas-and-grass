@@ -31,7 +31,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // The colour of an edge is gathered over several frames, its depth is only that of the last. One
     // that counts as sky may hold some bare land, which in thick cloud stands out black. Neither the
     // sky nor that land can be darker than the lit cloud before the land beside it. Texels of the sky hold none.
-    if (z >= skyCut && wxMinBound < 1.) {
+    if (z >= skyCut) {
+      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+      if (sky.a > .5) return c;
       ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
       vec4 lit = vec4(0., 0., 0., 1.);
       for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
@@ -39,11 +41,10 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
         lit = vec4(max(lit.rgb, there.rgb), min(lit.a, there.a));
       }
       if (lit.g <= 0.) return c;
-      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
       // Cloud thick enough to hide both the sky and the land hides the edge between them.
       return mix(max(c, min(lit.rgb, sky.rgb)), sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, lit.a)));
     }
-    if (z >= skyCut || z <= wxMinBound) return c;
+    if (z <= wxMinBound) return c;
     float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
     float dy = z * worldY;
     // Clouds sink towards the horizon (wxDeckRay in fog.ts), so far land meets them lower down.
@@ -118,7 +119,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // to the sky cloud integral scaled by slab penetration instead of bare c.
     if (wSum <= 1e-4) {
       vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-      float frac = smoothstep(zBound.x, zBound.y, z);
+      float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
     vec4 sc = sum / wSum;

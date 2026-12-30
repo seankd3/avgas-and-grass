@@ -241,7 +241,7 @@ export const air = /* glsl */ `
   void wxDeckSpan(vec3 d,out vec2 span,out vec2 kinds){
     kinds=vec2(1.-wxDeck.w,wxDeck.w);
     if(wxMapFrame.w<.5){
-      float pad=1.25*wxRim()*step(1e-4,wxDeck.w);
+      float pad=1.27*wxRim()*step(1e-4,wxDeck.w);
       span=wxInterval(wxDeck.x-pad,wxDeck.x+wxDeck.y+pad,d.y,wxReach);
       return;
     }
@@ -256,7 +256,7 @@ export const air = /* glsl */ `
       vec3 p=cameraPosition+d*t;
       vec4 here=wxHere(p.xz);
       float depth=wxDepthOver(here.r), sheet=wxSheetWeight(here.g);
-      float pad=1.25*wxDeckRim(here.r,depth,wxHaze.y)*step(1e-4,sheet);
+      float pad=1.27*wxDeckRim(here.r,depth,wxHaze.y)*step(1e-4,sheet);
       vec2 now=vec2(p.y-here.r+pad,here.r+depth+pad-p.y);
       if(i>0){
         // Both faces are nearly straight between probes, so clip the leg against each.
@@ -290,12 +290,12 @@ export const air = /* glsl */ `
     // Cross the ragged face in a few steps, however shallow the ray, but never outrun what the eye
     // can tell apart close by. Range over the whole step, or every ray cuts the same shells and
     // draws their edges as combed lines.
-    float width=min(clamp(.3*wxRim()/max(.12,abs(d.y)),23.,280.),36.+.2*span.x);
+    float width=min(clamp(.16*wxRim()/max(.12,abs(d.y)),12.,140.),20.+.1*span.x);
     float start=span.x;
     float stop=min(span.y,limit);
-    for(int i=0;i<18 && start<stop;i++){
+    for(int i=0;i<28 && start<stop;i++){
       float end=min(stop,start+width);
-      width*=1.25+.20*smoothstep(400.,1600.,start-span.x);
+      width*=1.12+.26*smoothstep(500.,1800.,start-span.x);
       float stride=end-start;
       float t=start+g*stride;
       path+=trans*stride;
@@ -318,7 +318,7 @@ export const air = /* glsl */ `
       // Below, light soaks down through the cloud: a hollow is thin and bright, a sagging lump
       // thick and dark. On top it comes from the sun. Either way a lump shades what lies behind it.
       vec3 q=(p+mix(vec3(0.,70.,0.),70.*wxBeam.xyz,top*wxBeam.w))/1480.;
-      float shade=.62*(billows(q,max(0.,lod))-.54)+.42*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
+      float shade=.62*(billows(q,max(0.,lod))-.54)+.46*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.77,0.,5.))-.54);
       float swell=mix(clamp(p.y/rim,-1.,1.2),clamp((p.y-thickness)/rim,-1.2,1.),top);
       float light=clamp(.4+.08*top+1.4*(relief-shade)+.24*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
       vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.27,.34,.44),top);

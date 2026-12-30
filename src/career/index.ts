@@ -203,7 +203,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let looked: { strip: Place; spots: Spot[] } | undefined, lookIn = 0 // the strip underfoot, for the load sheet
   let plane: PlaneState | undefined
   let hovered: Target | undefined
-  let chatterIn = 40
+  let chatterIn = 300 // a flight opens with only the airplane to hear
   const recent: string[] = [] // the last few chatter calls, so the next says something else
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0

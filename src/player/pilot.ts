@@ -60,12 +60,13 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   }
 
   // Nobody sees down his own collar. As the head turns the body bends to stay behind it: to the far side of a
-  // side window, and forward to look back, out over the shoulders.
+  // side window, and forward to look back, out over the shoulders
+  // and clear of the flap lever.
   const bent = new T.Matrix4()
   function follow(camera: T.Camera, much: number) {
     const [x, , z] = anchors.seat.eye
     camera.getWorldDirection(tmp).applyQuaternion(aircraft.getWorldQuaternion(rotation).invert()).setY(0).normalize()
-    return bow(x - 0.12 * tmp.x, z - 0.12 * tmp.z, much * smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z))))
+    return bow(x - 0.12 * tmp.x + 0.05 * Math.max(0, tmp.z), z - 0.1 * tmp.z, much * smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z))))
   }
 
   function seatedPose() {

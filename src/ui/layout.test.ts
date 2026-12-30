@@ -72,9 +72,9 @@ describe.each(screens)('menus on %s', (_, s) => {
     const padding = 2 * px(rule('article', 'padding', book).split(' ')[1], s) + 2
     const row = size(rule('#options button', 'font', book)), detail = size(rule('#detail', 'font', book)), heading = size(rule('h2', 'font', book))
     const said = pages()
-    // The front page, four lists, a page for each of 86 actions less the five that read the same
+    // The front page, four lists, a page for each of 86 actions less the four that read the same
     // flying and on foot, and four swaps.
-    expect(said.size).toBe(90)
+    expect(said.size).toBe(91)
     const dialogs = [...main.matchAll(/^\s+\['([^'\\]+)', (?:help|resume|home|openSettings|startWalk|workOrders|\(\) =>)/gm)].map((m) => m[1])
     expect(dialogs).toContain('Settings')
     for (const [width, lists] of [

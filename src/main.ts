@@ -614,7 +614,7 @@ const glasses =
 glasses.style.cssText =
   'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;' +
   'background:radial-gradient(ellipse 72% 78% at 50% 50%, transparent 66%, rgba(2,3,4,0.28) 86%, rgba(2,3,4,0.5) 100%);'
-// D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
+// Y with D-pad → brings the head back to straight ahead over a moment, rather than in one frame.
 let recentre: { orbit: number; tilt: number; t: number } | undefined
 let tilt = 0,
   orbit = 0,
@@ -950,10 +950,10 @@ function help() {
       ['Bank or steer', f('KeyA', 'KeyD') + ' or ' + f('ArrowLeft', 'ArrowRight'), 'Left stick ← / →'],
       ['Rudder: tap to nudge, hold for full', f('KeyQ', 'KeyE'), fx('lb', 'rb')],
       ['Brakes (with rudder, more on that side)', f('Space'), fx('a')],
-      ['Flaps down / up a notch', f('Period', 'Comma'), 'Hold ' + fx('y') + ' + ' + fx('down', 'up')],
+      ['Flaps down / up a notch', f('Period', 'Comma'), fx('right', 'left')],
       ['Trim nose down / up', f('BracketLeft', 'BracketRight'), fx('up', 'down')],
       ['Look around', 'Drag mouse', 'Right stick'],
-      ['Recentre the view', '—', fx('right') + ' (flying)'],
+      ['Recentre the view', '—', 'Hold ' + fx('y') + ' + ' + fx('right')],
       ['Binoculars', f('KeyZ'), fx('rightStick')],
       ['Cockpit / chase', f('KeyC'), '—'],
       ['Stow / mount GPS', '—', 'Tap ' + fx('y')],
@@ -1159,7 +1159,7 @@ function toggleChart() {
   chartUp = nav.toggleBoard()
   if (chartUp) binoculars = false
 }
-let flapChord = false // Y has worked the flaps since it went down, so its release isn't a GPS tap
+let chord = false // Y has been used with the D-pad since it went down, so its release isn't a GPS tap
 // Whose buttons count now. Menus keep the printed ones.
 const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
 function pollController(dt: number) {
@@ -1176,8 +1176,14 @@ function pollController(dt: number) {
   if (!pad.active) return
   inputDevice(true)
   if (settings.pad(pad)) return
-  if (pad.pressed(button.left)) live?.toggleMic()
-  if (pad.pressed(button.right) && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
+  // Flying, the D-pad's sides work the flap lever a notch at a time (→ lowers, ← raises), the hand
+  // going to it without the eyes. With Y held they are the crew radio and look straight ahead.
+  const seated = !modal && mode === 'flight'
+  const side = Number(pad.pressed(button.right)) - Number(pad.pressed(button.left))
+  if (seated && side && !pad.down(button.y)) cockpitControls.stepFlaps(side as 1 | -1)
+  else if (side < 0) live?.toggleMic()
+  else if (side > 0 && mode !== 'walk') recentre = { orbit, tilt, t: 0 }
+  if (seated && side && pad.down(button.y)) chord = true
   if (pad.pressed(button.view)) {
     if (modal === 'help') dismiss()
     else if (!modal || modal === 'pause') help()
@@ -1210,18 +1216,12 @@ function pollController(dt: number) {
     return boardOrExit()
   }
   if (pad.pressed(button.x)) return boardOrExit()
-  // Y held with the D-pad works the flap lever a notch at a time (↓ lowers, ↑ raises), the hand going
-  // to it without the eyes. Y tapped alone stows or unclips the GPS, on its release. First person
-  // only on the controller; C on the keyboard keeps the chase view.
-  const notch = pad.down(button.y) ? Number(pad.pressed(button.down)) - Number(pad.pressed(button.up)) : 0
-  if (notch && mode === 'flight') {
-    cockpitControls.stepFlaps(notch as 1 | -1)
-    flapChord = true
-  }
+  // Y tapped alone stows or unclips the GPS, on its release. First person only on the controller; C
+  // on the keyboard keeps the chase view.
   if (pad.released(button.y)) {
-    if (!flapChord && mode === 'flight' && cockpit) nav.toggleGps()
-    else if (!flapChord && mode === 'flight') changeView()
-    flapChord = false
+    if (!chord && mode === 'flight' && cockpit) nav.toggleGps()
+    else if (!chord && mode === 'flight') changeView()
+    chord = false
   }
 }
 on('pointerdown', () => inputDevice(false))
@@ -1367,9 +1367,8 @@ function tick() {
     fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true, ...(shove && { shove }) })
     return
   }
-  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick. With Y held the D-pad
-  // works the flaps instead.
-  const trimPad = pad.down(button.y) ? 0 : Number(pad.down(button.down)) - Number(pad.down(button.up))
+  // Trim: D-pad ↓ or ] noses up, D-pad ↑ or [ noses down, like the stick.
+  const trimPad = Number(pad.down(button.down)) - Number(pad.down(button.up))
   p.trim = clamp(
     p.trim +
       step *
@@ -1513,7 +1512,7 @@ function fieldRepair() {
   if (work === 'shop') return 'Needs Hank at Spruce Creek · sign the squawk sheet'
   return career.fieldRepair(work) ? fieldDone[work] : 'The toolbox has nothing for that'
 }
-// The right stick turns the view at a rate and leaves it where it was looking. D-pad → recenters.
+// The right stick turns the view at a rate and leaves it where it was looking. Y with D-pad → recenters.
 // Shooter-style right stick: a radial dead zone, the same rate on both axes, a response curve that
 // keeps small pushes precise, and a turn boost after the stick has been held at its edge.
 const lookRate = 3.7 // rad/s at full deflection, about 210°/s

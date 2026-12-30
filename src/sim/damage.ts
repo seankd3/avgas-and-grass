@@ -311,7 +311,7 @@ export type Event = {
   at: V3 // where, body axes
   strength: number // 0 a tap to 1 as hard as it gets
 }
-type Struck = 'cabin' | 'left' | 'right'
+export type Struck = 'cabin' | 'left' | 'right'
 // The body forward, up and right: its natural frequency (rad/s), damping, and the response in g
 // that badly hurts half of people, pushed toward the minus side and the plus side of the axis.
 // Forward is a step below the standard's 46, which wants a seat made to the body.
@@ -333,7 +333,6 @@ export class Tracker {
   scraping = 0 // 0..1, for the scrape loop
   buckling = [0, 0] // the work each leg has yet to take as it goes over, J
   private v?: V3 // the airplane's velocity as the last step left it
-  private struck?: Struck // what something solid holds
   private blow = { a: [0, 0, 0] as V3, left: 0 } // how a strike slows the cabin, m/s², and for how much longer, s
   private sway = [[0, 0], [0, 0], [0, 0]] // how far the body has sunk into the seat and straps, m, and how fast
   private worst = 0 // the harm of the blow being felt
@@ -362,32 +361,27 @@ export class Tracker {
       this.owed.set(key, 0)
     } else this.owed.set(key, total)
   }
-  /** Something solid took hold of `what` between steps. */
-  strike(what: Struck) {
-    this.struck = what
-  }
   /**
-   * What the airplane lost to a strike since the last step ended, moving at `v` now and weighing
-   * `mass` kg: the part that was struck folds by the energy, and the cabin slows over that distance.
+   * What the airplane lost to something solid holding `struck` since the last step ended, moving at
+   * `v` now and weighing `mass` kg: the part that was struck folds by the energy, and the cabin slows
+   * over that distance. Returns what is still held.
    */
-  settle(s: State, v: V3, mass: number) {
+  settle(s: State, struck: Struck | null, v: V3, mass: number) {
     const was = this.v
     this.v = [...v]
-    if (!was || !this.struck) return
+    if (!was || !struck) return struck
     const lost: V3 = [v[0] - was[0], v[1] - was[1], v[2] - was[2]]
-    if (Math.hypot(...lost) < 1e-3) {
-      this.struck = undefined
-      return
-    }
+    if (Math.hypot(...lost) < 1e-3) return null
     const before = Math.hypot(...was), after = Math.hypot(...v)
     // What goes on with the airplane, a snapped tree or a moose, takes its share of the energy along.
     // That leaves this much to fold metal, which is all of it when the airplane stops dead.
-    const crush = crumple(s, this, this.struck, 0.5 * mass * before * Math.hypot(...lost))
+    const crush = crumple(s, this, struck, 0.5 * mass * before * Math.hypot(...lost))
     // The greater of this and what is left of the blow so far sets the time; the lesser joins it.
     const greater = Math.hypot(...lost) > Math.hypot(...this.blow.a) * this.blow.left
     const left = greater ? (2 * (crush + yielding)) / (before + after) : this.blow.left
     for (let k = 0; k < 3; k++) this.blow.a[k] = (this.blow.a[k] * this.blow.left + lost[k]) / left
     this.blow.left = left
+    return struck
   }
   // The pilot in the seat as a sprung, damped mass on each axis: Brinkley's dynamic response model,
   // by which seats and capsules are judged (NASA-STD-3001). A knock too short to move the body does
@@ -425,7 +419,7 @@ export class Tracker {
     this.injury = this.worst = this.wet = this.scraping = this.blow.left = 0
     this.fatal = false
     this.buckling.fill(0)
-    this.v = this.struck = undefined
+    this.v = undefined
     for (const sway of this.sway) sway.fill(0)
     this.owed.clear()
     this.heights.clear()
@@ -696,8 +690,8 @@ export function floatLoad(s: State, t: Tracker, side: number, load: number, slid
 // Into a tree, a building or an animal at `speed` (m/s), with `mass` (kg) behind the blow. `what` is
 // the cabin or a wing. Returns how much of the airplane's motion it stops (0..1) if it stands. What
 // it costs waits for the next step: a stem that snaps takes only what it took to snap it.
-export function obstacle(_: State, t: Tracker, what: Struck, speed: number, mass: number) {
-  t.strike(what)
+export function obstacle(p: { struck: Struck | null }, what: Struck, speed: number, mass: number) {
+  p.struck = what
   return clamp((0.5 * mass * speed * speed) / 60000, 0.3, 1)
 }
 // The part that was struck takes `energy` J, and folds as far as this says, m.

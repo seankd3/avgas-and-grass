@@ -105,7 +105,7 @@ describe('into a tree', () => {
     p.damage = damage
     Object.assign(p, { x: 0, z: -1200, y: 600, heading: 0, bank: 0, pitch: 0.05, vx: 0, vy: 0, vz: -knots / kt })
     p.tick(neutral)
-    const stop = Damage.obstacle(p.damage, p.impacts, what, p.groundSpeed, p.mass)
+    const stop = Damage.obstacle(p, what, p.groundSpeed, p.mass)
     const { strength } = Damage.points[what === 'cabin' ? 'nose' : 'tipLeft']
     const blow = tree && strike(tree.tall, tree.up, woodOf(undefined), p.mass, p.groundSpeed, strength)
     const slow = (kept: number) => { for (const k of ['vx', 'vy', 'vz'] as const) p[k] *= kept }

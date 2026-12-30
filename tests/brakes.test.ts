@@ -63,7 +63,6 @@ describe('the brake held to a stop', { timeout: 120_000 }, () => {
   })
 })
 
-
 describe('steering a taxi with the stick', () => {
   // Rolling at about `knots`, then the stick held over for `seconds`, and the pedals as given.
   function turn(knots: number, roll: number, rudder = 0, seconds = 3) {

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { Plane, neutral, step, type Controls } from '../src/flight'
 import { replay, TapeRecorder, type Tape } from '../src/record/tape'
+import * as Damage from '../src/sim/damage'
 import { Atmosphere } from '../src/weather/atmosphere'
 
 /** Two seconds of a gusty approach, taped as the game's loop does it. */
@@ -33,6 +34,44 @@ const changed = (edit: (t: Tape) => void) => {
 }
 
 it('flies a taped flight again to the last digit', () => expect(replay(tape)).toBeUndefined())
+// Tapes `p` for `steps` steps; `met` does what the game does to it after each.
+function taped(p: Plane, steps: number, input: Controls, met: (i: number) => void = () => {}): Tape {
+  const recorder = new TapeRecorder(p)
+  for (let i = 0; i < steps; i++) {
+    recorder.before(p, input)
+    p.tick(input)
+    recorder.after(p)
+    met(i)
+  }
+  return JSON.parse(JSON.stringify(recorder.tape))
+}
+it('flies into a tree again, and pays for it again', () => {
+  for (const what of ['cabin', 'left', 'right'] as const)
+    // Struck in the middle of the tape, and before its first step.
+    for (const at of [60, -1]) {
+      const p = new Plane()
+      p.reset(0, true)
+      p.y += 100
+      const strike = () => {
+        const lost = Damage.obstacle(p, what, p.groundSpeed, p.mass)
+        p.vx *= 1 - lost
+        p.vy *= 1 - lost
+        p.vz *= 1 - lost
+      }
+      for (let i = 0; i < 10; i++) p.tick(neutral)
+      if (at < 0) strike()
+      const tape = taped(p, 400, neutral, (i) => i === at && strike())
+      if (at > 0) expect(Damage.damaged(p.damage)).toBe(true)
+      expect(replay(tape), `${what} at ${at}`).toBeUndefined()
+    }
+})
+it('holds the brakes again as they were held when the tape started', () => {
+  const p = new Plane()
+  for (let i = 0; i < 400; i++) p.tick({ ...neutral, power: 1 })
+  const brake: Controls = { ...neutral, power: -1, brake: true }
+  for (let i = 0; i < 40; i++) p.tick(brake)
+  expect(replay(taped(p, 400, brake))).toBeUndefined()
+})
 it('names the step an input was changed at, not a later symptom', () => {
   expect(changed((t) => void (t.steps[30].input.pitch += 0.4))).toMatchObject({ step: 30, seenAt: 30, field: 'elevator' })
 })

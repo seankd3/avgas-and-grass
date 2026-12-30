@@ -247,7 +247,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   let door: T.Mesh | undefined
   let plane: PlaneState | undefined
   let hovered: Target | undefined
-  let chatterIn = 40
+  let chatterIn = 300 // a flight opens with only the airplane to hear
   const heard = new Set<string>()
   const ahead = new T.Vector3()
   let onFoot = 0 // seconds since climbing out

@@ -110,8 +110,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
         if (zq >= skyCut || zq <= zBound.x + 1.) continue;
         vec4 there = texelFetch(wxSceneCloud, q, 0);
         float share = clamp((z - zBound.x) / (zq - zBound.x), 0., 4.), left = pow(max(there.a, 1e-4), share);
+        // Trust the same ridge first, or a cloud between two ridges is spread along the whole way.
         vec2 off = vec2(x, y) - f;
-        float w = 1. / (1. + dot(off, off));
+        float dz = (zq - z) * invTol, w = 1. / ((1. + dot(off, off)) * (1. + min(dz * dz, 99.)));
         sum += vec4(there.rgb * (there.a < .999 ? (1. - left) / (1. - there.a) : share), left) * w; wSum += w;
       }
     }
@@ -123,7 +124,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
     vec4 sc = sum / wSum;
-    return c * sc.a + sc.rgb;
+    // As above, cloud that hides both sides of an edge hides the edge.
+    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+    return mix(c * sc.a + sc.rgb, sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, sc.a)));
   }
   // At an opaque snow horizon the reconstruction filter can mix sky
   // and terrain before the bilateral pass rejects all four depth taps.

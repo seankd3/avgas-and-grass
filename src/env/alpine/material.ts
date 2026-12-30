@@ -149,16 +149,19 @@ export const highCountry = /* glsl */ `
     if(larger*grained>0.){
       vec4 scan = vec4(0.);
       vec3 lean3 = vec3(0.), print;
+      // Shift the prints by a slow drift, so that their repeats do not line up. Anything quicker
+      // would shear them into brush strokes.
+      vec3 strayed = drawn+45.*vec3(landNoise(ground.xz/310.),landNoise(ground.zx/270.+7.),landNoise(ground.xz/340.-13.));
       if(greatest<1.){
-        scan += (1.-greatest)*cliffPhoto(drawn.zxy/25.+2.*broad.brg,drawnDx.zxy/25.,drawnDy.zxy/25.,rockPlanes.zxy,print);
+        scan += (1.-greatest)*cliffPhoto(strayed.zxy/25.,drawnDx.zxy/25.,drawnDy.zxy/25.,rockPlanes.zxy,print);
         lean3 += (1.-greatest)*print.yzx;
       }
       if(greatest>0. && widest<1.){
-        scan += greatest*(1.-widest)*cliffPhoto(drawn.yzx/61.+1.3*broad.rgb,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print);
+        scan += greatest*(1.-widest)*cliffPhoto(strayed.yzx/61.,drawnDx.yzx/61.,drawnDy.yzx/61.,rockPlanes.yzx,print);
         lean3 += greatest*(1.-widest)*print.zxy;
       }
       if(widest>0.){
-        scan += widest*cliffPhoto(.00535*drawn+.9*broad.brg,.00535*drawnDx,.00535*drawnDy,rockPlanes,print);
+        scan += widest*cliffPhoto(.00535*strayed,.00535*drawnDx,.00535*drawnDy,rockPlanes,print);
         lean3 += widest*1.35*print;
       }
       midPbr += larger*(mix(vec4(.233,.145,.084,.669),scan,grained)-vec4(.233,.145,.084,.669));

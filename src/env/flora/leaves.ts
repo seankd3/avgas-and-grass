@@ -64,7 +64,10 @@ export const leafShapes = /* glsl */ `
   // Leaflets are cut into lobes, and taper to a point as the frond does.
   // Gives how far inside, the height, the tone and the share of light it stops.
   vec4 fernFrond(vec2 at, vec2 pixel, float own) {
-    float side=abs(at.y), left=at.y>0. ? 1. : 0.;
+    // Too far to tell one leaflet from the next, only the frond is left, and light comes through it.
+    float side=abs(at.y), blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y), whole=2.*(frondReach(at.x)-side);
+    if(blur>=1.) return vec4(whole,.6,.93,.75);
+    float left=at.y>0. ? 1. : 0.;
     float row=24.*at.x-(1.9+1.6*side)*side+.5*left, lot=floor(row), across=row-lot-.5;
     float mid=(lot+.5-.5*left)/24., chance=leafLot(lot+31.*own,left);
     float reach=frondReach(mid)*(.9+.16*chance);
@@ -76,9 +79,7 @@ export const leafShapes = /* glsl */ `
     float inside=out1<1. ? edge-abs(across) : -1.;
     float height=1.-pow(abs(across)/max(.05,wide),2.)*.8+cut*.25*(tooth-.7);
     float tone=1.+.34*(chance-.5)+cut*(.12*(tooth-.75)-.24*(1.-smoothstep(.02,.09,abs(across))));
-    // Too far to tell one leaflet from the next, only the frond is left, and light comes through it.
-    float blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y);
-    inside=mix(inside,2.*(frondReach(at.x)-side),blur);
+    inside=mix(inside,whole,blur);
     float stalk=.034*(1.15-at.x)-side;
     if(stalk>0. && blur<.9 && at.x<.985) return vec4(max(inside,24.*stalk),1.2,1.35-.5*own*(1.-at.x),1.);
     return vec4(inside,height,mix(tone,.93,blur),mix(1.,.75,blur));

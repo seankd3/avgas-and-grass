@@ -104,7 +104,7 @@ export function plantShape(kind: number, level: number) {
   } else if (kind === fern) {
     // One strip to a frond, bent along its stalk and folded down either side of
     // it. The shader cuts the leaflets out, the same ones from near and far.
-    const fronds = [8, 7, 5][level], joints = [8, 3, 2][level], half = .175
+    const fronds = [8, 6, 4][level], joints = [8, 3, 2][level], half = .175
     for (let i = 0; i < fronds; i++) {
       const young = i % 5 === 4, a = i * 2 * Math.PI / fronds + .6 * rng(), c = Math.cos(a), s = Math.sin(a), size = young ? .62 : .82 + .2 * rng()
       const h = size * (young ? 1.1 : .92 + .16 * rng()), far = size * (young ? .22 : .46 + .1 * rng()), roll = .5 * (rng() - .5), bow = .24 * (rng() - .5), own = (Math.floor(97 * rng()) + .5) / 97, dry = rng() ** 3
@@ -343,10 +343,10 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             float pixel=max(fine.x,fine.y), own=floor(fract((onSprig.z-floor(onSprig.z))*2.5)*97.)/97.;
             vec4 leaf;
             if(onSprig.z>5.5) {
-              leaf=palmCrowd(onSprig.xy,pixel);
-              own=leaf.w;
               // Leaves of a pixel or two run together.
               float blur=smoothstep(.12,.3,3.3*pixel);
+              leaf=blur<1. ? palmCrowd(onSprig.xy,pixel) : vec4(0.,.5,0.,own);
+              own=leaf.w;
               leaf.x=mix(leaf.x,1.-length(onSprig.xy),blur);
               cover=mix(1.,.75,blur);
               pixel*=mix(3.3,1.,blur);

@@ -122,7 +122,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
 
 // From above, grass gives way to its colour on the ground a layer at a time. Past
 // `level` metres up, every metre more counts as this many metres further off.
-const level = 9, climb = 1.3
+const level = 9, climb = 2.4
 
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })

@@ -8,6 +8,9 @@ import { species } from '../boughs'
 type Air = Pick<Atmosphere, 'time' | 'slush'> & Partial<Pick<Atmosphere, 'advectionX' | 'advectionZ'>> & {
   conditions: Pick<Atmosphere['conditions'], 'wx' | 'wz' | 'gust' | 'snow' | 'temp'>
 }
+// The least that ever stirs under open sky, in metres a second: a leaf
+// trembles and a spruce tip nods in air nobody would call wind.
+const lightAir = 1.5
 const still: Air = { time: 0, slush: 0, conditions: { wx: 0, wz: 0, gust: 0, snow: 0, temp: 15 } }
 
 /** Metres between gusts. The airplane's own gusts are cut from the same noise (Atmosphere.windAt). */
@@ -173,13 +176,18 @@ export class PlantWind {
 
   /** Once a frame, before anything that grows is drawn. */
   update() {
-    const { conditions: { wx, wz, gust, snow, temp }, time, slush } = this.air
+    const { conditions: { wx: windX, wz: windZ, gust: gusting, snow, temp }, time, slush } = this.air
+    // Light air comes in slow puffs that back and veer. It gives way to the
+    // weather's own wind, so the airplane never flies through it.
+    const lull = clamp(1 - Math.hypot(windX, windZ) / (2 * lightAir))
+    const puff = lull * lightAir * (1 + .3 * Math.sin(time * .19) + .25 * Math.sin(time * .083 + 1)), way = .9 + .6 * Math.sin(time * .021)
+    const wx = windX + puff * Math.cos(way), wz = windZ + puff * Math.sin(way), gust = Math.max(gusting, .8 * lull)
     const passed = time - this.last
     this.last = time
     // The very gusts the airplane flies through, where the weather keeps count of them.
     const { advectionX, advectionZ } = this.air
     if (advectionX !== undefined && advectionZ !== undefined) this.drift.set(advectionX / gustSpan, advectionZ / gustSpan)
-    else if (passed > 0) this.drift.set(this.drift.x + wx * passed / gustSpan, this.drift.y + wz * passed / gustSpan)
+    else if (passed > 0) this.drift.set(this.drift.x + windX * passed / gustSpan, this.drift.y + windZ * passed / gustSpan)
     const speed = Math.max(1, Math.hypot(wx, wz))
     // Snow weighs a plant down and frozen sap stiffens it.
     const give = this.motion * (1 - .55 * clamp(Math.max(slush, .7 * snow))) * (.65 + .35 * smooth(-12, -1, temp))

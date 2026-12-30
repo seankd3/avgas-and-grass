@@ -81,11 +81,15 @@ it('cuts its gusts from the noise the airplane flies through', () => {
   for (const [x, z] of [[.3, .7], [-41.2, 17.9], [812.4, -1203.6]]) expect(plantNoise([x, z])).toBeCloseTo(noise(x, z), 9)
 })
 
-it('leaves every plant still in calm air', () => {
+it('stirs every plant a little in calm air', () => {
   const { run } = setup(calm)
-  const first = shoots(fine.geometry, run(1)), air = run(7.3)
-  expect(shoots(fine.geometry, air)).toEqual(first)
-  for (let id = 0; id < 16; id++) expect(treeMotion(air, [id, 2, .4, 1], root, 12, 5, [.2, .8, .1], 1)).toEqual([0, 0, 0])
+  const poses = [1, 7.3, 13].map(t => run(t)).map(air =>
+    Array.from({ length: 14 }, (_, id) => treeMotion(air, [id, 2, .4, 1], root, 12, 5, [.2, .8, .1], 1) as V))
+  for (let id = 0; id < 14; id++) {
+    // A tremble at the tip of a shoot, far from the swing of a breeze.
+    for (const pose of poses) expect(Math.hypot(...pose[id])).toBeLessThan(.12)
+    expect(Math.hypot(...poses[0][id].map((x, i) => x - poses[1][id][i]))).toBeGreaterThan(.0005)
+  }
 })
 
 it('carries a gust downwind at the speed of the wind, and back when the wind turns', () => {
@@ -282,11 +286,11 @@ it('blows grass flat behind a running propeller only', () => {
   const at = (d: number, y = 3) => plantWind(air, [50 + aft.x * d, y, 20 + aft.z * d], 0) as V
   expect(at(5)[0] * aft.x + at(5)[1] * aft.z).toBeGreaterThan(12)
   expect(Math.hypot(...at(25))).toBeLessThan(Math.hypot(...at(5)))
-  expect(Math.hypot(...at(-6))).toBe(0)
-  expect(Math.hypot(...at(5, -30))).toBeLessThan(.001)
+  expect(Math.hypot(...at(-6))).toBeLessThan(4)
+  expect(Math.hypot(...at(5, -30))).toBeLessThan(4)
   wind.blast(cub, 0)
   run(1 / 60)
-  expect(Math.hypot(...plantWind(matrix(wind.uniforms.plantAir.value), [45, 3, 20], 0))).toBe(0)
+  expect(Math.hypot(...plantWind(matrix(wind.uniforms.plantAir.value), [45, 3, 20], 0))).toBeLessThan(4)
 })
 
 it('keeps thinning grass above three quarters of a pixel and evenly bright', () => {

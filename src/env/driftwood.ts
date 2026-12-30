@@ -163,29 +163,36 @@ export function driftwood(
         }
       }
       if (!broken) return true
-      // Shards attached at the exposed rim taper to uneven tips ahead of
-      // the recessed heart. All four faces share the longitudinal grain.
+      // The butt broke along the grain. Thin splinters of every length stand
+      // round the torn rim, and shorter ones out of the recessed heart.
       const cy = centers[0][1]
-      for (let k = 0; k < n; k++) {
-        const a = rings[0][k], b = rings[0][(k + 1) % n]
-        if (a.v + b.v < .34 * radius || !out.fits(4, 4)) continue
-        const { chip, bark: wear } = facets[k]
-        const u = a.u * .74 + b.u * .26, v = a.v * .74 + b.v * .26
-        const arc = a.arc * .74 + b.arc * .26
-        const snx = a.nx * .74 + b.nx * .26, sny = a.ny * .74 + b.ny * .26, snz = a.nz * .74 + b.nz * .26
-        const sm = Math.hypot(snx, sny, snz) || 1
-        const tip = (.015 + .31 * chip) * radius
-        const tx = x + dx * tip - dz * u, tz = z + dz * tip + dx * u
-        const foot = .97 * radius
-        const bx = x + dx * foot - dz * u * .72, bz = z + dz * foot + dx * u * .72
-        if (!dryVertex(tx, tz) || !dryVertex(bx, bz)) continue
-        out.color.copy(base).lerp(heart, .4)
-        const root = out.vertex(bx, cy + v * .72, bz, .32, -2 - foot, arc, snx / sm, sny / sm, snz / sm)
-        for (const p of [a, b]) {
-          const d = (p.px - x) * dx + (p.pz - z) * dz
-          out.vertex(p.px, cy + p.v, p.pz, .57 + .3 * wear, -2 - d, p.arc, p.nx, p.ny, p.nz)
+      for (let k = 0; k < 3 * n; k++) {
+        const heartwood = k >= 2 * n, i = heartwood ? k - 2 * n : k >> 1
+        const a = rings[0][i], b = rings[0][(i + 1) % n]
+        // Most splinters are short. A few reach most of the way to the old end.
+        const f = heartwood ? rng() : .25 + .5 * (k & 1) + .16 * (rng() - .5), tall = rng() ** 1.7, deep = heartwood ? .25 + .55 * rng() : 1
+        const half = heartwood ? .1 + .1 * rng() : .1 + .16 * rng(), wear = rng(), skew = f + .5 * (rng() - .5)
+        if (!out.fits(4, 4)) break
+        const at = (g: number) => {
+          const mix = (key: 'u' | 'v' | 'arc' | 'nx' | 'ny' | 'nz' | 'px' | 'pz') => a[key] + (b[key] - a[key]) * g
+          const nx = mix('nx'), ny = mix('ny'), nz = mix('nz'), m = Math.hypot(nx, ny, nz) || 1
+          return { u: mix('u') * deep, v: mix('v') * deep, arc: mix('arc'), nx: nx / m, ny: ny / m, nz: nz / m,
+            d: (mix('px') - x) * dx + (mix('pz') - z) * dz }
         }
-        out.vertex(tx, cy + v + radius * (.04 + .23 * wear), tz, .94, -2 - tip, arc, snx / sm, sny / sm, snz / sm)
+        const left = at(f - half), right = at(f + half), end = at(skew), back = at(f)
+        const foot = (heartwood ? 1.02 : .97) * radius
+        const seat = heartwood ? radius * .72 : 0
+        const tip = heartwood ? radius * (.6 - .52 * tall) : Math.max(.015 * radius, back.d - radius * (.08 + .7 * tall))
+        // Rim wood is grey where it weathered and tan where it tore.
+        out.color.copy(base).lerp(heart, .3 + .4 * wear)
+        const put = (q: typeof left, d: number, shrink: number, lift: number, value: number) =>
+          out.vertex(x + dx * d - dz * q.u * shrink, cy + q.v * shrink + lift, z + dz * d + dx * q.u * shrink, value, -2 - d, q.arc, q.nx, q.ny, q.nz)
+        const spots = [[back, foot], [left, seat || left.d], [right, seat || right.d], [end, tip]] as const
+        if (spots.some(([q, d]) => !dryVertex(x + dx * d - dz * q.u, z + dz * d + dx * q.u))) continue
+        const root = put(back, foot, .72, 0, .3)
+        put(left, seat || left.d, 1, 0, .5 + .25 * wear)
+        put(right, seat || right.d, 1, 0, .5 + .25 * wear)
+        put(end, tip, 1, radius * (.05 * wear - .03), .8 + .3 * wear)
         const l = root + 1, r = root + 2, point = root + 3
         out.indices.push(root, l, r, point, r, l, root, r, point, root, point, l)
       }

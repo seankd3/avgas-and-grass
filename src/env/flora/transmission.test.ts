@@ -123,13 +123,13 @@ it('shares the streaming cliff relief and moving sun with the same ground materi
 })
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['branches', 'ground', 'crowns', 'brush'])('compiles weather-patched %s with directional light and atlas UVs', kind => {
+  .each(['branches', 'shoots', 'ground', 'crowns', 'brush'])('compiles weather-patched %s with directional light and atlas UVs', kind => {
     const scene = new T.Scene()
     weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
     const map = new T.CanvasTexture({} as HTMLCanvasElement)
     const material = kind === 'crowns' ? crownsMaterial({ color: map, relief: map, oblique: { color: map, relief: map } }, undefined, { value: map })
       : kind === 'brush' ? understory(map, map, { value: new T.DataArrayTexture() })
-      : branchMaterial({ map }, undefined, kind === 'ground' ? map : undefined)
+      : branchMaterial({ map }, undefined, kind === 'ground' ? map : undefined, undefined, kind === 'shoots')
     const mesh = new T.Mesh(new T.BufferGeometry(), material)
     scene.add(mesh)
     const base = material instanceof T.MeshLambertMaterial ? T.ShaderLib.lambert : T.ShaderLib.basic

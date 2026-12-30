@@ -29,6 +29,10 @@ const farBase = 280,
 // The shader fades out before the edge of the candidate ring.
 const nearStart = 30, nearEnd = 52,
   nearRadius = nearEnd + 1
+// Within the first span the photographed boughs of a spruce give way to its
+// own shoots. The shoots let go over the second, once the boughs are whole.
+const boughsIn = [5.5, 8], shootsOut = [8.5, 11]
+const span = (metres: number[]) => metres.map((m) => m.toFixed(2)).join(',')
 type Stand = { x: number; z: number; trees: Stem[] }
 
 function populate(surface: Surface, obstacles: Obstacle[]) {
@@ -362,7 +366,8 @@ export function crownsMaterial(
       float openness=.85*mix(1.,magnified,isConifer);
       float airy=clamp((sampleColor.a+.8*(rawAlpha-solid)-.26)*2.+.5,0.,1.)*smoothstep(0.,.6,visibility);
       coverage=mix(coverage,airy,openness);
-      if(visibility<.03 || coverage<.05) discard;
+      coverage=floor(4.*coverage+.5)*.25;
+      if(visibility<.03 || coverage<.1) discard;
       diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
       surface/=max(.02,covered);
       // Leaves carry the season and the tree's own hue. Bark carries neither.
@@ -373,6 +378,13 @@ export function crownsMaterial(
       // The photograph was taken in the proportions of the prototype.
       bough.y*=slender;
       bough=normalize(bough+vec3(0.,.0001,0.));
+      #ifdef WX_CLOUD_LIGHT
+        // Boughs in the photograph hold snow on their backs, as the mesh does.
+        // What lies under another one is dark there and stays bare.
+        float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+        float open=smoothstep(.028,.095,dot(diffuseColor.rgb,vec3(.25,.65,.1)));
+        snowSeat=load*mix(.55*smoothstep(.45,.9,bough.y),smoothstep(.3,.75,bough.y)*open,isConifer);
+      #endif
     `,
       ).replace('#include <alphatest_fragment>', `
         #ifdef WX_CLOUD_LIGHT
@@ -411,7 +423,7 @@ const sprigRelief = /* glsl */ `
 const treePose = /* glsl */ `
   attribute vec4 limb;
   vec3 plantPose(mat4 air, float near) {
-    return treeMotion(air,limb,instanceMatrix[3].xyz,instanceMatrix[1].y,length(instanceMatrix[0].xyz),position,near);
+    return treeMotion(air,vec4(limb.xyz,max(0.,limb.w)),instanceMatrix[3].xyz,instanceMatrix[1].y,length(instanceMatrix[0].xyz),position,near);
   }
   vec3 plantedBefore() {
     float d=distance(cameraPosition,instanceMatrix[3].xyz);
@@ -437,6 +449,20 @@ const brushPose = /* glsl */ `
   vec3 plantedBefore() { return (instanceMatrix*vec4(position,1.)).xyz+plantPose(plantAirBefore); }
 `
 
+// Coverage in whole samples. Between them the card dithers, and the dots show.
+const wholeSamples = 'floor(4.*diffuseColor.a+.5)*.25'
+
+// Snow on a leafy surface: it lodges on what faces the sky, bridges the gaps
+// between shoots and ends in soft clumps. From below the bough stays dark.
+// \`mass\` is the coverage of the shoots over about a hand's breadth.
+const boughSnow = /* glsl */ `
+  float boughSnow(float load, vec3 plane, vec3 toward, float mass, float clump) {
+    float above=dot(toward,plane)*sign(plane.y);
+    return load*smoothstep(.22,.62,abs(plane.y))*smoothstep(-.03,.1,above)
+      *smoothstep(.32,.5,mass-.34*clump);
+  }
+`
+
 // Three fills in the map and its cutoff from the branches themselves. The
 // shadow has no eye of its own to fade by, so its boughs always move.
 export function branchShadow(wind: PlantWind) {
@@ -457,6 +483,8 @@ export function branchMaterial(
   shade?: T.Texture,
   // The light left at the foot of every tree, for the trees themselves.
   stand?: T.IUniform<T.Texture | null>,
+  // The shoots of spruce at arm's length, on their own sheet.
+  shoots = false,
 ) {
   const ground = !!shade
   const mat = new T.MeshLambertMaterial({
@@ -469,15 +497,15 @@ export function branchMaterial(
     side: T.DoubleSide,
   })
   temporalSurface(mat, { previousPosition: 'plantedBefore()', reactive: .04 })
-  mat.customProgramCacheKey = () => (ground ? 'undergrowth' : stand ? 'stand-branches' : 'branches')
+  mat.customProgramCacheKey = () => (ground ? 'undergrowth' : (stand ? 'stand-' : '') + (shoots ? 'shoots' : 'branches'))
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, wind.uniforms)
     shader.uniforms.leafRelief = { value: detail.relief ?? null }
     if (shade) Object.assign(shader.uniforms, trodUniforms, { treeShade: { value: shade } })
     else if (stand) shader.uniforms.treeShade = stand
-    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight;\n')
+    const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight, held, hem;\n')
     shader.vertexShader =
-      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + plantMotion + (ground ? trodLib + brushPose : treePose + crownHue + crownShelter + standLight) +
+      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + (shoots ? 'attribute vec3 joint;\n' : '') + plantMotion + (ground ? trodLib + brushPose : treePose + crownHue + crownShelter + standLight) +
       shader.vertexShader.replace(
         '#include <beginnormal_vertex>',
         ground ? '#include <beginnormal_vertex>' : `
@@ -534,12 +562,21 @@ export function branchMaterial(
       }
       `
           : `
-      fade=${fade};
+      fade=${shoots ? `smoothstep(${span(shootsOut)},distance(cameraPosition,root+mat3(instanceMatrix)*joint))` : fade};
       if(fade >= 1.) {
         gl_Position = vec4(2.,2.,2.,1.);
         return;
       }
       float reach = length(position.xz);
+      hem = max(0.,-limb.w);
+      held = ${shoots ? '1.' : `flex==0. ? smoothstep(${span(boughsIn)},distance(cameraPosition,root+offset)) : 1.`};
+      ${shoots ? `
+        // An old tree carries wide fans of shoots, a young one single sprays.
+        float breadth=length(instanceMatrix[0].xyz);
+        bool black=limb.x>3.5, wide=black ? breadth>2.4 : breadth>5.4;
+        vMapUv = flex<0. ? vec2(uv.x,(4.+56.*uv.y)/1024.)
+          : vec2(.5*(uv.x+(wide ? 1. : 0.)),1.-(480.*(uv.y+(black ? 1. : 0.)))/1024.);
+      ` : ''}
       // Three applies the instance matrix. Undo it for a move in metres.
       transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir,1.-fade);
       // Loose flaps of bark keep their own strip of the sheet.
@@ -560,7 +597,7 @@ export function branchMaterial(
     `,
       )
     shader.fragmentShader =
-      vars + transmission + sprigRelief +
+      vars + transmission + sprigRelief + (ground ? '' : boughSnow) +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -577,7 +614,8 @@ export function branchMaterial(
           }
           float cutoff = mix(.26,.96,fade);
           diffuseColor.a *= clamp((rawAlpha-cutoff)/max(fwidth(rawAlpha),.0001)+.5,0.,1.);
-          if(fade > .94 || diffuseColor.a < .05) discard;
+          diffuseColor.a = ${wholeSamples};
+          if(fade > .94 || diffuseColor.a < .1) discard;
           diffuseColor.rgb *= sprig.rgb;
         `
             : `
@@ -587,17 +625,11 @@ export function branchMaterial(
           float area=abs(dx.x*dy.y-dx.y*dy.x);
           float aspect=area/max(1.e-12,dot(dx,dx)+dot(dy,dy));
           vec4 sprig=texture2D(map,vMapUv,-.15);
-          // At arm's length a scanned needle is as wide as a finger. Lay the
-          // same scan over itself five times finer, mirrored so it has no seam.
-          float brushed=leaf>.01 && leaf<.5 ? 1.-smoothstep(.3,1.,sqrt(area)*float(textureSize(map,0).x)) : 0.;
-          if(brushed>0.) {
-            vec2 fold=abs(fract(vMapUv*vec2(10.,12.))*2.-1.), span=vec2(.215,.1);
-            vec2 at=.25*floor(4.*vMapUv)+vec2(.015,.075)+span*fold;
-            vec2 gain=span*vec2(20.,24.);
-            vec4 fine=textureGrad(map,at,dx*gain,dy*gain);
-            sprig.a*=1.-.5*brushed*(1.-fine.a);
-            sprig.rgb*=mix(1.,clamp(14.*dot(fine.rgb,vec3(.3,.6,.1)),.45,1.7),.75*brushed);
-          }
+          float texels=sqrt(area)*float(textureSize(map,0).x);
+          // Past the wood a slope ends in shoots of every length, not in a line.
+          float strand=vMapUv.x*210.;
+          sprig.a*=step(hem,.74+.26*mix(fract(sin(floor(strand)*12.99)*437.58),
+            fract(sin((floor(strand)+1.)*12.99)*437.58),smoothstep(0.,1.,fract(strand))));
           // Mip aspect misses foreshortened fans with an elongated UV
           // footprint. Fade those using the actual plane facing as well.
           vec3 plane=cross(dFdx(vViewPosition),dFdy(vViewPosition));
@@ -607,17 +639,18 @@ export function branchMaterial(
           float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
           // Ease individual sprays out as the eye brushes through them.
           // Use radial distance so turning in place keeps the same gaps.
-          spray*=smoothstep(.28*.28,.84*.84,range2);
-          // The atlas row immediately under the needles is opaque bark.
+          spray*=smoothstep(${shoots ? '.12*.12,.36*.36' : '.28*.28,.84*.84'},range2);
+          ${shoots ? '' : `// The atlas row immediately under the needles is opaque bark.
           // A grazing mip can read that row as a straight brown fringe.
           // Attenuate only where its filter crosses the cell boundary.
           float edge=abs(fract(vMapUv.y*4.)-.5);
           float footprint=clamp(4.*max(abs(dx.y),abs(dy.y)),.006,.12);
-          spray*=smoothstep(.42*footprint,1.32*footprint,.5-edge);
+          spray*=smoothstep(.42*footprint,1.32*footprint,.5-edge);`}
           // Small bark scales track metres up the bole across segment
           // boundaries. Mirror within the bark cell, keeping mip gradients
           // continuous at the folds and clear of the adjacent paper bark.
-          vec2 grain=vec2(vMapUv.x*9.,barkHeight*1.63+vMapUv.x*.67);
+          vec2 sheetUV=vMapUv;
+          ${shoots ? '' : `vec2 grain=vec2(vMapUv.x*9.,barkHeight*1.63+vMapUv.x*.67);
           vec2 gx=dFdx(grain), gy=dFdy(grain);
           if(leaf<.01 && vMapUv.x<.25) {
             grain.x+=.065*sin(barkHeight*5.);
@@ -626,14 +659,23 @@ export function branchMaterial(
             sprig.rgb=mix(sprig.rgb,scales,.73)*vec3(1.05,1.14,1.22);
           }
           // Birch paper wraps the bole once and repeats up it in metres.
-          vec2 sheetUV=vMapUv;
           if(leaf<.01 && vMapUv.x>.25 && barkHeight>=0.) {
             sheetUV.y=.506+.238*abs(fract(grain.y*.27)*2.-1.);
             sprig.rgb=textureGrad(map,sheetUV,vec2(dx.x,.238*.54*gx.y),vec2(dy.x,.238*.54*gy.y)).rgb;
-          }
+          }`}
           sprigNormal=sprigBump(-dFdx(vViewPosition),-dFdy(vViewPosition),sheetUV,dx,dy,mix(.75,1.15,step(.01,leaf)));
           diffuseColor.rgb*=sprig.rgb;
           diffuseColor.a*=sprig.a*mix(1.,spray,step(.01,leaf));
+          #ifdef WX_CLOUD_LIGHT
+            float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+            if(load>0. && leaf>.01) {
+              float mass=texture2D(map,vMapUv,${shoots ? '4.' : '2.5'}).a;
+              float clump=texture2D(map,vMapUv*vec2(1.,.97),${shoots ? '3.' : '1.5'}).g*6.;
+              vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
+              snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,min(1.,clump));
+              diffuseColor.a=max(diffuseColor.a,snowSeat*mix(1.,spray,.5));
+            } else if(load>0.) snowSeat=load*.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y);
+          #endif
         `,
         )
         .replace(
@@ -641,7 +683,7 @@ export function branchMaterial(
           ground
             ? ''
             : `
-          float fadeOut = smoothstep(.44,1.,fade);
+          float fadeOut = max(smoothstep(.44,1.,fade),1.-held);
           float rawAlpha = diffuseColor.a;
           float cutoff = mix(.4,.94,fadeOut);
           // Sharpen texture alpha edges to 1px AA while letting smooth
@@ -651,13 +693,14 @@ export function branchMaterial(
           // Once a pixel spans several leaves the filtered alpha is the share
           // of them that fill it. Pass it on as coverage: cutting it at a
           // threshold fuses the whole shoot into one solid paddle.
-          float crowded = smoothstep(1.2,5.,sqrt(area)*float(textureSize(map,0).x)) * step(.01,leaf) * (1.-fadeOut);
+          float crowded = smoothstep(1.2,5.,texels) * step(.01,leaf) * (1.-fadeOut);
           // Boughs that overlap share their samples, so each has to fill a
           // little more than its own share or the sky pricks through.
           width = mix(width,.62,crowded);
           cutoff = mix(cutoff,.35,crowded);
           diffuseColor.a = clamp((rawAlpha-cutoff)/width+.5,0.,1.);
-          if(fadeOut > .97 || diffuseColor.a < .05) discard;
+          diffuseColor.a = ${wholeSamples};
+          if(fadeOut > .97 || diffuseColor.a < .1) discard;
         `,
         )
         .replace(
@@ -699,7 +742,7 @@ export function branchMaterial(
 
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new PlantWind(), highDetail = false, renderer?: T.WebGLRenderer) {
   const stands = populate(surface, obstacles)
-  const { models, branches, detail } = treeModels()
+  const { models, shoots, branches, detail, close: twigs } = treeModels()
   // Tests build the stand without a GPU.
   const crowns = renderer
     ? bakeCrowns(renderer, models, detail.map, highDetail)
@@ -709,6 +752,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const light = new CardLight()
   const far = crownsMaterial({ ...crowns, leaves: detail.map }, wind, crownShade, light)
   const close = branchMaterial(detail, wind, undefined, crownShade)
+  const closest = branchMaterial(twigs, wind, undefined, crownShade, true)
   const cast = branchShadow(wind)
   close.addEventListener('dispose', () => cast.dispose())
   function batch(g: T.BufferGeometry, mat: T.Material, size: number) {
@@ -751,6 +795,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   let brokenAt = -1
   // Allow for displaced plots around the edge of the near ring.
   const near = models.map((g) => batch(g, close, 512))
+  // The boughs cast the shadow of the shoots that stand in for them.
+  const shooting = shoots.map((g) => batch(g, closest, 48))
   const surrounding = streamStands(scene, obstacles, cards, far, near)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
@@ -766,11 +812,11 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const willow = batch(models[species.willow.start], ground, 121 * 6)
   const scatter = groundPlots(surface, cover, logs, alder, willow)
   const floor = [...cover, logs, alder, willow]
-  const dynamic = [...near, ...floor]
+  const dynamic = [...near, ...shooting, ...floor]
   const last = new T.Vector3(Infinity, 0, 0)
   return {
     tint(color: number) {
-      for (const mat of [far, close, ground]) mat.color.setHex(color)
+      for (const mat of [far, close, closest, ground]) mat.color.setHex(color)
     },
     pendingGroves: () => surrounding.pending() + shadows.pending(),
     shadows: shadows.texture,
@@ -824,6 +870,17 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
         mesh.setMatrixAt(mesh.count++, stemMatrix(matrix, x, y, z, h, width, id, angle, true))
       })
       surrounding.close(camera)
+      // Any spruce with a bough in reach, allowing for the metre until the next pass.
+      shooting.forEach((mesh, id) => {
+        const { instanceMatrix: from, instanceColor: hue, count } = near[id], at = from.array
+        for (let i = 0; i < count && mesh.count < mesh.instanceMatrix.count; i++) {
+          const k = 16 * i, breadth = Math.hypot(at[k], at[k + 2])
+          if (Math.hypot(at[k + 12] - camera.x, at[k + 14] - camera.z) > shootsOut[1] + 1 + 0.75 * breadth) continue
+          mesh.setMatrixAt(mesh.count, matrix.fromArray(at, k))
+          if (hue) mesh.setColorAt(mesh.count, color.fromArray(hue.array, 3 * i))
+          mesh.count++
+        }
+      })
       scatter(camera)
       for (let i = 0; i < dynamic.length; i++) {
         const mesh = dynamic[i]
@@ -843,7 +900,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
         // Updating a camera-centered sphere in O(1) avoids per-step full-buffer bounding scans and GC.
         if (!mesh.boundingSphere) mesh.boundingSphere = new T.Sphere()
         mesh.boundingSphere.center.copy(camera)
-        mesh.boundingSphere.radius = i < near.length ? nearRadius + 32 : coverReach.outer + 12
+        mesh.boundingSphere.radius = i < near.length + shooting.length ? nearRadius + 32 : coverReach.outer + 12
       }
     },
   }

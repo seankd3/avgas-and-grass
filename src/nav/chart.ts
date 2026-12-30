@@ -2,9 +2,10 @@ import { strips } from '../land'
 import { workerName } from '../worldsim'
 import { learnNames, type Name } from '../names'
 import { projection } from './course'
+import type { Shoreline } from './shorelines'
 
 export const chartGrid = projection(strips)
-export type Chart = { sheet: ImageBitmap; water: ImageBitmap; names: Name[] }
+export type Chart = { sheet: ImageBitmap; water: ImageBitmap; near: Shoreline[]; far: Shoreline[]; names: Name[] }
 
 // The module is replaced with land.ts on a terrain edit. Share the print across
 // both instruments and reuse it on aircraft rebuilds.

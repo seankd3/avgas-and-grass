@@ -4,8 +4,9 @@ import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
 import { clamp, outposts, random, strips } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
-import { chart, chartGrid } from './chart'
-import { angle, course, crossTrack, eteMinutes, formatEte, headingDeg, margin, nearestStrips, top, nm, type Field, type Point } from './course'
+import { chart, chartGrid, type Chart } from './chart'
+import { angle, course, crossTrack, eteMinutes, formatEte, headingDeg, nearestStrips, nm, type Field, type Point } from './course'
+import type { Shoreline } from './shorelines'
 
 // A reflective 1990s LCD: near-black segments on a grey olive backing, lit by the cabin.
 const dark = '#1d2119', lit = '#9da488'
@@ -14,10 +15,35 @@ export const pages = ['nav', 'map', 'cdi', 'nrst'] as const
 type Page = typeof pages[number]
 type Fix = Point & { time: number; heading: number }
 
-function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: number, track: number,
-  water?: ImageBitmap) {
-  // North up. Keep the destination on the scope, snapping range changes to powers of two.
-  const range = 2 ** Math.ceil(Math.log2(Math.max(0.25, miles * 1.18)))
+// The banks in short runs, so that only those on the screen are drawn.
+type Run = { path: Path2D; west: number; east: number; north: number; south: number }
+function runs(lines: readonly Shoreline[]) {
+  const out: Run[] = []
+  for (const line of lines) {
+    const points = line.length / 2
+    for (let from = 0; from < points; from += 60) {
+      const run: Run = { path: new Path2D(), west: Infinity, east: -Infinity, north: Infinity, south: -Infinity }
+      for (let i = from; i <= Math.min(from + 60, points); i++) {
+        const x = line[i % points * 2], z = line[i % points * 2 + 1]
+        run.path.lineTo(x, z)
+        run.west = Math.min(run.west, x)
+        run.east = Math.max(run.east, x)
+        run.north = Math.min(run.north, z)
+        run.south = Math.max(run.south, z)
+      }
+      out.push(run)
+    }
+  }
+  return out
+}
+type Water = Pick<Chart, 'water' | 'near' | 'far'> & { runs: Partial<Record<'near' | 'far', Run[]>> }
+
+// Keep the destination on the scope, snapping range changes to powers of two.
+const scope = (miles: number) => 2 ** Math.ceil(Math.log2(Math.max(0.25, miles * 1.18)))
+
+function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: number, track: number, water?: Water) {
+  // North up.
+  const range = scope(miles)
   const zoom = 116 / (range * nm)
   c.save()
   c.beginPath()
@@ -27,7 +53,19 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   if (water) {
     const { x, y } = chartGrid.project(p)
     const ratio = zoom / chartGrid.scale
-    c.drawImage(water, (margin - x) * ratio, (top - y) * ratio, water.width * 2 * ratio, water.height * 2 * ratio)
+    c.globalAlpha = 0.27
+    c.drawImage(water.water, -x * ratio, -y * ratio, water.water.width * ratio, water.water.height * ratio)
+    c.globalAlpha = 0.8
+    const detail = range > 6 ? 'far' : 'near', w2 = 190 / zoom, h2 = 150 / zoom
+    c.save()
+    c.scale(zoom, zoom)
+    c.translate(-p.x, -p.z)
+    c.lineWidth = 1.7 / zoom
+    c.lineJoin = 'round'
+    for (const run of water.runs[detail] ??= runs(water[detail]))
+      if (run.west < p.x + w2 && run.east > p.x - w2 && run.north < p.z + h2 && run.south > p.z - h2) c.stroke(run.path)
+    c.restore()
+    c.globalAlpha = 1
   }
   c.lineWidth = 3
   c.setLineDash([4, 9])
@@ -144,9 +182,19 @@ function display() {
     glass.arc(rng() * w, rng() * h, 83, i, i + rng() ** 4 * 0.58)
     glass.stroke()
   }
-  let water: ImageBitmap | undefined
-  chart().then(data => { water = data.water }).catch(() => { /* Bearings still work without the chart. */ })
-  let previous: Fix | undefined
+  let water: Water | undefined
+  chart().then(data => { water = { ...data, runs: {} } }).catch(() => { /* Bearings still work without the chart. */ })
+  let previous: Fix | undefined, last = ''
+  /** Everything the page is about to show, as finely as the glass can show it. */
+  function shown(p: Fix, target: Field | undefined, page: Page, leg: Point, speed: number, track: number | undefined, facing: number) {
+    if (!target) return page
+    if (page === 'nrst') return [page, ...nearestStrips(p, [...strips, ...outposts]).map(n => n.field.name + n.field.length + n.bearing + n.distance.toFixed(1))].join()
+    const { bearing, distance } = course(p, target), head = [page, target.name, distance.toFixed(2), speed, track]
+    if (page === 'nav') return [...head, bearing].join()
+    if (page === 'cdi') return [...head, bearing, Object.values(crossTrack(leg, target, p)).map(v => v?.toFixed(3))].join()
+    const pixel = 116 / (scope(distance) * nm)
+    return [...head, Math.round(p.x * pixel * 2), Math.round(p.z * pixel * 2), Math.round(facing * 60), strips.length, !!water].join()
+  }
   function draw(p: Fix, target: Field | undefined, page: Page, leg: Point) {
     // Use successive ground fixes, so a crosswind or sideslip changes TRK independently of HDG.
     const dt = previous ? p.time - previous.time : 0
@@ -156,6 +204,10 @@ function display() {
     const track = speed && motion ? motion.bearing : undefined
     const exactTrack = speed && previous && motion ? headingDeg(previous, p) : undefined
     previous = { x: p.x, z: p.z, heading: p.heading, time: p.time }
+    const facing = exactTrack === undefined ? p.heading : exactTrack * Math.PI / 180
+    const next = shown(p, target, page, leg, speed, track, facing)
+    if (next === last) return
+    last = next
     c.fillStyle = lit
     c.fillRect(0, 0, w, h)
     c.textAlign = 'center'
@@ -177,7 +229,7 @@ function display() {
       c.fillText('▶ ' + target.name.toUpperCase(), 222, 39, 246)
       const { bearing, distance } = course(p, target)
       if (page === 'map') {
-        movingMap(c, p, target, distance, exactTrack === undefined ? p.heading : exactTrack * Math.PI / 180, water)
+        movingMap(c, p, target, distance, facing, water)
       } else if (page === 'cdi') {
         const { dtk, xtk } = crossTrack(leg, target, p)
         deviation(c, dtk, track, xtk, eteMinutes(distance, groundSpeed, headingDeg(p, target), exactTrack))

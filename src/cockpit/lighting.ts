@@ -20,7 +20,7 @@ const vertex = /* glsl */ `
   vec3 at = (toCabin * mvPosition).xyz;
   // Some paints are shared with the gear, struts and tail.
   vec3 edge = abs(at - vec3(0.,.33,.04)) - vec3(.41,.71,.96);
-  float inside = cabinBeam.w * (1.-smoothstep(.0,.065,max(edge.x,max(edge.y,edge.z))));
+  inside = cabinBeam.w * (1.-smoothstep(.0,.065,max(edge.x,max(edge.y,edge.z))));
   float windowLight = smoothstep(-.28,.76,at.y);
   float panel = 1.-smoothstep(.0,.85,abs(at.z+.55));
   // Sky solid angle falls off below the sill. Yellow fabric and the
@@ -35,6 +35,9 @@ const vertex = /* glsl */ `
   // roof, footwell and back seat even when the electrical bus is on.
   lampSpill = inside * (1.-smoothstep(.10,.33,abs(at.z+.55)))
                     * (1.-smoothstep(.07,.30,abs(at.y-.45)));
+  // What leaves the panel falls off with distance over the hands, knees and floor.
+  vec3 toLamp = vec3(clamp(at.x,-.3,.3),.5,-.52) - at;
+  lampRay = vec4(transpose(mat3(toCabin))*normalize(toLamp), inside*.015/(dot(toLamp,toLamp)+.05));
 `
 
 // Integrate the sunlit portion of the ray to the glass using the very same
@@ -100,30 +103,62 @@ const hardware = /* glsl */ `
   float up = clamp((mat3(toCabin)*normal).y,0.,1.);
   vec3 spill = panelLamps * lampSpill;
   reflectedLight.indirectDiffuse += spill * material.diffuseContribution * (.15+.44*up);
+  reflectedLight.indirectDiffuse += panelLamps * lampRay.w * material.diffuseContribution
+                                  * (.2+.8*max(0.,dot(normal,normalize(lampRay.xyz))));
   reflectedLight.indirectSpecular += material.specularColorBlended * gloss * gloss
                                    * (glint + spill * (.11+.85*up));
+`
+
+// Clothes, luggage and gadgets are finished for the open air. In the cabin the
+// blue overhead is roof cloth, and what reaches them has crossed the lining.
+const indoors = /* glsl */ `
+  #if defined(RE_IndirectDiffuse)
+    irradiance = cabinTone(irradiance);
+    iblIrradiance = cabinTone(iblIrradiance);
+  #endif
+  #if defined(RE_IndirectSpecular)
+    radiance = cabinTone(radiance);
+  #endif
+`
+const tone = /* glsl */ `
+  vec3 cabinTone(vec3 light) {
+    return mix(light, dot(light,vec3(.2126,.7152,.0722))*vec3(1.09,1.,.84), .82*inside);
+  }
 `
 
 export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
   const toCabin = new T.Matrix4(), sky = new T.Vector3(1, 1, 1)
   const beam = new T.Vector4(1, 0, 1, 0)
   const lamps = new T.Vector3()
-  const materials = new Set<T.MeshStandardMaterial>()
+  const known = new WeakSet<T.Material>()
   const reflections: T.Euler[] = []
-  root.traverse((o) => {
-    if (!(o instanceof T.Mesh)) return
-    const m = o.material
-    if (m instanceof T.MeshStandardMaterial && (m.envMap === glass.envMap || m.emissive.getHex()))
-      materials.add(m)
+  function each(visit: (m: T.MeshStandardMaterial) => void) {
+    root.traverse((o) => {
+      if (!(o instanceof T.Mesh)) return
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!(m instanceof T.MeshStandardMaterial) || known.has(m)) continue
+        known.add(m)
+        visit(m)
+      }
+    })
+  }
+  each((m) => {
+    if (m.envMap === glass.envMap || m.emissive.getHex()) light(m, false)
   })
-  for (const m of materials) {
+  // Whatever is brought aboard after the airplane is built: the pilot, the radio
+  // gear, the chart, the load. Each takes the light of wherever it is.
+  const board = () => each((m) => {
+    light(m, true)
+    m.needsUpdate = true
+  })
+  function light(m: T.MeshStandardMaterial, guest: boolean) {
     const lens = m.name === 'Instrument cover'
     const pane = m === glass
     // Exterior finishes clone some of the same paints with fog enabled.
     // Their reflections belong to the landscape, never the aircraft.
     const trim = !pane && !lens && !m.fog && m.envMap === glass.envMap && !!m.envMap
     if (trim) reflections.push(m.envMapRotation)
-    const key = pane ? 'acrylic' : lens ? 'dial' : trim ? 'hardware' : 'lining'
+    const key = pane ? 'acrylic' : lens ? 'dial' : guest ? 'guest' : trim ? 'hardware' : 'lining'
     const prepare = m.onBeforeCompile
     const previous = m.customProgramCacheKey()
     m.customProgramCacheKey = () => previous + '-' + key
@@ -137,11 +172,12 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
         uniform vec3 cabinSky, panelLamps;
         uniform vec4 cabinBeam;
         varying vec3 cabinFill;
-        varying float cabinDirect, lampSpill;
+        varying float cabinDirect, lampSpill, inside;
+        varying vec4 lampRay;
       `
       shader.vertexShader = common + 'attribute float shade;\n' + shader.vertexShader.replace(
         '#include <project_vertex>', '#include <project_vertex>\n' + vertex)
-      shader.fragmentShader = common + (trim || lens ? windows : '') + shader.fragmentShader
+      shader.fragmentShader = common + (trim || lens || guest ? windows : '') + (guest ? tone : '') + shader.fragmentShader
       if (pane) {
         shader.vertexShader = `
           #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -165,6 +201,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
           dial + '\n#include <opaque_fragment>')
       } else {
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
+          ${guest ? indoors : ''}
           #include <lights_fragment_end>
           reflectedLight.indirectDiffuse *= cabinFill;
           reflectedLight.indirectSpecular *= cabinFill;
@@ -172,8 +209,9 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
           reflectedLight.directSpecular *= cabinDirect;
           // The printed markings follow available daylight. Only their
           // low-level instrument lighting survives a powered night flight.
-          totalEmissiveRadiance *= min(1.,cabinBeam.z)*cabinFill + panelLamps;
-          ${trim ? hardware : 'reflectedLight.indirectDiffuse += .032 * panelLamps * diffuseColor.rgb * lampSpill;'}
+          // A gadget brought aboard has a lamp and battery of its own.
+          ${guest ? '' : 'totalEmissiveRadiance *= min(1.,cabinBeam.z)*cabinFill + panelLamps;'}
+          ${trim || guest ? hardware : 'reflectedLight.indirectDiffuse += panelLamps * diffuseColor.rgb * (.032*lampSpill + .4*lampRay.w);'}
           #ifdef USE_CLEARCOAT
             clearcoatSpecularDirect *= cabinDirect;
             clearcoatSpecularIndirect *= cabinFill;
@@ -182,7 +220,7 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
       }
     }
   }
-  let gain = 1, last = 0
+  let gain = 1, last = 0, aboard = false
   const direction = new T.Vector3()
   return (
     camera: T.Camera,
@@ -190,6 +228,8 @@ export function cabinLighting(root: T.Group, glass: T.MeshStandardMaterial) {
     seated: boolean,
     powered: boolean,
   ) => {
+    if (seated && !aboard) board()
+    aboard = seated
     beam.w = seated ? 1 : 0
     const dt = clamp(weather.time - last, 0, .2)
     last = weather.time

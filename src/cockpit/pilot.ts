@@ -1,13 +1,14 @@
 import * as T from 'three'
 import { smooth } from '../land'
-import { box, group, rod } from '../shapes'
-import { cut, dye, finish, piping, sew, span, type Ring } from '../player/clothing'
+import { box, group, mesh, rod } from '../shapes'
+import { loft, type Point } from '../airframe/skin'
+import { bolt, cut, dye, finish, fold, joinNormals, limb, piping, sew, stitch } from '../player/clothing'
 
-// Navigation's hinged chart sits on the career clipboard. Both use this
-// resting transform so the chart can lift away without cutting the load sheet.
-export function lapPose(board: T.Group, lift: number) {
-  board.position.set(0.154 - lift * 0.03, 0.254 + lift * 0.29, -0.212 - lift * 0.13)
-  board.rotation.set(-1.49 + lift * 0.92, -0.08 - lift * 0.18, 0.025 - lift * 0.02)
+// The chart lies on the right thigh, under the stick arm, and lifts up to be read. The day's
+// work orders are strapped to the left one, where only the throttle hand passes.
+export function lapPose(board: T.Group, lift: number, side = 1) {
+  board.position.set(side * (0.154 - lift * 0.03), 0.254 + lift * 0.29, -0.212 - lift * 0.13)
+  board.rotation.set(-1.49 + lift * 0.92, side * (-0.08 - lift * 0.18), side * (0.025 - lift * 0.02))
 }
 
 function boot(leather: T.Material) {
@@ -35,82 +36,168 @@ function boot(leather: T.Material) {
   return sew(shoe)
 }
 
-function jeans(fabric: T.Material, side: number, thigh: boolean) {
-  const leg = new T.Group()
-  const length = thigh ? 0.436 : 0.32
-  const rings: Ring[] = []
-  for (let i = 0; i <= 32; i++) {
-    const t = i / 32
-    const fabricRadius = thigh ? 0.1 - 0.023 * t : 0.077 - 0.013 * t
-    const taper = i === 0 || i === 32 ? 0.005 : i === 1 || i === 31 ? 0.7 : 1
-    const r = fabricRadius * taper
-    // Denim pulls flat over the bent knee and, on the right thigh, under the board.
-    const taut = thigh ? Math.max(smooth(0.62, 0.93, t), side > 0 ? 0.55 * smooth(0.28, 0.5, t) : 0)
-      : 1 - smooth(0.07, 0.33, t)
-    rings.push([(length + 0.116) * t - 0.058, r * 0.93, r, 0, 0, 1, taut])
-  }
-  const denim = cut(leg, fabric, 0x4b5d6f, rings, 0.056, 28)
-  // Lay the two rows of topstitching directly on the folded twill.
-  const p = denim.geometry.attributes.position
-  const points = rings.slice(1, -1).map((_, i) => {
-    const j = (i + 1) * 29 + (side > 0 ? 4 : 10)
-    return [p.getX(j), p.getY(j), p.getZ(j)] as [number, number, number]
+const denim = 0x4b5d6f, canvas = 0x847653, corduroy = 0x4a3423
+
+function trouserLeg(cloth: T.MeshStandardMaterial, side: number, hip: T.Vector3, knee: T.Vector3, ankle: T.Vector3) {
+  const seat = new T.Vector3(side * 0.095, 0.112, 0.15)
+  return limb(cloth, seat, [hip, knee, ankle], {
+    color: denim, up: new T.Vector3(0, 1, 0), seam: side > 0 ? 0.12 : Math.PI - 0.12, pleat: 0.052,
+    hem: [-0.004, -0.02, -0.03, -0.034, -0.033, -0.02],
+    shape(s, [top, bent, end]) {
+      const thigh = smooth(0, bent, s), shin = smooth(bent - 0.05, end, s), hem = s > end + 0.031 ? 0.004 : 0
+      return {
+        r: 0.096 - 0.021 * thigh - 0.009 * shin - 0.02 * (1 - smooth(0, 0.08, s)) - hem,
+        // Drawn over the bent knee and under whatever is strapped to the thigh.
+        taut: Math.max(0.5 * smooth(top, top + 0.1, s), smooth(bent - 0.16, bent - 0.03, s)) * (1 - smooth(bent + 0.05, bent + 0.17, s)),
+        gather: 0.85 + 0.9 * Math.exp(-(((s - top) / 0.07) ** 2)) + 0.8 * smooth(end - 0.12, end, s),
+      }
+    },
+    faded: (s, a, [top, bent]) => 0.8 * Math.max(0, Math.sin(a)) ** 1.5 * smooth(top - 0.02, top + 0.13, s) * (1 - smooth(bent + 0.07, bent + 0.22, s)),
   })
-  piping(leg, fabric, 0x29394d, points, 0.0026)
-  for (const offset of [-0.002, 0.002])
-    piping(leg, fabric, 0xb89560, points.map(([x, y, z]) =>
-      [x + side * (0.001 + offset), y + 0.0015 - offset, z]), 0.0007)
-  return sew(leg)
 }
 
-export function pilot(body: T.Group, fabric = finish(true), leather = finish(false)) {
-  const lap = group(body)
-  cut(lap, fabric, 0x384651, [[-0.17, 0.16, 0.04], [-0.11, 0.215, 0.105], [0, 0.204, 0.081],
-    [0.056, 0.159, 0.051]], 0.038)
-  // The shoulders are visible when checking the side windows. Bring
-  // the coat up behind the sleeves, leaving the neck below the eye.
-  const coat = group(lap, 0, 0, 0.143)
-  coat.rotation.x = Math.PI / 2
-  cut(coat, fabric, 0x847653, [
-    [0.063, 0.172, 0.098], [0.101, 0.186, 0.118], [0.133, 0.187, 0.111],
-    [0.161, 0.194, 0.12], [0.202, 0.187, 0.118], [0.278, 0.194, 0.121],
-    [0.323, 0.205, 0.113], [0.37, 0.207, 0.102], [0.406, 0.219, 0.101],
-    [0.435, 0.196, 0.092], [0.457, 0.122, 0.079], [0.46, 0.001, 0.001],
-  ], 0.044, 36)
-  for (const side of [-1, 1]) {
-    piping(coat, fabric, 0x514736, [[side * 0.18, 0.056, -0.34], [side * 0.178, 0.059, -0.394],
-      [side * 0.156, 0.065, -0.427], [side * 0.124, 0.045, -0.45]], 0.003)
-    cut(coat, fabric, 0x695939, [[0.43, 0.064, 0.055, side * 0.056, -0.011],
-      [0.455, 0.071, 0.079, side * 0.056], [0.475, 0.066, 0.06, side * 0.056],
-      [0.482, 0.012, 0.011, side * 0.056]], 0.035)
+// The coat's outline from the hips up over the shoulders to the neck: height, half width, half depth.
+const coatRings: [number, number, number][] = [
+  [0.04, 0.15, 0.1], [0.055, 0.17, 0.112], [0.08, 0.178, 0.119], [0.105, 0.183, 0.121], [0.13, 0.187, 0.122], [0.16, 0.19, 0.124],
+  [0.19, 0.192, 0.126], [0.22, 0.194, 0.127], [0.25, 0.196, 0.127], [0.28, 0.197, 0.126], [0.31, 0.198, 0.124], [0.34, 0.198, 0.12],
+  [0.37, 0.196, 0.116], [0.4, 0.191, 0.111], [0.425, 0.184, 0.106], [0.445, 0.174, 0.101], [0.462, 0.16, 0.096], [0.476, 0.143, 0.091],
+  [0.488, 0.124, 0.086], [0.499, 0.105, 0.081], [0.509, 0.088, 0.077], [0.517, 0.076, 0.073], [0.524, 0.069, 0.07],
+]
+const neck = coatRings[coatRings.length - 1]
+
+function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
+  // The fly stands proud over the zip, so the front has a column at each of its edges.
+  const fly: [mm: number, rise: number][] = [[-27, 0], [-24.5, 0], [-24, 1.4], [-12, 1.7], [0, 1.8], [12, 2.2], [24, 2.6], [24.6, 0], [28, 0]]
+  const around: { a: number; mm?: number; rise: number }[] = []
+  for (let j = 0; j <= 56; j++) {
+    const a = (j / 56 - 0.25) * 2 * Math.PI
+    if (Math.abs(a - Math.PI / 2) > 0.24) around.push({ a, rise: 0 })
+    else if (j === 28) for (const [mm, rise] of fly) around.push({ a, mm, rise })
   }
-  piping(coat, fabric, 0x4a4035, [[0, -0.114, -0.093], [0, -0.121, -0.174],
-    [0, -0.12, -0.29], [0, -0.106, -0.371], [0, -0.089, -0.441]], 0.009)
+  const cols = around.length
+  const p = new T.Vector3()
+  function at(y: number, w: number, d: number, a: number, rise = 0) {
+    const cos = Math.cos(a), sin = Math.sin(a), chest = Math.max(0, sin) * smooth(0.2, 0.32, y) * (1 - smooth(0.34, 0.45, y))
+    // Nobody is an ellipse. The back is broad and flat and the chest stands forward of the belly.
+    const flat = (v: number, n: number) => Math.sign(v) * Math.abs(v) ** n
+    return p.set(w * flat(cos, 0.88), y, 0.143 - (d + 0.008 * chest) * flat(sin, 0.9) - (sin > 0 ? rise * 0.001 : 0))
+  }
+  // Subdivide the outline so folds have somewhere to go.
+  const rows: [number, number, number][] = []
+  coatRings.slice(1).forEach((b, i) => {
+    const a = coatRings[i], n = Math.ceil((b[0] - a[0]) / 0.0085)
+    for (let k = 0; k < n; k++) rows.push([0, 1, 2].map(c => a[c] + (b[c] - a[c]) * k / n) as [number, number, number])
+  })
+  rows.push(neck)
+  const shade: number[] = [], seam: [number, number][] = [], tile = m.userData.tile ?? 0.1
+  const cloth = loft(parent, m, rows.length, cols, (i, j) => {
+    const [y, w, d] = rows[i], { a, mm = 0, rise } = around[j]
+    const angle = a + mm / 1000 / w, front = Math.exp(-(((a - Math.PI / 2) / 0.35) ** 2))
+    // Sitting folds the coat across the belly. It hangs in long drags from the shoulders and lies smooth over them.
+    const belly = Math.max(0, Math.sin(a)) * (1 - smooth(0.1, 0.24, y))
+    const wave = (0.03 + 0.035 * belly) * (1 - 0.8 * smooth(0.36, 0.46, y)) * (1 - 0.6 * front) * fold(y * 0.9 + 0.06 * Math.sin(2 * a), a)
+    const v = at(y, w * (1 + wave), d * (1 + wave), angle, rise)
+    shade.push(Math.max(0.35, 0.9 + 4 * wave) * (mm === -24.5 || mm === 24.6 ? 0.5 : 1) * (0.72 + 0.28 * smooth(0.04, 0.12, y)) * (1 - 0.35 * smooth(0.508, 0.522, y)))
+    seam.push([(a - Math.PI / 2) * w * 1000 + mm, y * 1000])
+    return [v.x, v.y, v.z, (a + mm / 1000 / w) * Math.round(1.05 / tile) / (2 * Math.PI), y / tile]
+  }, true)
+  joinNormals(cloth.geometry, cols - 1)
+  dye(cloth, canvas, i => shade[i])
+  stitch(cloth, 18.5, i => seam[i])
+  for (const y of [0.115, 0.205, 0.295, 0.385, 0.465]) {
+    const { w, d } = widths(y), v = at(y, w, d, Math.PI / 2, 2.4)
+    const snap = dye(mesh(parent, new T.SphereGeometry(0.0068, 16, 8), leather, v.x, v.y, v.z), 0x8a6a3a)
+    snap.scale.z = 0.34
+  }
+  // A yoke seam from sleeve to sleeve across the back.
+  const yoke: Point[] = []
+  for (let j = 0; j <= 14; j++) {
+    const { w, d } = widths(0.405), v = at(0.405, w, d, -Math.PI / 2 + (j / 7 - 1) * 1.15)
+    yoke.push([v.x, v.y, v.z + 0.0004])
+  }
+  piping(parent, m, 0x5d5238, yoke, 0.0016)
+  collar(parent, m)
+}
+function widths(y: number) {
+  const i = Math.max(1, coatRings.findIndex(r => r[0] >= y)), [y0, w0, d0] = coatRings[i - 1], [y1, w1, d1] = coatRings[i]
+  const t = (y - y0) / (y1 - y0)
+  return { w: w0 + (w1 - w0) * t, d: d0 + (d1 - d0) * t }
+}
+
+// Up the neck, over and down again: how far out from the neckline and how high, and how light falls in it.
+const roll: [out: number, up: number, light: number][] = [
+  [-0.012, -0.02, 0.2], [-0.007, 0, 0.35], [-0.003, 0.018, 0.6], [0, 0.031, 0.85], [0.004, 0.0385, 1.05], [0.01, 0.041, 1.1],
+  [0.016, 0.038, 1.08], [0.021, 0.03, 1], [0.027, 0.016, 0.98], [0.034, 0.002, 1], [0.041, -0.009, 1.02], [0.043, -0.0125, 0.8],
+  [0.04, -0.012, 0.45], [0.028, -0.001, 0.3],
+]
+function collar(parent: T.Group, m: T.MeshStandardMaterial) {
+  const [height, w, d] = neck, cols = 45, gap = 0.2, shade: number[] = [], seam: [number, number][] = []
+  const leaf = loft(parent, m, roll.length, cols, (i, j) => {
+    const [out, up, light] = roll[i], u = j / (cols - 1), a = Math.PI / 2 + gap + u * 2 * (Math.PI - gap)
+    const front = Math.max(0, Math.sin(a)), tip = Math.max(0, 1 - Math.min(u, 1 - u) / 0.12)
+    // It dips toward the throat, falls open there and ends in a point.
+    const fall = smooth(0.018, 0.043, out), wide = out * (1 + 0.25 * front) + 0.004 * front + 0.012 * tip * fall
+    const y = height + up - 0.016 * front * front - 0.014 * tip * fall + 0.0014 * Math.sin(9 * a) * smooth(0, 0.02, out)
+    // The wale of the corduroy runs up and over.
+    shade.push(light * (0.9 + 0.16 * (j % 2)))
+    seam.push([(out - 0.0355) * 1000, a * 90])
+    return [(w + wide) * Math.cos(a), y, 0.143 - (d + wide) * Math.sin(a), u * 6, i * 0.12]
+  }, true)
+  dye(leaf, corduroy, i => shade[i])
+  stitch(leaf, 0.15, i => seam[i][0] > -12 ? seam[i] : [99, 0])
+  // The wool jersey under it.
+  const knit: [number, number, number][] = [[-0.03, 0.066, 0.5], [0.012, 0.062, 0.7], [0.034, 0.058, 0.95], [0.043, 0.054, 1.05], [0.047, 0.049, 1.05],
+    [0.045, 0.044, 0.85], [0.036, 0.041, 0.45], [0.015, 0.038, 0.16], [-0.01, 0.034, 0.05], [-0.012, 0.001, 0.03]]
+  const wool: number[] = []
+  const jersey = loft(parent, m, knit.length, 73, (i, j) => {
+    const [up, r, light] = knit[i], a = j / 72 * 2 * Math.PI, rib = j % 3 ? 0.0008 : -0.0012
+    wool.push(light * (j % 3 ? 1.08 : 0.6))
+    return [(r + rib) * Math.cos(a), height + up - 0.012 * Math.max(0, Math.sin(a)), 0.143 - (r * 1.04 + rib) * Math.sin(a), j / 72 * 4, i * 0.15]
+  }, true)
+  joinNormals(jersey.geometry, 72)
+  dye(jersey, 0x5a2a22, i => wool[i])
+}
+
+const seated = new T.Vector3(0, 0.114, 0)
+export function pilot(body: T.Group, fabric = finish(true), leather = finish(false), cloth = bolt(fabric)) {
+  const lap = group(body)
+  cut(lap, fabric, denim, [[-0.17, 0.16, 0.04], [-0.11, 0.215, 0.105], [0, 0.204, 0.081],
+    [0.056, 0.159, 0.051]], 0.038, 36)
+  coat(lap, fabric, leather)
   const belt = group(body)
   dye(box(belt, leather, 0, 0.217, 0.038, 0.41, 0.022, 0.053), 0x302a23)
   dye(box(belt, leather, 0, 0.231, 0.038, 0.075, 0.014, 0.058), 0xbbb3a3)
   dye(box(belt, leather, 0, 0.24, 0.038, 0.048, 0.006, 0.041), 0x282420)
   sew(belt)
   sew(lap)
-  lap.position.set(0, 0.114, 0)
+  lap.position.copy(seated)
+  const home = new T.Matrix4().makeTranslation(-seated.x, -seated.y, -seated.z), sway = new T.Matrix4()
+  /** How the hips and the coat have moved from the seat. */
+  function moved() {
+    lap.updateMatrix()
+    return sway.multiplyMatrices(lap.matrix, home)
+  }
   const legs = ([-1, 1] as const).map(side => {
-    const thigh = jeans(fabric, side, true), shin = jeans(fabric, side, false), shoe = boot(leather)
-    body.add(thigh, shin, shoe)
-    const hip = new T.Vector3(), knee = new T.Vector3(), ankle = new T.Vector3(), dir = new T.Vector3()
-    function pose() {
-      ankle.set(0, 0.112, -0.021).applyQuaternion(shoe.quaternion).add(shoe.position)
-      span(thigh, hip, knee, 0.436, dir)
-      span(shin, knee, ankle, 0.32, dir)
-    }
+    const shoe = boot(leather)
+    body.add(shoe)
+    const hip = new T.Vector3(), knee = new T.Vector3(), ankle = new T.Vector3()
     function sit(travel = 0) {
       hip.set(side * 0.114, 0.119, 0.061)
       knee.set(side * 0.201, 0.112 + travel * 0.14, -0.343 + travel * 0.38)
     }
+    const heel = () => ankle.set(0, 0.112, -0.021).applyQuaternion(shoe.quaternion).add(shoe.position)
     sit()
     shoe.position.set(side * 0.125, -0.238, -0.455)
     shoe.rotation.set(0.52, 0, 0)
+    heel()
+    const leg = trouserLeg(cloth, side, hip, knee, ankle)
+    body.add(leg.part)
+    function pose() {
+      heel()
+      leg.pose(moved(), hip, knee, ankle)
+    }
     pose()
     return { side, hip, knee, shoe, pose, sit }
   })
-  return { lap, belt, legs }
+  return { lap, belt, legs, moved }
 }

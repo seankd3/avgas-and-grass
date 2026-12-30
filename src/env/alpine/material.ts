@@ -399,6 +399,8 @@ export const highCountry = /* glsl */ `
     }
     // Melt creeps out from under a patch of snow and wets the rock below it, in tongues.
     stoneRoughness = mix(stoneRoughness,.27,.85*smoothstep(.10,.34,pack)*smoothstep(.40,.60,rough.b+.5*(grain.b-.5)+.6*(.62-rockCav))*(1.-smoothstep(1500.,4000.,dist)));
+    // Facets too small for a pixel spread its reflection. Left sharp, each would flash white by itself.
+    stoneRoughness = max(stoneRoughness,mix(.22,.60,smoothstep(.012,.11,foot)));
     surfaceRoughness = mix(surfaceRoughness,mix(stoneRoughness,crustRoughness,snow),rock);
     // Underfoot the snow ends in a frayed edge among the stones, not in a mist.
     // On bare rock and turf it melts back in smooth bays.

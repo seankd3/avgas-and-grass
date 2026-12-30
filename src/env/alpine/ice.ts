@@ -351,6 +351,7 @@ export const iceGround = /* glsl */ `
     float freshBlue = clamp(.6*crack+.22*blue*steep,0.,1.);
     // Wet in the runnels, glassy where it is blue, and a dull crust on the ribs.
     float iceRoughness = mix(.74-.24*freshBlue-.36*stream-.20*rot-.40*runnel+.10*(grain.a-.5),.86,neve);
+    iceRoughness = max(iceRoughness,mix(.16,.50,smoothstep(.02,.25,foot)));
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
     vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
     facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);

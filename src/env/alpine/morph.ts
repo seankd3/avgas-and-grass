@@ -106,3 +106,48 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     pos.needsUpdate = normal.needsUpdate = true
   }
 }
+
+/** What stands and lies on a tile: its attributes of four numbers to a vertex. */
+export type Dress = Record<'biome' | 'grove' | 'lie', ArrayLike<number>>
+const worn = ['biome', 'grove', 'lie'] as const
+/**
+ * Lets the plants, snow and water of a fine tile grow out of its parent's, the way transition()
+ * does its shape. Otherwise a wood or a bare patch would change all at once where a tile splits.
+ * `left` and `top` tell which quarter of the parent this is. Gives nothing where the two agree.
+ */
+export function dressing(parent: Dress, child: Dress, left: 0 | 1, top: 0 | 1, indices: ArrayLike<number>) {
+  const source = worn.map(name => new Float32Array(child[name]))
+  const target = source.map(a => new Float32Array(a.length))
+  // Metres to water, metres to a yard, and the rest run 0 to 1. Snow and wet lie as shorts.
+  const least = [[2, 4, 0.02, 0.02], [0.02, 0.02, 0.1, 0.02], [300, 300, 300, 300]]
+  const los = new Int32Array(count), his = new Int32Array(count)
+  let apart = false
+  for (let k = 0; k < count; k++) {
+    const node = k < row * row ? k : edgeNodes[k - row * row]
+    const x = left * cells + (node % row), z = top * cells + Math.floor(node / row)
+    const i = x >> 1, j = z >> 1
+    let lo = j * row + i, hi = lo + (x & 1) + (z & 1) * row
+    if ((x & 1) && (z & 1) && indices[(j * cells + i) * 6 + 2] === lo + 1) hi = lo + row, lo++
+    los[k] = 4 * lo
+    his[k] = 4 * hi
+  }
+  for (let a = 0; a < worn.length; a++) {
+    const from = parent[worn[a]], fine = source[a], out = target[a], most = least[a]
+    for (let k = 0; k < count; k++) for (let c = 0; c < 4; c++) {
+      const was = (from[los[k] + c] + from[his[k] + c]) / 2
+      out[4 * k + c] = was
+      if (!apart && Math.abs(was - fine[4 * k + c]) > most[c]) apart = true
+    }
+  }
+  if (!apart) return
+  const now = source.map(a => a.slice())
+  let previous = 0
+  /** Blends to `amount` of the parent and hands back what to draw, or nothing if that has not changed. */
+  return (amount: number): Record<keyof Dress, Float32Array> | undefined => {
+    const q = Math.round(amount * 16) / 16
+    if (q === previous) return
+    previous = q
+    for (let a = 0; a < now.length; a++) for (let k = 0; k < now[a].length; k++) now[a][k] = source[a][k] + q * (target[a][k] - source[a][k])
+    return { biome: now[0], grove: now[1], lie: now[2] }
+  }
+}

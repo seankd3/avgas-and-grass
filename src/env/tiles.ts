@@ -5,7 +5,7 @@ import { discharge, enlist, landMoved } from '../roam'
 import { workerName } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
-import { needsTransition, transition, transitionWeight } from './alpine/morph'
+import { dressing, needsTransition, transition, transitionWeight, type Dress } from './alpine/morph'
 import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { ridgesOf } from './ridges'
@@ -93,6 +93,8 @@ type Tile = {
   // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
+  /** The same for what grows and lies on it. */
+  dress?: (amount: number) => void
 }
 // The ground costs the most to shade, so whatever grows on it (2) is drawn
 // first and hides its share. Water (3) looks into the finished ground.
@@ -432,6 +434,19 @@ export function stream(
       }
     }
   }
+  function createDress(t: Tile, child: Tile) {
+    const parent = t.land!, land = child.land!
+    const read = (e: TerrainEntry): Dress => ({
+      biome: e.pool.readAttr(e.handle, 'biome'), grove: e.pool.readAttr(e.handle, 'grove'), lie: e.pool.readAttr(e.handle, 'lie'),
+    })
+    const blend = dressing(read(parent), read(land), child.x > t.x ? 1 : 0, child.z > t.z ? 1 : 0, parent.handle.localIndices)
+    if (!blend) return noopMorph
+    return (amount: number) => {
+      const worn = blend(amount)
+      if (!worn) return
+      for (const name of ['biome', 'grove', 'lie'] as const) land.pool.writeAttr(land.handle, name, worn[name])
+    }
+  }
   function build(t: Tile, result?: FinishedTile, visible = true) {
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
@@ -564,6 +579,7 @@ export function stream(
       t.land = null
     }
     t.morph = undefined
+    t.dress = undefined
     t.ridge = undefined
     t.built = false
   }
@@ -714,7 +730,8 @@ export function stream(
       // nest.
       const reach = Math.max(own, t.shoreline ? shoreRange * t.size : 0, t.alpine ? alpineRange * t.size : 0)
       const morphSize = reach / baseRange
-      const amount = t.size >= 256 ? transitionWeight(d, height, morphSize) : 0
+      const blend = t.size >= 64 ? transitionWeight(d, height, morphSize) : 0
+      const amount = t.size >= 256 ? blend : 0
       for (const child of t.children) {
         if (
           amount > 0 &&
@@ -726,6 +743,9 @@ export function stream(
         }
         child.morph?.(amount)
         if (amount === 0) child.morph = undefined
+        if (blend > 0 && t.land && child.land) child.dress ??= createDress(t, child)
+        child.dress?.(blend)
+        if (blend === 0) child.dress = undefined
         visit(child, reach)
       }
     }

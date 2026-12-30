@@ -6,7 +6,7 @@ import { cragginess } from './tideline'
 import { cells, row } from '../patch'
 import { deepWater, inletAt } from '../../sim/ice'
 import { apron, clamp, ice, smooth } from '../../land'
-import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, wetSteps } from './shoreline'
+import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, waterBeside, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -179,12 +179,14 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     upstream!.set(i, index)
     const x = positions[i * 3], z = positions[i * 3 + 2]
     const depth = raised![i]
-    const kind = freshwaterKind(x, z)
+    const kind = waterBeside(x, z)
     const share = depth > 0 || kind ? running(x, z) : 0
     const [vx, vz] = drift(x, z, Math.max(0, depth), share)
     position.push(x, positions[i * 3 + 1] + depth, z)
     // Lakes run from -1, and down to -2 where a creek keeps the winter ice weak.
-    response.push(kind === 'lake' ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind === 'stream' ? 1 : 0, insideBank(x, z))
+    // A thread of stream that the survey lays through a lake rises and freezes with it.
+    const still = kind === 'lake' || !!kind && share < .8
+    response.push(still ? -1 - (depth < deepWater ? inletAt(x, z) : 0) : kind ? 1 : 0, insideBank(x, z))
     waterFlow(i, x, z, 1000 + share, vx, vz, depth, vx || vz ? .35 * share : 0)
     return index
   }

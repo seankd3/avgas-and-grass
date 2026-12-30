@@ -6,6 +6,7 @@ import { sierraOptics } from './sierraOptics'
 import { seaFragment, seaVertex } from './seaWaves'
 import { reflectionUV } from '../../render/reflection'
 import { sunkenSolids } from './sunken'
+import { iceShare } from './lakeSnow'
 import { closeLib, closeLift } from '../close/seat'
 
 export const vertexShader = /* glsl */ `
@@ -32,14 +33,15 @@ export const vertexShader = /* glsl */ `
   ${seaVertex}
   ${closeLib}
   ${closeLift}
+  ${iceShare}
   void main(){
     wind = windAt(position.xz);
     world = position;
-    frozen = freeze && response.x < 0. ? 1. : 0.;
     inside = response.y;
     // Raised water encodes tributary shading weight in lane.x [1000, 1001]
     // so applyRaisedStitch can interpolate it cleanly across LOD boundaries.
     tributary = lane.x >= 999.5 ? clamp(lane.x - 1000., 0., 1.) : 0.;
+    frozen = freeze ? iceShare(lane.x,flow.w) : 0.;
     stage = max(0.,response.x) * stageM;
     if(flow.w>=0.) world.y += stage;
     float still = world.y;

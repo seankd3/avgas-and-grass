@@ -255,7 +255,7 @@ export class Yard {
   shade(parent: T.Group, field: T.Texture, near: Yard, afterDark: T.IUniform<number> = { value: 0 }) {
     this.takeMarks(near)
     const marks = this.marks()
-    if (marks) parent.add(new T.Mesh(marks, groundMarks(field, afterDark)))
+    if (marks) parent.add(markMesh(marks, groundMarks(field, afterDark)))
   }
 
   /** Draw another yard's ground marks with this one's. */
@@ -270,6 +270,9 @@ export class Yard {
     const merged = mergeGeometries(this.footprints)
     for (const footprint of this.footprints) footprint.dispose()
     this.footprints = []
+    // They take the light of flat ground.
+    const { normal } = merged.attributes
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0)
     return merged
   }
 
@@ -345,9 +348,15 @@ export function dress(parent: T.Group, { boxes, merged }: Pieces, material: T.Ma
   if (merged) add(new T.Mesh(merged, material))
 }
 
+export function markMesh(marks: T.BufferGeometry, material: T.Material) {
+  const mesh = new T.Mesh(marks, material)
+  mesh.receiveShadow = true
+  return mesh
+}
+
 /** The one material of all marks on the ground. */
 export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
-  const mat = new T.MeshBasicMaterial({
+  const mat = new T.MeshLambertMaterial({
     vertexColors: true,
     transparent: true,
     depthWrite: false,
@@ -375,6 +384,8 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
         '#include <color_fragment>',
         `
       #include <color_fragment>
+    // What shines of itself: lamplight on the ground, and the sky in a puddle.
+    vec3 shine=vec3(0.);
     if(diffuseColor.b>.4){
       // It holds on the crowns of the stones and has washed out from between them.
       vec4 broad=texture2D(wear,dirtUV*.31), close=texture2D(wear,vec2(.8*dirtUV.x-.6*dirtUV.y,.6*dirtUV.x+.8*dirtUV.y)*1.9);
@@ -390,11 +401,8 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
     }else if(diffuseColor.r>.5){
       float falloff=1.-smoothstep(.04,.5,length(spillUV));
       diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
-      // The weather pass multiplies unlit vertex colours by ambient sky.
-      // Keep the artificial light independent of that daylight correction.
-      #ifdef WX_CLOUD_LIGHT
-        diffuseColor.rgb/=max(wxLight,vec3(.008));
-      #endif
+      shine=diffuseColor.rgb;
+      diffuseColor.rgb=vec3(0.);
     }else if(spillUV.y < -1.){
       // Broken, offset tread blocks fade to their mean under minification.
       vec2 dirt=texture2D(wear,dirtUV*.38).rb;
@@ -421,20 +429,20 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       vec4 low=texture2D(wear,dirtUV*.083);
       float rained=0.;
       #ifdef WX_CLOUD_LIGHT
-        // Wet gravel is as dark as the wet soil about it, and rain spreads the puddles.
+        // Rain spreads the puddles.
         rained=max(wxHaze.z,.85*wxLying.y);
-        diffuseColor.rgb*=1.-.5*rained;
       #endif
-      float puddle=smoothstep(.66-.05*rained,.69-.05*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
+      float puddle=smoothstep(.69-.08*rained,.72-.08*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
       float glance=1.-clamp(eyeRise,0.,1.);
       vec3 above=vec3(.24,.3,.36);
       #ifdef WX_CLOUD_LIGHT
         vec3 mirror=normalize(wxRay);
         mirror.y=max(-mirror.y,.02);
-        above=mix(skyScatter(normalize(mirror))*gain/max(wxLight,vec3(.004)),wxAirColor(0.),max(wxHaze.w,.25+.4*wxDeck.z));
+        above=mix(skyScatter(normalize(mirror))*gain,wxAirColor(0.)*wxLight,max(wxHaze.w,.25+.4*wxDeck.z));
       #endif
-      vec3 sheen=mix(vec3(.034,.028,.021),above,.021+.979*glance*glance*glance*glance*glance);
-      diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);
+      float mirrored=.021+.979*glance*glance*glance*glance*glance;
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.034,.028,.021)*(1.-mirrored),puddle);
+      shine=above*mirrored*puddle;
       diffuseColor.a=mix(diffuseColor.a,.94,puddle);
     }
     #ifdef WX_CLOUD_LIGHT
@@ -442,7 +450,7 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       if(diffuseColor.r>0. && diffuseColor.r<=.5) diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
     #endif
     `,
-      )
+      ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=shine;')
   }
   return mat
 }

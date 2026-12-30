@@ -98,21 +98,21 @@ const above = (wing: Shape['wing'], k: number, t: number, share: number) => {
 function float(y: Parts, n: Parts, paint: number, stripe: number, k: number) {
   const z = k * 1.24, hull = [[-3.6, 0.28, 0.5, 0.1], [-2.7, 0.12, 0.55, 0.42], [-1.4, 0.0, 0.6, 0.66], [0.04, -0.12, 0.62, 0.74], [0.05, -0.24, 0.62, 0.74], [1.5, -0.24, 0.62, 0.72], [2.5, -0.1, 0.6, 0.56], [3.1, 0.18, 0.55, 0.26], [3.3, 0.36, 0.5, 0.08]]
   y.shape(paint, loft(hull.map(([u, foot, top, w]): Spot[] => [[u, foot, z], [u, foot + 0.17, z + w / 2], [u, top - 0.08, z + w / 2], [u, top, z + w * 0.3], [u, top, z - w * 0.3], [u, top - 0.08, z - w / 2], [u, foot + 0.17, z - w / 2]])), 0, 0, 0, f.alloy)
-  y.shape(stripe, loft(([[-2.7, 0.42], [0, 0.746], [1.5, 0.726], [2.5, 0.566]] as const).map(([u, w]): Spot[] => [[u, 0.36, z - w / 2], [u, 0.47, z - w / 2], [u, 0.47, z + w / 2], [u, 0.36, z + w / 2]])), 0, 0, 0, f.body)
+  y.shape(stripe, loft(([[-2.7, 0.42], [0, 0.746], [1.5, 0.726], [2.5, 0.566]] as const).map(([u, w]): Spot[] => [[u, 0.36, z - w / 2], [u, 0.47, z - w / 2], [u, 0.47, z + w / 2], [u, 0.36, z + w / 2]])), 0, 0, 0, f.dope)
   for (const [u, top] of [[1.05, 0.92], [-0.95, 0.94]]) {
-    y.rod(paint, [u, 0.6, z], [u - 0.05, top, k * 0.46], 0.032, 0.032, 8, f.body)
+    y.rod(paint, [u, 0.6, z], [u - 0.05, top, k * 0.46], 0.032, 0.032, 8, f.dope)
     n.rod(paint, [u, 0.6, z], [u - 0.05, top, -k * 0.4], 0.011, 0.011, 5, f.chrome)
-    n.rod(paint, [u, 0.62, z], [u - (u > 0 ? 0.95 : -0.95), top, k * 0.46], 0.024, 0.024, 7, f.body)
-    if (k > 0) y.rod(paint, [u, 0.6, -1.24], [u, 0.6, 1.24], 0.045, 0.045, 8, f.body)
+    n.rod(paint, [u, 0.62, z], [u - (u > 0 ? 0.95 : -0.95), top, k * 0.46], 0.024, 0.024, 7, f.dope)
+    if (k > 0) y.rod(paint, [u, 0.6, -1.24], [u, 0.6, 1.24], 0.045, 0.045, 8, f.dope)
   }
-  n.shape(0x33383b, loft([[-3.62, 0.5], [-3.7, 0.5], [-3.95, 0.4]].map(([u, h]): Spot[] => [[u, 0.02, z - 0.012], [u, h, z - 0.012], [u, h, z + 0.012], [u, 0.02, z + 0.012]])), 0, 0, 0, f.body)
+  n.shape(0x33383b, loft([[-3.62, 0.5], [-3.7, 0.5], [-3.95, 0.4]].map(([u, h]): Spot[] => [[u, 0.02, z - 0.012], [u, h, z - 0.012], [u, h, z + 0.012], [u, 0.02, z + 0.012]])), 0, 0, 0, f.dope)
   for (const u of [-1.9, 1.9]) n.rod(iron, [u, 0.6, z - 0.1], [u, 0.68, z + 0.1], 0.02, 0.02, 6, f.paint)
 }
 
 function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = false, floats = false, tundra = 0.36, covers, alloy = false }: Design) {
-  const { hull, cowl, cabin, wing, tail } = shape, skin = alloy ? f.alloy : f.body, frame = 0x26282a, whole = [...hull, ...cowl.slice(1)]
+  const { hull, cowl, cabin, wing, tail } = shape, skin = alloy ? f.alloy : f.dope, frame = 0x26282a, whole = [...hull, ...cowl.slice(1)]
   y.shape(paint, loft(hull.map(ring)), 0, 0, 0, skin)
-  y.shape(alloy ? stripe : paint, loft(cowl.map(ring)), 0, 0, 0, f.body)
+  y.shape(alloy ? stripe : paint, loft(cowl.map(ring)), 0, 0, 0, f.dope)
   y.shape(0x485457, loft(cabin.map(ring)), 0, 0, 0, f.glass)
   const [c0, c1, c2, c3] = cabin, wide = c1[3] / 2 + 0.006
   // The cowl stands a finger proud of the firewall. Air goes in either side of the shaft.
@@ -145,16 +145,17 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
     for (const [low, high, color] of [[-0.05, 0.045, stripe], [-0.085, -0.066, stripe]] as const) y.shape(color, loft(runs.map(([u, v], i): Spot[] => {
       const thin = Math.min(1, 0.35 + i * 0.16), a = v + low * thin, b = v + high * thin
       return [[u, a, out(u, a)], [u, b, out(u, b)], [u, b, out(u, b) + k * 0.007], [u, a, out(u, a) + k * 0.007]]
-    })), 0, 0, 0, f.body)
+    })), 0, 0, 0, f.dope)
     // Number on the side, forward to aft on the left and the other way about on the right.
     const size = 0.05, long = number.length * 5 * size, middle = shape === cub ? -2.35 : -2.95
     ;[...number].forEach((c, i) => {
       for (const s of strokes[c].split(' ')) {
         const [a, b, d, e] = [...s].map(Number), at = (p: number, q: number): Spot => {
-          const u = middle - k * (long / 2 - (i * 5 + p) * size) * -1, v = (shape === cub ? 1.16 : 1.17) + (middle - u) * (shape === cub ? 0.09 : 0.14) + q * size * 0.75
+          const u = middle - k * (long / 2 - (i * 5 + p) * size), v = (shape === cub ? 1.16 : 1.17) + (middle - u) * (shape === cub ? 0.09 : 0.14) + q * size * 0.75
           return [u, v, out(u, v) + k * 0.004]
         }
-        n.rod(stripe, at(a, b), at(d, e), 0.012, 0.012, 4, f.body)
+        // Short lengths, so an upright follows the round of the hull.
+        for (let k = 0; k < 4; k++) n.rod(stripe, at(a + (d - a) * k / 4, b + (e - b) * k / 4), at(a + (d - a) * (k + 1) / 4, b + (e - b) * (k + 1) / 4), 0.012, 0.012, 4, f.dope)
       }
     })
   }
@@ -162,13 +163,13 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
   for (const k of sides) {
     const stations = [0, 0.25, 0.46, 0.7, wing.square, ...[0.4, 0.7, 0.88, 1].map(t => wing.square + (1 - wing.square) * t)]
     y.shape(paint, loft(stations.map(t => wingAt(wing, k, t))), 0, 0, 0, skin)
-    y.shape(stripe, loft([0.9, 0.905].map((t, i) => wingAt(wing, k, t + i * 0.035, 0.004))), 0, 0, 0, f.body)
+    y.shape(stripe, loft([0.9, 0.905].map((t, i) => wingAt(wing, k, t + i * 0.035, 0.004))), 0, 0, 0, f.dope)
     const seam = (a: [number, number], b: [number, number], r = 0.006) => n.rod(frame, above(wing, k, ...a), above(wing, k, ...b), r, r, 4)
     seam([0.09, 0.73], [0.46, 0.73])
     seam([0.46, 0.73], [0.93 * wing.square, 0.74])
     for (const t of [0.09, 0.46, 0.93 * wing.square]) seam([t, 0.74], [t, 0.99])
     const cap = above(wing, k, 0.13, 0.3)
-    n.rod(0xb23a2c, cap, [cap[0], cap[1] + 0.015, cap[2]], 0.05, 0.05, 12, f.body)
+    n.rod(0xb23a2c, cap, [cap[0], cap[1] + 0.015, cap[2]], 0.05, 0.05, 12, f.dope)
     // Lift struts, streamlined and drawn in where they join.
     const lift = (from: Spot, to: Spot, long: number) => y.shape(paint, loft([0, 0.06, 0.94, 1].map((t, i) => rounded(long * (i % 3 ? 1 : 0.55), 0.034, 0.016)
       .map(([a, b]): Spot => [from[0] + (to[0] - from[0]) * t + a, from[1] + (to[1] - from[1]) * t + b, from[2] + (to[2] - from[2]) * t]))), 0, 0, 0, skin)
@@ -184,7 +185,7 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
       n.rod(paint, b, [-0.4, 1.5, k * 1.65], 0.01, 0.01, 6, skin)
     } else lift([0.28, 1.0, k * 0.52], under(0.47, 0.28), 0.1)
     // Navigation lamp at the tip.
-    n.shape(k < 0 ? 0xa82a1c : 0x2a7a48, new T.SphereGeometry(0.035, 8, 6), wingAt(wing, k, 0.99)[0][0] - 0.06, wing.high + wing.rise + 0.01, k * (wing.span + 0.005), f.body)
+    n.shape(k < 0 ? 0xa82a1c : 0x2a7a48, new T.SphereGeometry(0.035, 8, 6), wingAt(wing, k, 0.99)[0][0] - 0.06, wing.high + wing.rise + 0.01, k * (wing.span + 0.005), f.dope)
     if (!floats) {
       const [head, , out] = under(0.52, 0.25), eye = under(0.52, 0.25)[1], ground = k * (Math.abs(out) + 0.35), sag = shape.sits && !nose ? head * shape.sits / -tail.at : 0
       n.rod(0xb9a274, [head, eye, out], [head + 0.12, 0.02 - sag, ground], 0.011, 0.011, 5, f.cloth)
@@ -196,10 +197,10 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
   }
   if (covers !== undefined) for (const k of sides) y.shape(covers, loft([0.12, 0.3, 0.5, 0.7, 0.86, 0.93].map((t, i) => wingAt(wing, k, t, 0.016 + 0.008 * (i % 2)))), 0, 0, 0, f.cloth)
   y.shape(paint, surface(shape.fin, 0.08, (u, out, off) => [u, tail.high + 0.06 + out, off]), 0, 0, 0, skin)
-  y.shape(stripe, surface(shape.rudder, 0.06, (u, out, off) => [u, tail.high + 0.06 + out, off]), 0, 0, 0, f.body)
+  y.shape(stripe, surface(shape.rudder, 0.06, (u, out, off) => [u, tail.high + 0.06 + out, off]), 0, 0, 0, f.dope)
   // Propeller, stopped as it was last left.
   const set = number.charCodeAt(2) * 0.7, tip = front[0] + 0.13
-  y.shape(alloy ? 0xb3b6b2 : stripe, turned([[0.13, 0], [0.13, 0.05], [0.11, 0.14], [0.06, 0.23], [0.002, 0.27]], 18), front[0] + 0.04, shaft, 0, f.body).rotation.z = -Math.PI / 2
+  y.shape(alloy ? 0xb3b6b2 : stripe, turned([[0.13, 0], [0.13, 0.05], [0.11, 0.14], [0.06, 0.23], [0.002, 0.27]], 18), front[0] + 0.04, shaft, 0, f.dope).rotation.z = -Math.PI / 2
   for (const k of sides) {
     const blade = Array.from({ length: 8 }, (_, i): Spot[] => {
       const r = 0.05 + (i / 7) * (shape.prop - 0.05), c = [0.035, 0.06, 0.082, 0.085, 0.08, 0.07, 0.055, 0.03][i], a = 1.05 - i * 0.12
@@ -208,7 +209,7 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
         return [tip + p * c * Math.sin(a) * 0.8 + q, shaft + w * Math.cos(set) - across * Math.sin(set), w * Math.sin(set) + across * Math.cos(set)]
       })
     })
-    y.shape(0x2a2b2d, loft(blade), 0, 0, 0, f.body)
+    y.shape(0x2a2b2d, loft(blade), 0, 0, 0, f.dope)
   }
   // Exhaust, aerials, steps.
   n.rod(0x5a4a3c, [cowl[1][0], cowl[1][1] + 0.05, 0.16], [cowl[1][0] - 0.18, cowl[1][1] - 0.16, 0.18], 0.035, 0.035, 10, f.rust)
@@ -222,7 +223,7 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
     const hub: Spot = [0, tundra, k * 0.84]
     y.rod(paint, [0.5, 0.96, k * 0.33], hub, 0.036, 0.03, 8, skin)
     y.rod(paint, [-0.3, 0.96, k * 0.33], hub, 0.028, 0.026, 8, skin)
-    y.rod(0x2c2d2f, [0.12, 0.83, k * 0.02], [0.02, tundra + 0.03, k * 0.72], 0.034, 0.03, 8, f.body)
+    y.rod(0x2c2d2f, [0.12, 0.83, k * 0.02], [0.02, tundra + 0.03, k * 0.72], 0.034, 0.03, 8, f.dope)
     n.rod(0x2c2d2f, [0.12, 0.83, k * 0.02], [0.12, 0.94, k * 0.3], 0.018, 0.018, 6)
   } else for (const k of sides) y.shape(paint, loft(([[0.34, 0.95, 0.2], [0.6, 0.82, 0.17], [0.9, 0.62, 0.13], [1.12, tundra + 0.02, 0.09]] as const)
     .map(([w, v, long]): Spot[] => [[-long / 2, v, k * w], [0, v + 0.022, k * w], [long / 2, v, k * w], [0, v - 0.022, k * w]].map(([u, h, z]): Spot => [u - (nose ? 0.55 : 0), h, z]))), 0, 0, 0, skin)
@@ -235,12 +236,12 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
   if (nose) {
     balloon(n, 1.72, 0.27, 0, 0.27, 0.2, 1, 0xb9bab5)
     y.rod(0x232325, [1.72, 0.27, -0.08], [1.72, 0.27, 0.08], 0.25, 0.25, 12)
-    for (const k of sides) y.rod(paint, [1.72, 0.27, k * 0.15], [1.66, 0.66, k * 0.09], 0.024, 0.024, 8, f.body)
+    for (const k of sides) y.rod(paint, [1.72, 0.27, k * 0.15], [1.66, 0.66, k * 0.09], 0.024, 0.024, 8, f.dope)
     y.rod(0xc6c7c2, [1.67, 0.6, 0], [1.6, 0.98, 0], 0.042, 0.042, 10, f.chrome)
     n.rod(0xb9a274, [tail.at + 0.4, 1.42, 0], [tail.at + 0.2, 0.02, 0], 0.011, 0.011, 5, f.cloth)
   } else {
     const foot = shape.sits
-    y.shape(0x2c2d2f, loft([[-0.35, 0.33, 0.07], [-0.05, 0.2, 0.06], [0.12, 0.1, 0.05]].map(([u, v, w]): Spot[] => [[tail.at + 0.1 - u, foot + v, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, w / 2], [tail.at + 0.1 - u, foot + v, w / 2]])), 0, 0, 0, f.body)
+    y.shape(0x2c2d2f, loft([[-0.35, 0.33, 0.07], [-0.05, 0.2, 0.06], [0.12, 0.1, 0.05]].map(([u, v, w]): Spot[] => [[tail.at + 0.1 - u, foot + v, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, w / 2], [tail.at + 0.1 - u, foot + v, w / 2]])), 0, 0, 0, f.dope)
     y.rod(0x232325, [tail.at, foot + 0.1, -0.045], [tail.at, foot + 0.1, 0.045], 0.1, 0.1, 14)
     n.rod(0xb9a274, [tail.at + 0.2, foot + 0.3, 0], [tail.at - 0.4, foot + 0.05, 0.1], 0.011, 0.011, 5, f.cloth)
   }

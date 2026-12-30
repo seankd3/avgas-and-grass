@@ -57,12 +57,14 @@ export const finish = {
   // Blasted rock tipped in a heap, and one block of it.
   spoil: 47,
   rock: 48,
+  // Painted fabric and sheet of an airplane: chalked and oily, never rusted.
+  dope: 49,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
   if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
   if (id === finish.batten || id === finish.battenOld) id = finish.ply
   if (id === finish.shake) id = finish.plain
-  if (id === finish.frame || id === finish.body || id === finish.muddy || id === finish.alloy) id = finish.paint
+  if (id === finish.frame || id === finish.body || id === finish.muddy || id === finish.alloy || id === finish.dope) id = finish.paint
   // The shader lays the stones. One plain texel keeps a panel's grain from stretching down the heap.
   if (id === finish.spoil || id === finish.rock) {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5)

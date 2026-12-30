@@ -213,6 +213,8 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   int coat=int(coating+.5);
   bool clad=coat==${f.clad};
   if(clad) coat=${f.tin};
+  bool dope=coat==${f.dope};
+  if(dope) coat=${f.body};
   float oxide=0., mossy=0., dull=0.;
   // Rot and moss belong to the wet coast and the forest, not to the far north.
   float mild=smoothstep(-175000.,-60000.,pos.z);
@@ -335,7 +337,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
       diffuseColor.rgb*=.95+.16*(grit.r-.5)+.08*close*(fine.b-.5);
       float worn=.42*grit.a+.3*chips.a+.28*mix(.5,fine.b,close);
       float chip=smoothstep(.665,.69,worn), rim=smoothstep(.62,.665,worn);
-      diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),vec3(.2,.085,.035)*(.5+chips.b),chip);
+      diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),dope ? diffuseColor.rgb*.86+.02 : vec3(.2,.085,.035)*(.5+chips.b),chip);
       dull=min(.95,.36+.2*grit.b+.5*chip);
     }
     if(coat==${f.muddy}){

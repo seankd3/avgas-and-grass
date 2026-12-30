@@ -9,7 +9,7 @@ import { solid, solidCells, type Solid } from './solid'
 import { berths, harborStreet, type Harbor } from './village/harbor'
 import { mix } from './village/site'
 import { open, patchOf, unpack, type Afloat, type Patch, type Raised } from './village/raise'
-import { dress, groundMarks } from './yard'
+import { dress, groundMarks, markMesh } from './yard'
 
 // Houses are raised while they are still smaller than a pixel, and kept a little longer.
 const seen = 8000, kept = 9200, joinery = 230
@@ -59,7 +59,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     root.name = site.street.site.name
     root.position.set(center.x, surveyAltitude(center.x, center.z), center.z)
     dress(root, open(built.shell), look.material, look.trim, true)
-    if (built.marks) ground.add(new T.Mesh(unpack(built.marks), marks ??= groundMarks(look.field, look.afterDark)))
+    if (built.marks) ground.add(markMesh(unpack(built.marks), marks ??= groundMarks(look.field, look.afterDark)))
     root.add(ground)
     site.details = built.clusters.map(({ x, z, radius, pieces }) => {
       const group = new T.Group()

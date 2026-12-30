@@ -215,7 +215,8 @@ export class Plane {
   assistTrim = 0 // the rudder the assist holds against the engine's steady yaw
   load: Load = defaultLoad()
   moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
-  // The air model's working state, kept off the airplane's own fields so that copying them carries
+  // The air model's working state, with the tailwheel's height off the ground (m) and the heading
+  // the brakes are holding, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
   private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; tailUp: number; course?: number; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
@@ -319,7 +320,7 @@ export class Plane {
         air: { density: 1.225, pressure: 101325, temperature: 288.15 },
         track: new Damage.Tracker(),
         hulls: new Float.Floats(),
-        tailUp: 0, // the tailwheel's height off the ground as of the last step, m
+        tailUp: 0,
         stream: { x: 0, z: 0 },
         met: { wading: false, impact: 0 },
         // The water and the bed under a keel.
@@ -341,6 +342,7 @@ export class Plane {
     this.rested = null
     this.anchor = null
     this.sim.hulls.forget()
+    this.sim.course = undefined
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)
@@ -375,6 +377,8 @@ export class Plane {
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
     this.sunk.fill(0)
+    this.sim.tailUp = 0
+    this.sim.course = undefined
     this.rested = null
     this.sim.track.reset()
   }
@@ -838,6 +842,18 @@ export class Plane {
           : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) + this.going[i].rise - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
         if (i === 2) this.sim.tailUp = Math.max(0, -x)
+        if (track.buckling[i] > 0) {
+          // A leg going over gives way slowly, and takes some of the fall with it.
+          const whole = Gear.gear(this.fitted)[i], at = world(whole.at), arm = sub(at, centre)
+          const down = -dot(spinning(arm), n)
+          if (down > 0 && ground - (this.y + at[1]) + whole.radius > 0) {
+            const load = Math.min(Damage.buckle.force, (0.5 * effective(arm, n) * down) / dt)
+            const force = scale(n, load)
+            track.buckling[i] -= load * down * dt
+            for (let k = 0; k < 3; k++) F[k] += force[k]
+            torque(arm, force)
+          }
+        }
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
         // Standing it works its way in. Rolling, it meets new ground every hand's breadth.
@@ -857,7 +873,8 @@ export class Plane {
         working += Math.abs(rate)
         impact = Math.max(impact, rate)
         if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at, !this.skis)
-        const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
+        // A leg springs along the airframe's up. On its side or its back a wreck has no legs under it.
+        const load = Math.max(0, Gear.springForce(s, x) * smooth(0, 0.5, dot(u, n)) + s.damper * rate)
         wheel.load = load
         const mire = waterDepth > 0 ? { depth: 0, drag: 0 } : Soft.wallow(load, craft.gear.contacts[i], surface, this.going[i], this.groundSpeed)
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle

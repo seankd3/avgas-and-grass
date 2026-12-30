@@ -35,7 +35,13 @@ export function createSettings(
   // While waiting for a new button: takes the press, or undefined to keep what was there.
   let waiting: { device: Device; take: (code?: string) => void } | undefined
   let onTop = false
-  let page = 0 // goes up with every page shown, so a late answer never pulls the player back
+  let page = 0 // goes up with every page shown or left, so a late answer never pulls the player back
+
+  function leave() {
+    onTop = false
+    page++
+    close()
+  }
 
   function top(at?: string, note = '') {
     waiting = undefined
@@ -74,10 +80,10 @@ export function createSettings(
         row(volumeNames[v], c[v] ? Math.round(c[v] * 100) + '%' : 'Off', (by) =>
           comfort.set({ [v]: turn(levels, Math.round(c[v] * 5), by, -1) })),
       ),
-      ['Back', close],
+      ['Back', leave],
     ]
     const index = choices.findIndex(([name]) => name === at)
-    show('Settings', note || 'Saved on this computer. The Menu button and Escape always pause.', choices, close, Math.max(0, index))
+    show('Settings', note || 'Saved on this computer. The Menu button and Escape always pause.', choices, leave, Math.max(0, index))
   }
 
   function buttons(device: Device, place: Place, note = '', at = 0) {

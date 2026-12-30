@@ -220,7 +220,8 @@ export const sunReached = /* glsl */ `
       vec2 edge=abs(uv-.5);
       low+=smoothstep(60.,-60.,p.y-textureLod(wxLandShade,uv,2.).r)*step(max(edge.x,edge.y),.49);
     }
-    return mix((1.-low/3.)*smoothstep(-.03,.03,wxSun.y),1.,smoothstep(.25,.4,wxSun.y));
+    // Even in the open some of the glow gathers past the land, higher than these few samples look.
+    return mix(.6*(1.-low/3.)*smoothstep(-.03,.03,wxSun.y),1.,smoothstep(.25,.4,wxSun.y));
   }
 `.replace('wxLandScale', `${1 / (coverWidth * 20)}`)
 
@@ -307,7 +308,7 @@ export const air = /* glsl */ `
       p.y-=here.r;
       float thickness=wxDepthOver(here.r);
       float rim=wxDeckRim(here.r,thickness,wxHaze.y);
-      float lod=log2(max(1.,stride)/92.);
+      float lod=log2(max(1.,stride)/46.);
       float rank=wxRank(p.xz,max(0.,lod-1.));
       float relief, curl;
       float density=wxSheet(p.x,p.y,p.z,thickness,rim,rank,here.g,lod,relief,curl);

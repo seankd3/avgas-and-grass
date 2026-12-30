@@ -333,12 +333,19 @@ const settleFrag = /* glsl */ `
     if(last.z<.5) return;
     // The land seen through that place last frame has to be the land seen now.
     float land=dot(ray*at.y+wxCamDelta,wxPrevFwd);
-    float was=texelFetch(wxPrevAt,ivec2(last.xy/wxSkyTexel),0).g;
-    if(abs(was-land)>.06*land+12.) return;
+    float room=.06*land+12.;
+    ivec2 there=clamp(ivec2(last.xy/wxSkyTexel),ivec2(0),end);
+    if(abs(texelFetch(wxPrevAt,there,0).g-land)>room) return;
+    // Beside the edge of that land a filtered read would mix in the empty sky, a little more each
+    // frame, until the ridge stood out of the cloud that hides it. Take the one texel there.
+    vec2 corner=last.xy/wxSkyTexel-.5;
+    bool inside=true;
+    for(int i=0;i<4;i++)
+      inside=inside && abs(texelFetch(wxPrevAt,clamp(ivec2(floor(corner))+ivec2(i&1,i>>1),ivec2(0),end),0).g-land)<=room;
     float movePx=length((last.xy-vUv)/wxSkyTexel), moving=smoothstep(.25,3.,movePx);
     lo-=.25*(1.-moving);
     hi+=.25*(1.-moving);
-    vec4 old=wxRemember(last.xy,movePx);
+    vec4 old=inside ? wxRemember(last.xy,movePx) : texelFetch(wxPrevCloud,there,0);
     old=vec4(wxHeld(old.r,lo.r,hi.r),wxHeld(old.g,lo.g,hi.g),wxHeld(old.b,lo.b,hi.b),wxHeld(old.a,lo.a,hi.a));
     gl_FragColor=mix(old,mix(fresh,soft,.4+.4*moving),.07+.23*moving);
   }

@@ -185,7 +185,7 @@ export const cumulus = /* glsl */ `
         float beyond=min(1100.,open);
         if(beyond>reach){
           float over=wxRank(at.xz+wxBeam.xz*(.5*(reach+beyond)),1.5), high=h+.5*(reach+beyond)*climb/depth;
-          float wall=1.5*(over-1.+here.g)+.18-mix(.34,.6,wxTower(over))*high*high;
+          float wall=1.5*(over-1.+here.g)+.2-mix(.34,.6,wxTower(over))*high*high;
           direct*=exp(-(beyond-reach)*.02*max(0.,wall));
         }
         direct*=wxBeam.w;

@@ -66,7 +66,7 @@ export const showerShare = (rank: number) => 0.6 + 0.4 * smooth(0.3, 0.8, rank)
 
 function cumulus(x: number, y: number, z: number, h: number, rank: number, cover: number) {
   const tower = smooth(0.72, 0.96, rank)
-  const body = 1.5 * (rank - 1 + cover) + 0.21 * smooth(-0.04, 0.24, cover) - blend(0.34, 0.6, tower) * h * h - 0.16 * (1 - tower) * h
+  const body = 1.5 * (rank - 1 + cover) + 0.25 * smooth(-0.04, 0.24, cover) - blend(0.34, 0.6, tower) * h * h - 0.16 * (1 - tower) * h
   const solid = blend(0.42, 0.54, tower), erode = blend(0.5, 0.26, tower)
   if (body < -(solid + erode + 0.17) * 0.46) return 0
   const twist = cloudGrain((x + y * 0.63) / 1350, (z - y * 0.47) / 1350) - 0.5
@@ -74,10 +74,10 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const qx = pz * 3.17 + 0.17, qy = px * 3.17 + 0.39, qz = py * 3.17 + 0.58
   let density = body + solid * (billowAt(px, py, pz) - 0.54)
   const lobe = billowAt(qx, qy, qz) - 0.54
-  density += erode * lobe * (lobe > 0 ? smooth(-0.12, 0.16, density) : 1)
+  density += erode * lobe * (lobe > 0 ? smooth(-0.06, 0.2, density) : 1)
   if (density < -0.0782) return 0
   const floret = billowAt(qy * 3.64, qz * 3.64, qx * 3.64) - 0.54
-  density += 0.17 * floret * (floret > 0 ? smooth(-0.06, 0.1, density) : 1)
+  density += 0.17 * floret * (floret > 0 ? smooth(-0.02, 0.12, density) : 1)
   if (density <= 0) return 0
   const shell = 1 - smooth(0.16, 0.3, density)
   if (shell > 0)
@@ -141,7 +141,7 @@ export const cloudField = /* glsl */ `
   float wxTower(float rank){ return smoothstep(.72,.96,rank); }
   float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float body,out float twist){
     float tower=wxTower(rank);
-    body=1.5*(rank-1.+cover)+.21*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
+    body=1.5*(rank-1.+cover)+.25*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
     float solid=mix(.42,.54,tower);
     float erode=mix(.50,.26,tower);
     twist=0.;
@@ -163,10 +163,10 @@ export const cloudField = /* glsl */ `
     // Smaller lobes swell the cloud they stand on and carve it freely. On their own in open air
     // they would be crumbs.
     float lobe=wxBillow(qx,qy,qz,max(0.,lod-.24))-.54;
-    density+=erode*lobe*(lobe>0. ? smoothstep(-.12,.16,density) : 1.);
+    density+=erode*lobe*(lobe>0. ? smoothstep(-.06,.2,density) : 1.);
     if(density < -.0782) return 0.;
     float floret=wxBillow(qy*3.64,qz*3.64,qx*3.64,clamp(lod+.84,0.,4.))-.54;
-    density+=.17*floret*(floret>0. ? smoothstep(-.06,.1,density) : 1.);
+    density+=.17*floret*(floret>0. ? smoothstep(-.02,.12,density) : 1.);
     if(density<=0.) return 0.;
     // Erode with the volume itself. A flat field drags every notch down through the whole cloud
     // and draws vertical streaks along its sides. The dense heart is opaque either way.

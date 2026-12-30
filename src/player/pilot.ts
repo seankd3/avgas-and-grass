@@ -4,6 +4,7 @@ import { pilot } from '../cockpit/pilot'
 import { smooth } from '../land'
 import { group } from '../shapes'
 import { anchors } from './anchors'
+import { bolt } from './clothing'
 import type { Grasp } from './glove'
 import { arm } from './hands'
 import type { Materials } from './models'
@@ -20,13 +21,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   // before the binocular picker tests the remaining cabin hardware.
   body.raycast = () => false
   body.visible = false
-  const { lap, belt, legs } = pilot(body, m.fabric, m.leather)
+  const cloth = bolt(m.fabric)
+  const { lap, belt, legs, moved } = pilot(body, m.fabric, m.leather, cloth)
   const stick = aircraft.getObjectByName('Stick')!, throttle = aircraft.getObjectByName('Throttle')!
   const limbs = legs.map(leg => {
     const name = leg.side < 0 ? 'Left' : 'Right'
     const pedal = aircraft.getObjectByName(name + ' pedal')!
     const brake = aircraft.getObjectByName(name + ' brake')!
-    const hand = arm(m.glove, m.fabric, leg.side, true)
+    const hand = arm(m.glove, m.fabric, leg.side, cloth)
     body.add(hand.assembly)
     hand.root.name = name + ' glove'
     leg.shoe.name = name + ' boot'
@@ -72,7 +74,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       const dy = bar.y - heel.y, dz = heel.z - bar.z
       shoe.rotation.set(Math.atan2(dy, dz) + Math.asin(0.019 / Math.hypot(dy, dz)), 0, 0)
       leg.sit(travel)
-      shoulder.set(side * 0.202, 0.586, 0.112)
+      shoulder.set(side * 0.196, 0.515, 0.13)
       elbow.set(side * 0.263, 0.339, 0.067)
     }
     const r = right.hand.root, l = left.hand.root
@@ -84,7 +86,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     l.rotation.set(-0.21, -0.24 + smooth(-0.14, -0.36, l.position.z) * 0.38, -1.34, 'YXZ')
     left.elbow.z += (l.position.z + 0.25) * 0.77
     left.elbow.x = -0.29
-    left.shoulder.set(-0.219, 0.564, 0.163)
+    left.shoulder.set(-0.196, 0.513, 0.146)
   }
 
   // Open the hand in transit, then curl the joints as the palm settles.
@@ -147,7 +149,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const stepUp = smooth(0.59, 1.14, t)
     body.visible = t > 0.36
     belt.visible = t > 2.39
-    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.59, eye.z), turn)
+    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.64, eye.z), turn)
     lap.rotation.y = turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg
@@ -181,7 +183,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const turn = smooth(0.32, 1.13, t), down = smooth(1.5, 2.17, t)
     const shift = smooth(0.48, 1.45, t)
     belt.visible = t < 0.32
-    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.54, eye.z), shift)
+    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.61, eye.z), shift)
     lap.rotation.y = -turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg
@@ -214,6 +216,13 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     body.visible = t < 2.19
   }
 
+  // Cut the coat to the pilot at the controls.
+  seatedPose()
+  for (const { leg, hand, elbow, shoulder } of limbs) {
+    leg.pose()
+    hand.dress(elbow, shoulder, moved())
+  }
+
   return {
     pose(seated: boolean, climb: Climb | null, camera: T.Camera, dt: number) {
       body.visible = seated || !!climb
@@ -229,13 +238,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       for (const { leg, hand, elbow, shoulder, rest } of limbs) {
         if (!climb && (!point || hand !== reach?.hand)) hand.flex(rest)
         leg.pose()
-        hand.dress(elbow, shoulder)
+        hand.dress(elbow, shoulder, moved())
       }
     },
     dispose() {
       controls.onReach = undefined
       body.removeFromParent()
       body.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
+      cloth.dispose()
     },
   }
 }

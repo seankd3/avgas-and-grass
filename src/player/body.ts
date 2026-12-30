@@ -23,6 +23,7 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
+const turnover = 24 // obstacles that come into reach and leave it in one step
 const wading = 60 // m from a floatplane that the water is no bar to reaching it
 export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline, floating: () => boolean = () => false) {
   await R.init()
@@ -57,18 +58,30 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Trees and buildings near the player only, reloaded with the terrain patch: the open world has far
   // too many to register at once. Trees come in as broad boxes sized for the aircraft's canopy
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
-  let nearby: R.Collider[] = []
-  function addObstacle(o: Obstacle, x: number, z: number) {
-    if (brokenStems.has(o.x, o.z)) return
-    if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
-    nearby.push(tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
+  // Walking on keeps the ones still in reach. The rest come and go a few
+  // at a time, nearest first, since a step after thousands change together takes a third of a second.
+  const nearby = new Map<Obstacle, R.Collider>()
+  let coming: Obstacle[] = [], leaving: Obstacle[] = []
+  const away = (o: Obstacle, x: number, z: number) => Math.max(Math.abs(o.x - x) - o.w / 2, Math.abs(o.z - z) - o.d / 2)
+  function drop(o: Obstacle) {
+    const c = nearby.get(o)!
+    tags.delete(c.handle)
+    world.removeCollider(c, false)
+    nearby.delete(o)
+  }
+  function addObstacle(o: Obstacle) {
+    nearby.set(o, tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }
   function obstaclesAround(x: number, z: number) {
-    for (const c of nearby) {
-      tags.delete(c.handle)
-      world.removeCollider(c, false)
+    leaving = []
+    for (const o of nearby.keys()) {
+      if (brokenStems.has(o.x, o.z)) drop(o)
+      else if (away(o, x, z) > chunk.reach) leaving.push(o)
     }
-    nearby = []
+    coming = []
+    const want = (o: Obstacle) => {
+      if (!nearby.has(o) && away(o, x, z) <= chunk.reach && !brokenStems.has(o.x, o.z)) coming.push(o)
+    }
     const pad = chunk.reach + 10
     const x0 = Math.floor((x - pad) / gridCell),
       x1 = Math.floor((x + pad) / gridCell)
@@ -78,10 +91,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       for (let cz = z0; cz <= z1; cz++) {
         const bucket = grid.get(gridKey(cx, cz))
         if (!bucket) continue
-        for (let i = 0; i < bucket.length; i++) addObstacle(bucket[i], x, z)
+        bucket.forEach(want)
       }
     }
-    for (let i = 0; i < largeObstacles.length; i++) addObstacle(largeObstacles[i], x, z)
+    largeObstacles.forEach(want)
+    coming.sort((a, b) => away(b, x, z) - away(a, x, z))
+    // The ground itself is only laid this far out, so nothing beyond it can be walked into.
+    while (coming.length && away(coming[coming.length - 1], x, z) < chunk.size / 2) addObstacle(coming.pop()!)
   }
 
   // The aircraft hull, moved to the model's pose every step.
@@ -196,6 +212,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Pre-build the initial heightfield and obstacle colliders around the aircraft
   // during startup so the first climbOut never stalls building Rapier colliders.
   terrainAround(hullPos.x, hullPos.z)
+  while (coming.length) addObstacle(coming.pop()!)
+  world.step()
   // What the pilot has built (src/build): fixed boxes, replaced as a set whenever the field changes.
   let built: R.Collider[] = []
   return {
@@ -313,6 +331,10 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
         } else if (item.wet || !item.body.isSleeping()) {
           item.wet = buoy(item.body, item.half, item.displaces, season, world.timestep)
         }
+      }
+      for (let i = 0; i < turnover; i++) {
+        if (coming.length) addObstacle(coming.pop()!)
+        if (leaving.length) drop(leaving.pop()!)
       }
       world.step()
     },

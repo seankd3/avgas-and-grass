@@ -66,3 +66,24 @@ it('adapts to the panel in aircraft coordinates and leaves exterior paint untouc
   expect(shader.uniforms.cabinBeam.value.w).toBe(0)
   expect(sky.toArray()).toEqual([1, 1, 1])
 })
+
+it('takes up what is brought aboard, once, and leaves its own lamps alight', () => {
+  const root = new T.Group(), camera = new T.PerspectiveCamera()
+  const glass = new T.MeshStandardMaterial({ envMap: new T.Texture() })
+  const update = cabinLighting(root, glass)
+  const radio = new T.MeshStandardMaterial({ emissive: 0x9dbf62 })
+  root.add(new T.Mesh(undefined, radio))
+  const wx = Object.assign(new Atmosphere(), { sun: new T.DirectionalLight(0xffffff, 4), incident: new T.Color() })
+  update(camera, wx, false, false)
+  const plain = radio.onBeforeCompile
+  update(camera, wx, true, false)
+  const lit = radio.onBeforeCompile
+  expect(lit).not.toBe(plain)
+  update(camera, wx, false, false)
+  update(camera, wx, true, false)
+  expect(radio.onBeforeCompile).toBe(lit)
+  const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  radio.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  expect(shader.fragmentShader).toContain('cabinTone(irradiance)')
+  expect(shader.fragmentShader).not.toContain('totalEmissiveRadiance *=')
+})

@@ -62,23 +62,26 @@ describe('first-person pilot', () => {
   it('reaches every control and climbs in and out with arms of one length', () => {
     const { plane, part, update, camera, controls, rig, throttle } = fixture()
     const joints = () => ['Left', 'Right'].map((name) => {
-      const [glove, fore, upper] = part(name + ' glove').parent!.children
-      return { glove, fore, upper }
+      const sleeve = part(name + ' glove').parent!.children[1] as T.SkinnedMesh
+      const [shoulder, elbow] = sleeve.userData.joints as T.Vector3[]
+      const bone = (k: number) => new T.Matrix4().fromArray(sleeve.skeleton.boneMatrices!, 16 * k)
+      const [upper, fore] = [bone(1), bone(2)]
+      return { fore, upper, shoulder: shoulder.clone().applyMatrix4(upper), end: elbow.clone().applyMatrix4(upper), start: elbow.clone().applyMatrix4(fore) }
     })
     let furthest = 0
     const check = (what: string) => {
-      for (const { fore, upper } of joints()) {
-        for (const sleeve of [fore, upper]) {
-          expect(sleeve.scale.z, what).toBeGreaterThan(0.95)
-          expect(sleeve.scale.z, what).toBeLessThan(1.05)
+      for (const { fore, upper, start, end } of joints()) {
+        // A bone only turns, so what it carries is neither stretched nor squeezed.
+        for (const move of [fore, upper]) {
+          expect(move.determinant(), what).toBeGreaterThan(0.95)
+          expect(move.determinant(), what).toBeLessThan(1.05)
         }
         // The upper sleeve still ends where the forearm starts.
-        const end = new T.Vector3(0, 0, -0.29 * upper.scale.z).applyQuaternion(upper.quaternion).add(upper.position)
-        expect(end.distanceTo(fore.position), what).toBeLessThan(1e-6)
+        expect(end.distanceTo(start), what).toBeLessThan(1e-4)
       }
     }
     check('at rest')
-    const shoulders = joints().map(({ upper }) => upper.position.clone())
+    const shoulders = joints().map(({ shoulder }) => shoulder)
     throttle.position.z = -0.367
     update()
     check('throttle forward')
@@ -92,7 +95,7 @@ describe('first-person pilot', () => {
       for (let t = 0; t < 0.6; t += 0.05) {
         update(0.05)
         check(key)
-        joints().forEach(({ upper }, i) => (furthest = Math.max(furthest, upper.position.distanceTo(shoulders[i]))))
+        joints().forEach(({ shoulder }, i) => (furthest = Math.max(furthest, shoulder.distanceTo(shoulders[i]))))
       }
       update(0.4)
     }
@@ -240,7 +243,7 @@ describe('first-person pilot', () => {
     expect(triangles).toBeLessThan(60000)
     const exit = outKeys(seat, -1.46, 1.66)
     const entry = inKeys(exit.at(-1)!, -1.46, 1.66)
-    const box = new T.Box3(), local = new T.Vector3()
+    const box = new T.Box3(), local = new T.Vector3(), vertex = new T.Vector3()
     let clearance = Infinity
     for (const dir of ['in', 'out'] as const) {
       for (let t = 0; t < climbTime[dir]; t += 0.05) {
@@ -250,9 +253,15 @@ describe('first-person pilot', () => {
         plane.updateMatrixWorld()
         body.traverseVisible(o => {
           if (!(o instanceof T.Mesh)) return
+          o.worldToLocal(camera.getWorldPosition(local))
+          if (o instanceof T.SkinnedMesh) {
+            // One box round a bent arm holds the eye as well, so ask the cloth itself.
+            for (let i = 0; i < o.geometry.attributes.position.count; i += 7)
+              clearance = Math.min(clearance, o.getVertexPosition(i, vertex).distanceTo(local))
+            return
+          }
           if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
           box.copy(o.geometry.boundingBox!)
-          o.worldToLocal(camera.getWorldPosition(local))
           clearance = Math.min(clearance, box.distanceToPoint(local) * Math.min(1, o.scale.z))
         })
       }

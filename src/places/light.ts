@@ -336,7 +336,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
       float worn=.42*grit.a+.3*chips.a+.28*mix(.5,fine.b,close);
       float chip=smoothstep(.665,.69,worn), rim=smoothstep(.62,.665,worn);
       diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),vec3(.2,.085,.035)*(.5+chips.b),chip);
-      dull=.27+.2*grit.b+.55*chip;
+      dull=min(.95,.36+.2*grit.b+.5*chip);
     }
     if(coat==${f.muddy}){
       // Thick and wet along the sill, then thrown spots that thin out up the panel, streaked by the last rain.

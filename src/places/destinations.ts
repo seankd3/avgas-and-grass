@@ -228,12 +228,12 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
       float phase = drift.z*1.24-age*9.+position.x+position.z;
       float carried = age*age*(11.-3.6*age);
       transformed += vec3(drift.x*carried+age*(1.1*sin(phase)+.35*cos(order)),
-        .15+19.*age-7.*age*age+.4*age*cos(phase),
+        .12+age*(8.5+age*(13.-9.5*age))+.4*age*cos(phase),
         drift.y*carried+age*(.95*cos(phase)+.4*sin(order)));`,
       ).replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(.52+10.5*age);
+      gl_PointSize = size*(.62+10.4*age);
       warmth = 1.-smoothstep(.015,.19,age);
       density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.02,age);`,
       )

@@ -212,7 +212,9 @@ export const sunReached = /* glsl */ `
   // How much of the air on the way to a piece of land the sun shines on. A hill's own shadow lies
   // in the air before it, and air in shadow does not glow.
   float wxSunReach(vec3 d,float limit){
-    if(wxSun.y>.4 || dot(d.xz,wxSun.xz)<=0.) return 1.;
+    // A closed deck leaves neither glow nor shadow in the air.
+    float open=(1.-wxHaze.w)*(1.-smoothstep(.25,.4,wxSun.y));
+    if(open<=0. || dot(d.xz,wxSun.xz)<=0.) return 1.;
     float low=0.;
     for(int i=0;i<3;i++){
       vec3 p=cameraPosition+d*(limit*(.2+.33*float(i)));
@@ -221,7 +223,7 @@ export const sunReached = /* glsl */ `
       low+=smoothstep(60.,-60.,p.y-textureLod(wxLandShade,uv,2.).r)*step(max(edge.x,edge.y),.49);
     }
     // Even in the open some of the glow gathers past the land, higher than these few samples look.
-    return mix(.6*(1.-low/3.)*smoothstep(-.03,.03,wxSun.y),1.,smoothstep(.25,.4,wxSun.y));
+    return mix(1.,.6*(1.-low/3.)*smoothstep(-.03,.03,wxSun.y),open);
   }
 `.replace('wxLandScale', `${1 / (coverWidth * 20)}`)
 

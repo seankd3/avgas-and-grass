@@ -165,6 +165,21 @@ export function terrain(
       ${pbrTerrainLib}
       ${slabs}
       ${strata}
+      // Where wheels have run along a field. Every landing takes its own line, so four paths
+      // wander over each other, part and fade. Most of the wear is where airplanes touch down.
+      // x: metres from the nearest path, y: the side of it, z: how worn it is.
+      vec3 wheelPaths(vec2 at, float halfLength){
+        vec3 best = vec3(9.,1.,0.);
+        float ends = smoothstep(.30,.75,abs(at.y)/halfLength);
+        for(int k=0;k<4;k++){
+          float own = float(k), sway = (.5+.75*own)*(landNoise(vec2(at.y/91.+19.*own,3.7*own))-.5)*2.6
+            +.55*(landNoise(vec2(at.y/21.+7.*own,11.+own))-.5);
+          float off = abs(at.x-sway)-1.07;
+          float worn = smoothstep(.34,.70,landNoise(vec2(at.y/63.-13.*own,own+.5))+.28*ends-.10*own+.10);
+          if(worn>.02 && abs(off)-.35*worn<best.x-.35*best.z) best = vec3(abs(off),sign(off)*sign(at.x-sway),worn);
+        }
+        return best;
+      }
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
@@ -807,13 +822,14 @@ export function terrain(
             float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
             float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
-            float track = abs(delta.x-1.07+.29*(rough.b-.5)+.05*(grain.b-.5));
-            float rut = (1.-smoothstep(.045,.17+dist*.0006,track))*runway;
+            vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
+            float track = paths.x;
+            float rut = (1.-smoothstep(.045,.17+dist*.0006,track))*runway*paths.z;
             rut *= (1.-smoothstep(90.,325.,dist))*(.6+.62*rough.b);
             rutDepth = rut;
             if(kind==4.) iceCover = max(iceCover,runway);
-            grain.r += .35*rut*sign(delta.x-1.07)*sign(strip.x);
-            float wear = .15*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
+            grain.r += .35*rut*paths.y;
+            float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
             vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
@@ -828,7 +844,8 @@ export function terrain(
         if(gravel>0.){
           // Two wandering wheel paths and a curved taxi line on the apron.
           float across = strip.x+.54*(rough.b-.5)+.085*(grain.b-.5);
-          float track = abs(abs(across)-1.07);
+          vec3 paths = kind>0. ? wheelPaths(vec2(across,strip.y),strip.w-kind*1000.) : vec3(abs(abs(across)-1.07),1.,1.);
+          float track = paths.x;
           float line = abs(across);
           if(land.y<4.){
             float taxi = p.y-10.+.014*(p.x+23.)*(p.x+23.)+.19*(rough.b-.5);
@@ -838,6 +855,7 @@ export function terrain(
           }
           float wear = (1.-smoothstep(.04,.27+.0007*dist,track))*(1.-smoothstep(80.,285.,dist));
           wear *= clamp(.81+1.55*(grain.b-.5)+.44*(grain.a-.5),.18,1.);
+          if(land.y>=4.) wear *= paths.z;
           rutDepth = mix(rutDepth,wear,gravel);
           float traffic = 1.-smoothstep(.7,5.4,line);
           float damp = smoothstep(.54,.78,.5+.72*(grain.b-.5)+1.04*(rough.b-.5)+.075*(grain.a-.5));

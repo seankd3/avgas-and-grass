@@ -133,8 +133,7 @@ export const highCountry = /* glsl */ `
     // A photograph of a cliff gives the grain. Each block shows another part of
     // it. Before its repeat could show, a larger print takes over, shifted
     // from one great block to the next, and that one runs out in its turn.
-    vec3 rockPlanes = normalize(mix(face,facet,.6*asDrawn));
-    rockPlanes *= rockPlanes;
+    vec3 rockPlanes = face*face;
     rockPlanes = trimWeights(rockPlanes*rockPlanes*rockPlanes,.05);
     vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);

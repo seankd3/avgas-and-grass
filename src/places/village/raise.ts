@@ -75,7 +75,7 @@ export function raise({ id, street, patch, afloat = [] }: Order): Raised {
     }
   for (const fence of village.fences) buildFence(near(fence.posts), fence, land)
   for (const boat of afloat) {
-    const yard = shell.stand(boat.x, boat.y - (boat.kind === 'skiff' ? 0.14 : 0.55), boat.z, boat.heading), ahead = boat.kind === 'skiff' ? 5 : 9
+    const yard = shell.stand(boat.x, boat.y - (boat.kind === 'skiff' ? 0.1 : 0.55), boat.z, boat.heading), ahead = boat.kind === 'skiff' ? 5 : 9
     const joinery = near(village.lots.reduce((best, l) => Math.hypot(l.outline[0].x - boat.x, l.outline[0].z - boat.z) < Math.hypot(best.outline[0].x - boat.x, best.outline[0].z - boat.z) ? l : best).outline)
     const fine = yard.stand(boat.x, yard.s.y, boat.z, boat.heading)
     if (boat.kind === 'skiff') skiff(yard, fine, boat.seed)

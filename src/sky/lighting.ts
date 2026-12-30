@@ -114,7 +114,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const dusk = smooth(-0.15, -0.04, y) * smooth(0.10, 0, y)
     fill.r += (0.064 * stars + 0.026 * moon) * night + 0.08 * dusk
     fill.g += (0.115 * stars + 0.048 * moon) * night + 0.15 * dusk
-    fill.b += (0.180 * stars + 0.078 * moon) * night + 0.22 * dusk
+    fill.b += (0.150 * stars + 0.066 * moon) * night + 0.22 * dusk
     light.r += (0.018 * stars + 0.022 * moon) * night
     light.g += (0.030 * stars + 0.036 * moon) * night
     light.b += (0.048 * stars + 0.054 * moon) * night

@@ -50,10 +50,10 @@ export function coast({ cols, rows, height, lake }: Pick<Chart, 'cols' | 'rows' 
   })
 }
 
-/** What there is to draw of closed lines on one side of a square: a survey ends there and the water does not. */
-export function strands(lines: readonly Shoreline[], { left, top, right, bottom }: Edge, inside: boolean): Shoreline[] {
+export const within = ({ left, top, right, bottom }: Edge, x: number, z: number) => x > left && x < right && z > top && z < bottom
+/** What there is to draw of closed lines where they are kept: at its edge a survey ends and the water does not. */
+export function strands(lines: readonly Shoreline[], kept: (x: number, z: number) => boolean): Shoreline[] {
   const out: Shoreline[] = []
-  const kept = (x: number, z: number) => (x > left && x < right && z > top && z < bottom) === inside
   for (const line of lines) {
     const n = line.length
     let run: number[] = [], from = 0

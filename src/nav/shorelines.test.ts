@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { region } from '../worldsim'
-import { coast, shorelines, strands, surveyed, trace } from './shorelines'
+import { coast, shorelines, strands, surveyed, trace, within } from './shorelines'
 
 const n = 40
 /** Water where `wet` says so, one step in or out. */
@@ -37,7 +37,7 @@ it('draws the greater rivers alone from further off', () => {
 }, 60000)
 
 it('draws no bank where the survey ends, only where the water does', () => {
-  const all = shorelines(region!, 18), edge = surveyed(region!), drawn = strands(all, edge, true)
+  const all = shorelines(region!, 18), edge = surveyed(region!), drawn = strands(all, (x, z) => within(edge, x, z))
   const near = (l: Float32Array, k: 0 | 1, at: number) => l.filter((_, i) => i % 2 === k).some(v => Math.abs(v - at) < 40)
   // The sea off the south coast runs out of the survey.
   expect(all.some(l => near(l, 1, edge.bottom + 50))).toBe(true)
@@ -47,11 +47,11 @@ it('draws no bank where the survey ends, only where the water does', () => {
   }
   // A line that never meets the edge comes back whole and closed.
   const ring = trace(land((c, r) => Math.hypot(c - 20, r - 20) < 8), n), square = { left: 0, top: 0, right: 40, bottom: 40 }
-  const [whole] = strands(ring, square, true)
+  const [whole] = strands(ring, (x, z) => within(square, x, z))
   expect(whole.length).toBe(ring[0].length + 2)
   expect([...whole.slice(0, 2)]).toEqual([...whole.slice(-2)])
   // One that crosses it comes back open.
-  const [half] = strands(ring, { ...square, right: 20 }, true)
+  const [half] = strands(ring, x => x < 20)
   expect(Math.max(...half.filter((_, i) => !(i % 2)))).toBeLessThan(20)
 }, 60000)
 

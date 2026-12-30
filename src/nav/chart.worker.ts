@@ -7,7 +7,7 @@ import { layLabels, type Style } from '../names/labels'
 const ft = 3.28084
 import { labelBox, placeFields } from './fieldLabels'
 import type { Plate } from './chart'
-import { coast, shorelines, strands, surveyed, type Shoreline } from './shorelines'
+import { coast, shorelines, strands, surveyed, within, type Shoreline } from './shorelines'
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
 
 const sheet = new OffscreenCanvas(width, height)
@@ -62,12 +62,13 @@ function rivers() {
   c.rect(margin, top, width - 2 * margin, bottom - top)
   c.clip()
   c.lineJoin = 'round'
+  const edge = surveyed(region!)
   for (const [basin, weight, color] of [[1.2, 0.5, '#5f9fb4b0'], [6, 1.3, '#4a90a8d0'], [18, 2, '#3f87a1']] as const) {
     const lines = shorelines(region!, basin)
     banks(c, lines, { x0, y0, scale })
     c.fillStyle = '#7ec1cf'
     c.fill()
-    banks(c, strands(lines, surveyed(region!), true), { x0, y0, scale })
+    banks(c, strands(lines, (x, z) => within(edge, x, z)), { x0, y0, scale })
     c.strokeStyle = color
     c.lineWidth = weight
     c.stroke()
@@ -316,9 +317,10 @@ const bitmap = sheet.transferToImageBitmap()
 const near: Shoreline[] = [], far: Shoreline[] = [], tints: Plate[] = []
 if (region && chart) {
   const here = surveyed(region), close = shorelines(region, 3), { map } = survey, all = coast(chart, map)
-  const beyond = strands(all, surveyed(region, 0), false)
-  near.push(...strands(close, here, true), ...beyond)
-  far.push(...strands(shorelines(region, 18), here, true), ...beyond)
+  const inner = surveyed(region, 0), country = { left: map.west, top: map.north, right: map.west + map.cols * map.cell, bottom: map.north + map.rows * map.cell }
+  const beyond = strands(all, (x, z) => !within(inner, x, z) && within(country, x, z)), kept = (x: number, z: number) => within(here, x, z)
+  near.push(...strands(close, kept), ...beyond)
+  far.push(...strands(shorelines(region, 18), kept), ...beyond)
   // As far past the map as the scope can see from its edge.
   const pad = 92000
   tints.push(tint(all, map.west - pad, map.north - pad, map.cols * map.cell + 2 * pad, map.rows * map.cell + 2 * pad, 0.004, region),

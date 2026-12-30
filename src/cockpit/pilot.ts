@@ -231,17 +231,17 @@ export function pilot(body: T.Group, fabric = finish(true), leather = finish(fal
     lap.updateMatrix()
     return sway.multiplyMatrices(lap.matrix, home)
   }
-  const waist = new T.Vector3(0, 0.2, 0.12), spine = 0.44, upright = new T.Vector3(0, 0.999, 0.052).normalize()
+  const waist = new T.Vector3(0, 0.086, 0.12), spine = 0.44, upright = new T.Vector3(0, 0.999, 0.052).normalize()
   const back = new T.Vector3(), lean = new T.Matrix4()
   /** Bends the coat from the waist to bring the neck over a place in the airplane, going `much` of the way, and tells how it has moved. */
   function bow(x: number, z: number, much: number) {
-    back.set(x - waist.x, 0, z - waist.z).divideScalar(spine).lerp(upright, 1 - much).setY(0)
+    lap.updateMatrix()
+    back.set(x, 0, z).applyMatrix4(lean.copy(lap.matrix).invert())
+    back.sub(waist).divideScalar(spine).lerp(upright, 1 - much).setY(0).clampLength(0, 0.8)
     back.y = Math.sqrt(1 - back.lengthSq())
     torso.quaternion.setFromUnitVectors(upright, back)
-    back.subVectors(waist, seated)
-    torso.position.copy(back).applyQuaternion(torso.quaternion).negate().add(back)
+    torso.position.copy(waist).applyQuaternion(torso.quaternion).negate().add(waist)
     torso.updateMatrix()
-    lap.updateMatrix()
     return lean.multiplyMatrices(lap.matrix, torso.matrix).multiply(home)
   }
   const legs = ([-1, 1] as const).map(side => {

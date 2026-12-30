@@ -192,11 +192,19 @@ export interface Tailoring {
   /** Stations past the evenly spaced ones, as metres short of the end. */
   hem: number[]
 }
+const easy = 1.1 // radians a joint is bent as the cloth is cut
+/** The same limb with its joint eased, if it is bent further than cloth can be laid round without turning inside out. */
+function eased([a, b, c]: Trio): Trio {
+  const upper = b.clone().sub(a).normalize(), lower = c.clone().sub(b), over = easy - upper.angleTo(lower)
+  if (over < 0) lower.applyAxisAngle(upper.clone().cross(lower).normalize(), over)
+  return [a.clone(), b.clone(), lower.add(b)]
+}
 /**
  * A sleeve or a trouser leg in one piece, cut to a body at rest from `stub` inside the coat through
  * a shoulder and an elbow to the wrist, or the same for a leg. It then bends with the bones, on the graphics card.
  */
-export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tailor: Tailoring, columns = 32) {
+export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, worn: Trio, tailor: Tailoring, columns = 32) {
+  const rest = eased(worn)
   const points = [stub, ...rest], dirs = [0, 1, 2].map(i => points[i + 1].clone().sub(points[i]).normalize())
   const along = [0]
   for (let i = 0; i < 3; i++) along.push(along[i] + points[i + 1].distanceTo(points[i]))
@@ -219,7 +227,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   const pos: number[] = [], uv: number[] = [], color: number[] = [], seam: number[] = [], bones: number[] = [], weight: number[] = [], index: number[] = []
   const p = new T.Vector3(), t = new T.Vector3(), up = tailor.up.clone(), side = new T.Vector3(), before = dirs[0].clone(), q = new T.Quaternion()
   const bends = [0, 1].map(k => dirs[k + 1].clone().sub(dirs[k]))
-  const cloth = new T.Color(tailor.color), worn = cloth.clone().lerp(new T.Color(0x9fabb4), 0.34), shade = new T.Color()
+  const cloth = new T.Color(tailor.color), pale = cloth.clone().lerp(new T.Color(0x9fabb4), 0.34), shade = new T.Color()
   up.addScaledVector(before, -up.dot(before)).normalize()
   stations.forEach((s, i) => {
     const bone = s < joints[0] ? 0 : s < joints[1] ? 1 : 2
@@ -260,7 +268,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
       pos.push(p.x + (side.x * cos + up.x * lift) * height, p.y + (side.y * cos + up.y * lift) * height, p.z + (side.z * cos + up.z * lift) * height)
       uv.push((off + (mm ?? 0) / 1000 / r + Math.PI) / (2 * Math.PI) * Math.round(girth / tile), s / tile)
       const fade = Math.min(1, (tailor.faded?.(s, a, joints) ?? 0) * (0.75 + 5 * wave) + 0.35 * drawn)
-      shade.copy(cloth).lerp(worn, Math.max(0, fade)).multiplyScalar(Math.min(1.2, Math.max(0.3, 0.9 + 3.2 * wave)) * (mm === -6.6 || mm === 0.4 ? 0.66 : 1) * (cuff === undefined ? 1 : 0.68))
+      shade.copy(cloth).lerp(pale, Math.max(0, fade)).multiplyScalar(Math.min(1.2, Math.max(0.3, 0.9 + 3.2 * wave)) * (mm === -6.6 || mm === 0.4 ? 0.66 : 1) * (cuff === undefined ? 1 : 0.68))
       color.push(shade.r, shade.g, shade.b)
       // Round a cuff the rows run the other way.
       if (cuff !== undefined) seam.push(cuff, a * r * 1000, 14)
@@ -291,12 +299,12 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   part.frustumCulled = false
   part.receiveShadow = true
   part.userData.pilot = true
-  part.userData.joints = rest.map(v => v.clone())
+  part.userData.joints = rest
   g.addEventListener('dispose', () => skeleton.dispose())
   // The body, the upper bone from its root to its hinge, and the lower one. A hinge turns both its bones about one pin,
   // and the twist that asks of the upper one is spread along it, since cloth wrung in one place pinches shut.
   const moves = skeleton.bones.map(() => new T.Matrix4())
-  const [a0, b0, c0] = rest.map(v => v.clone()) as Trio, long = [a0.distanceTo(b0), b0.distanceTo(c0)]
+  const [a0, b0, c0] = rest, long = [a0.distanceTo(b0), b0.distanceTo(c0)]
   const pin = new T.Vector3().crossVectors(dirs[1], dirs[2]).normalize(), nowPin = new T.Vector3(), led = new T.Vector3()
   const upperNow = new T.Vector3(), lowerNow = new T.Vector3(), lowerCut = hinged(new T.Matrix4(), dirs[2], pin).transpose()
   const swing = new T.Quaternion(), body = new T.Quaternion()

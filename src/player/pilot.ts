@@ -60,12 +60,15 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   }
 
   // Nobody sees down his own collar. As the head turns the body bends to stay behind it: to the far side of a
-  // side window, and forward to look back, out over the shoulders.
+  // side window, and forward to look back, out over the shoulders
+  // and clear of the flap lever.
   const bent = new T.Matrix4()
-  function follow(camera: T.Camera, much: number) {
-    const [x, , z] = anchors.seat.eye
+  function follow(camera: T.Camera, climb: Climb | null) {
     camera.getWorldDirection(tmp).applyQuaternion(aircraft.getWorldQuaternion(rotation).invert()).setY(0).normalize()
-    return bow(x - 0.12 * tmp.x, z - 0.12 * tmp.z, much * smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z))))
+    // Climbing in, the seat swings under the eyes before they have come round to the front.
+    if (climb?.dir === 'in') return bow(eye.x - 0.2 * tmp.x, eye.z - 0.2 * tmp.z, smooth(0.9, 1.2, climb.t) * (1 - smooth(1.9, 2.5, climb.t)))
+    const [x, , z] = anchors.seat.eye, much = smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z)))
+    return bow(x - 0.12 * tmp.x + 0.05 * Math.max(0, tmp.z), z - 0.1 * tmp.z, much * (climb ? 1 - smooth(0, 0.5, climb.t) : 1))
   }
 
   function seatedPose() {
@@ -244,7 +247,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
         else leave(climb.t)
       }
       const point = touch(dt)
-      const coat = follow(camera, climb ? climb.dir === 'out' ? 1 - smooth(0, 0.5, climb.t) : 0 : 1)
+      const coat = follow(camera, climb)
       bent.copy(moved()).invert().premultiply(coat)
       for (const { leg, hand, elbow, shoulder, rest } of limbs) {
         if (!climb && (!point || hand !== reach?.hand)) hand.flex(rest)

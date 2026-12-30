@@ -2582,8 +2582,10 @@ if (!carried.scene) {
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
   await stage('Waiting for the light…')
+  tapePlayers.update(0, tapeFrame, false) // puts the tapes in
   await pipeline.prepare(camera, (done) => {
     $('loading').textContent = `Waiting for the light… ${Math.floor(100 * done)}%`
+    world.update(camera, initialFocus)
   })
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,

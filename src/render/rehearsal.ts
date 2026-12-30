@@ -108,11 +108,8 @@ export function breather(ms = 12, clock = () => performance.now()) {
   }
 }
 
-/**
- * Build the shaders of all these parts at once, on the driver's own threads, and wait
- * until each is ready to draw with. `share` hears how much of it is done.
- */
-export async function buildShaders(renderer: T.WebGLRenderer, scene: T.Scene, parts: readonly Part[], share: (done: number) => void = () => {}) {
+/** Have the driver build the shaders of all these parts, all at once on its own threads. */
+export async function buildShaders(renderer: T.WebGLRenderer, scene: T.Scene, parts: readonly Part[]) {
   const breathe = breather(), camera = new T.Camera()
   camera.layers.enableAll()
   const before = renderer.getRenderTarget()
@@ -136,10 +133,17 @@ export async function buildShaders(renderer: T.WebGLRenderer, scene: T.Scene, pa
     }
     await breathe()
   }
-  const programs = renderer.info.programs ?? []
-  const waiting = new Set(programs as unknown as { isReady(): boolean; getUniforms(): unknown; getAttributes(): unknown }[])
-  const all = waiting.size
-  while (waiting.size) {
+}
+
+/**
+ * Wait until every shader is ready to draw with, and at least so many milliseconds.
+ * `share` hears, again and again, how much of it is done.
+ */
+export async function shadersReady(renderer: T.WebGLRenderer, atLeast = 0, share?: (done: number) => void) {
+  const breathe = breather(), until = performance.now() + atLeast
+  const waiting = new Set((renderer.info.programs ?? []) as unknown as { isReady(): boolean; getUniforms(): unknown; getAttributes(): unknown }[])
+  const all = Math.max(1, waiting.size)
+  do {
     for (const program of waiting) {
       if (!program.isReady()) continue
       waiting.delete(program)
@@ -148,9 +152,9 @@ export async function buildShaders(renderer: T.WebGLRenderer, scene: T.Scene, pa
       program.getAttributes()
       await breathe()
     }
-    share(1 - waiting.size / Math.max(1, all))
-    if (waiting.size) await new Promise(done => setTimeout(done, 10))
-  }
+    share?.(1 - waiting.size / all)
+    if (waiting.size || performance.now() < until) await new Promise(done => setTimeout(done, 10))
+  } while (waiting.size || performance.now() < until)
 }
 
 /** Every texture a material draws with. */

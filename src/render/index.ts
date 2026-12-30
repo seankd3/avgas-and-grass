@@ -6,7 +6,7 @@ import { screen } from './detail'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
 import { lampSlots } from './lamps'
-import { bringOut, buildShaders, rehearse, sendTextures } from './rehearsal'
+import { bringOut, buildShaders, rehearse, sendTextures, shadersReady } from './rehearsal'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
 export const quality = {
@@ -476,17 +476,28 @@ export function createPipeline(
   /**
    * Behind the loading screen, build every shader the world, its shadows, its mirror and the
    * cabin can call for, in flight and on foot, and send the cabin to the graphics card. After
-   * this neither the first frame nor a first look at anything waits for a shader.
+   * this neither the first frame nor a first look at anything waits for a shader. `land` goes
+   * on bringing in the country, and hears how much of the work is done.
    */
-  async function prepare(view: T.PerspectiveCamera, share?: (done: number) => void) {
-    // A lens of its own leaves no mirror or history that the first real frame would reuse.
+  async function prepare(view: T.PerspectiveCamera, land?: (done: number) => void) {
+    // From overhead with the widest lens, so that any water near by is in the picture and
+    // makes its waves and mirror. Nothing of this view fits the first real frame.
     const camera = new T.PerspectiveCamera().copy(view, false)
-    camera.fov += 8
+    camera.position.y += 120
+    camera.rotation.set(-Math.PI / 2, 0, 0)
+    camera.fov = 150
     camera.updateProjectionMatrix()
     await post?.precompile?.()
     await clouds?.precompile?.(renderer, camera)
-    const parts = [true, false].flatMap((cockpit) => rehearse(renderer, scene, () => render(camera, cockpit)))
-    await buildShaders(renderer, scene, parts, share)
+    async function build() {
+      for (const cockpit of [true, false]) await buildShaders(renderer, scene, rehearse(renderer, scene, () => render(camera, cockpit)))
+    }
+    await build()
+    // Shaders kept from last time are ready at once. Give the land a moment all the same.
+    await shadersReady(renderer, 700, land)
+    // Again for what came in meanwhile.
+    await build()
+    await shadersReady(renderer)
     const mine = foreground ? [aircraft, foreground] : [aircraft]
     await sendTextures(renderer, mine)
     // The shadow maps were cleared for the rehearsal and never drawn.

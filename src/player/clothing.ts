@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { loft, type Point } from '../airframe/skin'
-import { random, smooth } from '../land'
+import { clamp, random, smooth } from '../land'
 import { bake, mesh } from '../shapes'
 import { wearField } from './finishes'
 
@@ -165,14 +165,17 @@ export function cut(parent: T.Group, m: T.Material, color: number, rings: Ring[]
 }
 
 type Trio = [root: T.Vector3, upper: T.Vector3, lower: T.Vector3]
-const down = new T.Vector3(), turn = new T.Quaternion(), slide = new T.Matrix4(), stretch = new T.Matrix4()
-/** The move that takes a bone lying from `a` to `b` to where it now lies from `c` to `d`. */
-function carry(out: T.Matrix4, a: T.Vector3, b: T.Vector3, c: T.Vector3, d: T.Vector3, rest: T.Vector3) {
-  down.subVectors(d, c)
-  const k = down.length() / a.distanceTo(b) - 1, { x, y, z } = rest
+const turn = new T.Quaternion(), slide = new T.Matrix4(), stretch = new T.Matrix4(), across = new T.Vector3()
+/** The move that takes a bone lying from `a` along `rest` to where it now lies from `c` to `d`, turned by `out`'s rotation. */
+function carry(out: T.Matrix4, a: T.Vector3, length: number, c: T.Vector3, d: T.Vector3, rest: T.Vector3) {
+  const k = c.distanceTo(d) / length - 1, { x, y, z } = rest
   stretch.set(1 + k * x * x, k * x * y, k * x * z, 0, k * x * y, 1 + k * y * y, k * y * z, 0, k * x * z, k * y * z, 1 + k * z * z, 0, 0, 0, 0, 1)
-  return out.makeRotationFromQuaternion(turn.setFromUnitVectors(rest, down.normalize())).setPosition(c)
-    .multiply(stretch).multiply(slide.makeTranslation(-a.x, -a.y, -a.z))
+  return out.setPosition(c).multiply(stretch).multiply(slide.makeTranslation(-a.x, -a.y, -a.z))
+}
+const wrung = 6 // places along the upper bone that turn by themselves
+/** A bone's own axes, with the pin of its hinge square to it. */
+function hinged(out: T.Matrix4, along: T.Vector3, pin: T.Vector3) {
+  return out.makeBasis(along, pin, across.crossVectors(along, pin))
 }
 
 export interface Tailoring {
@@ -233,6 +236,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
     side.crossVectors(t, up)
     const { r, gather = 1, taut = 0, cuff } = tailor.shape(s, joints)
     const upper = smooth(joints[0] - 0.02, joints[0] + 0.1, s), lower = smooth(joints[1] - 0.055, joints[1] + 0.055, s)
+    const turned = (wrung - 1) * clamp((s - joints[0]) / (joints[1] - 0.05 - joints[0])), place = Math.min(wrung - 2, Math.floor(turned)), share = turned - place
     for (const [j, { a: off, mm, rise }] of angles.entries()) {
       const a = tailor.seam + off + (mm ?? 0) / 1000 / r, cos = Math.cos(a), sin = Math.sin(a)
       const outside = Math.max(0, sin)
@@ -258,8 +262,8 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
       // Round a cuff the rows run the other way.
       if (cuff !== undefined) seam.push(cuff, a * r * 1000, 14)
       else seam.push((off * r) * 1000 + (mm ?? 0) + 3.3, s * 1000, 1.9)
-      bones.push(0, 1, 2, 0)
-      weight.push(1 - upper, upper * (1 - lower), upper * lower, 0)
+      bones.push(0, 1 + place, 2 + place, 1 + wrung)
+      weight.push(1 - upper, upper * (1 - lower) * (1 - share), upper * (1 - lower) * share, upper * lower)
       const k = i * stride + j
       if (i && j) index.push(k - stride - 1, k - 1, k, k - stride - 1, k, k - stride)
     }
@@ -277,7 +281,7 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   joinNormals(g, stride - 1)
   const part = new T.SkinnedMesh(g, m)
   // Posed within the airplane, where a millimetre is still a millimetre twenty kilometres from home.
-  const skeleton = new T.Skeleton([new T.Bone(), new T.Bone(), new T.Bone()])
+  const skeleton = new T.Skeleton(Array.from({ length: wrung + 2 }, () => new T.Bone()))
   skeleton.update = () => {}
   part.bindMode = 'detached'
   part.bind(skeleton, new T.Matrix4())
@@ -286,13 +290,35 @@ export function limb(m: T.MeshStandardMaterial, stub: T.Vector3, rest: Trio, tai
   part.userData.pilot = true
   part.userData.joints = rest.map(v => v.clone())
   g.addEventListener('dispose', () => skeleton.dispose())
-  const moves = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
-  const [a0, b0, c0] = rest.map(v => v.clone()) as Trio
+  // The body, the upper bone from its root to its hinge, and the lower one. A hinge turns both its bones about one pin,
+  // and the twist that asks of the upper one is spread along it, since cloth wrung in one place pinches shut.
+  const moves = skeleton.bones.map(() => new T.Matrix4())
+  const [a0, b0, c0] = rest.map(v => v.clone()) as Trio, long = [a0.distanceTo(b0), b0.distanceTo(c0)]
+  const pin = new T.Vector3().crossVectors(dirs[1], dirs[2]).normalize(), nowPin = new T.Vector3(), led = new T.Vector3()
+  const upperNow = new T.Vector3(), lowerNow = new T.Vector3(), lowerCut = hinged(new T.Matrix4(), dirs[2], pin).transpose()
+  const swing = new T.Quaternion(), body = new T.Quaternion()
+  let twisted = 0
   function pose(root: T.Matrix4, a: T.Vector3, b: T.Vector3, c: T.Vector3) {
+    upperNow.subVectors(b, a).normalize()
+    lowerNow.subVectors(c, b).normalize()
     moves[0].copy(root)
-    carry(moves[1], a0, b0, a, b, dirs[1])
-    carry(moves[2], b0, c0, b, c, dirs[2])
-    moves.forEach((move, i) => move.toArray(skeleton.boneMatrices!, 16 * i))
+    body.setFromRotationMatrix(root)
+    swing.setFromUnitVectors(led.copy(dirs[1]).applyQuaternion(body), upperNow).multiply(body)
+    led.copy(pin).applyQuaternion(swing)
+    nowPin.crossVectors(upperNow, lowerNow)
+    if (nowPin.lengthSq() < 1e-6) nowPin.copy(led).addScaledVector(lowerNow, -led.dot(lowerNow)) // dead straight
+    nowPin.normalize()
+    let twist = Math.atan2(across.crossVectors(led, nowPin).dot(upperNow), led.dot(nowPin))
+    // Past half a turn it goes on the way it was going, or the whole sleeve would flick round.
+    const onward = twist - Math.sign(twist) * 2 * Math.PI
+    if (Math.abs(onward - twisted) < Math.abs(twist - twisted) && Math.abs(onward) < 4) twist = onward
+    twisted = twist
+    for (let i = 0; i < wrung; i++) {
+      moves[i + 1].makeRotationFromQuaternion(turn.setFromAxisAngle(upperNow, twist * i / (wrung - 1)).multiply(swing))
+      carry(moves[i + 1], a0, long[0], a, b, dirs[1])
+    }
+    carry(hinged(moves[wrung + 1], lowerNow, nowPin).multiply(lowerCut), b0, long[1], b, c, dirs[2])
+    moves.forEach((move, i) => skeleton.bones[i].matrixWorld.copy(move).toArray(skeleton.boneMatrices!, 16 * i))
     if (skeleton.boneTexture) skeleton.boneTexture.needsUpdate = true
   }
   pose(moves[0].clone(), a0, b0, c0)

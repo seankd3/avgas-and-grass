@@ -5,7 +5,9 @@ import { projection } from './course'
 import type { Shoreline } from './shorelines'
 
 export const chartGrid = projection(strips)
-export type Chart = { sheet: ImageBitmap; water: ImageBitmap; near: Shoreline[]; far: Shoreline[]; names: Name[] }
+/** A picture of some country, with the metres of its corner and pixels to the metre. */
+export type Plate = { image: ImageBitmap; left: number; top: number; scale: number }
+export type Chart = { sheet: ImageBitmap; tints: Plate[]; near: Shoreline[]; far: Shoreline[]; names: Name[] }
 
 // The module is replaced with land.ts on a terrain edit. Share the print across
 // both instruments and reuse it on aircraft rebuilds.

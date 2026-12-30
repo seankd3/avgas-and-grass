@@ -4,7 +4,7 @@ import { canvas, texture } from '../cockpit/materials'
 import { kt } from '../flight'
 import { clamp, outposts, random, strips } from '../land'
 import { bake, box, group, mesh, rod, sphere } from '../shapes'
-import { chart, chartGrid, type Chart } from './chart'
+import { chart, type Chart } from './chart'
 import { angle, course, crossTrack, eteMinutes, formatEte, headingDeg, nearestStrips, nm, type Field, type Point } from './course'
 import type { Shoreline } from './shorelines'
 
@@ -21,10 +21,10 @@ function runs(lines: readonly Shoreline[]) {
   const out: Run[] = []
   for (const line of lines) {
     const points = line.length / 2
-    for (let from = 0; from < points; from += 60) {
+    for (let from = 0; from < points - 1; from += 60) {
       const run: Run = { path: new Path2D(), west: Infinity, east: -Infinity, north: Infinity, south: -Infinity }
-      for (let i = from; i <= Math.min(from + 60, points); i++) {
-        const x = line[i % points * 2], z = line[i % points * 2 + 1]
+      for (let i = from; i <= Math.min(from + 60, points - 1); i++) {
+        const x = line[i * 2], z = line[i * 2 + 1]
         run.path.lineTo(x, z)
         run.west = Math.min(run.west, x)
         run.east = Math.max(run.east, x)
@@ -36,10 +36,29 @@ function runs(lines: readonly Shoreline[]) {
   }
   return out
 }
-type Water = Pick<Chart, 'water' | 'near' | 'far'> & { runs: Partial<Record<'near' | 'far', Run[]>> }
+type Water = Pick<Chart, 'tints' | 'near' | 'far'> & { runs: Partial<Record<'near' | 'far', Run[]>> }
 
 // Keep the destination on the scope, snapping range changes to powers of two.
 const scope = (miles: number) => 2 ** Math.ceil(Math.log2(Math.max(0.25, miles * 1.18)))
+
+/** Where names go: beside their fields, the nearest first, and only where nothing else is printed. */
+export function roomFor<F>(marks: readonly { field: F; x: number; y: number }[], target: F) {
+  // The airplane, the letter N and the two figures along the bottom.
+  const taken = [[0, 0, 34, 34], [-152, -109, 14, 16], [-119, 108, 56, 16], [111, 108, 66, 16],
+    ...marks.map(({ field, x, y }) => field === target ? [x, y, 21, 21] : [x, y, 6, 8])]
+  const out: { field: F; x: number; y: number }[] = []
+  for (const { field, x, y } of [...marks].sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))) {
+    if (field === target) continue
+    for (const side of x > 0 ? [-1, 1] : [1, -1]) {
+      const at = x + side * 36
+      if (Math.abs(at) > 154 || taken.some(([u, v, a, b]) => Math.abs(at - u) < a + 25 && Math.abs(y - v) < b + 11)) continue
+      taken.push([at, y, 25, 11])
+      out.push({ field, x: at, y })
+      break
+    }
+  }
+  return out
+}
 
 function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: number, track: number, water?: Water) {
   // North up.
@@ -51,10 +70,9 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.clip()
   c.translate(180, 187)
   if (water) {
-    const { x, y } = chartGrid.project(p)
-    const ratio = zoom / chartGrid.scale
     c.globalAlpha = 0.27
-    c.drawImage(water.water, -x * ratio, -y * ratio, water.water.width * ratio, water.water.height * ratio)
+    for (const { image, left, top, scale } of water.tints)
+      c.drawImage(image, (left - p.x) * zoom, (top - p.z) * zoom, image.width / scale * zoom, image.height / scale * zoom)
     c.globalAlpha = 0.8
     const detail = range > 6 ? 'far' : 'near', w2 = 190 / zoom, h2 = 150 / zoom
     c.save()
@@ -78,23 +96,24 @@ function movingMap(c: CanvasRenderingContext2D, p: Fix, target: Field, miles: nu
   c.lineTo((target.x - p.x) * zoom, (target.z - p.z) * zoom)
   c.stroke()
   c.setLineDash([])
-  for (const field of [...strips, ...outposts]) {
-    const x = (field.x - p.x) * zoom, y = (field.z - p.z) * zoom
+  // Close in a runway is drawn to its length, and from far off as a tick.
+  const marks = [...strips, ...outposts].map(field => ({ field, x: (field.x - p.x) * zoom, y: (field.z - p.z) * zoom }))
+    .filter(({ x, y }) => Math.abs(x) < 220 && Math.abs(y) < 180)
+  const thick = range > 6 ? 6 : 10
+  for (const { field, x, y } of marks) {
     c.save()
     c.translate(x, y)
     c.rotate(field.heading ?? 0)
-    const length = Math.max(24, field.length * zoom)
-    c.fillRect(-5, -length / 2, 10, length)
+    const length = Math.max(2.4 * thick, field.length * zoom)
+    c.fillRect(-thick / 2, -length / 2, thick, length)
     if (field === target) {
       c.lineWidth = 5
       c.strokeRect(-18, -18, 36, 36)
     }
     c.restore()
-    if (field !== target && Math.hypot(x, y) > 35) {
-      c.font = 'bold 26px monospace'
-      c.fillText(field.name.slice(0, 3).toUpperCase(), x + (x > 0 ? -40 : 40), y + 8)
-    }
   }
+  c.font = 'bold 26px monospace'
+  for (const { field, x, y } of roomFor(marks, target)) c.fillText(field.name.slice(0, 3).toUpperCase(), x, y + 8)
   c.rotate(track)
   const aircraft = new Path2D('M0 -31 L20 20 L0 11 L-20 20 Z')
   c.lineWidth = 9

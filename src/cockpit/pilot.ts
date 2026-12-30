@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { smooth } from '../land'
 import { group, mesh, rod } from '../shapes'
 import { loft, type Point } from '../airframe/skin'
-import { bolt, cut, dye, finish, fold, joinNormals, limb, piping, sew, stitch } from '../player/clothing'
+import { bolt, cut, dye, finish, fold, joinNormals, limb, piping, sew, stitch, type Ring } from '../player/clothing'
 
 // The chart lies on the right thigh, under the stick arm, and lifts up to be read. The day's
 // work orders are strapped to the left one, where only the throttle hand passes.
@@ -55,6 +55,27 @@ function trouserLeg(cloth: T.MeshStandardMaterial, side: number, hip: T.Vector3,
     },
     faded: (s, a, [top, bent]) => 0.8 * Math.max(0, Math.sin(a)) ** 1.5 * smooth(top - 0.02, top + 0.13, s) * (1 - smooth(bent + 0.07, bent + 0.22, s)),
   })
+}
+
+// The seat of the trousers: how far forward, half width, half depth and height. It sinks between the
+// thighs to the fork, and the vinyl shows past it.
+const seat: Ring[] = [[-0.17, 0.16, 0.04], [-0.11, 0.215, 0.105], [-0.04, 0.212, 0.095], [0, 0.198, 0.083, 0, -0.002], [0.03, 0.165, 0.07, 0, -0.01],
+  [0.055, 0.125, 0.055, 0, -0.022], [0.075, 0.09, 0.04, 0, -0.036], [0.09, 0.05, 0.024, 0, -0.05], [0.096, 0.004, 0.004, 0, -0.058]]
+function trouserSeat(parent: T.Group, m: T.MeshStandardMaterial) {
+  const rings: Ring[] = [], sides = 36
+  seat.slice(1).forEach((b, i) => {
+    const a = seat[i], n = i < 2 ? 1 : Math.ceil((b[0] - a[0]) / 0.0125)
+    for (let k = 0; k < n; k++) rings.push([0, 1, 2, 3, 4].map(c => (a[c] ?? 0) + ((b[c] ?? 0) - (a[c] ?? 0)) * k / n) as unknown as Ring)
+  })
+  rings.push(seat[seat.length - 1])
+  const part = cut(parent, m, denim, rings, 0.075, sides), at = part.geometry.attributes.position, color = part.geometry.attributes.color
+  // Worn pale over the top like the thighs, and dark down in the fork.
+  for (let i = 0; i < at.count; i++) {
+    const deep = 1 - 0.55 * smooth(0.02, 0.09, -at.getZ(i))
+    color.setXYZ(i, color.getX(i) * deep, color.getY(i) * deep, color.getZ(i) * deep)
+  }
+  // The fly.
+  stitch(part, 2.6, i => [at.getY(i) > -0.03 ? 1000 * at.getX(i) : 60, 1000 * at.getZ(i)])
 }
 
 // The coat's outline from the hips up over the shoulders to the neck: height, half width, half depth.
@@ -194,20 +215,30 @@ function lapBelt(parent: T.Group, m: T.MeshStandardMaterial) {
 
 const seated = new T.Vector3(0, 0.114, 0)
 export function pilot(body: T.Group, fabric = finish(true), leather = finish(false), cloth = bolt(fabric)) {
-  const lap = group(body)
-  cut(lap, fabric, denim, [[-0.17, 0.16, 0.04], [-0.11, 0.215, 0.105], [0, 0.204, 0.081],
-    [0.056, 0.159, 0.051]], 0.038, 36)
-  coat(lap, fabric, leather)
+  const lap = group(body), torso = group(lap), hips = group(lap)
+  trouserSeat(hips, fabric)
+  coat(torso, fabric, leather)
+  torso.name = 'Coat'
   const belt = group(body)
   lapBelt(belt, fabric)
   sew(belt)
-  sew(lap)
+  sew(hips)
+  sew(torso)
   lap.position.copy(seated)
   const home = new T.Matrix4().makeTranslation(-seated.x, -seated.y, -seated.z), sway = new T.Matrix4()
   /** How the hips and the coat have moved from the seat. */
   function moved() {
     lap.updateMatrix()
     return sway.multiplyMatrices(lap.matrix, home)
+  }
+  /** Bends the coat forward from the hips, radians, and tells how it has moved with that. */
+  const waist = new T.Vector3(0, 0.086, 0.12), lean = new T.Matrix4()
+  function bow(angle: number) {
+    torso.rotation.x = -angle
+    torso.position.copy(waist).applyEuler(torso.rotation).negate().add(waist)
+    torso.updateMatrix()
+    lap.updateMatrix()
+    return lean.multiplyMatrices(lap.matrix, torso.matrix).multiply(home)
   }
   const legs = ([-1, 1] as const).map(side => {
     const shoe = boot(leather)
@@ -231,5 +262,5 @@ export function pilot(body: T.Group, fabric = finish(true), leather = finish(fal
     pose()
     return { side, hip, knee, shoe, pose, sit }
   })
-  return { lap, belt, legs, moved }
+  return { lap, belt, legs, moved, bow }
 }

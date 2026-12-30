@@ -1,11 +1,13 @@
-import { freshwaterKind, inland, region, worldReady } from '../worldsim'
+import survey from '../survey.json'
+import { chart, freshwaterKind, heldSize, inland, region, worldReady } from '../worldsim'
 import { altitude, clamp, random, strips } from '../land'
 import { nameSurvey } from '../names'
 import { layLabels, type Style } from '../names/labels'
 // Feet per meter; imported here instead of from the flight model so flight edits don't reload the page.
 const ft = 3.28084
 import { labelBox, placeFields } from './fieldLabels'
-import { shorelines, type Shoreline } from './shorelines'
+import type { Plate } from './chart'
+import { coast, shorelines, strands, surveyed, type Shoreline } from './shorelines'
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
 
 const sheet = new OffscreenCanvas(width, height)
@@ -45,12 +47,12 @@ function relief() {
   c.drawImage(tile, margin, top, 2 * w, 2 * h)
 }
 
-function banks(to: OffscreenCanvasRenderingContext2D, lines: readonly Shoreline[]) {
+type Placed = { x0: number; y0: number; scale: number }
+function banks(to: OffscreenCanvasRenderingContext2D, lines: readonly Shoreline[], { x0, y0, scale }: Placed) {
   to.beginPath()
   for (const line of lines) {
     to.moveTo(x0 + line[0] * scale, y0 + line[1] * scale)
     for (let i = 2; i < line.length; i += 2) to.lineTo(x0 + line[i] * scale, y0 + line[i + 1] * scale)
-    to.closePath()
   }
 }
 /** Every creek a pilot could follow, in ink. The sea and lakes under them have their tint already. */
@@ -61,22 +63,25 @@ function rivers() {
   c.clip()
   c.lineJoin = 'round'
   for (const [basin, weight, color] of [[1.2, 0.5, '#5f9fb4b0'], [6, 1.3, '#4a90a8d0'], [18, 2, '#3f87a1']] as const) {
-    banks(c, shorelines(region!, basin))
+    const lines = shorelines(region!, basin)
+    banks(c, lines, { x0, y0, scale })
     c.fillStyle = '#7ec1cf'
     c.fill()
+    banks(c, strands(lines, surveyed(region!), true), { x0, y0, scale })
     c.strokeStyle = color
     c.lineWidth = weight
     c.stroke()
   }
   c.restore()
 }
-/** All the wider water in one tint, for the moving map to lay its own banks over. */
-function tint(lines: readonly Shoreline[]) {
-  const plate = new OffscreenCanvas(width, height), to = plate.getContext('2d')!
-  banks(to, lines)
+/** Water in one tint over a stretch of country, for the moving map to lay its banks over. */
+function tint(lines: readonly Shoreline[], left: number, top: number, w: number, h: number, scale: number, hole?: { left: number; top: number }): Plate {
+  const plate = new OffscreenCanvas(Math.round(w * scale), Math.round(h * scale)), to = plate.getContext('2d')!
+  banks(to, lines, { x0: -left * scale, y0: -top * scale, scale })
   to.fillStyle = '#17291c'
   to.fill()
-  return plate.transferToImageBitmap()
+  if (hole) to.clearRect((hole.left - left) * scale, (hole.top - top) * scale, heldSize * scale, heldSize * scale)
+  return { image: plate.transferToImageBitmap(), left, top, scale }
 }
 
 function line(x: number, y: number, dx: number, dy: number) {
@@ -307,7 +312,15 @@ landNames()
 notes()
 age()
 const bitmap = sheet.transferToImageBitmap()
-// What the moving map shows close in, and from further off.
-const near = region ? shorelines(region, 3) : [], far = region ? shorelines(region, 18) : []
-const water = tint(near)
-self.postMessage({ sheet: bitmap, water, near, far, names }, { transfer: [bitmap, water, ...near.map(l => l.buffer), ...far.map(l => l.buffer)] })
+// What the moving map shows close in and from further off. Past the surveyed square it has the chart of the whole country.
+const near: Shoreline[] = [], far: Shoreline[] = [], tints: Plate[] = []
+if (region && chart) {
+  const here = surveyed(region), close = shorelines(region, 3), { map } = survey, all = coast(chart, map)
+  const beyond = strands(all, surveyed(region, 0), false)
+  near.push(...strands(close, here, true), ...beyond)
+  far.push(...strands(shorelines(region, 18), here, true), ...beyond)
+  tints.push(tint(all, map.west, map.north, map.cols * map.cell, map.rows * map.cell, 1 / map.cell, region),
+    tint(close, region.left, region.top, heldSize, heldSize, 0.034))
+}
+const buffers = new Set([...near, ...far].map(l => l.buffer))
+self.postMessage({ sheet: bitmap, tints, near, far, names }, { transfer: [bitmap, ...tints.map(t => t.image), ...buffers] as Transferable[] })

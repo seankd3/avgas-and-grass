@@ -889,7 +889,11 @@ export const fragmentShader = /* glsl */ `
     ray.y = max(ray.y,.01);
     vec3 sky = mirrorSky(view,ray,toEye,scattered,dist);
     float fresnel = filmFresnel(view,n,1.)*mix(1.,.40,white)*(1.-.6*cracks);
-    vec3 color = mix(body,sky,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
+    vec3 shown = sky;
+    #ifdef WX_CLOUD_LIGHT
+      shown /= max(wxLight,vec3(.001)); // it is lit already, and the ice is not yet
+    #endif
+    vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
     wxReflW = fresnel;
     wxReflCol = sky;
     float edge = smoothstep(.0,.035,depth+.09*(blots.b-.5)+.05*(grain.b-.5));

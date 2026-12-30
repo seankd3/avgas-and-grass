@@ -7,6 +7,7 @@ import { strips } from '../land'
 import * as charts from './chart'
 import { nm } from './course'
 import { createNavigation } from '.'
+import { roomFor } from './gps'
 
 const surveyed = strips.slice()
 afterEach(() => {
@@ -193,4 +194,14 @@ it('handles missing endpoints and an empty or single-strip database', () => {
   next()
   // Settlements beyond home stay in the database.
   expect(next().filter(value => value.endsWith('NM'))[0]).toBe('0.1NM')
+})
+
+it('leaves out the names there is no room for on the map', () => {
+  const marks = Array.from({ length: 12 }, (_, i) => ({ field: i, x: 40 + 9 * i, y: -60 + 7 * i }))
+  const names = roomFor([...marks, { field: 99, x: -90, y: 0 }], 3)
+  expect(names.map(n => n.field)).toContain(99)
+  expect(names.map(n => n.field)).not.toContain(3)
+  expect(names.length).toBeLessThan(8)
+  for (const a of names) for (const b of names) if (a !== b)
+    expect(Math.abs(a.x - b.x) >= 50 || Math.abs(a.y - b.y) >= 22).toBe(true)
 })

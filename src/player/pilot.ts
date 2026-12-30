@@ -22,7 +22,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   body.raycast = () => false
   body.visible = false
   const cloth = bolt(m.fabric)
-  const { lap, belt, legs, moved } = pilot(body, m.fabric, m.leather, cloth)
+  const { lap, belt, legs, moved, bow } = pilot(body, m.fabric, m.leather, cloth)
   const stick = aircraft.getObjectByName('Stick')!, throttle = aircraft.getObjectByName('Throttle')!
   const limbs = legs.map(leg => {
     const name = leg.side < 0 ? 'Left' : 'Right'
@@ -57,6 +57,15 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       next = target
       reach.time = Math.max(reach.time, 0.6 - Math.min(1, reach.time / 0.23) * 0.28)
     } else reach = { target, time: 0 }
+  }
+
+  // Nobody sees down his own collar. As the head turns the body bends to stay behind it: to the far side of a
+  // side window, and forward to look back, out over the shoulders.
+  const bent = new T.Matrix4()
+  function follow(camera: T.Camera, much: number) {
+    const [x, , z] = anchors.seat.eye
+    camera.getWorldDirection(tmp).applyQuaternion(aircraft.getWorldQuaternion(rotation).invert()).setY(0).normalize()
+    return bow(x - 0.12 * tmp.x, z - 0.12 * tmp.z, much * smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z))))
   }
 
   function seatedPose() {
@@ -235,10 +244,12 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
         else leave(climb.t)
       }
       const point = touch(dt)
+      const coat = follow(camera, climb ? climb.dir === 'out' ? 1 - smooth(0, 0.5, climb.t) : 0 : 1)
+      bent.copy(moved()).invert().premultiply(coat)
       for (const { leg, hand, elbow, shoulder, rest } of limbs) {
         if (!climb && (!point || hand !== reach?.hand)) hand.flex(rest)
         leg.pose()
-        hand.dress(elbow, shoulder, moved())
+        hand.dress(elbow, shoulder.applyMatrix4(bent), coat)
       }
     },
     dispose() {

@@ -1,7 +1,8 @@
-import { coverWidth, surveyStep, surveyWidth, type Region } from '../worldsim'
+import { coverWidth, heldSize, surveyStep, surveyWidth, type Chart, type Region } from '../worldsim'
 
-/** A bank, as x and z in turn, m. Closed, with the water on its left. */
+/** A bank, as x and z in turn, m. One that runs round water or an island is closed, with the water on its left. */
 export type Shoreline = Float32Array
+type Edge = { left: number; top: number; right: number; bottom: number }
 const step = 2 * surveyStep
 
 /**
@@ -33,11 +34,53 @@ export function shorelines(land: Region, basin: number): Shoreline[] {
   })
 }
 
-/** Closed lines round everything below zero on a square lattice, in lattice steps. */
-export function trace(field: ArrayLike<number>, n: number): Float32Array[] {
+const away = 1e6
+/** The coast and the lakes of the whole map, from its 200 m chart. Sea that runs off it goes on out of sight. */
+export function coast({ cols, rows, height, lake }: Pick<Chart, 'cols' | 'rows' | 'height' | 'lake'>, map: { west: number; north: number; cell: number }): Shoreline[] {
+  const field = new Float32Array(cols * rows)
+  for (let r = 0, i = 0; r < rows; r++) for (let c = 0; c < cols; c++, i++)
+    field[i] = !r || !c || r === rows - 1 || c === cols - 1 ? 100 : lake[i] ? -30 : Math.max(-100, Math.min(100, height[i] || 1))
+  return trace(field, cols, rows).map(loop => {
+    for (let i = 0; i < loop.length; i += 2) {
+      const c = loop[i], r = loop[i + 1]
+      loop[i] = map.west + (c + 0.5) * map.cell + (c < 2 ? -away : c > cols - 3 ? away : 0)
+      loop[i + 1] = map.north + (r + 0.5) * map.cell + (r < 2 ? -away : r > rows - 3 ? away : 0)
+    }
+    return loop
+  })
+}
+
+/** What there is to draw of closed lines on one side of a square: a survey ends there and the water does not. */
+export function strands(lines: readonly Shoreline[], { left, top, right, bottom }: Edge, inside: boolean): Shoreline[] {
+  const out: Shoreline[] = []
+  const kept = (x: number, z: number) => (x > left && x < right && z > top && z < bottom) === inside
+  for (const line of lines) {
+    const n = line.length
+    let run: number[] = [], from = 0
+    // Start after a gap, so that no strand is cut where its loop happened to begin.
+    while (from < n && kept(line[from], line[from + 1])) from += 2
+    if (from === n) from = 0
+    for (let k = 0; k <= n; k += 2) {
+      const i = (from + k) % n, x = line[i], z = line[i + 1]
+      if (kept(x, z)) run.push(x, z)
+      if (k === n || !kept(x, z)) {
+        if (run.length > 2) out.push(Float32Array.from(run))
+        run = []
+      }
+    }
+  }
+  return out
+}
+/** The ground a survey answers for, less the strip where its water is closed off. */
+export function surveyed(land: Pick<Region, 'left' | 'top'>, less = 3 * step): Edge {
+  return { left: land.left + less, top: land.top + less, right: land.left + heldSize - less, bottom: land.top + heldSize - less }
+}
+
+/** Closed lines round everything below zero on a lattice `n` across, in lattice steps. */
+export function trace(field: ArrayLike<number>, n: number, rows = n): Float32Array[] {
   // Each line crosses an edge of a cell once: 2i to the right of node i, 2i + 1 below it.
   const next = new Map<number, number>()
-  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+  for (let r = 0; r < rows - 1; r++) for (let c = 0; c < n - 1; c++) {
     const i = r * n + c
     const kind = +(field[i] < 0) | +(field[i + 1] < 0) << 1 | +(field[i + n + 1] < 0) << 2 | +(field[i + n] < 0) << 3
     if (!kind || kind === 15) continue

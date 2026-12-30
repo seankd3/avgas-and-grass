@@ -3,7 +3,9 @@ import { nearSupply } from '../../places/settlements'
 import { trailGap } from '../../wildlife/trails'
 import { freshwaterKind, wayGap } from '../../worldsim'
 import { nearPier } from '../alpine/footprint'
+import { ecology as treesAt } from '../ecology'
 import { bluejoint } from './groundGroups'
+import { pool } from './pools'
 
 // Where the low plants of scrub.ts stand, and which. No drawing here, so that a
 // worker can lay them out.
@@ -42,8 +44,8 @@ export function choose(e: Habitat, x: number, z: number, roll: number) {
     // Willow and alder scrub along the drains.
     .7 * open * clamp(e.willow + e.alder) * drift(.7 * other + .3 * near),
     1.15 * woods * (1 - cold) * smooth(.12, .5, damp) * drift(.5 * other + .5 * near),
-    // Devil's club wants deep shade.
-    .8 * smooth(.45, .8, e.canopy) * (1 - cold) * smooth(.3, .68, damp) * drift(.65 * (1 - broad) + .35 * near),
+    // Devil's club wants deep shade, and leaves room between its thickets.
+    .7 * smooth(.45, .8, e.canopy) * (1 - cold) * smooth(.3, .68, damp) * drift(.65 * (1 - broad) + .35 * near),
   ]
   const total = weights.reduce((a, b) => a + b)
   // Close to a full stand on good soil, and scattered on stones.
@@ -62,8 +64,8 @@ const palette: readonly (readonly [Tone, Tone])[] = [
   [[.082, .108, .042], [.148, .080, .042]],
   [[.160, .165, .056], [.262, .190, .078]],
   [[.108, .138, .052], [.200, .172, .048]],
-  [[.084, .154, .043], [.170, .164, .050]],
-  [[.090, .156, .045], [.205, .188, .054]],
+  [[.112, .170, .040], [.205, .172, .050]],
+  [[.108, .162, .043], [.212, .188, .052]],
 ]
 // Width and height at least, and how much more a vigorous plant has.
 const build: readonly (readonly [number, number, number, number])[] = [
@@ -82,14 +84,25 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     if (!cells.has(key)) cells.set(key, ecology(8 * u + 4, 8 * v + 4))
     return cells.get(key)
   }
+  // Trees are cut back from flight paths, roads, yards and banks (../ecology.ts).
+  const crowns = new Map<number, number>()
+  function shade(x: number, z: number, { canopy }: Habitat) {
+    if (canopy < .1) return canopy
+    const u = Math.floor(x / 4), v = Math.floor(z / 4), key = (u - Math.floor(left / 4)) * 64 + v - Math.floor(top / 4)
+    let kept = crowns.get(key)
+    if (kept === undefined) crowns.set(key, kept = treesAt(4 * u + 2, 4 * v + 2).canopy)
+    return Math.min(canopy, kept)
+  }
   for (let k = 0; k < each; k++) {
     const x = left + rng() * pitch, z = top + rng() * pitch
     const roll = rng(), vigour = rng(), own = rng(), turn = rng() * Math.PI * 2, ripe = rng()
     if (apron(x, z) < 4 || barren(x, z)) continue
     const e = soil(x, z)
     if (!e) continue
+    // The soil says what forest could stand here. Ferns and devil's club go by the trees that do.
+    const canopy = shade(x, z, e)
     // Bluejoint crowds out nearly everything lower than itself.
-    const kind = choose(e, x, z, roll / (1 - .85 * smooth(.3, .75, bluejoint(e, approach(x, z)))))
+    const kind = choose({ ...e, canopy }, x, z, roll / (1 - .85 * smooth(.3, .75, bluejoint(e, approach(x, z)))))
     if (kind === undefined || kind < 0) continue
     const [w0, w1, h0, h1] = build[kind], tall = h0 + h1 > 1
     if (bank(x, z) < (tall ? 7 : 5) || freshwaterKind(x, z) || trailGap(x, z) < .4 + .5 * size * (w0 + w1) * (1 + .6 * spread) || wayGap(x, z) < 1.2 ||
@@ -101,6 +114,9 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     const dx = u > v ? cross - nw : se - cross, dz = se - nw - dx
     const y = nw + u * dx + v * dz, grade = Math.hypot(dx, dz) / 2
     if (y < .7 || grade > .95) continue
+    // Only sedge has its feet in a bog pool, and none stands in the middle.
+    const pond = pool(x, z, y, grade, { moisture: e.moisture, canopy })
+    if (pond > (shapeOf[kind] === tussock ? .45 : .08)) continue
     // Wind keeps everything low towards the last of the soil.
     const high = Math.min(smooth(330, 640, y + 60 * (noise(x / 40, z / 37) - .5)), smooth(.3, .72, e.scree + .2 * (noise(x / 40, z / 37) - .5)))
     if (own < high) continue
@@ -109,7 +125,7 @@ export function plot(i: number, j: number, { pitch, each, size, reach, spread, b
     const [green, turned] = palette[kind]
     // Reindeer lichen lies pale among the berries where it is cold and dry.
     const pale = kind === 1 && e.permafrost * (1 - e.wetness) > 1.35 - ripe
-    const tone = mix(pale ? lichen : mix(green, turned, hue), mix(openSoil, woodSoil, smooth(.2, .6, e.canopy)), blend), light = .84 + .34 * vigour
+    const tone = mix(pale ? lichen : mix(green, turned, hue), mix(openSoil, woodSoil, smooth(.2, .6, canopy)), blend), light = .84 + .34 * vigour
     data.push(x, y, z, small * (w0 + w1 * vigour), small * (h0 + h1 * vigour * (.6 + .4 * ripe)), turn, own, reach,
       dx / 2, dz / 2, tone[0] * light, tone[1] * light, tone[2] * light, shapeOf[kind], spread)
   }

@@ -1,249 +1,62 @@
 import * as T from 'three'
-import { apron, bank, barren, ecology, noise, random, stripDistance, stripsBy } from '../../land'
-import { lastSoil, soilless } from '../ecology'
-import { nearSupply } from '../../places/settlements'
-import { hasFreshwater } from '../../worldsim'
-import { trailGap } from '../../wildlife/trails'
-import { dryPlant } from './clearance'
-import { canopy } from '../canopy'
+import { lastSoil } from '../ecology'
+import { coverPlots, density, type CoverPlot } from './coverPlots'
+import { nursery, sendFootprints } from './nursery'
 import { landPlots } from './plots'
-import { besideLimb, cushionSlot, exposedLitter, groundGroup, heathMat, localRelief, plant, wetSite, type Limb } from './groundGroups'
 
 // The instance buffers are refreshed after one metre of camera travel.
 // Beyond that margin the vertex shader has already collapsed the plant.
 export const coverReach = { inner: 14, outer: 32 }
-const density = { outer: 43, inner: 134 }
 export const capacity = 11 * 11 * density.outer + 5 * 5 * density.inner
-type Surface = (x: number, z: number) => number
 
-// Fit a plant to the same diagonal as the two-metre terrain triangles.
-// The two footprint axes follow the grade, while shoots grow vertically.
-// A full eight-metre plot needs at most 25 terrain samples.
-export function plantBed(surface: Surface) {
-  const heights = new Float64Array(25)
-  let x0 = 0, z0 = 0
-  function at(i: number) {
-    if (Number.isNaN(heights[i])) heights[i] = surface(x0 + 2 * (i % 5), z0 + 2 * Math.floor(i / 5))
-    return heights[i]
-  }
-  return {
-    begin(x: number, z: number) {
-      heights.fill(NaN)
-      x0 = x
-      z0 = z
-    },
-    seat(matrix: T.Matrix4, depth: number) {
-      const m = matrix.elements
-      const u = (m[12] - x0) * .5, v = (m[14] - z0) * .5
-      // A sample may round outwards to the plot boundary in Float32.
-      const i = Math.min(3, Math.floor(u)), j = Math.min(3, Math.floor(v))
-      const x = u - i, z = v - j, a = i + 5 * j
-      const nw = at(a), se = at(a + 6)
-      const dx = x > z ? at(a + 1) - nw : se - at(a + 5)
-      const dz = se - nw - dx
-      m[13] = nw + x * dx + z * dz - depth
-      for (let k = 0; k <= 8; k += 8) {
-        const rise = .5 * (m[k] * dx + m[k + 2] * dz)
-        const scale = 1 / Math.sqrt(1 + rise * rise / (m[k] * m[k] + m[k + 2] * m[k + 2]))
-        m[k] *= scale
-        m[k + 1] = rise * scale
-        m[k + 2] *= scale
-      }
-    },
-  }
-}
-
-// A straight bole can bridge a hollow even with both ends planted. Between
-// lattice edges the difference between the bole and the ground is linear.
-// Test the exact crossings, including the NW-SE diagonal in every 2 m cell.
-export function logBed(surface: Surface) {
-  const nodes = new Map<number, number>()
-  function node(x: number, z: number) {
-    const key = x * 100000 + z
-    let y = nodes.get(key)
-    if (y === undefined) nodes.set(key, (y = surface(x, z)))
-    return y
-  }
-  function height(x: number, z: number) {
-    const a = 2 * Math.floor(x / 2), b = 2 * Math.floor(z / 2)
-    const u = (x - a) / 2, v = (z - b) / 2
-    const cross = u > v ? node(a + 2, b) : node(a, b + 2)
-    return node(a, b) * (1 - Math.max(u, v)) + node(a + 2, b + 2) * Math.min(u, v) + cross * Math.abs(u - v)
-  }
-  return (obj: T.Object3D, { x, z, dx, dz }: Limb, length: number, roll: number) => {
-    nodes.clear()
-    const ax = x - dx, az = z - dz
-    const left = height(ax, az), right = height(x + dx, z + dz)
-    let dip = 0, ridge = 0
-    function crossings(a: number, b: number) {
-      for (let edge = 2 * (Math.floor(Math.min(a, b) / 2) + 1); edge < Math.max(a, b); edge += 2) {
-        const t = (edge - a) / (b - a)
-        const gap = left + (right - left) * t - height(ax + 2 * dx * t, az + 2 * dz * t)
-        dip = Math.max(dip, gap)
-        ridge = Math.max(ridge, -gap)
-      }
-    }
-    crossings(ax, x + dx)
-    crossings(az, z + dz)
-    crossings(ax - az, x + dx - z - dz)
-    // Avoid burying the trunk entirely and leaving isolated branch tips.
-    if (dip + ridge > .026 * length) return false
-    const girth = length * (.87 + .22 * roll)
-    obj.position.set(x, (left + right) * .5 + .011 * girth - dip, z)
-    obj.rotation.z = Math.atan2(right - left, length)
-    obj.rotateX((roll - .5) * .94)
-    obj.scale.set(Math.hypot(length, right - left), girth, girth)
-    return true
-  }
-}
-
-// Two stable world-space grids. The short grass and lichen infill is only
-// generated inside the walking ring, and never has to move with the pilot.
+// Two grids that never move with the pilot. A plot stays the same however often it is laid out.
 export function groundPlots(
-  surface: Surface,
+  surface: (x: number, z: number) => number,
   plants: T.InstancedMesh[],
   logs: T.InstancedMesh,
   alder: T.InstancedMesh,
   willow: T.InstancedMesh,
 ) {
   const allMeshes = [...plants, logs, alder, willow]
-  const [iLogs, iAlder, iWillow] = [9, 10, 11]
-  const limbs: Limb[] = []
-  const seatLog = logBed(surface)
-  const obj = new T.Object3D()
-  const packed = new T.Matrix4(), point = new T.Vector3()
-  function clearFootprint(mesh: T.InstancedMesh, checkDry: boolean, checkSupply: boolean) {
-    const p = mesh.geometry.getAttribute('position')
-    for (let i = 0; i < p.count; i++) {
-      point.fromBufferAttribute(p, i).applyMatrix4(packed)
-      if ((checkDry && !dryPlant(point.x, point.z)) || (checkSupply && nearSupply(point.x, point.z))) return false
-    }
-    return true
-  }
-  type PackedPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array; limb?: Limb }
+  const prints = allMeshes.map(m => new Float32Array(m.geometry.getAttribute('position').array))
+  const lay = coverPlots(surface, prints), last = new T.Vector3(NaN)
+  sendFootprints(prints)
+  const beds = nursery<CoverPlot>('cover', (i, j, layer) => lay(i, j, layer === 1), () => ({ count: 0, meshIdx: new Uint8Array(), matrices: new Float32Array() }), {
+    pitch: () => 8, reach: layer => layer ? coverReach.inner : coverReach.outer,
+    lost() {
+      fine = grid(true)
+      coarse = grid(false)
+    },
+    // The forest asks again only once the eye has moved. Whoever stands still sees them come up too.
+    back() {
+      if (Number.isNaN(last.x) || (beds.busy && ++waited < 12)) return
+      waited = 0
+      for (const mesh of allMeshes) mesh.count = 0
+      gather(last)
+      for (const mesh of allMeshes) {
+        mesh.visible = mesh.count > 0
+        if (!mesh.visible) continue
+        mesh.instanceMatrix.clearUpdateRanges()
+        mesh.instanceMatrix.addUpdateRange(0, 16 * mesh.count)
+        mesh.instanceMatrix.needsUpdate = true
+        // The forest leaves an empty mesh where it was, so bring its bounds along.
+        mesh.boundingSphere ??= new T.Sphere()
+        mesh.boundingSphere.center.copy(last)
+        mesh.boundingSphere.radius = coverReach.outer + 12
+      }
+    },
+  })
+  const { material } = plants[0]
+  if (!Array.isArray(material)) material.addEventListener('dispose', () => beds.close())
+  let waited = 0
   function grid(inner: boolean) {
-    const radius = inner ? 2 : 5
-    const count = inner ? density.inner : density.outer
-    const bed = plantBed(surface)
-    const scratchIdx = new Uint8Array(count)
-    const scratchMat = new Float32Array(count * 16)
-    const cache = landPlots<PackedPlot>(8, radius, (u, v) => {
-      bed.begin(u * 8, v * 8)
-      let n = 0
-      let limb: Limb | undefined
-      const relief = inner && localRelief(u * 8, v * 8, surface)
-      // Half a plot diagonal + half the longest log + the moss fringe.
-      const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
-      const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
-      const pads = stripsBy(u * 8, v * 8).filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
-      const freshwater = hasFreshwater(u * 8 - 4, v * 8 - 4, 16)
-      function clear(x: number, z: number) {
-        return apron(x, z) >= 3 && !barren(x, z) && trailGap(x, z) > 0.12 && (!freshwater || dryPlant(x, z)) &&
-          !nearSupply(x, z, 0.4) &&
-          !pads.some((s) => stripDistance(s, x, z) < (s.surface === 'sand' ? 55 : 5))
-      }
-      for (let i = 0; i < count; i++) {
-        const x = Math.fround((u + rng()) * 8),
-          z = Math.fround((v + rng()) * 8)
-        const roll = rng(),
-          scale = rng(),
-          angle = rng() * Math.PI * 2
-        if (!clear(x, z)) continue
-        const shore = bank(x, z)
-        if (shore < 4) continue
-        const patch = noise(x / 4, z / 4)
-        if (patch < (inner ? 0.1 : 0.17)) continue
-        const heath = noise(x / 8 - 13, z / 6)
-        const fallen = nearby && besideLimb(x, z, nearby)
-        const habitat = ecology(x, z), mat = heathMat(habitat)
-        const bare = !fallen && mat < .35 && exposedLitter(patch, heath)
-        // The first six coarse slots still get their log and river brush checks.
-        if (bare && (inner || i >= 6)) continue
-        const y = surface(x, z)
-        if (y < 0.6 || soilless(y, habitat?.scree, 575)) continue
-        if (habitat && scale < habitat.scree) continue
-        obj.rotation.set(0, angle, 0)
-        let meshIdx: number
-        if (!inner && i === 0 && (habitat?.canopy ?? canopy(x, z)) > 0.43 && angle < 2.7) {
-          meshIdx = iLogs
-          const length = 2.85 + scale ** 1.55 * 4.35
-          const dx = Math.cos(angle) * length * 0.5,
-            dz = -Math.sin(angle) * length * 0.5
-          // A clear midpoint alone can leave a long bole crossing a bank.
-          if ([-1, -0.5, 0.5, 1].some(t => {
-            const a = x + t * dx, b = z + t * dz
-            return !clear(a, b) || bank(a, b) < 4
-          })) continue
-          const candidate = { x, z, dx, dz }
-          if (!seatLog(obj, candidate, length, roll)) continue
-          limb = candidate
-        } else if (!inner && i < 6 && (habitat
-          ? roll < habitat.alder + habitat.willow
-          : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
-          // Flexible, multi-stem river brush never enters the solid tree list.
-          meshIdx = (habitat ? roll < habitat.willow : shore < 32) ? iWillow : iAlder
-          const h = 0.76 + 1.46 * scale
-          obj.position.set(x, y - 0.075, z)
-          obj.scale.set(h * 1.52, h, h * 1.52)
-        } else {
-          if (bare) continue
-          const group = groundGroup({
-            x, z, inner, roll, patch, heath, habitat, mat, fallen, shore, y,
-            verge: !inner && pads.some(s => stripDistance(s, x, z) < 23),
-            shade: habitat?.canopy ?? canopy(x, z),
-            wet: wetSite(x, z, shore, habitat),
-            rise: relief ? relief(x, z, y) : 0,
-          })
-          if (group === undefined) continue
-          meshIdx = group
-          const cushion = group === plant.moss || group === plant.lichen || group === plant.reindeer
-          const blades = group === plant.blades
-          const flower = group === plant.fireweed
-          const bush = group === plant.dwarf || group === plant.berry
-          const h = cushion
-            ? 0.105 + scale * 0.15
-            : flower
-              ? 0.58 + scale * 0.66
-              : inner
-                ? 0.14 + scale * 0.23
-                : (0.32 + scale * 0.42) * (0.7 + 0.58 * patch)
-          const width = blades
-            ? 0.8 + scale * 0.59
-            : cushion
-              ? 0.38 + scale * 0.36
-              : h * (flower ? 0.88 : bush ? 1.36 : inner ? 2.3 : 1.7)
-          obj.position.set(x, y, z)
-          obj.scale.set(width, h, width)
-        }
-        obj.updateMatrix()
-        if (meshIdx < iLogs) bed.seat(obj.matrix, cushionSlot(inner, roll) ? 0.02 : 0.045)
-        scratchMat.set(obj.matrix.elements, n * 16)
-        // Only shoreline or near-supply plots need vertex checks. Use the packed basis
-        // as well as the packed root for rotated sprays and fallen limbs.
-        const checkDry = Boolean(freshwater || shore < 16)
-        const checkSupply = nearSupply(x, z, 3.5)
-        if (checkDry || checkSupply) {
-          packed.fromArray(scratchMat, n * 16)
-          if (!clearFootprint(allMeshes[meshIdx], checkDry, checkSupply)) {
-            if (meshIdx === iLogs) limb = undefined
-            continue
-          }
-        }
-        scratchIdx[n] = meshIdx
-        n++
-      }
-      return {
-        limb,
-        count: n,
-        meshIdx: scratchIdx.slice(0, n),
-        matrices: scratchMat.slice(0, n * 16),
-      }
-    })
+    // The worker needs a little time to lay out a plot before it can be seen.
+    const cache = landPlots<CoverPlot>(8, inner ? 2 + +beds.remote : 5, (u, v) => beds.lay(u, v, +inner), Infinity, beds.stale)
     const limit = (inner ? coverReach.inner : coverReach.outer) + 1
     const limit2 = limit * limit
     return (camera: T.Vector3) => {
-      // Skip 8 m plot generation entirely when flying well above ground cover.
-      if (camera.y > lastSoil + limit) return
+      // Nothing shows from higher up than the plants do from the side. Start a little before that on the way down.
+      if (camera.y > lastSoil + limit + 8) return
       const groundHi = Math.max(
         surface(camera.x, camera.z),
         surface(camera.x + limit, camera.z),
@@ -251,16 +64,11 @@ export function groundPlots(
         surface(camera.x, camera.z + limit),
         surface(camera.x, camera.z - limit),
       )
-      if (camera.y - groundHi > limit + 25) return
+      if (camera.y - groundHi > limit + 8) return
       const cx = camera.x,
         cy = camera.y,
         cz = camera.z
-      // Collect all coarse plots before distance culling. The coarse grid
-      // surrounds every fine plot and its neighbours, even at a corner.
-      if (!inner) limbs.length = 0
-      cache(Math.floor(cx / 8), Math.floor(cz / 8), (plot) => {
-        if (plot.limb) limbs.push(plot.limb)
-        const { count: n, meshIdx, matrices } = plot
+      cache(Math.floor(cx / 8), Math.floor(cz / 8), ({ count: n, meshIdx, matrices }) => {
         for (let k = 0; k < n; k++) {
           const base = k * 16
           const dx = matrices[base + 12] - cx,
@@ -275,12 +83,17 @@ export function groundPlots(
       })
     }
   }
-  const fine = grid(true),
-    coarse = grid(false)
-  return (camera: T.Vector3) => {
+  let fine = grid(true), coarse = grid(false)
+  function gather(camera: T.Vector3) {
     if (camera.y >= lastSoil + 60) return
     const agl = camera.y - surface(camera.x, camera.z)
     if (agl < 56) coarse(camera)
     if (agl < 26) fine(camera)
+  }
+  return (camera: T.Vector3) => {
+    last.copy(camera)
+    beds.fresh.clear()
+    gather(camera)
+    beds.send(camera)
   }
 }

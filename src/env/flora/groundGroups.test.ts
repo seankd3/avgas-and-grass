@@ -2,7 +2,8 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude } from '../../land'
 import { groundModels } from '../boughs'
-import { capacity, groundPlots, logBed } from './cover'
+import { capacity, groundPlots } from './cover'
+import { logBed } from './coverPlots'
 import { besideLimb, groundGroup, localRelief, plant, wetSite } from './groundGroups'
 
 it('uses the survey when available, including dry sites on an otherwise wet bench', () => {

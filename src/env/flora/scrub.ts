@@ -2,12 +2,13 @@ import { bury, trodLib, trodUniforms } from '../snowCover'
 import { seat } from '../close/seat'
 import { lastSoil } from '../ecology'
 import * as T from 'three'
-import { surveyAltitude, clamp, random, stripDistance, strips } from '../../land'
+import { surveyAltitude, clamp, random } from '../../land'
 import { temporalSurface } from '../../render/post/surface'
 import { discharge, enlist } from '../../roam'
 import { region, workerName } from '../../worldsim'
 import { lanes } from '../lanes'
-import { shadeSpan } from '../shade'
+import { frondWidth, leafBump, leafLambert, leafShapes, piece, shadeAt, standBeam } from './leaves'
+import { nursery } from './nursery'
 import { landPlots } from './plots'
 import { club, fern, layers, mat, plot, shapes, shrub, stride, tussock, type Plot } from './scrubPlots'
 import { transmission } from './transmission'
@@ -21,16 +22,19 @@ const bands: [number, number][] = [[0, 13], [13, 46], [46, 400]]
 type P = [number, number, number]
 // Unit plants, one metre across and one high, standing at the origin.
 export function plantShape(kind: number, level: number) {
-  const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [], sprigs: number[] = []
+  const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [], sprigs: number[] = [], edges: number[] = []
   const rng = random(7129 + 31 * kind)
-  // `sprig` places a corner on a drawn sprig (1) or leaflet (2): how far along
-  // it, how far to one side, and which.
-  function vertex([x, y, z]: P, value: number, dry = 0, sprig: P = [0, 0, 0]) {
+  // `sprig` places a corner on one of the pieces that leaves.ts draws: how far
+  // along it, how far to one side, and which. `face` is the way it looks, and
+  // `edge` what a blade grows wider by from further off.
+  function vertex([x, y, z]: P, value: number, dry = 0, sprig: P = [0, 0, 0], face: P = [0, 0, 0], edge = [0, 0]) {
     sprigs.push(...sprig)
+    edges.push(...edge)
     positions.push(x, y, z)
     // Leaves share the light of the crown they belong to.
     const up = kind === shrub ? .32 + .5 * y : kind === club || kind === mat ? 1.3 : .75, m = Math.hypot(x, up, z)
-    normals.push(x / m, up / m, z / m)
+    const n = face.map((c, k) => 1.4 * c + [x, up, z][k] / m), l = Math.hypot(...n)
+    normals.push(n[0] / l, n[1] / l, n[2] / l)
     colors.push(value * (1 + .5 * dry), value * (1 + .1 * dry), value * (1 - .2 * dry))
     return positions.length / 3 - 1
   }
@@ -55,8 +59,8 @@ export function plantShape(kind: number, level: number) {
         const L = long * (.75 + .5 * rng()), w = L * [.4, .42, .48][level], light = (.42 + .8 * h * t / .95) * own, dry = rng() ** 4
         const point = (f: number, side: number): P =>
           [foot[0] + L * f * d[0] + w * side * sx, foot[1] + (L * f * d[1] + w * side * sy) / squat, foot[2] + L * f * d[2] + w * side * sz]
-        const [p, q] = [-1, 1].map(side => vertex(point(level === 2 ? -.2 : 0, side), light * .72, dry, [0, side, 1]))
-        const [l, r] = [-1, 1].map(side => vertex(point(1, side), light * 1.22, dry, [1, side, 1]))
+        const [p, q] = [-1, 1].map(side => vertex(point(level === 2 ? -.2 : 0, side), light * .72, dry, [0, side, piece.spray]))
+        const [l, r] = [-1, 1].map(side => vertex(point(1, side), light * 1.22, dry, [1, side, piece.spray]))
         face(p, l, q)
         face(q, l, r)
       }
@@ -70,80 +74,121 @@ export function plantShape(kind: number, level: number) {
       const b = rng() * Math.PI * 2, c = Math.cos(b), s = Math.sin(b), L = long * (.7 + .6 * rng()), w = L * [.3, .38, .4][level]
       const x = Math.cos(a) * out, z = Math.sin(a) * out, light = .45 + .7 * h, dry = rng() ** 4
       const ends = [0, 1].flatMap(t => [-1, 1].map(side => vertex([x + c * L * t - s * w * side, h - (t ? 0 : .4) + .07 * side, z + s * L * t + c * w * side],
-        light * (t ? 1.2 : .7), dry, [t, side, 1])))
+        light * (t ? 1.2 : .7), dry, [t, side, piece.spray])))
       face(ends[0], ends[2], ends[1])
       face(ends[1], ends[2], ends[3])
     }
   } else if (kind === tussock) {
     // Old straw hangs about the foot and this year's leaves arch out of it.
-    const blades = [30, 13, 6][level], wide = [.013, .028, .085][level]
+    const blades = [36, 13, 6][level], wide = [.0072, .024, .085][level], joints = [4, 2, 1][level]
     for (let i = 0; i < blades; i++) {
       const a = i * 2.39996 + .7 * rng(), c = Math.cos(a), s = Math.sin(a)
       const low = i % 3 === 0, reach = (low ? .5 : .16 + .3 * rng()), h = low ? .3 + .2 * rng() : .68 + .32 * rng()
-      const dry = low ? .9 : .5 * rng(), w = wide * (.8 + .5 * rng()), r = .1 * rng()
-      const at = (out: number, y: number, side: number): P => [c * out - s * side, y, s * out + c * side]
-      const p = vertex(at(r, -.08, -w), .42, dry), q = vertex(at(r, -.08, w), .42, dry)
-      if (level === 2) face(p, q, vertex(at(r + reach, h, 0), 1.2, dry))
-      else {
-        const u = vertex(at(r + .36 * reach, .72 * h, -.8 * w), .92, dry), v = vertex(at(r + .36 * reach, .72 * h, .8 * w), .92, dry)
-        face(p, q, u)
-        face(u, q, v)
-        face(u, v, vertex(at(r + reach, h * (low ? .55 : .94), 0), 1.3, dry))
+      const dry = low ? .9 : .5 * rng(), w = wide * (.8 + .5 * rng()), r = .1 * rng(), droop = low ? 1.5 : .5 + .5 * rng(), twist = .5 * (rng() - .5)
+      let foot: number[] = []
+      for (let k = 0; k <= joints; k++) {
+        // It leaves the ground steeply and bends over more and more towards the tip.
+        const t = k / joints, out = r + reach * t ** 1.8, y = level === 2 ? h * t - .08 : h * (t * (1 + droop) - droop * t * t) / (low ? 1.2 : 1) - .08 * (1 - t)
+        const width = w * (1 - t ** 3) * (.75 + .6 * t), turn = twist * t, light = .42 + .9 * t
+        const row = (t === 1 ? [0] : [-1, 1]).map(side => {
+          const u = -s * side * width + c * side * width * turn, v = c * side * width + s * side * width * turn
+          return vertex([c * out + u, y, s * out + v], light, dry, [t, side, piece.blade], [-.45 * c, .3, -.45 * s], level ? [0, 0] : [u, v])
+        })
+        if (k) {
+          face(foot[0], foot[1], row[0])
+          if (row.length > 1) face(row[0], foot[1], row[1])
+        }
+        foot = row
       }
     }
   } else if (kind === fern) {
-    const fronds = [8, 7, 5][level], pairs = [9, 2, 1][level]
+    // One strip to a frond, bent along its stalk and folded down either side of
+    // it. The shader cuts the leaflets out, the same ones from near and far.
+    const fronds = [8, 7, 5][level], joints = [8, 3, 2][level], half = .175
     for (let i = 0; i < fronds; i++) {
-      const a = i * 2 * Math.PI / fronds + .5 * rng(), c = Math.cos(a), s = Math.sin(a), h = .74 + .26 * rng(), far = .42 + .1 * rng()
+      const young = i % 5 === 4, a = i * 2 * Math.PI / fronds + .6 * rng(), c = Math.cos(a), s = Math.sin(a), size = young ? .62 : .82 + .2 * rng()
+      const h = size * (young ? 1.1 : .92 + .16 * rng()), far = size * (young ? .22 : .46 + .1 * rng()), roll = .5 * (rng() - .5), bow = .24 * (rng() - .5), own = (Math.floor(97 * rng()) + .5) / 97, dry = rng() ** 3
       // A frond climbs, leans out and hangs at the tip.
-      const at = (t: number, side = 0, drop = 0): P =>
-        [c * far * t ** 1.25 - s * side, h * (1.62 * t - .98 * t * t) / .67 - .05 - drop, s * far * t ** 1.25 + c * side]
-      const dry = rng() ** 3
-      if (level === 0) {
-        for (let k = 0; k < pairs; k++) {
-          const t = .2 + .74 * k / (pairs - 1), leaf = .17 * Math.sin(Math.PI * Math.min(1, .22 + .78 * t)) ** .7 * (1 - .35 * t)
-          const light = .55 + .6 * t
-          for (const side of [-1, 1])
-            face(vertex(at(t - .045), light * .7, dry, [0, -1, 2]), vertex(at(t + .06), light * .8, dry, [0, 1, 2]), vertex(at(t + .07, side * leaf, .05), light * 1.15, dry, [1, 0, 2]))
+      const at = (t: number): P => {
+        const out = far * t ** 1.25, over = bow * t * t
+        return [c * out - s * over, h * (1.62 * t - .98 * t * t) / .67 - .05, s * out + c * over]
+      }
+      let before: number[] = []
+      for (let k = 0; k <= joints; k++) {
+        const t = .02 + .98 * k / joints, here = at(t), next = at(t + .02), fall = [next[0] - here[0], next[1] - here[1], next[2] - here[2]]
+        const m = Math.hypot(...fall), along = fall.map(n => n / m), light = .5 + .62 * t
+        // Square to the stalk, on the level, and then rolled a little.
+        const l = Math.hypot(along[0], along[2]), flat: P = [-along[2] / l, 0, along[0] / l]
+        const up: P = [flat[1] * along[2] - flat[2] * along[1], flat[2] * along[0] - flat[0] * along[2], flat[0] * along[1] - flat[1] * along[0]]
+        // Wide enough for what is drawn from here to the next joint on either side.
+        const sign = up[1] < 0 ? -1 : 1, edge = Math.min(1, .04 + Math.max(...[-1, -.5, 0, .5, 1].map(q => frondWidth(t + q / joints)))), wide = half * size * edge
+        const row = (level ? [-1, 1] : [-1, 0, 1]).map(side => {
+          const lift = side * roll - (level ? 0 : Math.abs(side) * (.2 + .35 * t)), p = here.map((n, q) => n + wide * (side * flat[q] + lift * sign * up[q])) as P
+          return vertex(p, light * (side ? 1.05 : .9), dry, [t, side * edge, piece.frond + .4 * own], up.map((n, q) => sign * n + .35 * side * flat[q]) as P)
+        })
+        if (k) for (let q = 1; q < row.length; q++) {
+          face(before[q - 1], before[q], row[q - 1])
+          face(row[q - 1], before[q], row[q])
         }
-        // The bare stalk below the leaflets, and the last of the tip.
-        face(vertex(at(0, -.008), .3, 1), vertex(at(0, .008), .3, 1), vertex(at(.3), .5, .6))
-        face(vertex(at(.92, -.02), 1.1, dry), vertex(at(.92, .02), 1.1, dry), vertex(at(1.05), 1.25, dry))
-      } else {
-        let l = vertex(at(.08), .4, dry), r = l
-        for (let k = 1; k <= pairs; k++) {
-          const t = level === 1 ? .2 + .3 * k : .55, w = .125 * (1 - .3 * (k - 1))
-          const u = vertex(at(t, -w, .03), .55 + .45 * t, dry), v = vertex(at(t, w, .03), .6 + .5 * t, dry)
-          face(l, r, u)
-          if (l !== r) face(u, r, v)
-          else face(l, u, v)
-          l = u
-          r = v
-        }
-        face(l, r, vertex(at(1.03), 1.2, dry))
+        before = row
       }
     }
   } else {
-    // Broad lobed leaves held flat on thorny canes, each at its own height.
-    const leaves = [7, 7, 5][level]
+    // A few thorny canes, each with leaves on long stalks about its upper part.
+    // The young ones at the top are small and upright, the old ones wide and level.
+    const canes = 3, leaves = [12, 9, 6][level]
+    const stems = Array.from({ length: canes }, (_, i) => {
+      const a = i * 2.1 + 1.2 * rng(), out = .1 + .16 * rng()
+      return { x: Math.cos(a) * out, z: Math.sin(a) * out, h: [.94, .72, .56][i] + .06 * rng() }
+    })
+    if (level < 2) for (const { x, z, h } of stems) for (const turn of level ? [0] : [0, 1.57]) {
+      const w = .034, c = w * Math.cos(turn), s = w * Math.sin(turn)
+      const [p, q, u, v] = [0, 1].flatMap(t => [-1, 1].map(side => vertex([x * (.45 + .55 * t) + side * c, t ? h : -.05, z * (.45 + .55 * t) + side * s], t ? .8 : .5, .9, [t, side, piece.cane])))
+      face(p, q, u)
+      face(u, q, v)
+    }
     for (let i = 0; i < leaves; i++) {
-      const a = i * 2.39996 + .6 * rng(), out = .1 + .3 * Math.sqrt(i / leaves), h = 1 - .55 * i / leaves + .08 * rng()
-      const x = Math.cos(a) * out, z = Math.sin(a) * out, r = [.21, .22, .3][level] * (.8 + .4 * rng()), dry = rng() ** 3
-      const light = .55 + .55 * h
+      const stem = stems[i % canes], rank = Math.floor(i / canes) / Math.ceil(leaves / canes), a = i * 2.39996 + .8 * rng()
+      const young = rank === 0, reach = young ? .07 : .14 + .1 * rng(), r = level === 2 ? .27 + .06 * rng() : (young ? .13 : .175 + .06 * rng()) * (level ? 1.12 : 1)
+      const c = Math.cos(a), s = Math.sin(a), h = stem.h * (1 - .5 * rank) + (young ? .06 : .02), dry = rng() ** 3, own = (Math.floor(97 * rng()) + .5) / 97
+      const x = stem.x + c * reach, z = stem.z + s * reach, light = .5 + .55 * h
+      // It looks up and a little outwards, more the further down it hangs.
+      const tilt = young ? -.25 : .2 + .5 * rng() * (.4 + rank), roll = .6 * (rng() - .5)
+      const spread = (ahead: number, side: number, sag: number, value: number, bend = 0) => {
+        const d = Math.hypot(ahead, side), drop = sag * d * d, u = ahead * Math.cos(tilt) - drop * Math.sin(tilt) * .4, y = -ahead * Math.sin(tilt) - drop + roll * side + bend
+        const slope = 2 * sag, nx = Math.sin(tilt) + slope * ahead, nz = -roll + slope * side, m = Math.hypot(nx, 1, nz)
+        return vertex([x + r * (c * u - s * side), h + r * y, z + r * (s * u + c * side)], light * value, dry * (.5 + d), [ahead, side, (level === 2 ? piece.palms : piece.palm) + .4 * own],
+          [(c * nx - s * nz) / m, 1 / m, (s * nx + c * nz) / m])
+      }
       if (level < 2) {
-        const w = [.012, .02][level]
-        face(vertex([x * .2 - w, -.05, z * .2], .3, .7), vertex([x * .2 + w, -.05, z * .2], .3, .7), vertex([x, h, z], .6, .5))
+        const w = level ? .008 : .0045
+        face(vertex([stem.x - s * w, h - .1, stem.z + c * w], .7, .5), vertex([stem.x + s * w, h - .1, stem.z - c * w], .7, .5), vertex([x, h, z], .9, .3))
       }
-      const middle = vertex([x, h, z], light * .8, dry), rim: number[] = [], lobes = [7, 0, 0][level] * 2 || 4
-      for (let k = 0; k < lobes; k++) {
-        const b = a + 2 * Math.PI * k / lobes, deep = level === 0 && k % 2 ? .58 : 1
-        const q = r * deep, slant = .3 * q * Math.cos(b - a)
-        rim.push(vertex([x + q * Math.cos(b), h - slant - .16 * q, z + q * Math.sin(b)], light * (deep < 1 ? .92 : 1.18), dry))
+      if (level) {
+        // Four corners, and a middle that stands above them.
+        const [front, back, side] = level === 2 ? [1, -1, 1] : [1.03, -.62, .95], sag = level === 2 ? .12 : .22
+        const rim = [[back, -side], [front, -side], [front, side], [back, side]].map(([u, v]) => spread(u, v, sag, 1.05))
+        if (level === 2) {
+          face(rim[0], rim[1], rim[2])
+          face(rim[0], rim[2], rim[3])
+        } else {
+          const middle = spread(0, 0, sag, .85)
+          for (let k = 0; k < 4; k++) face(middle, rim[k], rim[(k + 1) % 4])
+        }
+        continue
       }
-      for (let k = 0; k < lobes; k++) face(middle, rim[k], rim[(k + 1) % lobes])
+      // Bent over the veins that run out to its lobes, each lobe hanging its own way.
+      const ways = [0, .8, 1.55, 2.3, 3.14, -2.3, -1.55, -.8], far = [1.06, 1.03, .92, .72, .3, .72, .92, 1.03], sag = .16 + .2 * rng()
+      const middle = spread(0, 0, sag, .8), rings = [.5, 1].map(ring => ways.map((way, k) => spread(ring * far[k] * Math.cos(way), ring * far[k] * Math.sin(way), sag, ring < 1 ? .98 : 1.15, ring < 1 ? .03 + .05 * rng() : .16 * (rng() - .6))))
+      for (let k = 0; k < 8; k++) {
+        const next = (k + 1) % 8, [near, rim] = rings
+        face(middle, near[k], near[next])
+        face(near[k], rim[k], near[next])
+        face(near[next], rim[k], rim[next])
+      }
     }
   }
-  return { positions, normals, colors, indices, sprigs }
+  return { positions, normals, colors, indices, sprigs, edges }
 }
 
 export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
@@ -157,7 +202,9 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     shader.vertexShader = plantMotion + trodLib + /* glsl */ `
       attribute vec4 root, form;
       attribute vec3 tone, sprig;
+      attribute vec2 edge;
       varying vec3 onSprig;
+      varying float beamLeft;
       flat varying float leafRanks;
       flat varying float snowHeld;
       attribute float spread;
@@ -198,11 +245,19 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     `).replace('#include <begin_vertex>', `
       onSprig=sprig;
       // A wide bush has more leaves, not larger ones.
-      leafRanks=clamp(floor(2.6*root.w+.5),2.,5.);
+      leafRanks=clamp(floor(4.4*root.w+.5),3.,8.);
       // Wind that strips the ground strips what is low on it too.
       snowHeld=snowFrame.w>0. ? snowDepth(root.xz)/snowFrame.w : 1.;
-      vec3 transformed=vec3(facing*position.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
-      transformed.y=position.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
+      // A fine blade widens as it nears the size of a pixel.
+      vec3 stands=position;
+      stands.xz+=edge*(1.1*smoothstep(3.,11.,distance(cameraPosition,root.xyz)));
+      // Snow bears leaves down, and most at the ends of what reaches out.
+      float burden=snowFrame.w>0. ? smoothstep(0.,.08,snowFrame.w*snowHeld) : 0.;
+      stands.y*=1.-burden*(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5));
+      vec3 transformed=vec3(facing*stands.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
+      transformed.y=stands.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
+      // What creeps along the ground goes under it.
+      transformed.y-=burden*.14*(1.-smoothstep(.22,.34,form.x));
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
       // A wheel over any part of it breaks the whole plant down along the track.
       float pressed=trodNear(root.xz,min(.35,.35*root.w));
@@ -211,71 +266,136 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         swept=mix(swept,max(0.,transformed.y)*vec3(.8*way.x,-.88,.8*way.y),pressed);
       }
       transformed+=root.xyz+swept;
-      float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
+      vec2 shadeHere=${shadeAt('root.xz')};
       // Single leaves blur into the tone of the whole plant.
       vColor.rgb=mix(vColor.rgb,vec3(.78+.16*position.y),.6*smoothstep(45.,240.,distance(cameraPosition,root.xyz)));
-      vColor.rgb*=tone*(.66+.34*light);
-    `)
-    // Sunlight passes through the leaves, dimmed by the same cloud and shadow.
-    const lambert = T.ShaderChunk.lights_lambert_pars_fragment.replace(
-      'vec3 irradiance = dotNL * directLight.color;',
-      `float through = leafTransmission(dot(geometryNormal,directLight.direction),
-                                        -dot(geometryViewDir,directLight.direction));
-       vec3 irradiance = (dotNL + through * vec3(.77,.88,.42)) * directLight.color;`,
-    )
-    // Each flat piece is a sprig: small round leaves in pairs along a stem, or
-    // one toothed leaflet of a fern. Too far off to tell, it is a plain oval.
-    shader.fragmentShader = 'varying vec3 onSprig;\nflat varying float leafRanks, snowHeld;\n' + transmission + shader.fragmentShader
+      vColor.rgb*=tone*(.66+.34*shadeHere.g);
+    `).replace('#include <shadowmap_vertex>', standBeam('root.xyz'))
+    shader.fragmentShader = 'varying vec3 onSprig;\nvarying float beamLeft;\nflat varying float leafRanks, snowHeld;\n' + transmission + shader.fragmentShader
+      // The weather whitens leaves by their colour alone (src/weather/sky.ts). These know
+      // which way they face, so they take their own snow below and leave it no hook.
       .replace('#include <color_fragment>', `
-        #include <color_fragment>
+        ${T.ShaderChunk.color_fragment}
+        // How far inside its edge this point lies, 0 to 1, and how far it stands out of the leaf, in metres.
+        float leafInside=1., leafHeight=0., snowOn=0., snowLump=.5;
+        float lying=max(.5*wxSnow,smoothstep(0.,.09,wxLying.x)*snowHeld);
+        if(lying>0.) {
+          // It settles in lumps on what looks up at the sky, and leaves all that hangs or stands bare.
+          vec3 looks=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
+          looks*=dot(looks,vViewPosition)<0. ? -1. : 1.;
+          // Fronds and broad leaves bend smoothly, where the triangles under them do not.
+          vec3 bends=normalize(vNormal);
+          if(onSprig.z>1.5 && onSprig.z<3.5) looks=bends*(dot(looks,bends)<0. ? -1. : 1.);
+          float up=mix(inverseTransformDirection(looks,viewMatrix).y,.62,smoothstep(12.,40.,length(vViewPosition)));
+          vec3 where=cameraPosition+wxRay;
+          snowLump=textureLod(wxField,where.xz*.9+where.y*.61,0.).b;
+          snowOn=smoothstep(.02,.3,lying)*smoothstep(0.,.2,up-1.12+.62*lying+1.5*(snowLump-.5));
+        }
         if(onSprig.z>.5) {
           float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
-          float ranks=leafRanks, onLeaves=6.*ranks, blur=max(fwidth(onSprig.x)*onLeaves,.5*ranks*fwidth(onSprig.y));
-          // Further off a sprig shows fewer and larger leaves, each still a few pixels wide.
-          float fewer=exp2(ceil(max(0.,log2(max(blur,.001)/.32))));
-          if(fewer>1. && onSprig.z<1.5) {
-            ranks=max(1.,floor(leafRanks/fewer+.5));
-            onLeaves=max(2.,6.*leafRanks/fewer);
-            blur=max(fwidth(onSprig.x)*onLeaves,.5*ranks*fwidth(onSprig.y));
-          }
+          vec2 fine=fwidth(onSprig.xy);
+          float metres=(length(dFdx(vViewPosition))+length(dFdy(vViewPosition)))/max(1.e-6,length(dFdx(onSprig.xy))+length(dFdy(onSprig.xy)));
           if(onSprig.z<1.5) {
+            // A spray: small round leaves in pairs along a stem.
+            float ranks=leafRanks, onLeaves=6.*ranks, blur=max(fine.x*onLeaves,.5*ranks*fine.y);
+            // Further off a sprig shows fewer and larger leaves, each still a few pixels wide.
+            float fewer=exp2(ceil(max(0.,log2(max(blur,.001)/.32))));
+            if(fewer>1.) {
+              ranks=max(1.,floor(leafRanks/fewer+.5));
+              onLeaves=max(2.,6.*leafRanks/fewer);
+              blur=max(fine.x*onLeaves,.5*ranks*fine.y);
+            }
             // Leaves lie two deep and more on either side of the stem, each rank half a leaf on.
             float deep=min(ranks-1.,floor(side*ranks)), row=along*onLeaves-.7*side+.5*deep+(onSprig.y>0. ? .5 : 0.), lot=floor(row);
-            float own=fract(sin(lot*12.99+step(0.,onSprig.y)*78.2+deep*37.7)*43758.5), roll=.7*(own-.5);
+            float own=leafLot(lot+7.*deep,step(0.,onSprig.y)), roll=.7*(own-.5);
             vec2 leaf=vec2(row-lot-.5,side*ranks-deep-.5)+vec2(.5*(fract(own*7.3)-.5),.5*(fract(own*13.7)-.5));
             float tilt=1.5*roll+.5*(onSprig.y>0. ? 1. : -1.);
             leaf=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*leaf*vec2(2.3,1.75)*(1.+.7*fract(own*29.1));
+            // Widest beyond the middle, and drawn in to the stalk.
+            leaf.x*=1.+.28*leaf.y;
             // The spray narrows to its tip, a leaf at a time.
             float mid=(lot+.5)/onLeaves, spread=1.05-.85*mid*mid-.35*fract(own*41.7);
             shape=max(own<.08 || (deep+.5)/ranks>spread ? -1. : 1.-dot(leaf,leaf),along<.9 ? min(1.,(.035-side)*12.) : -1.);
+            leafInside=clamp(shape,0.,1.);
             // Too small to tell apart, leaves are only a thinner cover.
             float oval=(1.02-.8*along*along-side)*2.;
-            cover=mix(1.,.8,smoothstep(.35,.9,blur));
+            cover=mix(1.,.75,smoothstep(.35,.9,blur));
             shape=mix(shape,oval,smoothstep(.35,.9,blur));
-            // A pale rib, and no two leaves the same.
-            float near=1.-smoothstep(.15,.6,blur);
-            diffuseColor.rgb*=1.+near*(.45*(own-.45)-.32*smoothstep(.55,1.,dot(leaf,leaf))+.22*(1.-smoothstep(.0,.16,abs(leaf.x))));
+            // A pale rib with veins off it, each leaf folded a little and held its own way, and no two the same.
+            float near=1.-smoothstep(.15,.6,blur), veins=1.-smoothstep(.03,.1,blur), vein=fract(2.6*leaf.y-2.2*abs(leaf.x))-.5;
+            vec3 leafy=vec3(1.)+near*(.45*(own-.45)-.3*smoothstep(.6,1.,dot(leaf,leaf))+.24*(1.-smoothstep(.0,.13,abs(leaf.x)))+veins*.13*(4.*vein*vein-.4));
+            // One leaf in a dozen has turned already.
+            leafy*=mix(vec3(1.),vec3(1.5,1.05,.7),near*step(.92,fract(own*57.3))*.8);
+            diffuseColor.rgb*=leafy;
+            leafHeight=near*metres/onLeaves*(.42*dot(leaf,vec2(fract(own*17.9)-.5,fract(own*23.3)-.5))*2.+.2*abs(leaf.x)-.1*dot(leaf,leaf)+veins*.05*(1.-4.*vein*vein));
+            shape=clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
+          } else if(onSprig.z<2.5) {
+            float own=fract((onSprig.z-2.)*2.5);
+            vec4 frond=fernFrond(onSprig.xy,fine,floor(own*97.)/97.);
+            // A load of snow bridges the gaps from one leaflet to the next.
+            frond.x=max(frond.x,min(3.*snowOn-2.+.8*(snowLump-.5),2.*(frondReach(along)-side)-.1));
+            leafInside=clamp(4.*frond.x,0.,1.);
+            leafHeight=.012*metres*frond.y;
+            diffuseColor.rgb*=frond.z;
+            cover=frond.w;
+            shape=clamp(frond.x/max(24.*fine.x+4.*fine.y,.0001)+.5,0.,1.);
+          } else if(onSprig.z<3.5 || onSprig.z>5.5) {
+            float pixel=max(fine.x,fine.y), own=floor(fract((onSprig.z-floor(onSprig.z))*2.5)*97.)/97.;
+            vec4 leaf;
+            if(onSprig.z>5.5) {
+              leaf=palmCrowd(onSprig.xy,pixel);
+              own=leaf.w;
+              // Leaves of a pixel or two run together.
+              float blur=smoothstep(.12,.3,3.3*pixel);
+              leaf.x=mix(leaf.x,1.-length(onSprig.xy),blur);
+              cover=mix(1.,.75,blur);
+              pixel*=mix(3.3,1.,blur);
+            } else {
+              leaf=vec4(palmLeaf(onSprig.xy,own,pixel),own);
+              float blur=smoothstep(.12,.34,pixel);
+              leaf.x=mix(leaf.x,.86-length(onSprig.xy-vec2(.12,0.)),blur);
+              cover=mix(1.,.75,blur);
+            }
+            leafInside=clamp(9.*leaf.x,0.,1.);
+            float near=1.-smoothstep(.02,.07,pixel);
+            leafHeight=near*.055*metres*leaf.y;
+            // Between the veins it is a deeper green, and it turns from the edge inwards.
+            diffuseColor.rgb*=(1.+near*(.34*leaf.z+.16*(leaf.y-.7)))*(.82+.36*own);
+            diffuseColor.rgb*=mix(vec3(1.),vec3(1.42,1.02,.6),.75*smoothstep(.72,1.,own)*(1.-smoothstep(.0,.13,leaf.x)));
+            shape=clamp(leaf.x/max(pixel,.0001)+.5,0.,1.);
+          } else if(onSprig.z<4.5) {
+            // A blade of sedge, channelled along its rib.
+            float seen=1.-smoothstep(.12,.4,fine.y);
+            diffuseColor.rgb*=1.+seen*(.1*cos(onSprig.y*17.)-.16*(1.-smoothstep(.02,.16,side))+.08);
+            leafHeight=.45*metres*side;
+            shape=1.;
           } else {
-            float edge=side/max(.02,1.-along);
-            // Every leaflet is cut to the rib into lobes that point to its tip.
-            float lobes=along*11.-.9*edge, part=fract(lobes), own=fract(sin(floor(lobes)*12.99+step(0.,onSprig.y)*78.2)*43758.5);
-            float tooth=sqrt(max(0.,1.-pow(2.*part-1.,2.)));
-            shape=max(.16,(.66+.34*own)*tooth)-edge;
-            float seen=1.-smoothstep(.12,.5,fwidth(lobes));
-            shape=mix(.74-edge,shape,seen);
-            diffuseColor.rgb*=1.+seen*(.34*(own-.5)+.30*(tooth-.75)-.30*(1.-smoothstep(.03,.12,edge)));
+            // A cane of devil's club, thick with thorns.
+            float row=along*46., thorn=leafLot(floor(row),step(0.,onSprig.y)), spike=.42*(1.-side)*(1.-side)-abs(row-floor(row)-.5+.3*(side-.3));
+            float seen=1.-smoothstep(.12,.4,46.*fine.x);
+            shape=max(clamp((.24-side)/max(fine.y,.0001)+.5,0.,1.),seen*step(side,.45+.55*thorn)*clamp(spike/max(46.*fine.x,.0001)+.5,0.,1.));
+            diffuseColor.rgb*=side<.24 ? 1.15-1.6*side*side*8.+.25*(thorn-.5) : 1.35;
+            leafHeight=metres*.24*sqrt(max(0.,1.-pow(side/.24,2.)));
           }
-          diffuseColor.a*=cover*clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
+          // The edges stay green.
+          snowOn*=smoothstep(-.1,.3,leafInside+1.2*(snowLump-.5));
+          diffuseColor.a*=mix(cover,1.,snowOn)*shape;
           if(diffuseColor.a<.05) discard;
         }
       `)
-      .replace('#include <lights_lambert_pars_fragment>', lambert)
+      .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${leafShapes}${leafBump}`)
+      .replace('#include <lights_lambert_pars_fragment>', leafLambert)
       // Both faces of a leaf take the light of the crown.
-      .replace('#include <normal_fragment_maps>', 'normal *= faceDirection;')
+      .replace('#include <normal_fragment_maps>', `
+        normal=leafBump(normal*faceDirection,leafHeight);
+        if(snowOn>0.) {
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9,.94,.97)*(1.-.2*wxLain.y),snowOn);
+          normal=normalize(mix(normal,leafBump(viewMatrix[1].xyz,.03*snowLump),.75*snowOn));
+        }
+      `)
   }
   seat(material, 'root.xyz')
   bury(material, 'root.xyz')
-  material.userData.snowLoad = 'snowHeld'
 
   const group = new T.Group()
   group.matrixAutoUpdate = group.matrixWorldAutoUpdate = false
@@ -290,12 +410,13 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return data
   }
   const batches = bands.map((band, level) => shapes.map((_, kind) => {
-    const { positions, normals, colors, indices, sprigs } = plantShape(kind, level)
+    const { positions, normals, colors, indices, sprigs, edges } = plantShape(kind, level)
     const g = new T.InstancedBufferGeometry(), n = positions.length / 3
     g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
     g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
     g.setAttribute('sprig', new T.Float32BufferAttribute(sprigs, 3))
+    g.setAttribute('edge', new T.Float32BufferAttribute(edges, 2))
     g.setAttribute('band', new T.Float32BufferAttribute(Array.from({ length: 2 * n }, (_, i) => band[i % 2]), 2))
     g.setIndex(indices)
     g.instanceCount = 0
@@ -309,50 +430,16 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return { g, mesh, array, data: house(g, array), near: band[0] * .86 / 1.1, far: band[1] * 1.16 / .9, n: 0 }
   }))
   scene.add(group)
-  // Plots are laid out away from the page, which only copies them. Until one
-  // comes back it stands empty.
-  let worker = typeof Worker === 'undefined' ? undefined :
-    enlist(new Worker(new URL('./scrub.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
-  type Order = { plot: Plot; i: number; j: number; layer: number }
-  const jobs = worker && lanes<Order>(worker, 6)
-  const orders = new Set<Order>()
-  let fresh = false, waited = 0
-  const lay = (i: number, j: number, layer: number) => {
-    if (!worker) return plot(i, j, layers[layer])
-    const empty: Plot = { plants: new Float32Array(), ends: new Uint32Array(shapes.length + 1), low: 0, high: 0 }
-    orders.add({ plot: empty, i, j, layer })
-    return empty
-  }
-  if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<Plot & { id: number; failed?: boolean }>) => {
-      const order = jobs!.settle(data)
-      if (!order) return
-      const { i, j, layer } = order, { pitch } = layers[layer]
-      // The worker does not know of strips the pilot has staked.
-      const staked = strips.some(s => s.staked && stripDistance(s, (i + .5) * pitch, (j + .5) * pitch) < 60 + pitch)
-      const { plants, ends, low, high } = staked ? plot(i, j, layers[layer]) : data
-      Object.assign(order.plot, { plants, ends, low, high })
-      fresh = true
-    }
-    worker.onerror = () => {
-      discharge(worker)?.terminate()
-      worker = undefined
-      orders.clear()
+  const beds = nursery<Plot>('scrub', (i, j, k) => plot(i, j, layers[k]), () => ({ plants: new Float32Array(), ends: new Uint32Array(shapes.length + 1), low: 0, high: 0 }), {
+    pitch: k => layers[k].pitch, reach: k => layers[k].reach,
+    lost() {
       cached = grids()
       last.x = Infinity
-    }
-    material.addEventListener('dispose', () => discharge(worker)?.terminate())
-  }
-  function dispatch() {
-    for (const order of orders) {
-      const { i, j, layer } = order, { pitch, reach } = layers[layer]
-      // Passed by since it was asked for.
-      const gone = Math.max(Math.abs((i + .5) * pitch - last.x), Math.abs((j + .5) * pitch - last.z)) > reach + 2 * pitch
-      if (!gone && !jobs!.send(order, { i, j, layer })) return
-      orders.delete(order)
-    }
-  }
-  const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => lay(i, j, k), worker ? Infinity : l.budget))
+    },
+  })
+  material.addEventListener('dispose', () => beds.close())
+  let waited = 0
+  const grids = () => layers.map((l, k) => landPlots(l.pitch, Math.ceil(l.reach / l.pitch), (i, j) => beds.lay(i, j, k), beds.remote ? Infinity : l.budget, beds.stale))
   let cached = grids(), settled = false, land = region
   const last = new T.Vector3(Infinity, 0, 0)
   // Room for the walk to the next refresh. From the air it can be longer: nothing there is close enough to tell.
@@ -401,7 +488,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   return (eye: T.Vector3, tint: number, bare: boolean, reset: boolean) => {
     group.visible = false
     if (reset) {
-      orders.clear()
+      beds.forget()
       cached = grids()
       last.x = Infinity
     }
@@ -410,11 +497,11 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     material.color.setHex(tint)
     const moved = last.distanceToSquared(eye) > step * step || land !== region
     land = region
-    if (worker) dispatch()
+    beds.send(eye)
     // Gather a few plots that have come back before taking them in.
-    const arrived = fresh && (!jobs!.size || ++waited > 6)
+    const arrived = beds.fresh.size > 0 && (!beds.busy || ++waited > 6)
     if (!moved && settled && !arrived) return
-    fresh = false
+    beds.fresh.clear()
     waited = 0
     const above = eye.y - surveyAltitude(eye.x, eye.z)
     if (moved) {
@@ -427,10 +514,16 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       const { pitch, reach } = layers[k]
       // From the air the short layers would only be planted to be thrown away.
       if (above > reach) return
-      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => take(plot, i * pitch, j * pitch, pitch, reach))
+      const near: { plot: Plot; i: number; j: number; range: number }[] = []
+      const complete = plots(Math.floor(last.x / pitch), Math.floor(last.z / pitch), (plot, i, j) => {
+        if (plot.plants.length) near.push({ plot, i, j, range: Math.hypot((i + .5) * pitch - last.x, (j + .5) * pitch - last.z) })
+      })
+      // What stands in front is drawn first, and hides the rest before it costs anything.
+      near.sort((a, b) => a.range - b.range)
+      for (const { plot, i, j } of near) take(plot, i * pitch, j * pitch, pitch, reach)
       settled &&= complete
     })
-    if (worker) dispatch()
+    beds.send(eye)
     for (const row of batches) for (const b of row) {
       b.g.instanceCount = b.n / stride
       b.mesh.visible = b.n > 0

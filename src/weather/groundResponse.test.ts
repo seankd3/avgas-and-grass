@@ -431,7 +431,7 @@ it('blocks the Split Tail 20:12 sunset highlight behind the ridge while leaving 
     const light = { direction, color: 1 }, directionalLights = [{direction: 1}];
     const equal = (a,b) => a === b, all = x => x, nl = 1, RECIPROCAL_PI = 1;
     const n = 1, v = 1, dot = () => 1, inversesqrt = () => 1, saturate = x => x;
-    const pow2 = x => x*x, terrainGGX = () => 1, reflected = {directSpecular: 0};
+    const { min } = Math, pow2 = x => x*x, terrainGGX = () => 1, reflected = {directSpecular: 0};
     ${direct.replace(/#.*$/gm, '').replace(/\b(float|vec3) /g, 'let ')}
     }
     return reflected.directSpecular;

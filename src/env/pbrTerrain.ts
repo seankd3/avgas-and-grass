@@ -314,7 +314,7 @@ export const terrainLighting = /* glsl */ `
       float nh = saturate(dot(n,halfDir));
       // Schlick for the water/ice film (F0 about .02).
       float edge = 1.-saturate(dot(v,halfDir));
-      fresnel = mat.specular*(.021+.979*edge*pow2(pow2(edge)));
+      fresnel = .021*mat.specular+.979*min(1.,mat.specular)*edge*pow2(pow2(edge));
       reflected.directSpecular += flux*(fresnel*terrainGGX(mat.alpha,nl,nv,nh)*smoothstep(0.,.12,nv));
     }
     reflected.directDiffuse += flux*mat.diffuseColor*(1.-fresnel);
@@ -325,7 +325,12 @@ export const terrainLighting = /* glsl */ `
     // Broad sky reflection is driven by live hemisphere irradiance, so
     // glancing ice and wet shingle go dark with the rest of the valley.
     float grazing = 1.-saturate(dot(n,v));
-    float sky = mat.specular*(1.-mat.alpha)*(.021+.28*pow2(pow2(grazing)));
+    float film = (1.-mat.alpha)*(.021*mat.specular+.28*min(1.,mat.specular)*pow2(pow2(grazing)));
+    // A rough face hides most of its own grazing reflection. This is Karis's fit to the
+    // reflection of an even sky (Physically Based Shading on Mobile, 2014).
+    float coarse = sqrt(mat.alpha), smoothed = 1.-coarse;
+    float edgeOn = min(smoothed*smoothed,exp2(-9.28*(1.-grazing)))*smoothed+.0425-.0275*coarse;
+    float sky = min(film,.021*mat.specular*(1.04-.572*coarse-1.04*edgeOn)+max(0.,1.04*edgeOn-.04+.022*coarse)*min(1.,mat.specular));
     vec3 flux = irradiance*RECIPROCAL_PI;
     reflected.indirectDiffuse += flux*mat.diffuseColor*(1.-sky);
     reflected.indirectSpecular += flux*sky;

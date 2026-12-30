@@ -32,6 +32,16 @@ export function fitBox(box: Box, positions: ArrayLike<number>, from = 0, to = po
 }
 
 const frustum = new T.Frustum(), matrix = new T.Matrix4()
+const lens = new T.Matrix4(), stand = new T.Matrix4()
+let sight: T.Camera | undefined
+/** Dozens of meshes ask in turn for the same camera. Work its planes out once, and again when it has moved. */
+function aim(camera: T.Camera) {
+  if (sight === camera && lens.equals(camera.projectionMatrix) && stand.equals(camera.matrixWorldInverse)) return
+  sight = camera
+  lens.copy(camera.projectionMatrix)
+  stand.copy(camera.matrixWorldInverse)
+  frustum.setFromProjectionMatrix(matrix.multiplyMatrices(lens, stand), camera.coordinateSystem, camera.reversedDepth)
+}
 function outside({ x0, y0, z0, x1, y1, z1 }: Box, { up, down, out }: Reach) {
   for (let k = 0; k < 6; k++) {
     const { normal: n, constant } = frustum.planes[k]
@@ -73,8 +83,7 @@ function select(parts: Iterable<Part | undefined>, reach: Reach, runs: Runs, cam
   runs.clear()
   const ridges = scene && camera && ridgesOf(scene)
   const shaded = !!ridges && ridges.look(camera)
-  if (camera) frustum.setFromProjectionMatrix(
-    matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
+  if (camera) aim(camera)
   for (const part of parts) {
     if (!part?.visible || part.start < 0) continue
     if (camera && (outside(part.box, reach) || (shaded && ridges.hides(part.box, reach.up, reach.out)))) continue

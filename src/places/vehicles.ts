@@ -4,7 +4,7 @@ import { tarp } from './gear'
 import { turned } from './hardware'
 import { belt, block, loft, plate, rounded, type Spot } from './loft'
 import { finish as f } from './materials'
-import { black, cream, iron, red, sides, timber, Yard } from './yard'
+import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
 
 // Rolled shoulder and wheel opening cut from the same side panel. Stations
 // run fore-aft in metres. The inner return keeps daylight out of the arch.
@@ -348,7 +348,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
 }
 
 /** A fat tyre on a pressed wheel, turned about Z. */
-function balloon(y: Yard, x: number, h: number, z: number, r: number, width: number, k: number, hub: number) {
+export function balloon(y: Parts, x: number, h: number, z: number, r: number, width: number, k: number, hub: number) {
   const w = width / 2
   const tire = new T.LatheGeometry(([
     [r * 0.45, -0.8], [r * 0.62, -0.98], [r * 0.82, -1], [r * 0.95, -0.82], [r, -0.5], [r, 0.5], [r * 0.95, 0.82], [r * 0.82, 1], [r * 0.62, 0.98], [r * 0.45, 0.8],

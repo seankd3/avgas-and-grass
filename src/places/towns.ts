@@ -66,7 +66,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
       root.add(group)
       return { x, z, radius, group }
     })
-    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke, look.afterDark)
+    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke)
     root.updateMatrixWorld(true)
     root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false })
     site.root = root

@@ -4,6 +4,7 @@ import { localPoint, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
 import { panelUV } from './materials'
+import type { Parked } from './parked'
 import { solid } from './solid'
 
 export const cream = 0xe6d9bb,
@@ -29,6 +30,8 @@ export class Yard {
   private lamps: T.Vector3[] = []
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
+  /** Airplanes tied down here. Each kind is drawn from one shared mesh. */
+  readonly parked: Parked[] = []
   constructor(
     readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'> & { outlying?: boolean },
     readonly obstacles: Obstacle[],
@@ -69,11 +72,11 @@ export class Yard {
   }
 
   // Bake a local assembly into this yard without adding a scene node or draw.
-  place(x: number, y: number, z: number, yaw: number, emit: (parts: Parts) => void) {
+  place(x: number, y: number, z: number, yaw: number, emit: (parts: Parts) => void, tilt = 0) {
     const first = this.parts.length
     emit(this)
-    if (!x && !y && !z && !yaw) return
-    const rotation = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw)
+    if (!x && !y && !z && !yaw && !tilt) return
+    const rotation = new T.Quaternion().setFromEuler(new T.Euler(0, yaw, tilt, 'YXZ'))
     const offset = new T.Vector3(x, y, z)
     for (let i = first; i < this.parts.length; i++) {
       const { pose } = this.parts[i]
@@ -230,6 +233,21 @@ export class Yard {
     patch.rotateX(-Math.PI / 2).translate(x, y, z)
     const color = new T.BufferAttribute(new Float32Array(16), 4)
     for (let i = 0; i < 4; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)
+    patch.setAttribute('color', color)
+    this.footprints.push(patch)
+  }
+
+  /** Light thrown out of a doorway along +X, wider and weaker the further it goes. */
+  glow(x: number, z: number, reach: number, width: number, spread: number, strength: number) {
+    const patch = new T.PlaneGeometry(1, 1, 10, 10).rotateX(-Math.PI / 2), { position, uv } = patch.attributes
+    const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4)
+    for (let i = 0; i < position.count; i++) {
+      const out = position.getX(i) + 0.5, across = 2 * position.getZ(i), soft = 0.12 + 0.75 * out
+      position.setXYZ(i, x + reach * out, 0.03, z + (across * width * (1 + spread * out) * (1 + 0.5 * soft)) / 2)
+      uv.setXY(i, 0.5, 0.5)
+      const edge = Math.min(1, Math.max(0, (1 - Math.abs(across)) / (0.5 * soft)))
+      color.setXYZW(i, 1, 0.62, 0.3, (strength * edge * (1 - out) ** 1.3) / (1 + 2.4 * out))
+    }
     patch.setAttribute('color', color)
     this.footprints.push(patch)
   }

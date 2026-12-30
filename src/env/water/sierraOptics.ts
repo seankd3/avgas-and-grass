@@ -225,7 +225,24 @@ export const sierraOptics = /* glsl */ `
     float s=.00465;
     vec3 closest=normalize(sun+toRay*min(1.,s*inversesqrt(max(.000001,dot(toRay,toRay)))));
     vec3 H=normalize(V+closest);
-    float nh=waterClamp(dot(N,H));
+    // Short ripples ride on the drawn waves. Near the eye each one takes the sun
+    // for itself, so the glint falls apart into them.
+    float activity=lake*min(1.,windForce)*(1.-smoothstep(.06,.41,rough))
+                   *(1.-smoothstep(750.,1800.,sunRange));
+    // Mild elongation along the channel keeps the sun in small,
+    // broken groups on the flats. The columns scale the two world
+    // axes by 1.217 and .997 before the fixed rotation.
+    const mat2 turn=mat2(.73441,-.67871,.67871,.73441);
+    const mat2 coord=mat2(.8936473,-.8258702,.6769428,.7324977);
+    const float size=2.51;
+    vec4 facets=vec4(0.);
+    if(activity>.0001) facets=textureGrad(windMap,coord*world.xz/size,
+                             coord*pixelX/size,coord*pixelY/size)-.5;
+    vec2 rip=transpose(turn)*facets.ba;
+    vec2 slope=rip*(2.82*min(windForce,1.13));
+    vec3 facet=normalize(N+vec3(slope.x,0.,slope.y));
+    vec3 seen=normalize(N+.55*activity*(1.-smoothstep(12.,90.,sunRange))*vec3(slope.x,0.,slope.y));
+    float nh=waterClamp(dot(seen,H));
     float hv=waterClamp(dot(H,V));
     float fresnel=.0204+.9796*pow(1.-hv,5.);
     // Estimate unresolved slope variance from the pixel footprint.
@@ -236,7 +253,7 @@ export const sierraOptics = /* glsl */ `
     // river's impact-driven foam isotropic. The width ratio is empirical.
     float ratio=1.+.208*lake*min(1.,windForce)*(1.-rough);
     vec3 tangent=vec3(.25708,0.,.96639);
-    tangent-=dot(tangent,N)*N;
+    tangent-=dot(tangent,seen)*seen;
     float along=dot(tangent,H);
     float residual=max(0.,1.-nh*nh);
     float along2=min(residual,along*along/max(.001,dot(tangent,tangent)));
@@ -306,19 +323,8 @@ export const sierraOptics = /* glsl */ `
     // isolated flashes. Their orientation follows the wave clock in
     // world space. The position of the reflection follows the half-vector.
     float flashes=0.;
-    float activity=lake*min(1.,windForce)*(1.-smoothstep(.06,.41,rough))
-                   *(1.-smoothstep(750.,1800.,sunRange));
     float blend=activity*spread;
     if(activity>.0001 && V.y>.065 && V.y<.676) {
-      // Mild elongation along the channel keeps the sun in small,
-      // broken groups on the flats. The columns scale the two world
-      // axes by 1.217 and .997 before the fixed rotation.
-      const mat2 turn=mat2(.73441,-.67871,.67871,.73441);
-      const mat2 coord=mat2(.8936473,-.8258702,.6769428,.7324977);
-      const float size=2.51;
-      vec4 facets=textureGrad(windMap,coord*world.xz/size,
-                             coord*pixelX/size,coord*pixelY/size)-.5;
-      vec2 rip=transpose(turn)*facets.ba;
       // The coarse band at the same footprint estimates which side
       // of a ripple train faces the wind. The sheltered side receives
       // fewer flashes, with a neutral gain halfway through a wind turn.
@@ -326,8 +332,6 @@ export const sierraOptics = /* glsl */ `
       float flank=windSide*dot(facets.rg,vec2(.46,.89));
       float glitter=mix(1.,2.66*smoothstep(-.104,.184,flank),
                         .71*spread*abs(windSide));
-      vec2 slope=rip*(2.82*min(windForce,1.13));
-      vec3 facet=normalize(N+vec3(slope.x,0.,slope.y));
       float alignment=waterClamp(dot(facet,H));
       // Integrate a broader lobe as one pixel covers more of the small
       // waves. Preserve its projected power while reducing aliasing.
@@ -350,7 +354,8 @@ export const sierraOptics = /* glsl */ `
       float flankLight=spread*smoothstep(.037,.169,dot(H.xz,H.xz))
                       *smoothstep(.074,.257,V.y)*smoothstep(.70,2.12,sunRange);
       float glint=(.686*fringe+3.17*flankLight)*exp(-(181.-99.*flankLight)*(1.-alignment));
-      flashes=glitter*weight*activity*exposed*(cluster*edge*energy/aa2*spot*spot+glint);
+      // Under a high sun a lone facet far off its wave would be a stray spark.
+      flashes=mix(smoothstep(.93,.99,dot(N,H)),1.,spread)*glitter*weight*activity*exposed*(cluster*edge*energy/aa2*spot*spot+glint);
     }
     // Share direct sunlight between the two populations. The smooth
     // mirror, scattered skylight and foam never get a glitter texture.

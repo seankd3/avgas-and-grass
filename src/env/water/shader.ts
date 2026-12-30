@@ -133,13 +133,18 @@ export const fragmentShader = /* glsl */ `
       normal = normalize(vec3(stone.b-.5,.72,.5-stone.a));
       rock = mix(vec3(.16,.18,.21),vec3(.32,.225,.135),stone.g)*stone.r;
     }
-    // From the air the same few metres of stones would show over and over like
-    // cloth. There only the bars and drifts among them still tell.
+    // From afar the same few metres of stones would show over and over like
+    // cloth. Lay another print of them across, turned and larger, and let the
+    // bars and drifts among them tell.
     float woven = smoothstep(.02,.1,.5*(length(dx)+length(dy)));
     if(woven>0.){
       float drifts = textureGrad(field,p*.071,dx*.071,dy*.071).b+textureGrad(field,p.yx*.019,dx.yx*.019,dy.yx*.019).b;
-      rock = mix(rock,textureLod(stones,uv,12.).rgb*(pebblesReady ? 1. : .2)*(.45+.55*drifts),woven);
-      normal = normalize(mix(normal,vec3(0.,1.,0.),woven));
+      const mat2 across = mat2(.105,.083,-.083,.105);
+      vec3 second = textureGrad(stones,across*p,across*dx,across*dy).rgb*(pebblesReady ? 1. : .2);
+      vec3 mean = textureLod(stones,uv,12.).rgb*(pebblesReady ? 1. : .2);
+      rock = mix(rock,(mean+.75*(rock-mean)+.75*(second-mean))*(.55+.45*drifts),woven);
+      rock = max(rock,.12*mean);
+      normal = normalize(mix(normal,vec3(0.,1.,0.),.6*woven));
     }
     tone = rock.g;
     return rock * (.52+beam*light.w*max(0.,dot(light.xyz,normal))) * (.62+.72*sand.a);
@@ -266,7 +271,7 @@ export const fragmentShader = /* glsl */ `
       vec3 relief;
       float tone;
       vec3 stone = gravel(world.xz,dx,dy,vec4(sun,1.),relief,tone);
-      stone = mix(stone,dot(stone,vec3(.3,.5,.2))*vec3(1.01,1.,.96),.38);
+      stone = mix(stone,dot(stone,vec3(.3,.5,.2))*vec3(1.02,1.,.93),.32);
       shingle = coatStone(stone,relief,view,wet);
       if(ledge<=0.) return vec4(shingle,coverage);
     }
@@ -362,11 +367,10 @@ export const fragmentShader = /* glsl */ `
 
   // From afar the ground under fresh water is painted to match, with a finer
   // shore than these cells can follow. A lake fades over its last cell to
-  // meet it, and a river, too narrow for the cells to come, fades out. A bed as
-  // steep as a cliff is drawn as bare rock and never painted, so stay there.
-  float shoreFade(float dist, float depth, float grade){
+  // meet it, and a river, too narrow for the cells to come, fades out.
+  float shoreFade(float dist, float depth){
     float fades = max(lake,tributary)*smoothstep(290.,410.,dist)*(1.-smoothstep(9000.,12000.,dist));
-    return mix(1.,max(smoothstep(0.,.5,lake)*smoothstep(0.,3.,depth),smoothstep(.45,.7,grade)*smoothstep(0.,.05,depth)),fades);
+    return mix(1.,smoothstep(0.,.5,lake)*smoothstep(0.,.8,depth),fades);
   }
 
   // What the mirror shows along a ray, averaged over the pixel and over the
@@ -567,7 +571,7 @@ export const fragmentShader = /* glsl */ `
     // or a lee keeps a third of the slope of the water the wind has reached.
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
     // The octaves just above a pixel are seen, but turn from one to the next.
-    float scattered = min(1.,variance+.45*smoothstep(.003,.03,span))*((windSlope(knots*.514)*mix(.6,1.,open)+.0034*force*force)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
+    float scattered = min(1.,variance+.45*smoothstep(.003,.03,span))*((windSlope(knots*.514)+.0034*force*force)*mix(.34,1.,open)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
       + .011*riffle) + .004*rain*smoothstep(6.,40.,dist);
     // Seen low, the facets that lean towards the eye hide those that lean away.
     vec2 toEye = view.xz/max(.0001,length(view.xz));
@@ -827,7 +831,7 @@ export const fragmentShader = /* glsl */ `
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
     opacity = mix(opacity,creekCoverage(depth,depthPixel),creek);
-    opacity *= shoreFade(dist,depth,grade);
+    opacity *= shoreFade(dist,depth);
     return vec4(water,opacity);
   }
 
@@ -846,13 +850,13 @@ export const fragmentShader = /* glsl */ `
     float soft = width+pixel;
     return (1.-smoothstep(.3*soft,soft,next-near))*width/soft;
   }
-  vec4 iceSheet(vec3 view, float dist, float depth, float grade, vec4 reach, vec2 dx, vec2 dy){
+  vec4 iceSheet(vec3 view, float dist, float depth, vec4 reach, vec2 dx, vec2 dy){
     vec2 p = world.xz;
     vec4 floes = textureGrad(field,p/41.+.3*(reach.rg-.5),dx/41.,dy/41.);
     vec4 blots = textureGrad(field,p/8.3,dx/8.3,dy/8.3), grain = textureGrad(field,p/1.3,dx/1.3,dy/1.3);
     float pixel = sqrt(max(dot(dx,dx),dot(dy,dy)));
     float shoreward = 1.-smoothstep(.15,.9,depth+.5*(blots.b-.5));
-    float white = smoothstep(.40,.60,.42*floes.b+.30*reach.b+.18*blots.b+.10*grain.b+.05+.34*shoreward);
+    float white = smoothstep(.43,.60,.44*floes.b+.30*reach.b+.17*blots.b+.09*grain.b-.015+.30*shoreward);
     // Cracks wander, and run for tens of metres between smaller ones.
     vec2 q = p+2.6*(floes.rg-.5)+.5*(blots.rg-.5);
     float cracks = iceCracks(q/17.,pixel/17.,.0030);
@@ -872,7 +876,7 @@ export const fragmentShader = /* glsl */ `
     float lit = .47+.53*beam*clamp(1.+1.7*(dot(n,sun)-sun.y),.4,1.5);
     vec3 dark = mix(vec3(.012,.026,.032),vec3(.030,.060,.066),floes.a*.6+.4*blots.b)*lit;
     dark = mix(dark,vec3(.36,.44,.47)*lit,max(.72*cracks,.6*gas));
-    vec3 dull = mix(vec3(.40,.47,.51),vec3(.60,.66,.70),.5*grain.b+.3*blots.b+.2*floes.b)*lit*(1.-.22*cracks);
+    vec3 dull = mix(vec3(.27,.34,.38),vec3(.50,.56,.60),smoothstep(.3,.7,.5*grain.b+.3*blots.b+.2*floes.b))*lit*(1.-.22*cracks);
     vec3 body = mix(dark,dull,white);
     vec2 toEye = view.xz/max(.0001,length(view.xz));
     float scattered = mix(.00012,.02,white)+.0006*grain.a+.01*heaved;
@@ -884,7 +888,7 @@ export const fragmentShader = /* glsl */ `
     wxReflW = fresnel;
     wxReflCol = sky;
     float edge = smoothstep(.0,.035,depth+.09*(blots.b-.5)+.05*(grain.b-.5));
-    return vec4(color,edge*shoreFade(dist,depth,grade));
+    return vec4(color,edge*shoreFade(dist,depth));
   }
 
   // Where a stream goes over an edge its surface stands on end. It mirrors
@@ -942,7 +946,7 @@ export const fragmentShader = /* glsl */ `
         wxReflW *= film.a;
       }
     }else if(frozen>.5){
-      color = iceSheet(view,dist,max(0.,depth),grade,reach,pDx,pDy);
+      color = iceSheet(view,dist,max(0.,depth),reach,pDx,pDy);
     }else{
       color = surface(view,dist,max(0.,depth+sheet2),reach,depthPixel,grade,pDx,pDy,depthGrad);
       if(steep>0.) color = fallingWater(color,steep,sheet.xz,pX,pY);

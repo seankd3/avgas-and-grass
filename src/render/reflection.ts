@@ -58,7 +58,7 @@ export const reflectionUV = /* glsl */ `
     float lod = log2(max(1.2*thin,.75*wide));
     // Off the edge of the picture only its broad colours still hold.
     vec2 over = max(vec2(0.),abs(uv-.5)-.5);
-    lod += 14.*max(over.x,over.y);
+    lod += min(4.,9.*max(over.x,over.y));
     if(wide<1.1) return textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb;
     return .4*textureLod(tDiffuse,clamp(uv,.001,.999),lod).rgb
       + .24*(textureLod(tDiffuse,clamp(uv+leap,.001,.999),lod).rgb+textureLod(tDiffuse,clamp(uv-leap,.001,.999),lod).rgb)

@@ -114,11 +114,11 @@ const weedMat = /* glsl */ `
 /** The rock of the hills, wearing the marks of the tide. */
 function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = rockMaterial(pbr), before = material.onBeforeCompile, key = material.customProgramCacheKey
-  const lifted = 'normal = normalize(normal+1.15*lift/max(1e-9,abs(area)));', sky = 'reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));'
+  const sky = 'reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));'
   const foot = 'diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));'
   material.onBeforeCompile = function (shader, renderer) {
     before.call(this, shader, renderer)
-    if (![foot, lifted, sky].every(line => shader.fragmentShader.includes(line))) throw new Error('shoreField: the rock material has changed')
+    if (![foot, sky].every(line => shader.fragmentShader.includes(line))) throw new Error('shoreField: the rock material has changed')
     shader.vertexShader = 'varying vec4 tideAt;\n' + tideBands + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       float girth = length(instanceMatrix[0].xyz);
@@ -142,9 +142,17 @@ function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       band.x *= 1.-under;
       float speck = clamp(.5+1.5*(scan.a-.57),0.,1.);
       vec2 flat2 = planes.y>.5 ? rockAt.xz : planes.x>planes.z ? rockAt.zy : rockAt.xy;
-      float weedH = .5, pixelM = length(fwidth(rockAt))*.6, weedy = still*(1.-smoothstep(.012,.05,pixelM));
+      float weedH = .5; vec2 hang = vec2(0.);
+      float pixelM = length(fwidth(rockAt))*.6, weedy = still*(1.-smoothstep(.012,.05,pixelM));
       if(band.x*weedy>.01){
-        weedH = mix(.5,weedMat(flat2),weedy);
+        weedH = weedMat(flat2);
+        // Slope of the mat, in the axes of the side it hangs on.
+        float e = max(.006,pixelM);
+        hang = (vec2(weedMat(flat2+vec2(e,0.)),weedMat(flat2+vec2(0.,e)))-weedH)/e*.055*band.x*weedy;
+        bumps = mix(bumps,vec3(0.),.8*band.x);
+        bumps -= planes.y>.5 ? vec3(hang.x,0.,hang.y) : planes.x>planes.z ? vec3(0.,hang.y,hang.x) : vec3(hang,0.);
+        bumps -= rn*dot(rn,bumps);
+        weedH = mix(.5,weedH,weedy);
         speck = mix(speck,clamp(1.5*weedH-.25,0.,1.),band.x*weedy);
       }
       if(band.y>.02){
@@ -157,9 +165,6 @@ function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       stoneTone *= mix(1.,.35+1.1*weedH,band.x*weedy);
       float soaked = max(splashed,.85*band.x*still);
       diffuseColor.rgb = stoneTone*mix(.5,1.,smoothstep(-.05,.30,rockSeat.x));
-    `).replace(lifted, `
-          vec3 frond = (side*dFdx(weedH)+over*dFdy(weedH))*sign(area)*.085*band.x*weedy;
-          normal = normalize(normal+(1.15*lift*(1.-.8*band.x*still)-frond)/max(1e-9,abs(area)));
     `).replace(sky, sky + `
           // Lambert has no shine of its own. Water on stone and weed throws back the sky and the sun.
           vec3 wetView = normalize(vViewPosition);

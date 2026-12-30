@@ -24,8 +24,8 @@ it('asks for the nearest plots first, and again for one that was left behind bef
   }
   expect([...seen().values()].every(n => n === 0)).toBe(true)
   beds.send({ x: 5, z: 5 })
-  expect(sent).toHaveLength(8)
-  expect(sent.slice(0, 8).every(({ i, j }) => Math.max(Math.abs(i), Math.abs(j)) <= 1)).toBe(true)
+  expect(sent).toHaveLength(12)
+  expect(sent.slice(0, 9).every(({ i, j }) => Math.max(Math.abs(i), Math.abs(j)) <= 1)).toBe(true)
   expect([sent[0].i, sent[0].j]).toEqual([0, 0])
   page.onmessage!({ data: { id: sent[0].id, n: 7 } })
   expect(seen().get('0 0')).toBe(7)
@@ -34,14 +34,13 @@ it('asks for the nearest plots first, and again for one that was left behind bef
 
   // Off and back again before the worker got round to the rest.
   beds.send({ x: 5000, z: 5 })
-  for (const { id } of sent.slice(1)) page.onmessage!({ data: { id, n: 8 } })
+  for (const { id } of sent.slice(1, 12)) page.onmessage!({ data: { id, n: 8 } })
+  expect(sent).toHaveLength(12)
   expect(beds.busy).toBe(false)
   seen()
-  for (let k = 0; k < 20; k++) {
-    const from = sent.length
-    beds.send({ x: 5, z: 5 })
-    for (const { id } of sent.slice(from)) page.onmessage!({ data: { id, n: 9 } })
-  }
+  // One word from the page, and the worker goes on until all is done.
+  beds.send({ x: 5, z: 5 })
+  for (let k = 12; k < sent.length; k++) page.onmessage!({ data: { id: sent[k].id, n: 9 } })
   expect([...seen().values()].every(n => n > 0)).toBe(true)
   expect(sent.length).toBe(49)
 

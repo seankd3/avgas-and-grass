@@ -7,7 +7,7 @@ import { temporalSurface } from '../../render/post/surface'
 import { discharge, enlist } from '../../roam'
 import { region, workerName } from '../../worldsim'
 import { lanes } from '../lanes'
-import { leafBump, leafLambert, leafShapes, piece, shadeAt, standBeam } from './leaves'
+import { frondWidth, leafBump, leafLambert, leafShapes, piece, shadeAt, standBeam } from './leaves'
 import { nursery } from './nursery'
 import { landPlots } from './plots'
 import { club, fern, layers, mat, plot, shapes, shrub, stride, tussock, type Plot } from './scrubPlots'
@@ -120,10 +120,11 @@ export function plantShape(kind: number, level: number) {
         // Square to the stalk, on the level, and then rolled a little.
         const l = Math.hypot(along[0], along[2]), flat: P = [-along[2] / l, 0, along[0] / l]
         const up: P = [flat[1] * along[2] - flat[2] * along[1], flat[2] * along[0] - flat[0] * along[2], flat[0] * along[1] - flat[1] * along[0]]
-        const sign = up[1] < 0 ? -1 : 1, wide = half * size
+        // Wide enough for what is drawn from here to the next joint on either side.
+        const sign = up[1] < 0 ? -1 : 1, edge = Math.min(1, .04 + Math.max(...[-1, -.5, 0, .5, 1].map(q => frondWidth(t + q / joints)))), wide = half * size * edge
         const row = (level ? [-1, 1] : [-1, 0, 1]).map(side => {
           const lift = side * roll - (level ? 0 : Math.abs(side) * (.2 + .35 * t)), p = here.map((n, q) => n + wide * (side * flat[q] + lift * sign * up[q])) as P
-          return vertex(p, light * (side ? 1.05 : .9), dry, [t, side, piece.frond + .4 * own], up.map((n, q) => sign * n + .35 * side * flat[q]) as P)
+          return vertex(p, light * (side ? 1.05 : .9), dry, [t, side * edge, piece.frond + .4 * own], up.map((n, q) => sign * n + .35 * side * flat[q]) as P)
         })
         if (k) for (let q = 1; q < row.length; q++) {
           face(before[q - 1], before[q], row[q - 1])
@@ -252,10 +253,11 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       stands.xz+=edge*(1.1*smoothstep(3.,11.,distance(cameraPosition,root.xyz)));
       // Snow bears leaves down, and most at the ends of what reaches out.
       float burden=snowFrame.w>0. ? smoothstep(0.,.14,snowFrame.w*snowHeld) : 0.;
-      // What creeps along the ground goes under it.
-      stands.y*=1.-burden*max(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5),.8*smoothstep(.34,.22,form.x));
+      stands.y*=1.-burden*(.12+.5*min(1.,dot(stands.xz,stands.xz)*3.5));
       vec3 transformed=vec3(facing*stands.xz*(root.w*scrubbed.y),0.).xzy*scrubbed.x;
       transformed.y=stands.y*form.x*scrubbed.z*scrubbed.x+dot(grade,transformed.xz)-.03;
+      // What creeps along the ground goes under it.
+      transformed.y-=burden*.12*smoothstep(.34,.22,form.x);
       vec3 swept=scrubSway(plantAir)*scrubbed.x;
       // A wheel over any part of it breaks the whole plant down along the track.
       float pressed=trodNear(root.xz,min(.35,.35*root.w));
@@ -281,6 +283,9 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           // It settles in lumps on what looks up at the sky, and leaves all that hangs or stands bare.
           vec3 looks=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
           looks*=dot(looks,vViewPosition)<0. ? -1. : 1.;
+          // Fronds and broad leaves bend smoothly, where the triangles under them do not.
+          vec3 bends=normalize(vNormal);
+          if(onSprig.z>1.5 && onSprig.z<3.5) looks=bends*(dot(looks,bends)<0. ? -1. : 1.);
           float up=mix(inverseTransformDirection(looks,viewMatrix).y,.62,smoothstep(12.,40.,length(vViewPosition)));
           vec3 where=cameraPosition+wxRay;
           snowLump=textureLod(wxField,where.xz*.9+where.y*.61,0.).b;

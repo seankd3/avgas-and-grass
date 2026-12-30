@@ -19,13 +19,19 @@ type Order = Request & {
 let worker: Worker | undefined, jobs: ReturnType<typeof lanes<Order>> | undefined, broken = false
 const clients = new Set<() => void>(), orders = new Set<Order>()
 let first: object | undefined
+/** Plots at the worker at a time, and where the eye last was. */
+const most = 12, eye = { x: NaN, z: NaN }
 
 function open() {
   if (worker || broken || typeof Worker === 'undefined') return worker
   worker = enlist(new Worker(new URL('./nursery.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
-  jobs = lanes<Order>(worker, 8)
+  jobs = lanes<Order>(worker, most)
   if (first) worker.postMessage(first)
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; failed?: boolean }>) => jobs!.settle(data)?.settle(data)
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; failed?: boolean }>) => {
+    jobs!.settle(data)?.settle(data)
+    // Keep it at work between frames too, a handful of plots at a time.
+    if (jobs!.size <= most / 2) dispatch()
+  }
   worker.onerror = () => {
     broken = true
     close()
@@ -46,16 +52,16 @@ export function sendFootprints(prints: Float32Array[]) {
   worker?.postMessage(first)
 }
 
-function dispatch(x: number, z: number) {
-  const near: { order: Order; range: number }[] = [], free = 8 - jobs!.size
+function dispatch() {
+  const { x, z } = eye, near: { order: Order; range: number }[] = [], free = most - jobs!.size
+  if (!orders.size || !free) return
   for (const order of orders) {
     const range = Math.max(Math.abs((order.i + .5) * order.pitch - x), Math.abs((order.j + .5) * order.pitch - z))
     // Passed by since it was asked for.
-    if (range > order.reach + 2 * order.pitch) {
+    if (range > order.reach + 4 * order.pitch) {
       orders.delete(order)
       order.drop()
-    }
-    else if (free > 0 && (near.length < free || range < near[near.length - 1].range)) {
+    } else if (near.length < free || range < near[near.length - 1].range) {
       let at = near.length
       while (at && near[at - 1].range > range) at--
       near.splice(at, 0, { order, range })
@@ -69,8 +75,8 @@ function dispatch(x: number, z: number) {
 }
 
 /**
- * One kind of plant's share of the worker. \`lay\` gives a plot of its own to
- * fill in later, or a finished one where there are no workers. \`fresh\` holds
+ * One kind of plant's share of the worker. `lay` gives a plot of its own to
+ * fill in later, or a finished one where there are no workers. `fresh` holds
  * the layers that have had plots back since it was last cleared.
  */
 export function nursery<R extends object>(kind: Kind, local: (i: number, j: number, layer: number) => R, empty: () => R, { pitch, reach, lost, back }: {
@@ -110,7 +116,10 @@ export function nursery<R extends object>(kind: Kind, local: (i: number, j: numb
       return plot
     },
     /** Once a frame: hand over the plots nearest to the eye. */
-    send(eye: { x: number; z: number }) { if (worker && orders.size) dispatch(eye.x, eye.z) },
+    send({ x, z }: { x: number; z: number }) {
+      Object.assign(eye, { x, z })
+      if (worker) dispatch()
+    },
     /** Nobody wants what was asked for any more. */
     forget() {
       for (const order of orders) if (order.kind === kind) orders.delete(order)

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { smooth } from '../../land'
 import { shadeSpan } from '../shade'
 
 // What a fragment shader draws on the flat pieces that scrub.ts bends into
@@ -55,10 +56,11 @@ export const leafShapes = /* glsl */ `
 
   // Half the width of a frond: bare below, widest a third of the way up.
   float frondReach(float at) {
-    return smoothstep(.1,.2,at)*(.42+1.75*min(at,.33))*pow(max(0.,1.-at),.72)*1.24;
+    float left=max(0.,1.-at);
+    return smoothstep(.1,.2,at)*(.52+2.17*min(at,.33))*left*(1.55-.55*left);
   }
 
-  // A whole fern frond: \`at\` runs along the stalk and out to either side.
+  // A whole fern frond: "at" runs along the stalk and out to either side.
   // Leaflets are cut into lobes, and taper to a point as the frond does.
   // Gives how far inside, the height, the tone and the share of light it stops.
   vec4 fernFrond(vec2 at, vec2 pixel, float own) {
@@ -83,6 +85,15 @@ export const leafShapes = /* glsl */ `
   }
 `
 
+/** How far to the side the leaflets of a frond come at `at`, as `fernFrond` draws them. The strip it is drawn on need be no wider. */
+export function frondWidth(at: number) {
+  for (let side = 1; side > .06; side -= .02) {
+    const root = at - (1.9 + 1.6 * side) * side / 24, left = 1 - root
+    if (root < 1 && smooth(.1, .2, root) * (.52 + 2.17 * Math.min(root, .33)) * left * (1.55 - .55 * left) * 1.06 >= side) return side
+  }
+  return .06
+}
+
 /** Tilts a normal by the height, in metres, of what is drawn on a surface. */
 export const leafBump = /* glsl */ `
   vec3 leafBump(vec3 n, float height) {
@@ -98,7 +109,7 @@ export const leafBump = /* glsl */ `
  * The share of the sun that the trees around leave for a plant. Within the live
  * shadow map that map has it. Beyond, the shade the stands throw on the ground
  * takes over, by the same distances as on the ground itself (terrain.ts).
- * Put this after `<shadowmap_vertex>`, with \`shadeHere\` what the shade map holds at \`root\`.
+ * Put this after `<shadowmap_vertex>`, with `shadeHere` what the shade map holds at `root`.
  */
 export const standBeam = (root: string) => /* glsl */ `
   #include <shadowmap_vertex>

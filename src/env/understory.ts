@@ -183,10 +183,10 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
                 float thread = rockGrain(vec3(p.x*21., grainLine*560. + f3*2., 9.1)) - .5;
                 float filterThread = 1.-smoothstep(.0012,.004,pixel);
                 // Drying splits it along the grain: long narrow cracks that start and stop.
-                float seam = abs(rockGrain(vec3(p.x*1.4, grainLine*21. + f2*.35, 14.2)) - .5);
+                float seam = abs(rockGrain(vec3(p.x*1.6, grainLine*64. + f2*.5, 14.2)) - .5);
                 float gape = smoothstep(.42,.75, rockGrain(vec3(p.x*2.3, grainLine*9., 21.7)));
-                float crack = gape*(1.-smoothstep(.006,.045,seam)) * filterMed;
-                float check = max((1.-smoothstep(.12,.30,f3)) * filterFine*.7, crack*1.5);
+                float crack = gape*(1.-smoothstep(.02,.11,seam)) * filterFine;
+                float check = max((1.-smoothstep(.12,.30,f3)) * filterFine*.7, crack*1.1);
                 float furrow = (1.-smoothstep(.18,.38,f2)) * filterMed;
                 float fiber = ((f1-.5)*.54 + (f2-.5)*.46*filterMed + (f3-.5)*.30*filterFine + thread*.34*filterThread) - .48*check - .24*furrow;
                 float barkPatch = smoothstep(.58,.82, f1*.62 + f2*.38 + .16*(coarse-.5));
@@ -200,7 +200,7 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
                 float moss = smoothstep(.55,.72, .62*coarse+.38*fine+.12*(f2-.5)) * smoothstep(.45,.9,face.y) * closeUp;
                 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.062,.078,.02)*(.7+.9*f3), moss);
                 fiber *= 1.-.6*moss;
-                grain *= 1. + fiber * closeUp;
+                grain *= max(.3, 1. + fiber * closeUp);
                 // Fibrous circumferential normal perturbation along trunk grain.
                 vec3 along = dx * du.x + dy * dv.x;
                 vec3 circ = cross(face, along);

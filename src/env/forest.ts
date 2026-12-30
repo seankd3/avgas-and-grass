@@ -459,7 +459,7 @@ const boughSnow = /* glsl */ `
   float boughSnow(float load, vec3 plane, vec3 toward, float mass, float clump) {
     float above=dot(toward,plane)*sign(plane.y);
     return load*smoothstep(.22,.62,abs(plane.y))*smoothstep(-.03,.1,above)
-      *smoothstep(.32,.5,mass-.34*clump);
+      *smoothstep(.3,.62,mass-.42*clump+.1);
   }
 `
 
@@ -583,7 +583,7 @@ export function branchMaterial(
       barkHeight = flex<-1.5 ? -1. : offset.y;
       if(flex<0.) vColor.rgb = color.rgb;
       if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
-      if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,reach));
+      if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.84,.86,.88),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>=0.) {
         float angle=mod(atan(-instanceMatrix[0].z,instanceMatrix[0].x),6.2831853);
         #ifdef USE_INSTANCING_COLOR
@@ -619,6 +619,7 @@ export function branchMaterial(
           diffuseColor.rgb *= sprig.rgb;
         `
             : `
+          if(held<=0.) discard;
           // Ease out grazing sprays before the mip footprint stretches a
           // whole leaf cluster into a single streak. Keep opaque bark intact.
           vec2 dx=dFdx(vMapUv), dy=dFdy(vMapUv);
@@ -636,7 +637,7 @@ export function branchMaterial(
           float range2=dot(vViewPosition,vViewPosition);
           float facing=abs(dot(plane,vViewPosition)) *
             inversesqrt(max(1.e-24,dot(plane,plane)*range2));
-          float spray=smoothstep(.04,.19,aspect)*smoothstep(.035,.16,facing);
+          float spray=smoothstep(.04,.19,aspect)*smoothstep(${shoots ? '.01,.07' : '.035,.16'},facing);
           // Ease individual sprays out as the eye brushes through them.
           // Use radial distance so turning in place keeps the same gaps.
           spray*=smoothstep(${shoots ? '.12*.12,.36*.36' : '.28*.28,.84*.84'},range2);
@@ -669,8 +670,8 @@ export function branchMaterial(
           #ifdef WX_CLOUD_LIGHT
             float load=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
             if(load>0. && leaf>.01) {
-              float mass=texture2D(map,vMapUv,${shoots ? '4.' : '2.5'}).a;
-              float clump=texture2D(map,vMapUv*vec2(1.,.97),${shoots ? '3.' : '1.5'}).g*6.;
+              float mass=texture2D(map,vMapUv,${shoots ? '3.5' : '1.5'}).a;
+              float clump=texture2D(map,vMapUv,${shoots ? '2.' : '.5'}).g*5.;
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
               snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,min(1.,clump));
               diffuseColor.a=max(diffuseColor.a,snowSeat*mix(1.,spray,.5));
@@ -709,6 +710,10 @@ export function branchMaterial(
           #include <normal_fragment_maps>
           // Cards share an outward canopy normal on both faces.
           normal = normalize(normal*faceDirection+sprigNormal);
+          #ifdef WX_CLOUD_LIGHT
+            // A cushion of snow is rounder than what it lies on, and open to the sky.
+            if(snowSeat>0.) normal=normalize(mix(normal,(viewMatrix*vec4(0.,1.,0.,0.)).xyz+.8*sprigNormal,.7*min(1.,snowSeat)));
+          #endif
         `,
         )
         .replace(

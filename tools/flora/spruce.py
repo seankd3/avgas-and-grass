@@ -62,7 +62,7 @@ class Shoot:
         points = np.cumsum(unit(step), 0) * length / n
         return np.asarray(start) + points - points[0]
 
-    def clothe(self, path, girth, age=0.0, bare=0.0):
+    def clothe(self, path, girth, age=0.0, bare=0.0, tone=1.0):
         """Wood along the path and needles all the way round it. `age` runs from this year's growth at 0 to old wood at 1."""
         k, rng = self.kind, self.rng
         steps = np.linalg.norm(np.diff(path, axis=0), axis=1)
@@ -86,13 +86,13 @@ class Shoot:
         size = k["length"] * np.clip(rng.normal(1, 0.12, count), 0.6, 1.3) * (0.55 + 0.45 * np.clip(f * 9, 0, 1)) * (1 - 0.3 * np.clip((f - 0.86) / 0.14, 0, 1))
         fresh = np.clip((1 - age) * (0.35 + 0.65 * f), 0, 1)[:, None] * rng.uniform(0.3, 1, (count, 1))
         tint = np.asarray(k["leaf"]) * (1 - fresh) + np.asarray(k["young"]) * fresh
-        tint = tint * np.exp(rng.normal(0, 0.16, (count, 1))) * np.exp(rng.normal(0, 0.05, (count, 3)))
+        tint = tone * tint * np.exp(rng.normal(0, 0.16, (count, 1))) * np.exp(rng.normal(0, 0.05, (count, 3)))
         # A few old needles have dried to straw.
         dry = rng.random(count) < 0.012 * age
         tint[dry] = (0.16, 0.10, 0.045)
         self.needles.append((at + round_ * girth * 0.8, way, axis, size, tint))
 
-    def photograph(self, width, height, metre, over):
+    def photograph(self, width, height, metre, over, deep=()):
         """Orthographic, `metre` pixels to the metre, sampled `over` times finer."""
         W, H, k = width * over, height * over, metre * over
         colour, normal = np.zeros((H, W, 3), np.float32), np.zeros((H, W, 3), np.float32)
@@ -161,7 +161,7 @@ class Shoot:
         # Needles shade whatever lies under them, softly and from all round.
         ground = np.where(solid, depth, 0)
         dim = np.ones((H, W), np.float32)
-        for reach, deep, much in ((0.0035, 0.004, 0.42), (0.012, 0.012, 0.42)):
+        for reach, deep, much in ((0.0035, 0.004, 0.42), (0.012, 0.012, 0.42), *deep):
             blur = lambda v: ndimage.uniform_filter(ndimage.uniform_filter(v, max(3, int(reach * k) | 1)), max(3, int(reach * k) | 1))
             share = blur(solid.astype(np.float32))
             above = blur(ground) - ground * share
@@ -211,25 +211,27 @@ def bough(kind, seed, span, broad, pairs):
     s = Shoot(kind, seed)
     r = s.rng
     for f, side, at, length, lean in spray(s, span, broad, pairs, 0.011 * span / 2):
-        z = np.array([0, 0, r.normal(0, 0.02)])
+        z = np.array([0, 0, r.normal(0, 0.03)])
+        # Each fan has its own vigour, so a bough reads as fingers and not as a leaf.
+        own_tone = np.exp(r.normal(0, 0.2))
         stem = s.path(at + z, lean, length, r.uniform(0, 0.25), -side * r.uniform(0.1, 0.5), 32)
-        s.clothe(stem, 0.0035, 0.7)
-        n = int(length / 0.052)
+        s.clothe(stem, 0.0035, 0.7, tone=own_tone * 0.85)
+        n = int(length / 0.062)
         for j in range(n):
             q = 0.1 + 0.86 * (j + r.random()) / max(1, n)
             p = stem[int(q * (len(stem) - 1))]
             for turn in (-1, 1):
-                own = (0.055 + 0.32 * length * (1 - q)) * r.uniform(0.55, 1.1)
-                s.clothe(s.path(p, lean + turn * r.uniform(0.55, 0.95), own, r.uniform(0, 0.4), 0, 12), 0.0018, 0.1)
+                own = (0.05 + 0.26 * length * (1 - q)) * r.uniform(0.5, 1.15)
+                s.clothe(s.path(p, lean + turn * r.uniform(0.55, 0.95), own, r.uniform(0.1, 0.8), 0, 12), 0.0018, 0.1, tone=own_tone * r.uniform(0.75, 1.3) * (0.8 + 0.4 * q))
     return s
 
 
 def bough_white(cell):
-    return bough("white", 11, 1.9, 0.68, 22).photograph(cell, cell, cell / 1.9, 3)
+    return bough("white", 11, 1.9, 0.70, 15).photograph(cell, cell, cell / 1.9, 3, ((0.04, 0.035, 0.5),))
 
 
 def bough_black(cell):
-    return bough("black", 12, 1.3, 0.44, 22).photograph(cell, cell, cell / 1.3, 3)
+    return bough("black", 12, 1.3, 0.45, 16).photograph(cell, cell, cell / 1.3, 3, ((0.03, 0.028, 0.5),))
 
 
 def level(picture, target):
@@ -241,9 +243,9 @@ def bark(width, height):
     """Twig bark along the strip, tiling in x: grey scales over brown, with pegs."""
     r = np.random.default_rng(5)
     noise = lambda sx, sy: ndimage.gaussian_filter(r.standard_normal((height, width)), (sy, sx), mode="wrap") * np.sqrt(sx * sy) * 3.5
-    lift = 0.6 * noise(5, 2.5) + 0.35 * noise(14, 3) + 0.4 * noise(1.5, 1)
-    c = np.array([0.098, 0.078, 0.062]) * np.exp(0.3 * lift + 0.18 * noise(40, 8))[..., None]
-    pale = np.clip(noise(20, 6) - 0.5, 0, 1)[..., None]
+    lift = 0.6 * noise(4, 3) + 0.3 * noise(9, 4) + 0.4 * noise(1.5, 1)
+    c = np.array([0.092, 0.080, 0.060]) * np.exp(0.3 * lift)[..., None]
+    pale = np.clip(noise(8, 6) - 0.7, 0, 1)[..., None]
     c = c * (1 - 0.5 * pale) + np.array([0.17, 0.175, 0.15]) * 0.5 * pale
     gy, gx = np.gradient(lift)
     return c, unit(np.stack([-gx * 1.2, gy * 1.2, np.ones_like(gx)], -1)), np.zeros((height, width)), np.ones((height, width))

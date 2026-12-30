@@ -78,7 +78,7 @@ function subjectMaterial(map: T.Texture) {
         leaf=step(0.,flex);
         vColor=color;
         if(flex>0.) vColor*=vec3(.91,1.09,1.14);
-        else if(flex==0.) vColor*=1.22*mix(vec3(.72,.83,1.06),vec3(1.),smoothstep(.08,.36,r));
+        else if(flex==0.) vColor*=1.22*mix(vec3(.84,.86,.88),vec3(1.),smoothstep(.08,.36,r));
         vNormal=leaf>0. ? normalize(normal+vec3(p.x,p.y-.43,p.z)*1.35) : normal;
         gl_Position=projectionMatrix*viewMatrix*vec4(p.x*girth,p.y,p.z*girth,1.);
       }

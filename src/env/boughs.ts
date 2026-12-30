@@ -60,7 +60,7 @@ class Shoots {
   private card(root: T.Vector3, along: T.Vector3, up: T.Vector3, length: number, normal: T.Vector3, shade: number) {
     const rng = this.rng, i = this.flex.length
     const way = along.normalize(), side = new V().crossVectors(up, way).normalize(), top = new V().crossVectors(way, side)
-    const fold = 0.12 + 0.5 * rng(), half = 0.2344 * length, flip = rng() < 0.5
+    const fold = 0.04 + 0.3 * rng(), half = 0.2344 * length, flip = rng() < 0.5
     const reach = half * Math.cos(fold), drop = -half * Math.sin(fold)
     const lit = [shade * 0.92, shade * 1.14]
     for (let k = 0; k < 6; k++) {
@@ -83,7 +83,7 @@ class Shoots {
       return list[i].clone().lerp(list[i + 1], x - i)
     }
     const span = path.reduce((s, p, i) => (i ? s + p.distanceTo(path[i - 1]) : 0), 0)
-    const stations = Math.max(2, Math.round(span / (0.6 * size)))
+    const stations = Math.max(2, Math.round(span / (0.68 * size)))
     const tone = (f: number) => (shade[0] + (shade[1] - shade[0]) * f) * (0.86 + 0.28 * rng())
     for (let k = 0; k < stations; k++) {
       const f = 0.04 + 0.92 * (k + 0.9 * rng()) / stations
@@ -93,7 +93,7 @@ class Shoots {
       const way = across.normalize().multiplyScalar(Math.sin(lean)).addScaledVector(axis, Math.cos(lean)).normalize()
       // The outline of the photographed bough: broad a third of the way out.
       const reach = breadth * Math.min(0.55 + 1.9 * f, 1.22 * (1 - f) ** 0.8 + 0.08, 1) * (0.72 + 0.4 * rng())
-      const links = Math.max(1, Math.round(reach / (0.72 * size)))
+      const links = Math.max(1, Math.round(reach / (0.8 * size)))
       const up = new V().crossVectors(axis, way).normalize()
       if (up.y < 0) up.negate()
       for (let j = 0; j < links; j++) {

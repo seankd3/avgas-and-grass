@@ -2,6 +2,7 @@ import * as T from 'three'
 import { random } from '../../land'
 import { finish as f } from '../materials'
 import { splitLogs } from '../gear'
+import { sprig } from '../loft'
 import { corners, overlap, type Point } from '../solid'
 import { black, cream, iron, red, sides, timber, type Yard } from '../yard'
 import type { Climate, Look } from './look'
@@ -185,10 +186,15 @@ export function dressHouse(shell: Yard, near: Yard, b: Building, look: Look, cli
       if (style < 0.3 && b.width > 8 && b.kind === 'house') for (const j of sides) shell.box(look.door, back + 0.05, sill, v + j * (wide / 2 + 0.23), 0.045, 1.3, 0.3, f.boards)
       else if (style < 0.55 && climate !== 'mine') {
         near.box(look.trim, back + 0.2, sill - 0.86, v, 0.24, 0.2, wide, f.paint)
+        // Geraniums, all of one packet.
+        const bloom = [0xc23a2a, 0xd9a332, 0xdcd6de, 0xa8497f][Math.floor(rng() * 4)]
         for (let i = 0; i < 9; i++) {
           const z = v + (i / 8 - 0.5) * (wide - 0.14), h = sill - 0.7 + rng() * 0.08
-          near.box(0x4d6b2f, back + 0.2, h, z, 0.17, 0.14, 0.15).rotation.y = rng() * 3
-          near.box([0xd8432f, 0xe9b53a, 0xe9e4ee, 0xb65a9a][Math.floor(rng() * 4)], back + 0.2 + (rng() - 0.5) * 0.12, h + 0.09, z, 0.07, 0.05, 0.07).rotation.set(rng(), rng(), rng())
+          near.shape(i % 2 ? 0x3f5a28 : 0x4d6b2f, sprig(rng, 13, 0.13, 0.13, 0.24), back + 0.2, h - 0.08, z, f.cloth)
+          for (let j = 0; j < 3; j++) {
+            const x = back + 0.24 + (rng() - 0.4) * 0.16, w = z + (rng() - 0.5) * 0.15, up = h + 0.03 + rng() * 0.05
+            near.shape(bloom, sprig(rng, 6, 0.032, 0.012, 0.42), x, up, w, f.cloth).rotation.set((rng() - 0.5) * 0.8, 0, -0.5 - rng() * 0.6)
+          }
         }
       }
     }
@@ -217,9 +223,8 @@ function garden(near: Yard, rng: () => number, climate: Climate, back: number, h
       for (let i = 0; i < 9; i++) for (const j of sides) {
         if (rng() < 0.12) continue
         const z = v + (i / 8 - 0.5) * (long - 0.4), size = 0.16 + rng() * 0.12, leaf = k ? [0x4f7a33, 0x5f8a3c] : [0x7fa07a, 0x8fae86]
-        const plant = new T.ConeGeometry(size * 0.8, size, 6, 1, true)
-        plant.rotateX(Math.PI)
-        near.shape(leaf[i % 2], plant, x + j * 0.16, h + 0.16 + size / 2, z).rotation.y = rng() * 3
+        // Potato tops stand up. Cabbages lie open.
+        near.shape(leaf[i % 2], k ? sprig(rng, 14, size * 0.95, size * 1.5, 0.26) : sprig(rng, 10, size * 1.05, size * 0.75, 0.5), x + j * 0.16, h + 0.15, z, f.cloth)
       }
     }
     return

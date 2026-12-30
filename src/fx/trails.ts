@@ -336,7 +336,8 @@ export function puddles(scene: T.Scene, field: T.Texture) {
         #ifdef WX_CLOUD_LIGHT
           light=max(wxLight,vec3(.004));
           haze=wxAirColor(0.);
-          above=mix(skyScatter(mirror)*gain/light,haze,wxHaze.w);
+          // Broken cloud stands in it too, softened by the wind.
+          above=mix(skyScatter(mirror)*gain/light,haze,max(wxHaze.w,wxDeck.z*smoothstep(.36,.62,texture2D(field,mirror.xz/(.25+mirror.y)*.3).r)));
           thick=wxHaze.w;
         #endif
         // The clearing's own walls of trees stand in the water wherever the glance meets them.

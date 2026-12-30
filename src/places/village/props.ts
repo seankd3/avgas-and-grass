@@ -80,6 +80,10 @@ export const props: Record<PropKind, Emit> = {
     footings(shell, legs, 0.09, land, at)
     for (const [x, z] of legs) near.box(timber, x, 0.6, z, 0.09, 1.2, 0.09, f.boards)
     shell.shape([red, 0xd9d6cb, 0x4b8068, 0xb7bcba][seed % 4], vessel(0.4, 1.76, 14), 0, 1.55, 0, seed % 3 ? f.body : f.rust)
+    for (const k of sides) {
+      near.rod(timber, [k * 0.35, 0.25, -0.6], [k * 0.35, 1.05, 0.6], 0.028, 0.028, 5, f.bark)
+      near.box(timber, 0, 1.16, k * 0.6, 0.82, 0.09, 0.09, f.boards)
+    }
     shell.solid(0, 0, 0.85, 1.95, 1.75)
     near.rod(iron, [0, 1.9, 0.4], [0, 2.1, 0.4], 0.04)
     near.rod(iron, [0, 1.17, -0.7], [0, 0.95, -0.7], 0.025)

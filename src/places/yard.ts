@@ -14,6 +14,9 @@ export const cream = 0xe6d9bb,
 export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
+/** How near something must stand to be lit, and the longest way to a lamp that is kept, m. */
+const lampReach = 5
+export const lampSpan = 32
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
@@ -23,6 +26,7 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
+  private lamps: T.Vector3[] = []
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   constructor(
@@ -106,6 +110,7 @@ export class Yard {
       }
       this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
     }
+    this.lamps.push(...other.lamps.map(lamp => lamp.clone().applyMatrix4(move)))
     other.parts = []
     other.footprints = []
   }
@@ -128,6 +133,11 @@ export class Yard {
     }
     const s = this.s, at = localPoint(s, x, z)
     this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
+  }
+
+  /** A lamp that lights what stands about it after dark. */
+  lamp(x: number, y: number, z: number) {
+    this.lamps.push(new T.Vector3(x, y, z))
   }
 
   mud(x: number, z: number, w: number, d: number) {
@@ -215,15 +225,8 @@ export class Yard {
   // Share the contact draw. Red above .5 without blue is light, and with
   // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
-    this.lit(new T.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, y, z))
-  }
-
-  /** Lamplight on a wall that faces +X, round a bulb at height `y`. */
-  glow(x: number, y: number, z: number, size: number) {
-    this.lit(new T.PlaneGeometry(size, size).rotateY(Math.PI / 2).translate(x, y, z))
-  }
-
-  private lit(patch: T.PlaneGeometry) {
+    const patch = new T.PlaneGeometry(w, d)
+    patch.rotateX(-Math.PI / 2).translate(x, y, z)
     const color = new T.BufferAttribute(new Float32Array(16), 4)
     for (let i = 0; i < 4; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)
     patch.setAttribute('color', color)
@@ -267,7 +270,7 @@ export class Yard {
       })
       out.boxes = { matrices, colors }
     }
-    const parts: T.BufferGeometry[] = []
+    const parts: T.BufferGeometry[] = [], middle = new T.Vector3()
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
       pose.updateMatrix()
@@ -279,6 +282,18 @@ export class Yard {
       for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b)
       geo.setAttribute('color', colors)
       geo.setAttribute('finishId', new T.BufferAttribute(new Uint8Array(count).fill(tile), 1))
+      // The way to the nearest lamp, from each corner. Between corners it stays exact, so a wall
+      // needs no more of them to carry a pool of light.
+      const reach = new Int16Array(count * 4), p = geo.attributes.position
+      if (this.lamps.length) {
+        geo.computeBoundingBox()
+        geo.boundingBox!.getCenter(middle)
+        const lamp = this.lamps.reduce((best, l) => l.distanceToSquared(middle) < best.distanceToSquared(middle) ? l : best)
+        if (geo.boundingBox!.distanceToPoint(lamp) < lampReach)
+          for (let i = 0; i < count; i++)
+            reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), lampSpan].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
+      }
+      geo.setAttribute('lamp', new T.BufferAttribute(reach, 4, true))
       parts.push(geo)
     }
     if (parts.length) {
@@ -397,7 +412,7 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       #ifdef WX_CLOUD_LIGHT
         vec3 mirror=normalize(wxRay);
         mirror.y=max(-mirror.y,.02);
-        above=mix(skyScatter(normalize(mirror))*gain/max(wxLight,vec3(.004)),wxAirColor(0.),wxHaze.w);
+        above=mix(skyScatter(normalize(mirror))*gain/max(wxLight,vec3(.004)),wxAirColor(0.),max(wxHaze.w,.25+.4*wxDeck.z));
       #endif
       vec3 sheen=mix(vec3(.034,.028,.021),above,.021+.979*glance*glance*glance*glance*glance);
       diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);

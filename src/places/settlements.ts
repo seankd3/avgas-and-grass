@@ -123,7 +123,7 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
 
 /** Waste rock as trucks leave it: straight sides at the angle it slides at, a trodden top, and blocks round the foot. */
 function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number, h: number, color: number) {
-  const around = 36, up = 9, foot = 1.5 + h * 1.38, turn = rng() * 6, long = 0.75 + rng() * 0.5
+  const around = 36, up = 9, foot = 1 + h * 1.3, turn = rng() * 6, long = 0.75 + rng() * 0.5
   const swell = (t: number) => 1 + 0.09 * Math.sin(2 * t + turn) + 0.06 * Math.sin(5 * t + 2 * turn) + 0.035 * Math.sin(11 * t - turn)
   const rings = Array.from({ length: up + 1 }, (_, j) => Array.from({ length: around }, (_, i): Spot => {
     const t = (i / around) * 2 * Math.PI, v = j / up, r = (foot * (1 - v) + (1.1 + long * Math.abs(Math.cos(t - turn))) * v) * (1 + (swell(t) - 1) * (1 - 0.4 * v))
@@ -135,9 +135,13 @@ function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number,
   for (let i = 0; i < 90; i++) {
     const t = rng() * 2 * Math.PI, low = rng() ** 2.2, size = (0.12 + 0.55 * rng() ** 3) * (1.15 - 0.6 * low), r = foot * swell(t) * (1.04 - 0.75 * low) + (rng() - 0.3) * 0.7 * (1 - low)
     const rock = (size > 0.3 ? shell : near).shape(new T.Color(color).multiplyScalar(0.72 + 0.4 * rng()).getHex(), stone(rng),
-      x + r * Math.cos(t), Math.max(0.02, (1 - r / (foot * swell(t))) * h * 1.04) + size * 0.12, z + r * Math.sin(t), f.gravel)
+      x + r * Math.cos(t), Math.max(0.02, (1 - r / (foot * swell(t))) * h * 1.04) + size * 0.12, z + r * Math.sin(t), f.rock)
     rock.scale.set(size, size * (0.55 + 0.4 * rng()), size * (0.7 + 0.5 * rng()))
     rock.rotation.set(rng() * 6, rng() * 6, rng() * 6)
+  }
+  for (const [low, high] of [[0, 0.3], [0.3, 0.65], [0.65, 1]]) {
+    const wide = 1.75 * foot * (1 - (low + high) / 2) + 0.9
+    shell.solid(x, z, wide, h * (high - low), wide, h * low)
   }
 }
 
@@ -236,8 +240,6 @@ export function mine(shell: Yard, near: Yard) {
       h = 3 + rng() * 3,
       x = -53 + rng() * 4
     spoil(shell, near, rng, x, z, h, i % 2 ? 0x8a7d6c : 0x756a5c)
-    shell.solid(x, z, 9, h * 0.57, 9)
-    shell.solid(x, z, 4, h * 0.43, 4, h * 0.57)
   }
   drums(shell, near, -26, -8, 6)
   fuelLoad(near, -28, -6)

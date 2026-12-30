@@ -175,3 +175,22 @@ export function vessel(r: number, length: number, steps = 24) {
     return [a * Math.cos(t), a * Math.sin(t), w]
   })))
 }
+
+/** Leaves or petals round one root: each rises, spreads and nods, and is seen from both sides. */
+export function sprig(rng: () => number, count: number, reach: number, high: number, broad = 0.3) {
+  const at: number[] = [], uv: number[] = [], index: number[] = []
+  for (let i = 0; i < count; i++) {
+    const t = ((i + 0.7 * rng()) / count) * 2 * Math.PI, r = reach * (0.7 + 0.3 * rng()), h = high * (0.55 + 0.45 * rng()), w = broad * r
+    const spot = (out: number, up: number, side: number) => [Math.cos(t) * out - Math.sin(t) * side, up, Math.sin(t) * out + Math.cos(t) * side]
+    const leaf = [spot(0, 0, 0), spot(0.55 * r, h, w), spot(0.55 * r, h, -w), spot(r, 0.72 * h, 0)]
+    for (const k of [0, 4]) {
+      const first = at.length / 3
+      for (const [j, p] of leaf.entries()) {
+        at.push(...p)
+        uv.push([0.5, 1, 0, 0.5][j], [0, 0.6, 0.6, 1][j])
+      }
+      index.push(...(k ? [0, 1, 2, 1, 3, 2] : [0, 2, 1, 1, 2, 3]).map(j => first + j))
+    }
+  }
+  return mesh(at, uv, index)
+}

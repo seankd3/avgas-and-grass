@@ -99,7 +99,7 @@ export const wrecked = <M extends T.MeshStandardMaterial>(paint: M, cloth: boole
             // A crushed wingtip splits along its folds and hangs in rags.
             if(abs(hurtAt.x)>1.5 && here.w>.4){
               float weak=.7*textureLod(wxField,hurtAt.xz*vec2(1.1,.7)+hurtAt.y*.6,1.).b+.3*grit.b;
-              open=max(open,.2*(weak-1.13+.66*here.w)+.012*(fine.b-.5));
+              open=max(open,.2*(weak-1.06+.66*here.w)+.012*(fine.b-.5));
             }
             // The flaps are cut from this same cloth, and marked by where their paint is taken from.
             #ifdef USE_MAP

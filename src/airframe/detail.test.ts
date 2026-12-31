@@ -62,6 +62,7 @@ it('keeps the assembled Cub batched with reachable controls', () => {
       expect(ray.intersectObject(model.root)[0].distance).toBeCloseTo(0.076, 3)
     }
     checkSkin(model.root)
+    checkGlass(model.root)
     checkJuryBoots(model.root)
     checkDoors(model, p)
     checkReach(model, p, panel, bind.mock.calls)
@@ -70,6 +71,16 @@ it('keeps the assembled Cub batched with reachable controls', () => {
     vi.unstubAllGlobals()
   }
 })
+
+// The outer panes are drawn on one side only, so they must face whoever stands outside.
+function checkGlass(root: T.Group) {
+  for (const [from, to] of [[[0.05, 0.75, -3], [0.05, 0.7, 0]], [[3, 0.7, -0.2], [0, 0.7, -0.2]], [[-3, 0.7, -0.2], [0, 0.7, -0.2]], [[-3, 0.7, 0.6], [0, 0.7, 0.6]], [[0.05, 3, 0], [0.05, 0, 0]]]) {
+    const start = root.localToWorld(new T.Vector3(...from)), end = root.localToWorld(new T.Vector3(...to))
+    const hits = new T.Raycaster(start, end.sub(start).normalize(), 0, 3).intersectObject(root)
+    const outer = hits.filter(({ object }) => object instanceof T.Mesh && object.material.transparent && object.material.side === T.FrontSide && object.material.fog && object.material instanceof T.MeshStandardMaterial)
+    expect(outer.length, from.join()).toBeGreaterThan(0)
+  }
+}
 
 // Raycast face normals retain the triangle winding even on double-sided paint.
 function checkSkin(root: T.Group) {

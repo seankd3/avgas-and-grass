@@ -190,9 +190,7 @@ function glazing() {
       #ifdef WX_CLOUD_LIGHT
         float wide = length(fwidth(paneAt));
         if (wxHaze.z > .02 && wide < .006) {
-          // The sheets are wound to be seen from outside, whichever way their normals lean.
-          vec3 out0 = normalize(paneOut) * (dot(paneOut, paneAt - vec3(0., .5, 0.)) < 0. ? -1. : 1.);
-          vec4 drop = wxDrops(paneAt, out0, wxHaze.z * (1. - wxRoofed(wxAircraft)), wide);
+          vec4 drop = wxDrops(paneAt, normalize(paneOut), wxHaze.z * (1. - wxRoofed(wxAircraft)), wide);
           if (drop.w > 0.) {
             // A drop turns the view through it upside down: dark at the top, where it looks at the
             // ground and the cabin, and bright with sky along its foot. Its skin mirrors the sky above.

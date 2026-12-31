@@ -238,8 +238,8 @@ export function fairing(
     const a = j * Math.PI / 8
     const aft = Math.cos(a)
     const px = x - size * r * Math.sin(a) * (1 - 0.32 * aft), pz = z + h * size * dzDy + size * r * (1.72 * aft + 0.53)
-    // The flange follows the skin, its rim let into it.
-    const bed = skinAt && i > 2 ? skinAt(px, pz) - (i === 3 ? 0.006 : -0.002) * size : y + h * size
+    // The flange lies flat along the skin.
+    const bed = skinAt && i > 2 ? skinAt(px, pz) - (i === 3 ? 0.0028 : 0.0006) * size : y + h * size
     return [px, bed, pz, j / 16, i / 4]
   })
 }

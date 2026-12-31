@@ -27,7 +27,7 @@ it('lays mown grass over a turf strip around the eye, and none off it or from hi
     }
     expect(underfoot).toBeGreaterThan(0)
     expect(tiles).toBeGreaterThan(900)
-    expect(blades).toBeLessThan(900000)
+    expect(blades).toBeLessThan(1200000)
     const wild = localPoint(s, s.width / 2 + 40, 0)
     sod.update(new T.Vector3(wild.x, s.y + 1.7, wild.z), fields)
     expect(root.visible).toBe(false)

@@ -96,15 +96,15 @@ function wood(cut: boolean) {
         return mix(mix(speck(i),speck(i+vec2(1.,0.)),f.x),mix(speck(i+vec2(0.,1.)),speck(i+1.),f.x),f.y);
       }
       // Tilts a normal by a height in metres.
-      vec3 carved(vec3 n, float h){
-        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), a = cross(dy,n), b = cross(n,dx);
+      vec3 carved(vec3 n, float h, vec3 at){
+        vec3 dx = dFdx(at), dy = dFdy(at), a = cross(dy,n), b = cross(n,dx);
         float det = dot(dx,a);
         return normalize(abs(det)*n-sign(det)*(dFdx(h)*a+dFdy(h)*b));
       }
       float carving = 0.;
     ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
-      normal = carved(normal,carving);`).replace('#include <color_fragment>', cut ? `
+      normal = carved(normal,carving,-vViewPosition);`).replace('#include <color_fragment>', cut ? `
       #include <color_fragment>
       float around = atan(grown.z,grown.x), r = length(grown.xz);
       float seenAs = 1.-smoothstep(.02,.12,fwidth(r)*3.);

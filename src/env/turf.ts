@@ -49,9 +49,9 @@ export const sodTone = /* glsl */ `
 `
 
 /** Metres to a tile, the blades in it, and how far off each ring of tiles starts. */
-const span = 1, thick = 2200, rings = [0, 4, 12], reach = 27
+const span = 1, thick = 3400, rings = [0, 3, 10], reach = 27
 /** Within this many metres every blade is drawn. Further off fewer stand, each a little wider. */
-const whole = 2.2, thin = 1.6
+const whole = 1.9, thin = 1.6
 const sectors = 8
 
 /** One tile, its blades in the order in which they stay as it recedes, so that a far ring draws the first of the same. */
@@ -114,9 +114,9 @@ export function turf(scene: T.Scene) {
       vec2 ahead = vec2(cos(turn),sin(turn)), side = vec2(-ahead.y,ahead.x);
       float tall = (.032+.046*own*own)*(.62+.72*tuft)*(1.+1.9*smoothstep(-1.2,1.,edge))*mix(1.,.55,wear);
       tall = mix(tall,.024+.014*own,clover)*stands;
-      float flatness = max(.92*dry,.85*pressed), lie = mix(.25+.85*habit.y,1.5,max(clover,flatness));
+      float flatness = max(.92*dry,.85*pressed), lie = mix(.18+.62*habit.y,1.4,max(clover,flatness));
       float up = tall*mix(1.,.22,flatness);
-      vec3 rise = vec3(ahead.x*lie*tall*t*t,up*(t*(1.6-.6*t)),ahead.y*lie*tall*t*t);
+      vec3 rise = vec3(ahead.x*lie*tall*t*t,up*t*(1.32-.32*t),ahead.y*lie*tall*t*t);
       float half_ = mix(.0016+.0011*own,.0052,clover)*pow(max(keep,.02),-.5);
       half_ *= mix(1.-t*t,1.3*t*(1.7-t)+.1,clover)*abs(position.x);
       vec3 objectNormal = normalize(vec3(ahead.x*-.12*lie,1.,ahead.y*-.12*lie));
@@ -130,8 +130,9 @@ export function turf(scene: T.Scene) {
     `)
     buryShader(shader, 'vec3(land.x,0.,land.y)')
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
-      #include <normal_fragment_maps>
-      normal *= faceDirection;`)
+      // Both faces of a blade take the light of the sod they stand in.
+      normal = normalize(vNormal);
+      #include <normal_fragment_maps>`)
   }
   const root = new T.Group()
   root.visible = false

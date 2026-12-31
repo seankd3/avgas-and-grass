@@ -92,11 +92,11 @@ export const sierraOptics = /* glsl */ `
     float nearWater = 1.-smoothstep(20.,68.,dist);
     float scale = float(textureSize(windMap,0).x)/wavelength.x;
     float lod = .5*log2(max(1.,scale*scale*max(dot(dx,dx),dot(dy,dy))));
-    vec2 macro = textureLod(windMap,p/wavelength.x,max(.55*nearWater,lod)).rg-.5;
+    vec2 macro = side<1.2 ? textureLod(windMap,p/wavelength.x,max(.55*nearWater,lod)).rg-.5 : vec2(0.);
     // From afar one print of the waves would show in rows. Lay a longer one
     // across it, and let both go as they shrink to a few pixels.
     float woven = smoothstep(.10,.45,side);
-    if(woven>0.){
+    if(woven>0. && side<1.2){
       const mat2 across = mat2(.0154,.0056,-.0056,.0154);
       macro = mix(macro,.75*(macro+textureLod(windMap,across*p,max(0.,lod-1.2)).rg-.5),woven);
       macro *= 1.-smoothstep(.35,1.2,side);
@@ -295,7 +295,7 @@ export const sierraOptics = /* glsl */ `
     float D=aa/(3.14159265*dn*dn);
     float mask = smoothstep(.001,.09,nl)*smoothstep(.0,.047,nv);
     float reflection=min(25.,D*fresnel*mix(mix(.238,.183,lake),.32,far)/max(.19,nv));
-    if(far>0.) reflection*=mix(1.,sparkle(world.xz,pow(span,.6)*pow(side,.4),sqrt(aa/dn)),far);
+    if(far>0. && reflection>.0004) reflection*=mix(1.,sparkle(world.xz,pow(span,.6)*pow(side,.4),sqrt(aa/dn)),far);
     // Much of the reflected light at dusk comes from the arc of sky
     // immediately around the sun, broad across the horizon and narrow in
     // elevation. Keep this separate from the bright unscattered disk.

@@ -23,6 +23,42 @@ export function castShade(from: string, boxes: readonly Block[]) {
   revision++
 }
 
+/** Loose stones by source, then by plot, then by the small square of ground they lie in. */
+const piles = new Map<string, { x: number; z: number; plots: Map<number, Map<number, readonly Block[]>> }>()
+const stale = new Set<number>()
+const plotOf = (i: number, j: number) => i * 1024 + j
+const patch = 16, patches = plotSize / patch
+/**
+ * Have loose stones shade the ground too. They must be all there are within
+ * `known` metres of the eye, however small a part of a plot that is. Only plots
+ * where they have changed are drawn again, and only every so far along the way.
+ */
+export function castStones(from: string, eye: { x: number; z: number }, stones: Iterable<Block>, known: number) {
+  let pile = piles.get(from)
+  if (pile && Math.hypot(eye.x - pile.x, eye.z - pile.z) < 48) return
+  if (!pile) piles.set(from, (pile = { x: 0, z: 0, plots: new Map() }))
+  pile.x = eye.x
+  pile.z = eye.z
+  const here = new Map<string, Block[]>()
+  for (const stone of stones) {
+    const key = `${Math.floor(stone.x / patch)} ${Math.floor(stone.z / patch)}`, list = here.get(key)
+    if (list) list.push(stone)
+    else here.set(key, [stone])
+  }
+  const u = Math.floor(eye.x / patch), v = Math.floor(eye.z / patch), n = Math.floor(known / patch)
+  for (let i = u - n; i <= u + n; i++) for (let j = v - n; j <= v + n; j++) {
+    if (Math.hypot(Math.abs(i - u) + 1, Math.abs(j - v) + 1) * patch > known) continue
+    const a = Math.floor(i / patches), b = Math.floor(j / patches), key = plotOf(a, b), at = (i - a * patches) * patches + j - b * patches
+    let plot = pile.plots.get(key)
+    const now = here.get(`${i} ${j}`) ?? [], was = plot?.get(at) ?? []
+    if (now.length === was.length && now.every((o, k) => o.x === was[k].x && o.z === was[k].z)) continue
+    if (!plot) pile.plots.set(key, (plot = new Map()))
+    plot.set(at, now)
+    stale.add(key)
+  }
+  if (pile.plots.size > 200) for (const key of pile.plots.keys()) if (!stale.has(key)) pile.plots.delete(key)
+}
+
 // One rolling texture for authored and streamed trees. A plot owns the
 // receiving ground, including shadows cast across the border by its neighbours.
 export function shadeField(
@@ -166,7 +202,10 @@ export function shadeField(
           }
         }
     }
-    for (const list of blocks.values())
+    const lists = [...blocks.values()]
+    for (const pile of piles.values())
+      for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) lists.push(...pile.plots.get(plotOf(a, b))?.values() ?? [])
+    for (const list of lists)
       for (const block of list) {
         const far = Math.hypot(block.w, block.d) / 2 + block.h * Math.hypot(perMetreX, perMetreZ) + 2 * STEP
         if (block.x + far > left && block.x - far < left + plotSize && block.z + far > top && block.z - far < top + plotSize) stampBlock(block)
@@ -211,6 +250,11 @@ export function shadeField(
         owners.clear()
         cursor = 0
       }
+      if (stale.size) {
+        for (const [slot, owner] of owners) if (stale.has(owner)) owners.delete(slot)
+        stale.clear()
+        cursor = 0
+      }
       const u = Math.floor(p.x / plotSize),
         v = Math.floor(p.z / plotSize)
       if (last !== u * 1024 + v) {
@@ -222,11 +266,11 @@ export function shadeField(
         const i = u + off.i,
           j = v + off.j
         const slot = wrap(i) * side + wrap(j)
-        if (owners.get(slot) !== i * 1024 + j) {
+        if (owners.get(slot) !== plotOf(i, j)) {
           for (let a = i - 1; a <= i + 1; a++)
             for (let b = j - 1; b <= j + 1; b++) if (!stems(a, b)) return
           const changed = bake(i, j, slot)
-          owners.set(slot, i * 1024 + j)
+          owners.set(slot, plotOf(i, j))
           cursor++
           if (changed) {
             // Upload immediate ring immediately; batch outer plots to cut 2 MB + mipmap uploads.

@@ -1,4 +1,4 @@
-// On-demand voices for `npm run live`: the crew radio's lines, and any character line no shipped
+// On-demand voices for `npm run live`: the crew radio's lines, and any traffic report no shipped
 // clip covers. Each is rendered by the Kokoro service on the home desktop (tools/voices/kokoro.py
 // serve, docs/VOICES.md) and kept on disk, so a line is only ever rendered once per voice.
 import { createHash } from 'node:crypto'

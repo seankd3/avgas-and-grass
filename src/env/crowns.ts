@@ -33,6 +33,16 @@ export function crownGeometry() {
   return geometry.setIndex(indices)
 }
 
+/** The impostor alone, for stands too far away to show their sprays. */
+export function plainCrown(crown: T.BufferGeometry) {
+  const plain = new T.BufferGeometry()
+  for (const name of ['position', 'normal', 'uv']) {
+    const { array, itemSize } = crown.getAttribute(name) as T.BufferAttribute
+    plain.setAttribute(name, new T.BufferAttribute(array.slice(0, 4 * itemSize), itemSize))
+  }
+  return plain.setIndex([0, 1, 2, 0, 2, 3])
+}
+
 // Four side views and a trunk-free branch layer. Both
 // budgets share normalized UVs. Each cell starts on a block boundary at
 // the coarsest allowed mip and keeps half a texel clear on all sides.

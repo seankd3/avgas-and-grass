@@ -92,7 +92,8 @@ const sharedUniforms = /* glsl */ `
     float ya=eye.y+d.y*a, yb=eye.y+d.y*b;
     float tau=0.;
     if(wxHaze.y>1e-5){
-      tau+=wxExpSpan(ya,yb,len,23.+66.*n)*wxHaze.y*(.0004+.003*n*n);
+      // The trace of damp in a clear day's air is no mist to look through. It thickens from there.
+      tau+=wxExpSpan(ya,yb,len,23.+66.*n)*wxHaze.y*smoothstep(.02,.3,wxHaze.y)*(.0004+.003*n*n);
       if(inversion>0.) tau+=wxExpSpan(ya,yb,len,32.)*inversion*.00052*smoothstep(.27,.63,n);
     }
     if(valleyMist>0.){
@@ -111,7 +112,7 @@ const sharedUniforms = /* glsl */ `
   float wxLowTau(vec3 eye,vec3 d,float base,float rim,float path,out vec2 low){
     float lo=cameraPosition.y<0. ? -(base+rim) : -80.;
     low=wxInterval(lo,base+rim,d.y,path);
-    float valleyMist=smoothstep(.01,.08,wxSun.y)*(1.-wxHaze.w)*(.000024+.000062*wxGrazing());
+    float valleyMist=smoothstep(.01,.08,wxSun.y)*(1.-wxHaze.w)*(.000005+.000045*wxGrazing());
     // Clear rays entirely above the valley miss even the foothill mist shelf.
     // Leave both legs of mirror rays intact.
     if(wxHaze.x==0. && wxHaze.y<=.05 && min(eye.y,eye.y+d.y*path)>950.) return 0.;
@@ -188,6 +189,8 @@ export const airSurface = /* glsl */ `
 export const air = /* glsl */ `
   ${sharedUniforms}
   ${cloudField}
+  // How far a cloud has paled into the horizon, in step with the ridges under it.
+  float wxFarCloud(float t){ return 1.-exp(-t*t/(4.e8+2.4e4*t)); }
   ${cumulus}
 
   // Where a ray first enters and last leaves the deck, which rises and falls with the weather
@@ -236,7 +239,7 @@ export const air = /* glsl */ `
     float tWeight=0., tAccum=0.;
     float extinction=wxSheetExtinction(wxHaze.y);
     // Anchor spacing to the near face so grazing rays stay coherent across pixels.
-    float g=fract(grain(gl_FragCoord.xy)+wxJitter);
+    float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
     float jitter=.5+(g-.5)*.062;
     const float scale=1480.;
     // One native volume texel per near step in low fog. The final
@@ -275,7 +278,7 @@ export const air = /* glsl */ `
       // dissolves with the ridges instead of stopping at the march range.
       float ahead=1.-wxDeck.w;
       color*=1.-.5*clamp(here.b-wxFall.z,0.,1.)*(1.-.6*top);
-      color=mix(color,horizon,.6*ahead*smoothstep(2600.,22500.,t));
+      color=mix(color,horizon,.6*ahead*wxFarCloud(t));
       float fade=1.-ahead*smoothstep(.6*wxReach,.97*wxReach,t);
       float opacity=1.-exp(-density*extinction*closed*fade*stride);
       float w=trans*opacity;

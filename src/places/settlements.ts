@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { altitude, localPoint, random, strips } from '../land'
+import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { cabin, drums, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { finish as f } from './materials'
 import { dozer, pickup, runabout } from './vehicles'
+import { lookOf } from './village/look'
 import { black, cream, iron, red, sides, timber, Yard } from './yard'
 
 // The foot collision probe is at eye level. Low duckboards remain walkable.
@@ -41,23 +42,23 @@ function walk(y: Yard, x: number, z: number, length: number, along: boolean) {
 }
 
 export function village(shell: Yard, near: Yard, smoke: Flue[]) {
-  const paints = [0xa97054, 0x809088, 0xb9935e, 0x9a5242, 0x797f89]
-  const roofs = [0x424d51, 0x47685a, 0x924531, 0x8c9090]
+  const look = (kind: string, seed: number) => ({ ...lookOf({ kind, seed: 40503 * seed }, 'interior'), sign: true })
   for (let i = 0; i < 10; i++) {
     const z = i * 21 - 97,
-      x = -51 + (i % 3)
+      x = -51 + (i % 3), own = look('house', i + 1)
     cabin(
       shell,
       near,
       smoke,
       x,
       z,
-      paints[i % 5],
-      roofs[i % 4],
+      own.wall,
+      own.roof,
       6 + (i % 3),
       8 + (i % 2),
       'house',
       i % 3 === 0,
+      own,
     )
     const entry = x + (6 + (i % 3)) / 2 + 1.74 + 0.8
     walk(near, (entry - 40.83) / 2, z, -40.83 - entry, false)
@@ -76,10 +77,10 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   }
   // Raised plank walk and short spurs along the houses.
   walk(near, -40, 0, 210, true)
-  cabin(shell, near, smoke, -31, 0, 0xc69d72, iron, 8, 14, 'store', true)
-  cabin(shell, near, smoke, -31, -29, 0xd8d1b6, 0x695246, 7, 12, 'clinic', true)
-  cabin(shell, near, smoke, -32, -68, 0xc68a43, 0x55666d, 10, 23, 'school', true)
-  cabin(shell, near, smoke, -32, 63, 0xece1c7, 0x485953, 11, 8, 'church')
+  for (const [kind, x, z, depth, width] of [['store', -31, 0, 8, 14], ['clinic', -31, -29, 7, 12], ['school', -32, -68, 10, 23], ['church', -32, 63, 11, 8]] as const) {
+    const own = look(kind, 50)
+    cabin(shell, near, smoke, x, z, own.wall, own.roof, depth, width, kind, kind !== 'church', own)
+  }
   sign(shell, f.village, -26.8, 4.81, -68, 6.4, 0.87)
   drums(shell, near, -25, 10, 6)
   fishingNet(near, -46, 16)
@@ -320,7 +321,7 @@ const supplyShelters: Record<string, [number, number, 'wood' | 'fuel'][]> = {
 
 export function supplies(shell: Yard, near: Yard) {
   const type = shell.s.type
-  for (const [x, z, load] of supplyShelters[type] ?? []) leanTo(shell, near, x, z, load)
+  for (const [x, z, load] of supplyShelters[shell.s.outlying ? 'port' : type] ?? []) leanTo(shell, near, x, z, load)
   if (type === 'glacier') fuelLoad(near, -66, 0, true, ground(shell, -66, 0))
   if (type === 'outpost' || type === 'beach' || type === 'sandbar')
     jetty(shell, near, type === 'sandbar' ? -1 : 1)
@@ -328,24 +329,24 @@ export function supplies(shell: Yard, near: Yard) {
 
 // Single authoritative footprint reserve for every outlying supply cache and dock,
 // derived directly from supplies() so terrain props and riverbank turf never drift.
-let supplyBoxes: Obstacle[] | undefined
-function cachedSupplyBoxes(): readonly Obstacle[] {
-  if (!supplyBoxes) {
+const supplyBoxes = new Map<Strip, readonly Obstacle[]>()
+function boxesOf(s: Strip) {
+  let boxes = supplyBoxes.get(s)
+  if (!boxes) {
     const out: Obstacle[] = []
-    for (const s of strips) {
-      const shell = new Yard(s, out)
-      const near = new Yard(s, out)
-      supplies(shell, near)
-    }
-    supplyBoxes = out
+    supplies(new Yard(s, out), new Yard(s, out))
+    supplyBoxes.set(s, boxes = out)
   }
-  return supplyBoxes
+  return boxes
 }
 
 export function nearSupply(x: number, z: number, radius = 0): boolean {
   const pad = radius + 0.5
-  for (const o of cachedSupplyBoxes()) {
-    if (Math.abs(x - o.x) < o.w / 2 + pad && Math.abs(z - o.z) < o.d / 2 + pad) return true
+  for (const s of stripsBy(x, z)) {
+    // The longest jetty ends 250 m from the middle of its strip.
+    if (Math.abs(x - s.x) > 400 + radius || Math.abs(z - s.z) > 400 + radius) continue
+    for (const o of boxesOf(s))
+      if (Math.abs(x - o.x) < o.w / 2 + pad && Math.abs(z - o.z) < o.d / 2 + pad) return true
   }
   return false
 }

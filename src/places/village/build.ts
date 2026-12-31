@@ -4,6 +4,8 @@ import type { Point } from '../solid'
 import { sides, type Yard } from '../yard'
 import { buildFence, buildPoles, buildWalk, footings, type Wire } from './ground'
 import { buildAddition } from './joints'
+import { dressHouse, wornGround } from './dressing'
+import { climateOf, lookOf } from './look'
 import { tanksOf, type Building, type Lot, type Village } from './plan'
 import { fuelTank, props } from './props'
 import { earth, type Land } from './site'
@@ -20,6 +22,7 @@ export function buildVillage(shell: Yard, near: Yard, smoke: Flue[], village: Vi
   for (const walk of village.walks) buildWalk(near, walk)
   for (const fence of village.fences) buildFence(near, fence, land)
   buildPoles(shell, near, village.poles, services(village))
+  wornGround(shell, village, land)
 }
 
 export function buildLot(shell: Yard, near: Yard, smoke: Flue[], village: Village, lot: Lot, land: Land = earth) {
@@ -36,11 +39,12 @@ export function buildLot(shell: Yard, near: Yard, smoke: Flue[], village: Villag
   }
   const { building: b } = lot
   if (b) {
+    const climate = climateOf(village.site), look = lookOf(b, climate)
     // The cabin's own weathering follows where it is authored. Shift each one
     // so that no two of a size settle alike.
     const shift = { x: b.seed % 61, z: (b.seed >>> 7) % 53 }, origin = localPoint({ x: b.x, z: b.z, cos: Math.cos(b.heading), sin: Math.sin(b.heading) }, -shift.x, -shift.z)
     set({ ...origin, y: b.y, heading: b.heading }, (s, n, at, flues) => {
-      cabin(s, n, flues, shift.x, shift.z, b.wall, b.roof, b.depth, b.width, b.kind, b.lit)
+      cabin(s, n, flues, shift.x, shift.z, look.wall, look.roof, b.depth, b.width, b.kind, b.lit, look)
       const spots = [-1, 1].flatMap(i => [-1, 0, 1].map((j): [number, number] => [shift.x + i * (b.depth / 2 - 0.28), shift.z + j * (b.width / 2 - 0.27)]))
       footings(s, spots, 0.25, land, at)
       // Nobody crawls beneath: close the space under the sill.
@@ -49,8 +53,9 @@ export function buildLot(shell: Yard, near: Yard, smoke: Flue[], village: Villag
     })
     for (const a of b.additions) {
       const p = localPoint({ x: b.x, z: b.z, cos: Math.cos(b.heading), sin: Math.sin(b.heading) }, a.x, a.z)
-      set({ ...p, y: b.y, heading: b.heading + a.heading }, (s, n, at) => buildAddition(s, n, a, b.wall, b.roof, land, at))
+      set({ ...p, y: b.y, heading: b.heading + a.heading }, (s, n, at) => buildAddition(s, n, a, look, land, at))
     }
+    set(b, (s, n, at) => dressHouse(s, n, b, look, climate, lot, land, at))
   }
   if (lot.tanks) for (const p of tanksOf(village, lot)) {
     const at = { ...p, y: land.ground(p.x, p.z) + 0.1 }

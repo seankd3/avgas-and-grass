@@ -24,7 +24,7 @@ export function validate(source: string, defines = '', stage: 'frag' | 'vert' = 
     #define texture2D texture
     #define average threeAverage
     ${defines}
-    ${vertex ? 'in vec3 position, normal; in vec2 uv; uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix; uniform mat3 normalMatrix;' : '#define gl_FragColor fragColor\n    out vec4 fragColor;'}
+    ${vertex ? 'in vec3 position, normal; in vec2 uv; uniform mat4 modelMatrix, modelViewMatrix, projectionMatrix; uniform mat3 normalMatrix;' : '#define gl_FragColor fragColor\n    layout(location=0) out vec4 fragColor;'}
     uniform mat4 viewMatrix;
     uniform vec3 cameraPosition;
     uniform bool isOrthographic;

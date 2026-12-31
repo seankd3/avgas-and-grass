@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, apron, localPoint, noise, random, smooth, strips } from '../land'
+import { altitude, apron, localPoint, noise, outposts, random, smooth, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
 import { buryShader, tipSnow, trodLib, trodUniforms } from './snowCover'
 
@@ -44,7 +44,7 @@ export function shoulders(scene: T.Scene) {
   const tint = new T.Color(), straw = new T.Color(0xc7a866)
   let buried = false
   const meshes: T.Mesh[] = []
-  const plots = strips
+  const plots = [...strips, ...outposts]
     .filter((s) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel'))
     .map((strip) => {
       // Group the existing 39,000 blade budget into tufts. Keep three

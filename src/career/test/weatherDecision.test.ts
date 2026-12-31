@@ -14,7 +14,7 @@ const park = (p = home): Sample => ({
   x: p.x, z: p.z, mode: 'flight', ground: true, speed: 0, groundSpeed: 0, agl: 0, crash: '', throttle: 0, touchdown: 1,
 })
 function setup(fixed?: Conditions) {
-  const c = new Career(places, freshState(1997), { altitude: flat, story: false, fixedWeather: () => fixed })
+  const c = new Career(places, freshState(1997), { altitude: flat, fixedWeather: () => fixed })
   const job = {
     id: 'freight', serial: 17, title: 'Supply run', customer: 'store' as const, kind: 'freight' as const,
     from: home.id, to: dest.id, posted: c.state.minutes, deadline: c.state.minutes + 300,
@@ -34,7 +34,7 @@ function reload(c: Career) {
   const data = new Map<string, string>()
   const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) }
   expect(save(store, c.state)).toBe(true)
-  return new Career(places, load(store, 999).state, { altitude: flat, story: false })
+  return new Career(places, load(store, 999).state, { altitude: flat })
 }
 
 it('uses the named station, all four local time digits and real wind, pressure and hour forecast', () => {
@@ -47,14 +47,14 @@ it('uses the named station, all four local time digits and real wind, pressure a
   expect(text).toContain('Needle Pass weather, zero niner four zero local.')
   expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility five two one one meters.')
   expect(text).not.toEqual(weatherReport(home, 2020, c.weatherAt.bind(c)))
-  const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c), [], false)
+  const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c))
   expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
     'Wind three two zero at ten. Visibility six two five meters. Ceiling eight two seven feet. Rain. Temperature nine')
 })
 
-it('restores a gradual story override and lets it expire back to the seeded field', () => {
+it('restores a gradual weather override and lets it expire back to the seeded field', () => {
   const c = setup()
   expect(migrate(JSON.parse(JSON.stringify(c.state)), 8).frontCue).toBeUndefined()
   c.weatherCue('freeze', 120)
@@ -130,7 +130,7 @@ it('records partial delivery and diversion without paying twice or erasing stran
   expect(c.weatherDecision('freight', 'return', park())).toBe(false)
 })
 
-it('rejects moving, damaged and authored turn-backs', () => {
+it('rejects moving and damaged turn-backs', () => {
   const c = setup(presets.rain)
   c.load('A')
   fly(c)
@@ -138,8 +138,6 @@ it('rejects moving, damaged and authored turn-backs', () => {
   expect(c.weatherDecision('freight', 'return', { ...park(), ground: false })).toBe(false)
   c.state.active[0].damage = 0.2
   expect(c.weatherDecision('freight', 'return', park())).toBe(false)
-  c.state.active[0].job.scenario = 'first-mail'
-  expect(c.weatherDecision('freight', 'hold', park())).toBe(false)
 })
 
 it('qualifies a low pass on the glacier route, ignoring off-route strips', () => {
@@ -157,7 +155,7 @@ it('qualifies a low pass on the glacier route, ignoring off-route strips', () =>
     weather: { maxWindKt: 22, minVisKm: 3 },
     cargo: [{ id: id + '-a', job: id, kind: 'box' as const, kg: 20, label: 'Kit', m3: 0.05 }],
   })
-  const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: false, fixedWeather: () => presets.overcast })
+  const c = new Career(realPlaces, freshState(1997), { altitude: flat, fixedWeather: () => presets.overcast })
   // Base (Spruce Creek) is well below the 970 m overcast deck, while Needle Pass (857 m) is below minimum ceiling.
   expect(c.weatherAt(base).ceilingM).toBeGreaterThan(900)
   c.state.board.push(makeJob('bt', blueTongue), makeJob('cj', copperJack))
@@ -166,28 +164,6 @@ it('qualifies a low pass on the glacier route, ignoring off-route strips', () =>
   expect(c.weatherDecision('cj', 'hold', park(copperJack))).toBe(false)
   expect(c.weatherDecision('bt', 'hold', park(blueTongue))).toBe(true)
   expect(c.state.memory.at(-1)?.text).toContain('Needle Pass')
-})
-
-it('includes scheduled story freeze beats in the one-hour forecast even across ten-minute skips', () => {
-  const realPlaces = placesFrom(strips)
-  const cape = realPlaces.find(p => p.name === 'Cape Seal')!
-  const c = new Career(realPlaces, freshState(1997), { altitude: flat, story: true })
-  // A settled two hours, so only the scheduled freeze can turn the weather.
-  const start = Array.from({ length: 3000 }, (_, i) => 42389 + i * 97)
-    .find(m => [0, 60].every(d => c.weatherAt(cape, m + d).trend === 'steady' && c.weatherAt(cape, m + d).visibilityM > 4000))
-  if (start === undefined) throw Error('No settled weather at Cape Seal')
-  c.state.minutes = start
-  c.call('winter-outfit')
-  const active = c.state.active.find(a => a.job.scenario === 'winter-outfit')!
-  active.engaged = true
-  // Schedule remaining:300 freeze beat 31 minutes on (not aligned to 10-minute advance steps).
-  active.job.deadline = start + 31 + 300
-  const now = c.weatherAt(cape, start)
-  const forecast = c.weatherAt(cape, start + 60)
-  expect(now.trend).toBe('deteriorating')
-  expect(forecast.visibilityM).toBeLessThan(600)
-  c.advance(60)
-  expect(c.weatherAt(cape).visibilityM).toBeCloseTo(forecast.visibilityM, 6)
 })
 
 it('blocks flight restarts, enforces manifest cargo identity, preserves legacy saves and adds exact 120 min hold grace', () => {
@@ -256,18 +232,12 @@ it('blocks flight restarts, enforces manifest cargo identity, preserves legacy s
   const reloadedEmpty = reload(empty)
   expect(reloadedEmpty.weatherDecision('freight', 'return', park())).toBe(false)
 
-  // 5. Legacy save migration restores scenario/story cues with original start time and backfills hold extended.
-  const realPlaces = placesFrom(strips)
-  const legacy = new Career(realPlaces, freshState(1997), { altitude: flat, story: false })
-  legacy.call('pass-antibiotics')
+  // Older holds do not store the duration.
+  const legacy = setup(presets.rain)
   const pa = legacy.state.active[0]
-  const startedAt = pa.accepted
-  legacy.state.minutes += 45
-  delete legacy.state.frontCue
   pa.extension = 'hold'
   delete pa.extended
   const migrated = migrate(JSON.parse(JSON.stringify(legacy.state)), 1997)
-  expect(migrated.frontCue).toMatchObject({ cue: 'storm', start: startedAt })
   expect(migrated.active[0].extended).toBe(120)
 })
 
@@ -282,5 +252,5 @@ it('keeps the dispatch choice tied to the requested destination and the cargo th
   fly(c)
   c.flightService(dest, 'return', park())
   expect(c.state.active).toHaveLength(0)
-  expect(c.events.at(-1)).toMatchObject({ speaker: 'marge', text: 'Freight returned. Good call.' })
+  expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', text: 'Freight returned. Good call.' })
 })

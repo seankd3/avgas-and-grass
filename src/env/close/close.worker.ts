@@ -1,4 +1,5 @@
 import { worldReady } from '../../land'
+import type { LandMove } from '../../worldsim'
 import { core, erode, type Square } from './erode'
 import { finish } from './finish'
 import { ground } from './ground'
@@ -22,7 +23,9 @@ function square(ring: number, i: number, j: number) {
   return s
 }
 
-self.onmessage = async ({ data: { ring, i, j } }: MessageEvent<{ ring: number; i: number; j: number }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ ring: number; i: number; j: number } | LandMove>) => {
+  if ('land' in data) return // worldsim.ts sees to it
+  const { ring, i, j } = data
   let tile: ReturnType<typeof finish>
   // Always answer. A square that fails stays as smooth as the survey, and the
   // worker goes on to the next.

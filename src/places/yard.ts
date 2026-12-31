@@ -26,7 +26,7 @@ export class Yard {
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   constructor(
-    readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'>,
+    readonly s: Pick<Strip, 'x' | 'y' | 'z' | 'cos' | 'sin' | 'type' | 'width' | 'length'> & { outlying?: boolean },
     readonly obstacles: Obstacle[],
   ) {}
 
@@ -141,6 +141,31 @@ export class Yard {
     }
     patch.setAttribute('color', color)
     this.footprints.push(patch)
+  }
+
+  /** Ground trodden bare along a line, ragged at both sides. Colours are linear. */
+  path(points: readonly { x: number; z: number }[], width: number, strength: number, tone: readonly [number, number, number] = [0.13, 0.095, 0.062], step = 1.4) {
+    const line = new T.CurvePath<T.Vector2>()
+    for (let i = 1; i < points.length; i++) line.add(new T.LineCurve(new T.Vector2(points[i - 1].x, points[i - 1].z), new T.Vector2(points[i].x, points[i].z)))
+    const length = line.getLength()
+    if (length < 0.5) return
+    const steps = Math.max(1, Math.ceil(length / step)), across = Math.max(4, Math.ceil(width / 2))
+    const ribbon = new T.PlaneGeometry(1, 1, across, steps), { position, uv } = ribbon.attributes
+    const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4), a = new T.Vector2(), b = new T.Vector2()
+    for (let j = 0; j <= steps; j++) {
+      line.getPointAt(Math.max(0, (j - 0.5) / steps), a)
+      line.getPointAt(Math.min(1, (j + 0.5) / steps), b)
+      const dx = b.x - a.x, dz = b.y - a.y, d = Math.hypot(dx, dz) || 1, at = line.getPointAt(j / steps)
+      const fade = Math.min(1, j * length / steps / 1.2 + 0.25, (steps - j) * length / steps / 1.2 + 0.25)
+      for (let i = 0; i <= across; i++) {
+        const k = j * (across + 1) + i, t = i / across - 0.5
+        position.setXYZ(k, at.x + dz / d * t * width, 0.018, at.y - dx / d * t * width)
+        uv.setXY(k, 0.5, 0.5)
+        color.setXYZW(k, ...tone, strength * fade * Math.min(1, 3.2 * (0.5 - Math.abs(t))))
+      }
+    }
+    ribbon.setAttribute('color', color)
+    this.footprints.push(ribbon)
   }
 
   // Follow the axle, offsetting each wheel along the local normal. Keep the
@@ -279,13 +304,18 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
     shader.uniforms.wear = { value: field }
     shader.uniforms.afterDark = afterDark
     shader.vertexShader =
-      'varying vec2 dirtUV, spillUV;\n' +
+      'varying vec2 dirtUV, spillUV; varying float eyeRise;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
-      )
+      ).replace('#include <project_vertex>', `#include <project_vertex>
+        // Far ground is drawn coarser than the marks were laid on. Bring them toward the
+        // eye along its own line of sight, a hand's width close by and a few metres at 2 km.
+        float away=length(mvPosition.xyz);
+        gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.04,.12/max(away,.01)+min(.003,away*.000001))),1.);
+        eyeRise=dot(viewMatrix[1].xyz,-mvPosition.xyz)/max(away,.01);`)
     shader.fragmentShader =
-      'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform float afterDark;\n' +
+      'varying vec2 dirtUV, spillUV; varying float eyeRise; uniform sampler2D wear; uniform float afterDark;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `
@@ -308,12 +338,31 @@ export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
       diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
     }else if(diffuseColor.r>0.){
       vec4 dirt=texture2D(wear,dirtUV*.29);
-      vec4 fleck=texture2D(wear,dirtUV*1.42);
-      float wet=dirt.r*.52+fleck.b*.22+dirt.g*.26;
-      diffuseColor.a*=smoothstep(.33,.72,wet+diffuseColor.a*.16);
-      diffuseColor.rgb*=.29+.88*fleck.b+.42*dirt.g;
-      diffuseColor.rgb+=vec3(.053,.067,.076)*smoothstep(.62,.84,wet);
+      vec4 fleck=texture2D(wear,vec2(.81*dirtUV.x-.59*dirtUV.y,.59*dirtUV.x+.81*dirtUV.y)*1.42);
+      // Stones as small as a fingertip, and between them the grass they lie in.
+      vec4 stone=texture2D(wear,vec2(.36*dirtUV.x+.93*dirtUV.y,.36*dirtUV.y-.93*dirtUV.x)*2.37+.13*fleck.ra);
+      float held=.4*dirt.r+.25*dirt.a+.2*fleck.b+.15*fleck.a+.3*(stone.b-.5);
+      float worn=diffuseColor.a;
+      diffuseColor.a=smoothstep(.4,.6,held+(worn-.5)*.7)*min(1.,worn*1.3);
+      diffuseColor.rgb*=(.5+.5*fleck.b+.45*dirt.a)*(.62+.76*stone.b);
+      diffuseColor.rgb*=1.+.8*smoothstep(.62,.74,stone.a)-.45*smoothstep(.44,.3,stone.a);
+      // Water stands in the hollows of trodden ground and holds the sky, more the lower the eye.
+      vec4 low=texture2D(wear,dirtUV*.083);
+      float rained=0.;
+      #ifdef WX_CLOUD_LIGHT
+        // Wet gravel is as dark as the wet soil about it, and rain spreads the puddles.
+        rained=max(wxHaze.z,.85*wxLying.y);
+        diffuseColor.rgb*=1.-.5*rained;
+      #endif
+      float puddle=smoothstep(.66-.05*rained,.69-.05*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
+      vec3 sheen=mix(vec3(.030,.030,.027),vec3(.24,.3,.36),.05+.8*pow(1.-clamp(eyeRise,0.,1.),3.));
+      diffuseColor.rgb=mix(diffuseColor.rgb,sheen,puddle);
+      diffuseColor.a=mix(diffuseColor.a,.94,puddle);
     }
+    #ifdef WX_CLOUD_LIGHT
+      // Snow buries marks as it buries the ground they lie on.
+      if(diffuseColor.r>0. && diffuseColor.r<=.5) diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
+    #endif
     `,
       )
   }

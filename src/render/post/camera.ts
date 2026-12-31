@@ -27,6 +27,16 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
   vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
     if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
+    // The colour of an edge is gathered over several frames, its depth is only that of the last. One
+    // that counts as sky may hold some bare land, which in thick cloud stands out black. Neither the
+    // sky nor that land can be darker than the lit cloud before the land beside it. Texels of the sky hold none.
+    if (z >= skyCut && wxMinBound < 1.) {
+      ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
+      vec3 lit = vec3(0.);
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        lit = max(lit, texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0).rgb);
+      return lit.g > 0. ? max(c, min(lit, textureLod(wxSkyCloud, skyUV, 0.).rgb)) : c;
+    }
     if (z >= skyCut || z <= wxMinBound) return c;
     float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
     float dy = z * worldY;
@@ -81,6 +91,20 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       float dz = (z11 - z) * invTol;
       float w = f.x * f.y / (1. + dz * dz);
       sum += texelFetch(wxSceneCloud, c11, 0) * w; wSum += w;
+    }
+    // A tip far nearer or further than all four still stands in the same air as the land about it.
+    // Take that land's cloud for as much of the way through the slab as the tip stands at.
+    if (wSum <= 1e-4) {
+      for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+        ivec2 q = clamp(cell + ivec2(x, y), ivec2(0), qMax);
+        float zq = textureLod(contact, (vec2(q) + .5) * stepQ, 0.).g;
+        if (zq >= skyCut || zq <= zBound.x + 1.) continue;
+        vec4 there = texelFetch(wxSceneCloud, q, 0);
+        float share = clamp((z - zBound.x) / (zq - zBound.x), 0., 4.), left = pow(max(there.a, 1e-4), share);
+        vec2 off = vec2(x, y) - f;
+        float w = 1. / (1. + dot(off, off));
+        sum += vec4(there.rgb * (there.a < .999 ? (1. - left) / (1. - there.a) : share), left) * w; wSum += w;
+      }
     }
     // Thin 1-3 px peak tips whose half-res taps all miss fall back smoothly
     // to the sky cloud integral scaled by slab penetration instead of bare c.

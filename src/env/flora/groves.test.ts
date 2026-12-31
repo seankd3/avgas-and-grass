@@ -84,30 +84,30 @@ it('fits every overhead stand inside the rotated sprite, with the leader directl
   relief.dispose()
 })
 
-it('favours forest edges, burn margins, crests and banks over uniform interior', () => {
+it('plants groves as densely as the wood stands, and none on burns, walls, summits or water', () => {
   const site = { ...habitat.ecology(0, 0), canopy: 1, burn: 0, alder: 0, willow: 0 }
   const height = vi.spyOn(land, 'altitude').mockReturnValue(50)
   const bank = vi.spyOn(land, 'bank').mockReturnValue(200)
   const ecology = vi.spyOn(habitat, 'ecology').mockReturnValue(site)
-  const count = () => distantRoots(0, 0).roots.filter((u, i) => i % 3 === 0 && u >= 448 && u < 512).length
-  const flat = count()
-  expect(flat).toBeGreaterThan(0)
-  ecology.mockImplementation(x => x >= 512 ? { ...site, canopy: 0 } : site)
-  expect(count()).toBeGreaterThan(flat * 1.5)
-  ecology.mockImplementation(x => x >= 512 ? { ...site, burn: 1 } : site)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  const count = () => distantRoots(0, 0).trees.length / 2
+  // A closed forest leaves no site bare, or it would show gaps the near trees never had.
+  expect(count()).toBe(groveLimit)
+  ecology.mockReturnValue({ ...site, canopy: .3 })
+  expect(count() / groveLimit).toBeGreaterThan(.24)
+  expect(count() / groveLimit).toBeLessThan(.36)
+  ecology.mockReturnValue({ ...site, burn: 1 })
+  expect(count()).toBe(0)
   ecology.mockReturnValue(site)
-  height.mockImplementation(x => x >= 448 && x < 512 ? 65 : 50)
-  expect(count()).toBeGreaterThan(flat * 1.5)
+  height.mockImplementation(x => 50 + .9 * x / 2)
+  expect(count()).toBeGreaterThan(groveLimit * .9)
+  height.mockImplementation(x => 50 + 1.3 * (x % 300))
+  expect(count()).toBeLessThan(groveLimit * .1)
   height.mockReturnValue(50)
-  bank.mockReturnValue(22)
-  expect(count()).toBeGreaterThan(flat * 1.5)
-  expect(distantRoots(0, 0).trees).toHaveLength(2 * groveLimit)
   bank.mockReturnValue(-1)
-  expect(distantRoots(0, 0).trees).toHaveLength(0)
+  expect(count()).toBe(0)
   bank.mockReturnValue(200)
-  height.mockReturnValue(700)
-  expect(distantRoots(0, 0).trees).toHaveLength(0)
+  height.mockReturnValue(1200)
+  expect(count()).toBe(0)
 })
 
 it('keeps stable, bounded quadrants clear of water, strips and barren land', () => {
@@ -117,7 +117,7 @@ it('keeps stable, bounded quadrants clear of water, strips and barren land', () 
   expect(group.roots.length).toBeLessThanOrEqual(4 * 3 * groveLimit)
   for (let i = 0; i < group.roots.length; i += 3) {
     const [x, y, z] = group.roots.subarray(i, i + 3)
-    expect(y > 2.4 && y < 600 && land.bank(x, z) > 5).toBe(true)
+    expect(y > 2.4 && y < 1150 && land.bank(x, z) > 5).toBe(true)
     expect(land.approach(x, z) || land.apron(x, z) < 12 || land.barren(x, z)).toBe(false)
   }
 })
@@ -144,30 +144,35 @@ it('keeps capped and full-sized stands embedded through the raised-canopy handov
   const lift = new Function('smoothstep', 'range', 'cover', 'speciesMix',
     'const min=Math.min;' + canopyLift.split('{')[1].split('}')[0]).bind(null, land.smooth)
   const center = new Function('canopyLift', 'd', 'h', 'cover', 'brush',
+    'const max=Math.max;' + vertex.match(/float lift=[^;]+;/)![0].replace('float', 'const') +
     'return ' + vertex.match(/transformed\.y\+=([^;]+)/)![1]).bind(null, lift)
-  const fade = new Function('smoothstep', 'd',
+  const seen = new Function('smoothstep', 'd', 'h',
+    'const {min,max}=Math, tree={y:h};' + vertex.match(/float reach=[^;]+;/)![0].replace('float', 'const') +
     'return ' + vertex.match(/visibility=([^;]+)/)![1]).bind(null, land.smooth)
-  expect(fade(350)).toBe(0)
-  expect(fade(780)).toBeGreaterThan(.4)
+  // Each grove stands before the single trees of its height have gone.
+  for (const height of [8, 16, 25]) {
+    const gone = Math.min(2200, 280 + 88 * height)
+    expect(seen(.55 * gone, height)).toBe(0)
+    expect(seen(gone, height)).toBe(1)
+  }
   for (const viewport of [432, 1080]) for (const height of [8, 16, 25]) {
     const { halfHeight, maxPx } = groveViewportMetrics(viewport)
-    let lastFoot = 0
-    for (let d = 780; d <= 1450; d += 5) {
+    let lastFoot: number | undefined
+    for (let d = 700; d <= 4900; d += 5) {
       const cap = maxPx * d * Math.tan(28 * Math.PI / 180) / (halfHeight * groveSpan)
       const h = Math.min(height, cap)
       const floor = lift(d, .9, 0)
       const y = center(d, h, .9, 0)
       const foot = y - .5 * h
-      expect(foot).toBeLessThan(floor)
-      expect(y + .5 * h).toBeGreaterThan(floor + .5 * h)
+      expect(foot).toBeLessThanOrEqual(floor)
+      expect(y + .5 * h).toBeGreaterThanOrEqual(floor + .5 * h - 1e-9)
       // Measure the ground contact, independent of the cap expanding.
-      if (lastFoot) expect(Math.abs(foot - lastFoot)).toBeLessThan(.1)
+      if (lastFoot !== undefined) expect(Math.abs(foot - lastFoot)).toBeLessThan(.15)
       lastFoot = foot
     }
   }
-  expect(fade(1450)).toBe(1)
-  expect(fade(3650)).toBe(0)
-  expect(lift(1450, 1, -1)).toBe(3)
+  expect(seen(4900, 16)).toBe(0)
+  expect(lift(2150, 1, -1)).toBe(3)
 })
 
 it('releases both owned textures exactly once on material disposal', () => {
@@ -251,21 +256,20 @@ it('skips surveying groves on distant 2048 m tiles outside the visibility prefet
     return Math.hypot(dx, dz)
   }
   // At world origin, 2048 m tiles within 4096*1.28 span [-6144..4096], 48+ tiles,
-  // but only the 16 tiles within grovePrefetchRange should be surveyed.
+  // but only the tiles within grovePrefetchRange should be surveyed.
   const surveyed: [number, number][] = []
   for (let x = -8192; x < 8192; x += 2048) {
     for (let z = -8192; z < 8192; z += 2048) {
       if (tileDist(x, z, 2048) < grovePrefetchRange) surveyed.push([x, z])
     }
   }
-  expect(surveyed.length).toBe(16)
-  // Verify total altitude() calls across those 16 tiles stay well under baseline's 28k.
+  expect(surveyed.length).toBe(32)
+  // Every site costs at most three heights.
+  const [x, z] = surveyed[0]
   const altSpy = vi.spyOn(land, 'altitude')
-  let totalRoots = 0
-  for (const [x, z] of surveyed) totalRoots += tileGroves(x, z).roots.length / 3
-  expect(altSpy.mock.calls.length).toBeLessThan(26000)
-  expect(totalRoots).toBeGreaterThan(2000)
-  expect(totalRoots).toBeLessThan(7000)
+  const roots = tileGroves(x, z).roots.length / 3
+  expect(altSpy.mock.calls.length).toBeLessThanOrEqual(3 * 4 * groveLimit)
+  expect(roots).toBeLessThanOrEqual(4 * groveLimit)
 })
 
 it('streams groves forward even when synchronous updates exceed the frame budget', () => {
@@ -283,7 +287,7 @@ it('streams groves forward even when synchronous updates exceed the frame budget
   let now = 0, stepMs = 0
   vi.spyOn(performance, 'now').mockImplementation(() => (now += stepMs))
   // Let the origin traversal finish building distant 2048 m tiles with points === undefined
-  // (e.g. z in [-6144..-4096], at d = 4096 >= grovePrefetchRange from origin).
+  // (e.g. z in [-8192..-6144], at d = 6144 >= grovePrefetchRange from origin).
   for (let i = 0; i < 6; i++) update(new T.Vector3(0, 120, 0))
   const points = scene.children.find((o): o is T.Points => o instanceof T.Points)!
   expect(points).toBeDefined()
@@ -291,7 +295,7 @@ it('streams groves forward even when synchronous updates exceed the frame budget
     const pos = points.geometry.getAttribute('position') as T.BufferAttribute
     let found = 0
     for (const { start, count } of drawnRuns(points))
-      for (let i = start; i < start + count; i++) if (pos.getZ(i) <= -4096 && pos.getZ(i) > -6144) found++
+      for (let i = start; i < start + count; i++) if (pos.getZ(i) <= -6144 && pos.getZ(i) > -8192) found++
     return found
   }
   expect(countBefore()).toBe(0)

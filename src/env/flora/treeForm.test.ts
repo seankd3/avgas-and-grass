@@ -3,7 +3,7 @@ import { grow, limbs, sample, slimmer, taper, treeForm, type Form, type Kind, ty
 import { random } from '../../land'
 
 // Width ratios and base stem radius exactly as the prototype mesh uses them.
-const ratio = { white: 0.32, black: 0.21, birch: 0.61, aspen: 0.44, poplar: 0.51, alder: 1.3, willow: 1.12, snag: 0.21 }
+const ratio = { white: 0.32, black: 0.21, birch: 0.44, aspen: 0.36, poplar: 0.4, alder: 1.3, willow: 1.12, snag: 0.21 }
 const ids: [Kind, number][] = [
   ...[0, 1, 2, 3].map((id) => ['white', id] as [Kind, number]),
   ...[4, 5, 6, 7].map((id) => ['black', id] as [Kind, number]),
@@ -52,11 +52,13 @@ it('gives the two spruces and the two common hardwoods distinct silhouettes', ()
   }
   for (const id of [4, 5, 6, 7]) {
     const f = form('black', id)
-    // A narrow spire with a slight club, closing to a thin leader.
-    expect(reach(f, 0.78, 0.9)).toBeGreaterThan(0.85 * reach(f, 0.45, 0.72))
-    expect(reach(f, 0.78, 0.9)).toBeLessThan(1.15 * reach(f, 0.45, 0.72))
-    expect(reach(f, 0.91, 1)).toBeLessThan(0.6 * reach(f, 0.78, 0.9))
-    expect(reach(f, 0.96, 1)).toBeLessThan(0.3 * reach(f, 0.78, 0.9))
+    // A narrow spire that tapers all the way, with a dense top before its thin
+    // leader. As wide above as in the middle, it reads as a post from the air.
+    expect(reach(f, 0.45, 0.72)).toBeLessThan(0.85 * reach(f, 0, 0.35))
+    expect(reach(f, 0.78, 0.9)).toBeGreaterThan(0.4 * reach(f, 0.45, 0.72))
+    expect(reach(f, 0.78, 0.9)).toBeLessThan(0.85 * reach(f, 0.45, 0.72))
+    expect(reach(f, 0.91, 1)).toBeLessThan(0.95 * reach(f, 0.78, 0.9))
+    expect(reach(f, 0.96, 1)).toBeLessThan(0.55 * reach(f, 0.78, 0.9))
     // In metres: the species width ratio scales each prototype.
     expect(reach(f, 0.45, 0.72) * ratio.black).toBeLessThan(0.75 * reach(form('white', id - 4), 0.45, 0.72) * ratio.white)
   }

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { falls, smooth } from '../../land'
-import { runoff } from '../../worldsim'
+import { altitude, falls, smooth } from '../../land'
+import { inland, runoff } from '../../worldsim'
 import { stream } from '../../../tests/spots'
 import { patch } from '../patch'
 import { impact } from './cascades'
@@ -221,4 +221,27 @@ it('keeps sediment streaks bounded in deep water with the matching sampling foot
     expect(shear(h)).toBeLessThan(5)
     expect((shear(h + .001) - shear(h - .001)) / .002).toBeCloseTo(decay(h) ** 2, 6)
   }
+})
+
+it('lets a stream break white on a steep reach and glide over a level one', () => {
+  const steep: number[] = [], level: number[] = []
+  for (let x = -20000; x < 20000; x += 40) for (let z = -20000; z < 20000; z += 40) {
+    const here = runoff(x, z)
+    if (!here?.stream || here.area < 60) continue
+    const depth = inland(x, z)
+    if (depth < .15 || depth > .8) continue
+    const levels: number[] = []
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const near = runoff(x + 12 * i, z + 12 * j)
+      if (near?.stream) levels.push(near.level)
+    }
+    const drop = Math.max(...levels) - Math.min(...levels)
+    const speed = Math.hypot(...surfaceCurrent(x, z, depth, altitude)), froude = speed / Math.sqrt(9.81 * depth)
+    if (levels.length > 6 && drop < .05) level.push(froude)
+    if (drop > 1.5) steep.push(froude)
+  }
+  expect(Math.min(steep.length, level.length)).toBeGreaterThan(20)
+  // The shader starts to break the water at .22.
+  expect(Math.max(...level)).toBeLessThan(.22)
+  expect(steep.sort((a, b) => a - b)[steep.length >> 1]).toBeGreaterThan(.45)
 })

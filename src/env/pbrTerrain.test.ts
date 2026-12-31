@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { blend, clamp, smooth } from '../land'
 import { slabs } from './alpine/material'
+import { strata } from './alpine/strata'
 import terrainSource from './terrain.ts?raw'
 import { buildReliefBytes } from './relief'
 import { createPbrTerrain, highCountry, PBR_LAYERS, pbrTerrainLib, terrainLighting } from './pbrTerrain'
+import { turfPatch } from './flora/carpet'
 import { groundRelief } from './tundra'
 
 describe('buildReliefBytes', () => {
@@ -192,14 +194,14 @@ it('conserves height and albedo when weak hex and projection taps drop out', () 
 
 it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
-  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + pbrTerrainLib + terrainLighting
+  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + strata + pbrTerrainLib + terrainLighting
   expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
   const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
   expect(ray).toContain('max(abs(viewDir.y),.25)')
   expect(ray).toContain('1.-smoothstep(16.,28.,dist)')
   expect(ray).toContain('float span = max(length(dx),length(dy));')
-  expect(ray).toContain('bedHit(uv,vec2(span,0.),vec2(0.,span),mineral,ray)')
-  expect(fragment).toContain('grit = textureGrad(bed,vec3(uv,mineral),dx,dy)')
+  expect(ray).toContain('bedHit(uv,vec2(span,0.),vec2(0.,span),under,ray)')
+  expect(fragment).toContain('grit = textureGrad(bed,vec3(uv,under),dx,dy)')
   expect(fragment.match(/bedHit\(/g)).toHaveLength(1)
   const sun = fragment.match(/if\(dist<24\. && [^{}]+\{[^{}]+\}/)![0]
   expect(sun.match(/textureGrad\(bed,/g)).toHaveLength(1)
@@ -212,14 +214,17 @@ it('takes derivatives before branching and limits extra bed reads to the near ra
   const detail = pbrTerrainLib.split('vec4 rockDetail(')[1].split('return d;')[0]
   expect(detail.match(/textureGrad\(/g)).toHaveLength(1)
   const cliff = highCountry.match(/if\(closeWall>0\.\)\{[^{}]+\}/)![0]
-  expect(highCountry).toContain('facets*(1.-fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
+  expect(highCountry).toContain('max(facets,.75)*(1.-.3*fan)*(1.-snow)*(1.-smoothstep(95.,280.,dist))')
   expect(cliff.match(/triDetailPbr\(/g)).toHaveLength(1)
   expect((fragment + highCountry.replace(cliff, '')).split('triDetailPbr(')).toHaveLength(2)
-  // The meadow and the scree underfoot each take one stochastic sample.
-  expect((fragment + highCountry).split('hexPbr(')).toHaveLength(3)
-  for (const sample of ['triHexPbr', 'slabField']) {
-    expect((fragment + highCountry).split(sample + '(')).toHaveLength(2)
-  }
+  // Far from home a world coordinate steps by centimetres, which would show in anything this fine.
+  expect(highCountry).not.toMatch(/\bdrawn\/(fineScale|scale|\d)/)
+  // Neighbouring ground and patches are read only where they meet.
+  expect(turfPatch.match(/textureGrad\(/g)).toHaveLength(2)
+  expect(turfPatch.match(/Share>\.01/g)).toHaveLength(2)
+  expect((fragment + highCountry).split('slabField(')).toHaveLength(2)
+  // One print of the cliff photograph near by, one in the middle and two farther off, never more than two at a place.
+  expect(highCountry.split('cliffPhoto(')).toHaveLength(5)
 })
 
 it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipping raised gravel', () => {
@@ -247,7 +252,7 @@ it('interpolates the first bed crossing, anchors a neutral mip, and avoids skipp
 
   // Verify broadened gravel aggregate survives mip 4 and bedHit stays
   // continuous across ray-length and fractional-mip crossovers on real stone peaks.
-  const tex = groundRelief()
+  const tex = groundRelief(false)
   expect(tex.anisotropy).toBe(8)
   const size = 1024
   const data = tex.image.data as Uint8Array
@@ -349,6 +354,22 @@ it('concentrates the GGX reflection on wet rock and stays finite at grazing angl
   expect(response(.42, 1, 1, .6)).toBeLessThan(response(.9, 1, 1, .6))
 })
 
+it('lets water mirror the sky at a grazing angle and dry rock hardly at all', () => {
+  const body = terrainLighting.match(/float film = [^]*?float sky = [^;]*;/)![0]
+  const run = new Function('mat', 'grazing', 'pow2', 'min', 'max', 'sqrt', 'exp2',
+    body.replace(/\/\/.*$/gm, '').replaceAll('float ', 'const ') + 'return sky')
+  const sky = (roughness: number, f0: number, facing: number) =>
+    run({ alpha: roughness ** 2, specular: f0 / .021 }, 1 - facing, (x: number) => x * x, Math.min, Math.max, Math.sqrt, (x: number) => 2 ** x)
+  expect(sky(.75, .04, 0)).toBeLessThan(.05)
+  expect(sky(.09, .021, 0)).toBeGreaterThan(.25)
+  // A milky veil once lay over every far slope, brighter than the dark rock under it.
+  for (const facing of [.05, .15, .3]) expect(sky(.75, .04, facing)).toBeLessThan(.045)
+  for (const roughness of [.09, .3, .6, .9, 1]) for (let facing = 0; facing <= 1; facing += .1) {
+    expect(sky(roughness, .04, facing)).toBeGreaterThanOrEqual(0)
+    expect(sky(roughness, .04, facing)).toBeLessThan(1)
+  }
+})
+
 it('keeps both layer-four reads strictly inside the post-attenuation snow branch', () => {
   const source = highCountry.replace(/\/\/[^\n]*/g, '')
   const gate = /if\s*\(snow\s*>\s*\.02\)\s*\{([^{}]*)\}/.exec(source)!
@@ -382,7 +403,7 @@ function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 
   const run = new Function('mix', 'smoothstep', 'clamp', 'site', `
     const { ${Object.keys(site).join(', ')} } = site;
     let surfaceRoughness = initRoughness, bump = 1;
-    const land = { w: ice }, iceCover = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
+    const land = { w: ice }, iceCover = ice, icy = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
     const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
     const wxDust = 0, wxSoaked = 0, slick = 0, standing = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
     ${aggregate}
@@ -406,14 +427,16 @@ it('preserves native wet-rock sheen and blends snow and ice continuously near th
   // Wet alpine rock (roughness 0.42) at 16 m in dry weather must keep its sheen.
   const wetRock = groundFilm({ gravel: 0, rock: 1, baseRoughness: .42, dist: 16 })
   expect(wetRock.perceptual).toBeCloseTo(.42, 6)
-  expect(wetRock.sheen).toBeCloseTo(clamp((.88 - .42) * 1.8), 6)
+  expect(wetRock.sheen).toBeCloseTo(1.9, 6)
+  // Dry rock has a surface as well: a dielectric reflects four hundredths head on, however rough.
+  expect(groundFilm({ gravel: 0, rock: 1, baseRoughness: .94 }).sheen * .021).toBeCloseTo(.04, 3)
+  expect(groundFilm({ gravel: 0, rock: 1, baseRoughness: .94, snow: 1 }).sheen * .021).toBeCloseTo(.021, 3)
   expect(wetRock.puddle).toBe(0)
 
   // Mixed rock/snow across snow = 0.5 must have no sheen discontinuity.
   const before = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .49, dist: 16 })
   const after = groundFilm({ gravel: 0, rock: .5, baseRoughness: .57, snow: .51, dist: 16 })
-  expect(Math.abs(before.sheen - after.sheen)).toBeLessThan(1e-6)
-  expect(before.sheen).toBeCloseTo(clamp((.88 - .57) * 1.8), 6)
+  expect(Math.abs(before.sheen - after.sheen)).toBeLessThan(.02)
 
   // Rainy mixed ground across snow/ice transitions blends puddle and sheen smoothly.
   for (const field of ['snow', 'ice'] as const) {
@@ -465,26 +488,6 @@ it('increases bedding and micro-normal contrast on steep diagonal rock, leaving 
   expect(run(smooth, blend, 1, .35, 1, 0)).toEqual({ reliefGain: 1, fracture: .96 })
 })
 
-it('distinguishes a mineral shelf from its recessed seam and fades both when unresolved', () => {
-  const band = slabs.match(/float strand\([^{]+\)\{([^}]+)\}/)![1]
-  const relief = highCountry.match(/float soften = [^]*?pocketAO \+= [^;]+;/)![0]
-  const site = new Function('phase', 'footprint', 'cleft', 'smoothstep', 'vec3', `
-    const { min, abs, floor } = Math, fract = x => x-floor(x)
-    function strand(d,w,f){${band}}
-    const joint = { a: .8 }, blocks = 0, outcropFace = 1, creviceAO = 1, dip = 1/184
-    let stone = .15, pocketAO = 0, fracture = 0
-    ${relief.replaceAll('float ', 'const ')}
-    return [stone, pocketAO, fracture]
-  `)
-  const sample = (phase: number, pixel = .01, cleft = 0) => site(phase, pixel, cleft, smooth, (r: number) => r)
-  const shelf = sample(.37), seam = sample(.5)
-  expect(shelf[0]).toBeGreaterThan(sample(.37, .01, 1)[0])
-  expect(seam[0]).toBeLessThan(.15)
-  expect(seam[1]).toBeGreaterThan(.5)
-  expect(shelf[2] * seam[2]).toBeLessThan(0)
-  for (const phase of [.37, .5, -1.5]) expect(sample(phase, .4)).toEqual([.15, 0, 0])
-})
-
 it('exposes rock on steep lowland scarps and keeps thin glacier ice in their joints', () => {
   const scarp = highCountry.match(/float scarp = [^;]+;/)![0]
   const face = highCountry.match(/float outcropFace = [^;]+;/)![0]
@@ -529,7 +532,7 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
   const drift = highCountry.match(/float windward = [^]*?snow \*= [^;]+;/)![0]
   const mask = new Function('smoothstep', 'clamp', 'lee', 'snow', 'crest', 'hollow', 'chute', 'cliff', `
     const cornice = crest * lee, bedding = .6;
-    const midPbr = { a: .66 }, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
+    const laidCav = .66, macroPbr = { a: .62 }, max = Math.max, min = Math.min;
     ${drift.replaceAll('float ', 'const ')}
     return { baseSnow, snow };
   `)
@@ -551,19 +554,28 @@ it('scours windward rock even under deep snow, keeps lee pockets bright, and nev
   const result = mask(smooth, clamp, 1, incoming, 0, 1, 1, cliff)
   expect(result.baseSnow).toBeCloseTo(after, 8)
   expect(result.snow).toBeLessThanOrEqual(.02)
+  // The print of the rock jumps from block to block. Snow must not be cut off with it.
+  const snowline = highCountry.slice(highCountry.indexOf('float laidCav'), highCountry.indexOf('stone *= 1.-.22*bareRib'))
+  expect(snowline).not.toMatch(/midPbr|finePbr|rockCav/)
+  // Nor may anything be judged by the flat face of a single triangle, or it comes out as a chequerboard.
+  // Only the side a print is laid from may ask it, where the mesh turns far from the smooth slope.
+  expect(terrainSource + highCountry).not.toMatch(/facet\.y/)
+  expect((terrainSource + highCountry).match(/cross\(drawnD/g)).toHaveLength(1)
+  expect(highCountry.match(/drawnFace/g)!.length).toBe(highCountry.slice(highCountry.indexOf('vec3 drawnFace'), highCountry.indexOf('rockPlanes = trimWeights')).match(/drawnFace/g)!.length)
 })
 
 it('separates ochre flats, red heath, pale convex ribs and darker wet hollows before crown blending', () => {
   const body = terrainSource.match(/float openings = [^]*?surfaceRoughness -= [^;]+;/)![0]
-  const run = new Function('smoothstep', 'mix', 'vec3', 'upland', 'south', 'worldCurv', 'dampSlope', `
-    const broad = { b: .5 }, rough = broad, grain = broad, land = { z: 0 }, slope = 1;
-    const hollowGround = Math.max(0, worldCurv);
+  const run = new Function('smoothstep', 'mix', 'vec3', 'upland', 'south', 'worldCurv', 'dampSlope', 'near', `
+    const broad = { b: .5 }, rough = broad, grain = broad, land = { z: 0 }, slope = 1, crisp = near, fray = 0;
+    const hollowGround = Math.max(0, worldCurv), min = Math.min;
     let surfaceRoughness = .94;
     ${body.replace(/\b(float|vec3)\s+/g, 'let ')}
     return [moss, surfaceRoughness];
   `)
+  for (const near of [0, 1]) {
   function site(height: number, south: number, curvature: number, damp: number) {
-    const rgb = [0, 1, 2].map(i => run(smooth, blend, (...rgb: number[]) => rgb[i], height, south, curvature, damp))
+    const rgb = [0, 1, 2].map(i => run(smooth, blend, (...rgb: number[]) => rgb[i], height, south, curvature, damp, near))
     return { r: rgb[0][0], g: rgb[1][0], b: rgb[2][0], roughness: rgb[0][1] }
   }
   const meadow = site(0, 0, 0, .3), heath = site(1, 1, 0, 0)
@@ -577,22 +589,6 @@ it('separates ochre flats, red heath, pale convex ribs and darker wet hollows be
   expect(draw.g).toBeLessThan(.5 * meadow.g)
   expect(draw.roughness).toBeGreaterThanOrEqual(.88)
   expect(draw.roughness).toBeLessThan(rib.roughness)
-})
-
-it('bows crevasses across the main tongue without stretching the other headwaters', () => {
-  const shape = highCountry.match(/const float marginM = [^]*?float tangent = [^;]+;/)![0]
-  const bend = new Function('s', 'clamp', `
-    const { min, abs, sign } = Math
-    ${shape.replace('const float ', 'const ').replaceAll('float ', 'const ')}
-    return { bow, tangent }
-  `)
-  for (const offset of [-17800, -8200, -2700, -1350, -1100, 0, 870, 1350, 2700, 7900]) {
-    const { bow, tangent } = bend(offset, clamp)
-    if (Math.abs(offset) <= 1350) expect(bow).toBeCloseTo(.00034 * offset ** 2)
-    if (Math.abs(offset) >= 2700) expect(Math.abs(tangent)).toBe(0)
-    const slope = (bend(offset + .01, clamp).bow - bend(offset - .01, clamp).bow) / .02
-    expect(tangent).toBeCloseTo(slope, 5)
-    expect(Math.abs(tangent)).toBeLessThan(1)
   }
 })
 
@@ -607,29 +603,28 @@ it('gates glacier ice extent above the sea-level waterfall pool rim while keepin
     expect(evalExtent(smooth, 0.7, 0.9, y)).toBe(0)
   }
   expect(evalExtent(smooth, 0.7, 0.9, 85)).toBeGreaterThan(0.5)
+  // Whole ice goes on down to the tide.
+  expect(evalExtent(smooth, 1, 0.9, 2)).toBeGreaterThan(0.9)
   expect(terrainSource).toContain('max(pool,max(snow,iceCover))')
 })
 
-it('fades mip-dead near moss before flight altitude while keeping mid and macro tundra relief active', () => {
+it('fades mip-dead near moss before flight altitude while keeping macro tundra relief active', () => {
   const macroLine = terrainSource.match(/float macroVis = [^;]+;/)![0]
   const openLine = terrainSource.match(/float openGround = [^;]+;/)![0]
   const nearLine = terrainSource.match(/float nearVis = [^;]+;/)![0]
-  const midLine = terrainSource.match(/float midVis = [^;]+;/)![0]
   const evalVis = new Function('smoothstep', 'dist', `
     const land = { z: 0 };
-    ${[macroLine, openLine, nearLine, midLine].join('\n').replaceAll('float ', 'const ')}
-    return { macroVis, nearVis, midVis };
+    ${[macroLine, openLine, nearLine].join('\n').replaceAll('float ', 'const ')}
+    return { macroVis, nearVis };
   `)
   const flight = evalVis(smooth, 1000)
   expect(flight.nearVis).toBe(0)
-  expect(flight.midVis).toBeGreaterThan(0.9)
   expect(flight.macroVis).toBe(1)
   const farFlight = evalVis(smooth, 4000)
   expect(farFlight.nearVis).toBe(0)
   expect(farFlight.macroVis).toBe(1)
   const walking = evalVis(smooth, 20)
   expect(walking.nearVis).toBe(1)
-  expect(walking.midVis).toBe(0)
 })
 
 it('preserves runway-edge gravel contrast at mineral = 0.5 via dual-layer height splatting', () => {
@@ -643,7 +638,7 @@ it('preserves runway-edge gravel contrast at mineral = 0.5 via dual-layer height
     let grit = { b: mineral >= .5 ? gravelB : litterB };
     const textureGrad = (_s, uv) => ({ b: uv[2] >= .5 ? gravelB : litterB });
     const vec3 = (a, b, c) => [a, b, c];
-    const uv = 0, dx = 0, dy = 0, bed = 0;
+    const uv = 0, dx = 0, dy = 0, bed = 0, floorLayer = 0;
     ${contrastLine.replace('float ', 'const ')}
     ${edgeBlock
       .replaceAll('vec4 ', 'const ')

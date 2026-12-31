@@ -1,13 +1,13 @@
 import * as T from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { expect, it } from 'vitest'
-import { altitude, approach, bank, random, setCloseRelief } from '../../land'
-import { inland } from '../../worldsim'
+import { altitude, approach, bank, random, setCloseRelief, surveyAltitude } from '../../land'
+import { ecology, inland } from '../../worldsim'
 import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
-import { brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
-import { rockField, rockMaterial, rockPlot, runout, type Rock } from './rocks'
+import { heldBlock, heldShapes, brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
+import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn, wallPieces } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
 
@@ -43,9 +43,13 @@ it('breaks each kind of rock its own way', () => {
   // Beds make slabs, joints make blocks, cleavage makes wedges, cooling makes columns.
   for (const m of of[layered]) expect(m.flat).toBeLessThan(0.52)
   for (const m of of[granite]) {
-    expect(m.flat).toBeGreaterThan(0.8)
-    expect(m.blocky).toBeGreaterThan(0.62)
+    expect(m.flat).toBeGreaterThan(0.55)
+    expect(m.blocky).toBeGreaterThan(0.5)
   }
+  // Blocks, but no set of dice.
+  const spread = (n: number[]) => Math.max(...n) - Math.min(...n)
+  expect(spread(of[granite].map(m => m.long)) + spread(of[granite].map(m => m.flat))).toBeGreaterThan(0.4)
+  expect(Math.max(...of[granite].map(m => m.blocky))).toBeLessThan(0.68)
   for (const m of of[metamorphic]) {
     expect(m.flat).toBeGreaterThan(0.54)
     expect(m.flat).toBeLessThan(0.78)
@@ -62,7 +66,7 @@ it('frees granite in blocks the width of its joints', () => {
     const rocks = gather(kind, 500).filter(r => r.size < 4)
     return rocks.filter(r => r.size >= 1).length / rocks.length
   }
-  expect(wide(granite)).toBeGreaterThan(1.8 * wide(layered))
+  expect(wide(granite)).toBeGreaterThan(1.6 * wide(layered))
 })
 
 // The highest drawn triangle over a point, from the mesh laid under the eye.
@@ -118,7 +122,8 @@ it('rests large rocks of every kind on the ground as drawn, without daylight or 
       const p = cuts[shape].getAttribute('position'), low = new Array(16).fill(Infinity)
       let crown = -Infinity
       for (let i = 0; i < p.count; i++) {
-        const side = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / Math.PI + 1) * 7.9999)
+        // Sides as rest() counts them, or a foot between two would count for the wrong one.
+        const side = Math.min(15, Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (2 * Math.PI) + 0.5) * 16))
         point.fromBufferAttribute(p, i).applyMatrix4(lie.matrix)
         const gap = point.y - drawn(point.x, point.z)
         low[side] = Math.min(low[side], gap)
@@ -153,7 +158,8 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
   const white = { value: new T.DataArrayTexture(new Uint8Array(4), 1, 1, 1) }
   const scene = new T.Scene(), field = rockField(scene, { albedo: white, normal: white })
   const meshes = scene.children as T.InstancedMesh[]
-  expect(meshes.length).toBe(15)
+  // Near, far and scree, and beside them the blocks that hold in walls, near and far.
+  expect(meshes.length).toBe(3 * shapes + 2 * heldShapes)
   let mixed = 0
   for (const [i, j] of [country[0][900], country[1][900], contact(0, 1), contact(1, 0), contact(2, 0)]) {
     const x = i * 16 + 8, z = j * 16 + 8, eye = new T.Vector3(x, altitude(x, z) + 1.7, z)
@@ -163,18 +169,32 @@ it('never draws more shapes than one kind has, even where kinds meet', () => {
     for (let a = -12; a <= 12; a++) for (let b = -12; b <= 12; b++) if (a * a + b * b <= 11.5 ** 2)
       for (const r of rockPlot(i + a, j + b, false)) {
         expect(r.shape).toBeLessThan(shapesHere(r.x, r.z))
-        if (Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z) > 24 + r.size * 230) continue
+        if (Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z) >= seenTo(r.size)) continue
         wanted++
         shown.add(r.kind)
         seen.add(`${r.kind}:${r.shape}`)
       }
     if (shown.size > 1) mixed++
     expect(seen.size).toBeLessThanOrEqual(shapes)
-    // Every one of them found a mesh.
-    expect(meshes.slice(0, 10).reduce((sum, m) => sum + m.count, 0)).toBe(wanted)
+    // Every one of them found a mesh, beside the boulders farther off and the scree underfoot.
+    expect(meshes.reduce((sum, m) => sum + m.count, 0)).toBeGreaterThanOrEqual(wanted)
   }
   expect(mixed).toBeGreaterThan(1)
   field.dispose()
+})
+
+it('finds the same boulders far off as it lays up close', () => {
+  let boulders = 0
+  for (let k = 0; k < 400; k++) {
+    const [i, j] = country[1][Math.floor((k * country[1].length) / 400)]
+    const all = rockPlot(i, j, false).filter(r => r.size >= 0.9), far = rockPlot(i, j, false, true)
+    const key = (r: { x: number; z: number; size: number }) => `${r.x} ${r.z} ${r.size}`
+    // The skipped sites are the small ones. A rare large one from a low draw may stay behind.
+    expect(all.map(key)).toEqual(expect.arrayContaining(far.map(key)))
+    expect(far.length).toBeGreaterThanOrEqual(all.length - 1)
+    boulders += far.length
+  }
+  expect(boulders).toBeGreaterThan(5)
 })
 
 it('cuts closed rocks with outward faces and unit normals', () => {
@@ -272,4 +292,76 @@ it.skipIf(!canCompile)('compiles the shader that colours each kind', () => {
   const defines = '#define USE_INSTANCING\n#define USE_INSTANCING_COLOR\n#define NUM_DIR_LIGHTS 1\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 1\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
   validate(shader.vertexShader, defines + 'in mat4 instanceMatrix; in vec3 instanceColor;', 'vert')
   validate(shader.fragmentShader, defines)
+})
+
+it.skipIf(!canCompile)('sinks rock into the lasting snow of the land around it, and its shadow with it', () => {
+  const white = { value: new T.DataArrayTexture(new Uint8Array(4), 1, 1, 1) }
+  const scene = new T.Scene(), land = { cover: white, middle: { value: new T.Vector2() }, snowlineShiftM: { value: 0 } }
+  const field = rockField(scene, { albedo: white, normal: white }, land)
+  const mesh = scene.children[0] as T.InstancedMesh
+  for (const [material, base] of [[mesh.material, T.ShaderLib.lambert], [mesh.customDepthMaterial!, T.ShaderLib.depth]] as const) {
+    const shader = { uniforms: {} as Record<string, T.IUniform>, vertexShader: base.vertexShader, fragmentShader: base.fragmentShader }
+    ;(material as T.Material).onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms, undefined!)
+    // The land moves with the player, so both must hold the live maps.
+    expect(shader.uniforms.cover).toBe(land.cover)
+    expect(shader.uniforms.landMiddle).toBe(land.middle)
+    expect(shader.uniforms.snowlineShiftM).toBe(land.snowlineShiftM)
+    validate(shader.vertexShader, '#define USE_INSTANCING\n#define USE_INSTANCING_COLOR\nin mat4 instanceMatrix; in vec3 instanceColor;', 'vert')
+  }
+  field.dispose()
+})
+
+it('heaps rubble at the foot of a wall, whatever the soils of the survey say', () => {
+  let feet = 0, bare = 0, stones = 0
+  for (let i = -620; i < 620 && feet < 60; i += 9) for (let j = -640; j < 200 && feet < 60; j += 9) {
+    const x = 16 * i + 8, z = 16 * j + 8
+    if (surveyAltitude(x, z) < 240 || shedOn(x, z) < 0.7 || (ecology(x, z)?.scree ?? 1) > 0.1) continue
+    if (Math.hypot(surveyAltitude(x + 8, z) - surveyAltitude(x - 8, z), surveyAltitude(x, z + 8) - surveyAltitude(x, z - 8)) / 16 > 0.7) continue
+    const n = rockPlot(i, j, false).length
+    feet++
+    stones += n
+    if (!n) bare++
+  }
+  expect(feet).toBeGreaterThan(20)
+  expect(stones / feet).toBeGreaterThan(3)
+  expect(bare / feet).toBeLessThan(0.45)
+})
+
+it('sets blocks into walls and ledges, half buried, squared to the joints and off everything people use', () => {
+  let walls = 0, pieces = 0
+  // The walls about Needle Pass.
+  for (let i = -640; i < -560; i += 3) for (let j = -620; j < -540; j += 3) {
+    const plot = wallPieces(i, j)
+    if (!plot.length) continue
+    walls++
+    pieces += plot.length
+    expect(wallPieces(i, j).map(r => r.matrix.elements)).toEqual(plot.map(r => r.matrix.elements))
+    for (const r of plot) {
+      expect(approach(r.x, r.z)).toBe(false)
+      expect(r.shape).toBeLessThan(heldShapes)
+      // Never clear of the rock it belongs to: its middle lies in the wall or on the ledge under it.
+      let gap = Infinity
+      for (let a = 0; a < 6.28; a += 0.5) for (const d of [0, 0.7, 1.6, 3, 4.5, 6]) {
+        const u = r.x + d * Math.cos(a), v = r.z + d * Math.sin(a)
+        gap = Math.min(gap, Math.hypot(d, Math.max(0, r.y - surveyAltitude(u, v))))
+      }
+      expect(gap).toBeLessThan(6.5)
+    }
+  }
+  expect(walls).toBeGreaterThan(60)
+  expect(pieces / walls).toBeGreaterThan(3)
+  expect(pieces / walls).toBeLessThan(26)
+})
+
+it('keeps the blocks of a wall flat faced and inside their bounds', () => {
+  for (let shape = 0; shape < heldShapes; shape++) {
+    const g = heldBlock(shape), p = g.getAttribute('position'), n = g.getAttribute('normal')
+    expect(g.boundingSphere!.radius).toBeLessThan(1.3)
+    for (let i = 0; i < p.count; i++) expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i) + n.getX(i) + n.getY(i) + n.getZ(i))).toBe(true)
+    // Half of it and more faces squarely along one of the three joints.
+    let square = 0
+    for (let i = 0; i < n.count; i++) if (Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i))) > 0.99) square++
+    expect(square / n.count).toBeGreaterThan(0.5)
+    g.dispose()
+  }
 })

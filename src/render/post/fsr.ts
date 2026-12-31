@@ -19,11 +19,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-/** Off until it has been timed: ?up=fsr. */
-export const fsrUpscale = typeof location !== 'undefined' && new URLSearchParams(location.search).get('up') === 'fsr'
+/**
+ * The usual way to finish the picture. It reads the world once a pixel where the older way read it
+ * five to seven times and smoothed every edge a second time after multisampling. ?up=plain compares.
+ */
+export const fsrUpscale = typeof location === 'undefined' || new URLSearchParams(location.search).get('up') !== 'plain'
 
 /** RCAS strength, exp2(−0.2 stops). */
 export const SHARPNESS = 0.87
+/** The same for a picture that was never enlarged. It has lost nothing, and more makes leaves sparkle. */
+export const NATIVE_SHARPNESS = 0.45
 
 /** GLSL of floats, tested as it stands. */
 export const fsrMaths = /* glsl */ `
@@ -115,5 +120,10 @@ export const rcas = /* glsl */ `
     vec3 lo = min(min(b, d), min(f, h)), hi = max(max(b, d), max(f, h));
     float lobe = max(rcasLobe(lo.r, hi.r), max(rcasLobe(lo.g, hi.g), rcasLobe(lo.b, hi.b)));
     lobe = max(-.1875, min(lobe, 0.)) * sharpness;
+    // A lone bright or dark speck is what makes far trees and grass sparkle. Lift those half as much.
+    vec3 lumaOf = vec3(.5, 1., .5);
+    float eL = dot(e, lumaOf), ringLow = dot(lo, lumaOf), ringHigh = dot(hi, lumaOf);
+    float speck = abs(dot(b + d + f + h, .25 * lumaOf) - eL) / max(max(ringHigh, eL) - min(ringLow, eL), 1e-4);
+    lobe *= 1. - .5 * min(speck, 1.);
     gl_FragColor = vec4((lobe * (b + d + f + h) + e) / (4. * lobe + 1.), 1.);
   }`

@@ -4,7 +4,6 @@ import { presets } from '../../weather/atmosphere'
 import { sampleFront, type Observation, type Observe } from '../../weather/fronts'
 import { chatter, skyAt, type Chatter } from '../chatter'
 import { at, daylight } from '../clock'
-import type { Work } from '../economy'
 import { placesFrom, type Place } from '../places'
 import { rng } from '../rng'
 
@@ -18,8 +17,8 @@ const weather = (at: Partial<Record<string, Partial<Observation>>> = {}, all: Pa
   (p) => ({ ...fair, ...all, ...at[(p as Place).name] })
 
 // Many independent calls under the same weather, as the game makes them a minute apart.
-function calls(observe: Observe, minutes = noon, squawk: boolean | readonly Work[] = false, n = 600) {
-  return Array.from({ length: n }, (_, i) => chatter(rng(i * 7919 + 11), places, minutes, observe, [], squawk))
+function calls(observe: Observe, minutes = noon, n = 600) {
+  return Array.from({ length: n }, (_, i) => chatter(rng(i * 7919 + 11), places, minutes, observe))
 }
 const topic = (list: Chatter[], t: string) => list.filter((c) => c.key.startsWith(t + ':'))
 const texts = (list: Chatter[]) => list.map((c) => c.text)
@@ -58,17 +57,16 @@ describe('weather on the radio', () => {
   it('talks carb heat and soft wet snow when it is wet near freezing', () => {
     const slush = calls(weather({ 'Spruce Creek': { snow: 0.7, rain: 0, temperatureC: 0 }, 'Otter Bar': { snow: 0.7, rain: 0, temperatureC: -1 } }))
     const ice = texts(topic(slush, 'ice'))
-    expect(ice).toContain('Kid, Hank. Wet and right around freezing. Pull the carb heat before you need it, not after.')
     expect(ice.some((t) => /landed Otter Bar\. Wet snow on the strip\. It's soft, keep the tail light\./.test(t))).toBe(true)
     const carb = texts(topic(calls(weather({ Tamarack: { rain: 0.6, temperatureC: 6 } })), 'ice'))
     expect(carb).toContain("Picked up some carb ice coming past Tamarack. Carb heat cleared it. It's that kind of day.")
     expect(topic(calls(weather()), 'ice')).toEqual([])
   })
 
-  it('counts down the light at dusk and sees the northern lights on a clear night', () => {
+  it('reports low light at dusk and sees the northern lights on a clear night', () => {
     const day = 3, { sunset } = daylight(at(day, 0))
     const dusk = texts(topic(calls(weather(), at(day, sunset - 0.25)), 'dusk'))
-    expect(dusk).toContain("Two Alpha Kilo, base. Sun's down in about fifteen minutes. Just saying.")
+    expect(dusk).toContain("Long shadows in the valley already. I'm getting down while I can still see the bars.")
     const night = calls(weather(), at(day, 23.5))
     expect(texts(topic(night, 'aurora'))).toContain('Anybody still up, look north. Lights are going pretty good tonight.')
     expect(topic(calls(weather(), noon), 'aurora')).toEqual([])
@@ -78,27 +76,11 @@ describe('weather on the radio', () => {
   it('notices whether the pass is closing in or lifting', () => {
     const closing = texts(topic(calls(weather({ 'Needle Pass': { trend: 'deteriorating' } })), 'trend'))
     expect(closing).toContain('Anybody been through the pass in the last hour? ... Yeah, I turned around at the glacier. It is going down fast.')
-    expect(closing).toContain("Two Alpha Kilo, base. Flight Service says Needle Pass is getting worse. Keep an out, hon.")
+    expect(closing).toContain('Pilot report, Needle Pass. Conditions deteriorating. Ceilings lowering.')
     const lifting = texts(topic(calls(weather({ 'Needle Pass': { trend: 'improving' } })), 'trend'))
     expect(lifting).toContain("It's lifting at Needle Pass. I can see the far side now.")
     expect(lifting.some((t) => /worse|going down/.test(t))).toBe(false)
     expect(topic(calls(weather()), 'trend')).toEqual([])
-  })
-})
-
-describe('Hank on the radio', () => {
-  it('names what is on the squawk sheet, and only that', () => {
-    const hank = topic(calls(weather(), noon, ['plugs', 'fuel-sump']), 'hank')
-    const keys = new Set(hank.map((c) => c.key))
-    expect(keys).toEqual(new Set(['hank:squawk', 'hank:plugs', 'hank:fuel-sump']))
-    expect(hank.every((c) => c.speaker === 'hank' && c.from === 'base')).toBe(true)
-    expect(texts(hank)).toContain('Kid, Hank. That mag drop on the run-up was more than I like. Probably a fouled plug. Lean it on the ground and bring it by.')
-  })
-
-  it('keeps the old yes-or-no squawk working, and stays off the air with a clean sheet', () => {
-    expect(new Set(topic(calls(weather(), noon, true), 'hank').map((c) => c.key))).toEqual(new Set(['hank:squawk']))
-    expect(topic(calls(weather(), noon, false), 'hank')).toEqual([])
-    expect(topic(calls(weather(), noon, []), 'hank')).toEqual([])
   })
 })
 
@@ -108,7 +90,7 @@ describe('chatter', () => {
       const recent: string[] = [], out: Chatter[] = []
       for (let i = 0; i < 400; i++) {
         const minutes = noon + i * 2
-        const c = chatter(rng(i), places, minutes, (p, t) => sampleFront(1997, t, p.x, p.z, p.y), [], ['battery'], new Set(), recent)
+        const c = chatter(rng(i), places, minutes, (p, t) => sampleFront(1997, t, p.x, p.z, p.y), recent)
         expect(recent).not.toContain(c.key)
         if (recent.length) expect(c.key.split(':')[0]).not.toBe(recent.at(-1)!.split(':')[0])
         recent.push(c.key)
@@ -125,7 +107,7 @@ describe('chatter', () => {
   it('joins each line with blanks from parts that say exactly the line', () => {
     const words = (s: string) => s.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean)
     const stormy = weather({ 'Needle Pass': { windX: 12, gusts: 6, trend: 'deteriorating' }, 'Loon Lake': { visibilityM: 800, ceilingM: 60 }, Tamarack: { rain: 0.6, temperatureC: 6 } })
-    const all = [...calls(stormy), ...calls(stormy, at(3, 23.5), ['plugs'])]
+    const all = [...calls(stormy), ...calls(stormy, at(3, 23.5))]
     const joined = all.filter((c) => c.parts)
     expect(joined.length).toBeGreaterThan(100)
     for (const c of joined) expect(words(c.parts!.join(' '))).toEqual(words(c.text))
@@ -134,16 +116,16 @@ describe('chatter', () => {
   })
 
   it('copes with no places and with weather it cannot read', () => {
-    expect(chatter(rng(1), [], noon, weather(), [], true)).toMatchObject({ speaker: 'marge', from: 'base' })
+    expect(chatter(rng(1), [], noon, weather())).toMatchObject({ speaker: 'fss', from: 'sky' })
     const broken = weather({}, { windX: NaN, windZ: Infinity, gusts: NaN, visibilityM: NaN, ceilingM: NaN, temperatureC: NaN, rain: NaN, trend: undefined as never })
-    for (const c of calls(broken, noon, true, 200)) expect(c.text).not.toMatch(/NaN|undefined|Infinity/)
+    for (const c of calls(broken, noon, 200)) expect(c.text).not.toMatch(/NaN|undefined|Infinity/)
   })
 
   it('does not report fair skies in haze and never claims false visibility miles', () => {
     const hazy = weather({}, { visibilityM: 6563, cover: 0.2, windX: 2, windZ: 1, rain: 0, snow: 0 })
-    expect(topic(calls(hazy, noon, false, 300), 'fair')).toEqual([])
+    expect(topic(calls(hazy, noon, 300), 'fair')).toEqual([])
     const crisp = weather({}, { visibilityM: 15000, cover: 0.1, windX: 2, windZ: 1, rain: 0, snow: 0 })
-    const fairCalls = topic(calls(crisp, noon, false, 300), 'fair')
+    const fairCalls = topic(calls(crisp, noon, 300), 'fair')
     expect(fairCalls.length).toBeGreaterThan(0)
     for (const c of fairCalls) expect(c.text).not.toMatch(/fifty miles/i)
   })

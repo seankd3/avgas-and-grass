@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { clearOf, townGap } from '../clearings'
 import { approach, barren, localPoint, strips, surveyAltitude, surveyLimit } from '../land'
 import { ecology } from '../env/ecology'
-import { inland, region, wayGap } from '../worldsim'
+import { inland, towns as all, wayGap } from '../worldsim'
 import { corners, overlap, solid } from './solid'
 import { landOn, open, patchOf, raise, type Raised } from './village/raise'
 
-const towns = region!.towns, streets = towns.flatMap(t => t.streets)
+// Those near home. tests/whole.test.ts travels to the rest.
+const towns = all.filter(t => Math.max(Math.abs(t.x), Math.abs(t.z)) < surveyLimit)
+const streets = towns.flatMap(t => t.streets)
 const orderOf = (id: number) => {
   const patch = patchOf(streets[id])
   for (let j = 0; j < patch.side; j++)
@@ -89,6 +91,12 @@ describe('towns', () => {
       expect(Math.abs(ground.ground(p.x, p.z) - surveyAltitude(p.x, p.z)), `${p.x}, ${p.z}`).toBeLessThan(0.3)
     const built = structuredClone(raise(order)) as Raised
     expect(built.clusters.length).toBeGreaterThan(3)
+    // What leans on the houses is solid too, close by one and never as large.
+    expect(built.loose.length).toBeGreaterThan(10)
+    for (const o of built.loose) {
+      expect(o.h).toBeLessThan(1.4)
+      expect(Math.min(...order.street.lots.filter(l => l.building).map(l => Math.hypot(l.building!.x - o.x, l.building!.z - o.z)))).toBeLessThan(24)
+    }
     const { center } = order.street, y = surveyAltitude(center.x, center.z)
     let triangles = 0
     for (const { pieces } of [{ pieces: built.shell }, ...built.clusters]) {

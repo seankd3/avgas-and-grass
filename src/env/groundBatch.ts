@@ -9,7 +9,7 @@ import {
   random,
   smooth,
   stripDistance,
-  strips,
+  stripsBy,
 } from '../land'
 import { trailGap } from '../wildlife/trails'
 import { clearFootprint } from './alpine/footprint'
@@ -17,6 +17,7 @@ import { driftwood, type Timber } from './driftwood'
 import { nearSupply } from '../places/settlements'
 import { dressShore, lakeMargin } from './water/lakeMargin'
 import { ecology, inland, runoff } from '../worldsim'
+import { soilless } from './ecology'
 import { dryPlant } from './flora/clearance'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
@@ -37,7 +38,7 @@ function terrainMeshY(x: number, z: number, node = altitude) {
 // One ground-matched micro-terrain piece. `rim` is the visible foot that
 // meets the terrain line, `skirt` the buried ring beneath it.
 export type MicroPiece = {
-  kind: 'cobble' | 'shingle' | 'hummock' | 'root'
+  kind: 'cobble' | 'shingle' | 'root'
   x: number
   y: number
   z: number
@@ -51,8 +52,8 @@ type Tint = readonly [number, number, number]
 const mix = (a: Tint, b: Tint, t: number): Tint =>
   [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 // Muted linear earth albedos calibrated for the unlit understory batch so
-// mounds blend with shaded tundra and forest floor rather than glowing.
-const moss: Tint = [0.044, 0.066, 0.024], sedge: Tint = [0.098, 0.072, 0.032],
+// mounds blend with the shaded forest floor rather than glowing.
+const moss: Tint = [0.044, 0.066, 0.024],
   lichen: Tint = [0.108, 0.112, 0.084], feather: Tint = [0.038, 0.056, 0.024],
   peat: Tint = [0.022, 0.020, 0.016], humus: Tint = [0.046, 0.035, 0.023]
 const sides = 7
@@ -62,6 +63,8 @@ function riverBar(x: number, z: number) {
   const bare = ecology(x, z)?.scree ?? 0
   return bare > 0.35 && runoff(x, z)!.area > 300 ? smooth(0.35, 0.9, bare) : 0
 }
+// How far the crowns close overhead, from the survey where there is one.
+const crowns = (x: number, z: number) => ecology(x, z)?.canopy ?? canopy(x, z)
 const along = (x: number, z: number) => runoff(x, z)?.angle ?? 0
 
 export function groundBatch(left: number, top: number, size: number, pieces?: MicroPiece[]) {
@@ -72,7 +75,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     uv: number[] = [],
     indices: number[] = []
   const color = new T.Color()
-  const pads = strips.filter(
+  const pads = stripsBy(left, top).filter(
     (s) =>
       !s.staked &&
       Math.abs(s.x - left - size / 2) < size / 2 + 430 &&
@@ -198,7 +201,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const d = bank(x, z)
     if (d < 0 || apron(x, z) < 4 || pads.some((s) => stripDistance(s, x, z) < 8)) continue
     const y = altitude(x, z)
-    const high = y > 575
+    const high = y > 575 && soilless(y, ecology(x, z)?.scree, 575)
     if (y < 0.08 || (high && !fall)) continue
     const shore = margin?.(x, z, d)
     if (!shore) {
@@ -227,13 +230,15 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     apron(u, v) > 7 &&
     !barren(u, v) &&
     !pads.some((s) => stripDistance(s, u, v) < 18)
-  for (let k = 0; k < 28 && vertexCount() < 54000; k++) {
+  // Old forest is strewn with timber, so try more often where the trees close.
+  const littered = [.25, .75].some(u => [.25, .75].some(v => crowns(left + u * size, top + v * size) > .4))
+  for (let k = 0; k < (littered ? 84 : 28) && vertexCount() < 54000; k++) {
     const x = left + propRng() * size
     const z = top + propRng() * size
     if (!propSafe(x, z)) continue
     const y = altitude(x, z)
     if (y < 1.6 || y > 430) continue
-    if (propRng() < 0.58) {
+    if (propRng() < 0.58 && k < 28) {
       const r = 0.62 + propRng() * 0.78
       if (!brokenStone(sink, propRng, x, z, r)) continue
       erratics.push({ x, z, r })
@@ -246,7 +251,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         const cr = 0.16 + propRng() * 0.28
         if (propSafe(u, v)) scatterStone(sink, propRng, u, v, cr, 'cobble')
       }
-    } else if (y < 360 && bank(x, z) > 6 && canopy(x, z) > 0.12) {
+    } else if (y < 360 && bank(x, z) > 6 && crowns(x, z) > 0.12) {
       const a = propRng() * Math.PI * 2
       const len = 3.2 + propRng() * 3.4
       const dx = Math.cos(a) * len
@@ -354,7 +359,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
   }
   // A closed, outward-wound mound: irregular organic crown, flank, a rim
   // seated on the 2 m mesh along each edge, and a dark peat skirt beneath it.
-  function mound(kind: 'hummock' | 'root', cx: number, cz: number, angle: number,
+  function mound(cx: number, cz: number, angle: number,
     rx: number, rz: number, h: number, tints: readonly Tint[], value: number, draw: () => number) {
     const turn = Array.from({ length: sides }, () => draw()), swell = turn.map(() => draw())
     const lean = draw()
@@ -435,54 +440,33 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     }
     if (pieces) {
       const span = (ring: number) => Array.from({ length: sides }, (_, k) => v0 + 1 + ring * sides + k)
-      record(kind, cx, meshY(cx, cz), cz, v0, i0, span(2), span(3))
+      record('root', cx, meshY(cx, cz), cz, v0, i0, span(2), span(3))
     }
   }
-  // Frost-heave hummock fields in open tundra and along muskeg margins, and
-  // moss-covered root flares on forest benches, below the barren rock line.
+  // Moss-covered root flares on forest benches. Frost heaves the open tundra in src/env/close.
   const heave = random(Math.imul(left, 62989) ^ Math.imul(top, 24697) ^ 2381)
   for (let k = 0; k < 44; k++) {
     const x = left + heave() * size, z = top + heave() * size, roll = heave()
-    const y = altitude(x, z)
-    if (y < 2 || y > 540 || bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
+    const eco = ecology(x, z), woods = eco ? eco.canopy : canopy(x, z), y = altitude(x, z)
+    if (woods <= 0.35 || roll > 0.06 + 0.12 * woods || y < 2 || y > 540) continue
+    if (bank(x, z) < 9 || apron(x, z) < 9 || !open(x, z, 20) || barren(x, z)) continue
     const gx = (altitude(x + 1.5, z) - altitude(x - 1.5, z)) / 3
     const gz = (altitude(x, z + 1.5) - altitude(x, z - 1.5)) / 3
     const grade = Math.hypot(gx, gz)
-    if (grade > 0.34) continue
-    const eco = ecology(x, z)
-    const woods = eco ? eco.canopy : canopy(x, z), wet = eco ? eco.wetness : 0
     // Saturated flats belong to the muskeg pools, not their margins.
-    if (wet > 0.75 && grade < 0.08) continue
-    const forest = woods > 0.35
-    const tundra = eco
-      ? clamp(eco.tussock + 0.6 * eco.permafrost + 0.4 * eco.heath + 0.3 * wet)
-      : smooth(0.3, 0.75, noise(x / 31 + 9, z / 27 - 4))
-    const chance = forest ? (grade < 0.22 ? 0.06 + 0.12 * woods : 0) : tundra * (1 - woods)
-    if (roll > chance) continue
+    if (grade >= 0.22 || (eco && eco.wetness > 0.75 && grade < 0.08)) continue
     const invN = 1 / Math.hypot(gx, 1, gz)
     const aspect = clamp(shade(-gx * invN, invN, -gz * invN) / shade(0, 1, 0), 0.58, 1.05)
     const base = heave() * Math.PI * 2, value = (0.74 + 0.22 * heave()) * aspect, bloom = heave()
-    if (forest) {
-      // A rotted stump hump with radial root flares under the feather moss.
-      const crown = mix(mix(feather, moss, 0.55), lichen, 0.12 * bloom)
-      const tints = [crown, feather, mix(humus, feather, 0.3), mix(peat, humus, 0.25)]
-      const hump = 0.28 + 0.14 * heave()
-      mound('root', x, z, base, hump, hump * 0.85, 0.14 + 0.07 * heave(), tints, value, heave)
-      for (let j = 0, n = 3 + Math.floor(heave() * 3); j < n; j++) {
-        const a = base + (j + 0.4 * (heave() - 0.5)) * 2 * Math.PI / n, dist = 0.55 + 0.3 * heave()
-        const rx = 0.38 + 0.18 * heave(), rz = rx * (0.4 + 0.14 * heave()), h = 0.085 + 0.05 * heave()
-        mound('root', x + Math.cos(a) * dist, z + Math.sin(a) * dist, a, rx, rz, h, tints, value, heave)
-      }
-    } else {
-      // Low frost-heave earth pillows: muted moss, sedge and wet peat seams.
-      const tints = [mix(mix(moss, sedge, 0.55), lichen, 0.35 * bloom), mix(peat, moss, 0.55), mix(peat, humus, 0.45), peat]
-      for (let j = 0, n = 4 + Math.floor(heave() * 6); j < n; j++) {
-        const a = base + j * 2.39996, dist = 0.95 * Math.sqrt(j + 0.35)
-        const rx = 0.28 + 0.3 * heave() ** 1.25, rz = rx * (0.76 + 0.22 * heave())
-        const h = Math.min(0.18, 0.085 + 0.07 * (rx - 0.28) / 0.3 + 0.025 * heave())
-        mound('hummock', x + Math.cos(a) * dist, z + Math.sin(a) * dist, heave() * Math.PI,
-          rx, rz, h, tints, value * (1.35 + 0.3 * heave()), heave)
-      }
+    // A rotted stump hump with radial root flares under the feather moss.
+    const crown = mix(mix(feather, moss, 0.55), lichen, 0.12 * bloom)
+    const tints = [crown, feather, mix(humus, feather, 0.3), mix(peat, humus, 0.25)]
+    const hump = 0.28 + 0.14 * heave()
+    mound(x, z, base, hump, hump * 0.85, 0.14 + 0.07 * heave(), tints, value, heave)
+    for (let j = 0, n = 3 + Math.floor(heave() * 3); j < n; j++) {
+      const a = base + (j + 0.4 * (heave() - 0.5)) * 2 * Math.PI / n, dist = 0.55 + 0.3 * heave()
+      const rx = 0.38 + 0.18 * heave(), rz = rx * (0.4 + 0.14 * heave()), h = 0.085 + 0.05 * heave()
+      mound(x + Math.cos(a) * dist, z + Math.sin(a) * dist, a, rx, rz, h, tints, value, heave)
     }
   }
   function gravelBar(x: number, y: number, z: number) {
@@ -559,7 +543,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     // Keep the brush RNG stream identical to baseline so talus blocks never shift unrelated plants.
     const rocked = !!(fallen && fall(x, y, z))
     const riparian = 1 - smooth(9, 35, d)
-    const woods = canopy(x, z)
+    const woods = crowns(x, z)
     const boulderRoll = rng()
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
@@ -571,8 +555,13 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
       dwarf = !willow && patch > 0.53
     const tile = willow || dwarf ? 2 : rng() < 0.18 ? 3 : 1
     const h = (0.42 + rng() ** 1.45 * 1.63) * (1 + 0.92 * riparian) * (1 - smooth(280, 620, y))
-    color.setHex(willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6)
-    color.multiplyScalar(0.55 + rng() * 0.81)
+      // Wind and frost shear the bushes of open tundra to knee height.
+      * (1 - 0.6 * (ecology(x, z)?.permafrost ?? 0) * (1 - smooth(0.1, 0.4, woods)))
+    const value = 0.55 + rng() * 0.81
+    // Grass wears the tones of the tussocks below. Any paler, it glows beside them.
+    const dye = (kind: number) => color.setHex(kind === 1 ? value > 0.95 ? 0x8f8557 : 0x74804d
+      : willow ? 0xbbbca8 : dwarf ? 0xe3c694 : 0xd6cba6).multiplyScalar(value)
+    dye(tile)
     if (!rocked) brush(x, y - 0.11, z, h, tile)
     else advance(4)
     const cluster = Math.floor(rng() * 1.83 + patch * 3.5 * riparian)
@@ -581,7 +570,9 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
         v = z + rng() * 5.2 - 2.6
       const sh = h * (0.37 + rng() * 0.52)
       // Mix grass skirts and young shoots through each copse.
-      if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, j === 1 ? 1 : tile)
+      const kind = j === 1 ? 1 : tile
+      dye(kind)
+      if (!rocked) brush(u, altitude(u, v) - 0.09, v, sh, kind)
       else advance(4)
     }
   }
@@ -607,7 +598,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const y = altitude(x, z)
     if (y < 1.2 || y > 460) continue
     if (Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) > 0.85) continue
-    const woods = canopy(x, z)
+    const woods = crowns(x, z)
     const chance = woods > 0.05
       ? 0.55 + 0.35 * smooth(0.05, 0.45, woods)
       : y < 220

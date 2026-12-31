@@ -26,6 +26,33 @@ const { ecology: simulated } = land as typeof land & {
   ecology?: (x: number, z: number) => Watershed | undefined
 }
 
+/** Rise over run past which no tree keeps its hold. Coastal forest climbs slopes of 45 degrees. */
+export const steepest = 1.12
+
+/** No tree grows higher than this anywhere on the map, in metres. */
+export const lastTree = 1150
+// Where the simulated forest gives out, by how far south a place lies: below these heights
+// stand 98 of 100 trees. tests/treeline.test.ts measures it on the land that ships.
+const lines = [[-145e3, 600], [-115e3, 735], [-92e3, 810], [-50e3, 900], [-17e3, 990]] as const
+/** Height of the last trees at a place, in metres. The higher towards it, the more stunted they stand. */
+export function timberline(z: number) {
+  let k = 1
+  while (k < lines.length - 1 && z > lines[k][0]) k++
+  const [a, low] = lines[k - 1], [b, high] = lines[k]
+  return low + (high - low) * clamp((z - a) / (b - a))
+}
+/** How far a place is up towards its last trees: 0 in the valleys, 1 where they end. */
+export const exposure = (y: number, z: number) => smooth(0.66, 1, y / timberline(z))
+
+/** No plant grows higher than this anywhere on the map, in metres. */
+export const lastSoil = 1500
+/**
+ * Whether the ground is too bare for plants, as the simulation left it. The
+ * ground shader goes by the same share of scree. Where nothing was simulated,
+ * `guess` is the height at which soil gives out.
+ */
+export const soilless = (y: number, scree: number | undefined, guess: number) => scree === undefined ? y > guess : y > lastSoil || scree > 0.62
+
 export function ecology(
   x: number,
   z: number,
@@ -34,12 +61,10 @@ export function ecology(
   slope = 0,
   south = 0,
 ): Ecology {
-  const limit = 310 + noise(x / 205 + 3, z / 173) * 115
-  const high = smooth(limit - 135, limit, y)
   const cleared = approach(x, z)
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
-    : smooth(5, 18, shore) * smooth(1.2, 4, y) * (1 - smooth(0.47, 0.76, slope))
+    : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))
   // Trees and brush are cut back a little from a road or a yard.
   const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
   const sim = simulated?.(x, z)
@@ -47,8 +72,7 @@ export function ecology(
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar
     const weight = trees > 0 ? 1 / trees : 0
     const brush = suitable / Math.max(1, sim.willow + sim.alder)
-    // Wind and snow end the forest before the cold alone would.
-    const canopy = sim.canopy * (1 - smooth(440, 590, y + 90 * (noise(x / 205 + 3, z / 173) - 0.5)))
+    const { canopy } = sim, high = exposure(y + 90 * (noise(x / 205 + 3, z / 173) - 0.5), z)
     return {
       canopy: canopy * suitable,
       clearing: cleared ? canopy * habitat : 0,
@@ -62,6 +86,8 @@ export function ecology(
       alder: sim.alder * brush,
     }
   }
+  const limit = 310 + noise(x / 205 + 3, z / 173) * 115
+  const high = smooth(limit - 135, limit, y)
   const potential = habitat * (1 - high) * (1 - smooth(10300, 15500, x) * smooth(1200, 6800, z))
   const cover = cleared ? 0 : potential
   const patch = noise(x / 57, z / 44)

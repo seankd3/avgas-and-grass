@@ -1,5 +1,6 @@
 import { altitude, clamp, noise, smooth } from '../land'
 import { townGap } from '../clearings'
+import { region } from '../worldsim'
 
 // How the land sorts what falls on it. Wind strips the crests and the slopes that face it and
 // drops the snow in hollows, behind crests and against buildings. Water runs off the slopes and
@@ -20,9 +21,18 @@ const side = 128, spot = (i: number, j: number) => (i & side - 1) * side + (j & 
 const named = (i: number, j: number) => (i + 0x200000) * 0x400000 + j + 0x200000
 const heightFor = new Float64Array(side * side).fill(NaN), heights = new Float64Array(side * side)
 const lieFor = new Float64Array(side * side).fill(NaN), kept = new Float64Array(3 * side * side)
+let worked = region
+/** Points beyond the detailed land were guessed from the chart, so nothing worked out before it came may stay. */
+function fresh() {
+  if (worked === region) return
+  worked = region
+  heightFor.fill(NaN)
+  lieFor.fill(NaN)
+}
 
 /** The ground at one of the points. */
 export function height(i: number, j: number) {
+  fresh()
   const k = spot(i, j), name = named(i, j)
   if (heightFor[k] !== name) {
     heights[k] = altitude(i * pitch, j * pitch)
@@ -44,6 +54,7 @@ function node(i: number, j: number) {
 
 /** The lie of the land at a point, eased between the four worked-out points around it. */
 export function lieAt(x: number, z: number, out: Lie = [0, 0, 0]) {
+  fresh()
   const i = Math.floor(x / pitch), j = Math.floor(z / pitch), u = x / pitch - i, v = z / pitch - j
   const a = node(i, j)
   const b = u ? node(i + 1, j) : a, c = v ? node(i, j + 1) : a, d = u && v ? node(i + 1, j + 1) : u ? b : c

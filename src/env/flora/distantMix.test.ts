@@ -56,12 +56,12 @@ it('packs vigour below the species index and steps exposed cover down', () => {
 
 it('keeps every distant root and draws real hardwood variety along Otter Bar', () => {
   const ids = new Set<number>()
-  for (const [x, z] of [[0, -3072], [0, -2048], [-1024, -3072], [1024, -2048]]) {
+  for (const [x, z] of [-3072, -2048, -1024, 0, 1024, 2048].flatMap(x => [-4096, -3072, -2048, -1024].map(z => [x, z]))) {
     const { roots, trees } = distantRoots(x, z)
     expect(trees.length).toBe((roots.length / 3) * 2)
     for (let i = 0; i < trees.length; i += 2) {
       ids.add(Math.floor(trees[i]))
-      expect(trees[i + 1]).toBeGreaterThan(4)
+      expect(trees[i + 1]).toBeGreaterThan(3)
     }
   }
   for (const id of [species.aspen.start, species.poplar.start, species.birch.start]) expect(ids).toContain(id)

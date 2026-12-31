@@ -247,77 +247,6 @@ export const pbrTerrainLib = /* glsl */ `
     q += dot(q, q.yzx + 33.33);
     return fract((q.xxy + q.yzz) * q.zyx);
   }
-
-  void hexTap(vec2 uv, vec2 dx, vec2 dy, vec2 cell, float layer, float w,
-              inout vec4 alb, inout vec2 normXY){
-    if(w <= 0.) return;
-    vec3 h = pbrHash(cell);
-    float ang = h.z * 6.2831853;
-    float c = cos(ang), s = sin(ang);
-    mat2 rot = mat2(c, s, -s, c);
-    vec2 ruv = rot * uv + h.xy;
-    vec2 rdx = rot * dx;
-    vec2 rdy = rot * dy;
-    vec4 a = textureGrad(pbrAlbedo, vec3(ruv, layer), rdx, rdy);
-    vec4 n = textureGrad(pbrNormal, vec3(ruv, layer), rdx, rdy);
-    // nor_gl has +R right (+u) and +G up-image (-v when flipY=false).
-    vec2 tn = photoNormal(n.rg,layer);
-    normXY += w * (tn * rot);
-    alb += w * a;
-  }
-
-  // Samples albedo (rgb) + cavity (a) and tangent normal (normXY) on a 2D plane
-  // with seamless stochastic hex-tiling.
-  vec4 hexPbr(vec2 uv, vec2 dx, vec2 dy, float layer, out vec2 normXY){
-    // Skew into triangular/hexagonal lattice (Burley / Mikkelsen).
-    vec2 sk = mat2(1., 0., -.57735027, 1.15470054) * (uv * 1.7320508);
-    vec2 id = floor(sk);
-    vec2 f = fract(sk);
-    vec3 bw = vec3(0.);
-    vec2 v1, v2, v3;
-    if(f.x > f.y){
-      v1 = id; v2 = id + vec2(1., 0.); v3 = id + vec2(1., 1.);
-      bw = vec3(1. - f.x, f.x - f.y, f.y);
-    }else{
-      v1 = id; v2 = id + vec2(0., 1.); v3 = id + vec2(1., 1.);
-      bw = vec3(1. - f.y, f.y - f.x, f.x);
-    }
-    // Sharpen weights (pow6) so ~65% of pixels skip the weakest hex tap cleanly.
-    bw = max(bw, vec3(0.));
-    bw *= bw;
-    bw = bw * bw * bw;
-    bw = trimWeights(bw,.025);
-    vec4 alb = vec4(0.);
-    normXY = vec2(0.);
-    hexTap(uv, dx, dy, v1, layer, bw.x, alb, normXY);
-    hexTap(uv, dx, dy, v2, layer, bw.y, alb, normXY);
-    hexTap(uv, dx, dy, v3, layer, bw.z, alb, normXY);
-    return alb;
-  }
-
-  // Triplanar stochastic hex-tiling with world-space normal gradient output.
-  // Drops negligible axes via sharpened weights w so flat/cardinal slopes only
-  // evaluate 1-2 planes.
-  vec4 triHexPbr(vec3 q, vec3 dqx, vec3 dqy, vec3 w, float layer, out vec3 grad){
-    vec4 alb = vec4(0.);
-    grad = vec3(0.);
-    if(w.x > 0.){
-      vec2 n;
-      alb += w.x * hexPbr(q.zy, dqx.zy, dqy.zy, layer, n);
-      grad += w.x * vec3(0., n.y, n.x);
-    }
-    if(w.y > 0.){
-      vec2 n;
-      alb += w.y * hexPbr(q.xz, dqx.xz, dqy.xz, layer, n);
-      grad += w.y * vec3(n.x, 0., n.y);
-    }
-    if(w.z > 0.){
-      vec2 n;
-      alb += w.z * hexPbr(q.xy, dqx.xy, dqy.xy, layer, n);
-      grad += w.z * vec3(n.x, n.y, 0.);
-    }
-    return alb;
-  }
 `
 
 // The alpine chunk owns the triplanar samples. Resolve both masks there,
@@ -332,10 +261,15 @@ export const highCountry = alpine.replace(alpineCompositeAnchor, `
     float farSplat = 1.-smoothstep(4500.,11000.,dist);
     float rockFade = mix(.85*farSplat, 1., nearGround);
     float rockBias = mix(.35*(rough.b - .5) - .28*crownWeight, -(groundHeight - .5), nearGround);
+    // Turf shows between stones, but never in holes through the snow on top of them.
+    float whole = smoothstep(.36,.64,rock+.3*(grain.b-.5));
     rock = heightSplat(rock, stoneRise + rockBias, rockFade);
+    rock = mix(rock, whole, nearGround*smoothstep(.1,.5,snow));
     rockBase = rock;
-    float snowFade = mix(.92*farSplat, 1., nearGround);
-    snow = heightSplat(snow, .22*hollow - stoneRise, snowFade);
+    // Close to, thin snow lies over the grain of a rock and only loose stones break it.
+    float snowFade = mix(.92*farSplat, mix(.3,1.,screeNear), nearGround);
+    // Only loose stones are large enough to stand out of it one by one.
+    snow = heightSplat(snow, .22*hollow - geoRise - mix(.1,.55,screeNear)*(grit.b - .5)*nearGround, snowFade);
     if(dist<28.){
       groundHeight = mix(groundHeight,rockCav-.15,rock);
     }
@@ -380,7 +314,7 @@ export const terrainLighting = /* glsl */ `
       float nh = saturate(dot(n,halfDir));
       // Schlick for the water/ice film (F0 about .02).
       float edge = 1.-saturate(dot(v,halfDir));
-      fresnel = mat.specular*(.021+.979*edge*pow2(pow2(edge)));
+      fresnel = .021*mat.specular+.979*min(1.,mat.specular)*edge*pow2(pow2(edge));
       reflected.directSpecular += flux*(fresnel*terrainGGX(mat.alpha,nl,nv,nh)*smoothstep(0.,.12,nv));
     }
     reflected.directDiffuse += flux*mat.diffuseColor*(1.-fresnel);
@@ -391,7 +325,12 @@ export const terrainLighting = /* glsl */ `
     // Broad sky reflection is driven by live hemisphere irradiance, so
     // glancing ice and wet shingle go dark with the rest of the valley.
     float grazing = 1.-saturate(dot(n,v));
-    float sky = mat.specular*(1.-mat.alpha)*(.021+.28*pow2(pow2(grazing)));
+    float film = (1.-mat.alpha)*(.021*mat.specular+.28*min(1.,mat.specular)*pow2(pow2(grazing)));
+    // A rough face hides most of its own grazing reflection. This is Karis's fit to the
+    // reflection of an even sky (Physically Based Shading on Mobile, 2014).
+    float coarse = sqrt(mat.alpha), smoothed = 1.-coarse;
+    float edgeOn = min(smoothed*smoothed,exp2(-9.28*(1.-grazing)))*smoothed+.0425-.0275*coarse;
+    float sky = min(film,.021*mat.specular*(1.04-.572*coarse-1.04*edgeOn)+max(0.,1.04*edgeOn-.04+.022*coarse)*min(1.,mat.specular));
     vec3 flux = irradiance*RECIPROCAL_PI;
     reflected.indirectDiffuse += flux*mat.diffuseColor*(1.-sky);
     reflected.indirectSpecular += flux*sky;

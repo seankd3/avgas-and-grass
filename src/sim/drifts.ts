@@ -1,9 +1,9 @@
 import type { Vector3 } from 'three'
-import { altitude, apron, clamp, localPoint, noise, runway, smooth, stripDistance, strips, type Strip } from '../land'
+import { altitude, apron, clamp, localPoint, noise, runway, smooth, stripDistance, stripsBy, type Strip } from '../land'
 import { townGap } from '../clearings'
 import type { Solid } from '../places/solid'
 import type { Obstacles } from '../world'
-import { ecology, wayGap } from '../worldsim'
+import { ecology, landAt, region, wayGap } from '../worldsim'
 
 // Where moving snow comes to rest. Behind anything that breaks the wind it settles in a long
 // tapering tail, and just ahead of it the wind digs a hollow and drops a low lip further out.
@@ -11,13 +11,13 @@ import { ecology, wayGap } from '../worldsim'
 // boots and the picture (src/fx/tracks/mounds.ts) all read these shapes.
 
 /** People live by these strips and keep the snow graded down. Out on the bars, passes and glaciers it lies as it fell. */
-const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port'])
+const kept = new Set(['base', 'outpost', 'village', 'mine', 'lodge', 'homestead', 'port', 'river town', 'arctic village', 'gold camp'])
 /** What the plough leaves behind it, m. */
 export const graded = 0.05
 /** The way into the yard, at the middle of every strip's left side: half its width and how far in it is cleared, m. */
 const yard = { half: 14, deep: 10 }
 /** Whether the plough comes here. */
-export const ploughed = (x: number, z: number) => apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '') || strips.some(s => {
+export const ploughed = (x: number, z: number) => apron(x, z) < 0 || kept.has(runway(x, z)?.type ?? '') || stripsBy(x, z).some(s => {
   if (s.staked || !kept.has(s.type)) return false
   const dx = x - s.x, dz = z - s.z, out = -(dx * s.cos + dz * s.sin) - s.width / 2
   return out >= 0 && out < yard.deep && Math.abs(dz * s.cos - dx * s.sin) < yard.half
@@ -235,6 +235,8 @@ export class Drifts {
     const key = s.name + side
     let bank = this.banks.get(key)
     if (bank) return bank
+    // Its shape follows the ground beside the strip, so it waits until that land is here.
+    if (region && !landAt(s.x, s.z)) return
     const n = Math.floor(s.length / bankStep) + 1, open = new Uint8Array(n)
     for (let i = 0; i < n; i++) open[i] = +this.clearHere(s, side, (i + 0.5) * bankStep - s.length / 2)
     const share = new Float32Array(n)
@@ -259,7 +261,7 @@ export class Drifts {
   banked(x: number, z: number) {
     const height = bankHeight(this.snow.fresh)
     if (!height) return 0
-    for (const s of strips) {
+    for (const s of stripsBy(x, z)) {
       const dx = x - s.x, dz = z - s.z, across = dx * s.cos + dz * s.sin, out = Math.abs(across) - s.width / 2
       if (out <= 0 || out >= bankWide || stripDistance(s, x, z) > bankWide) continue
       const bank = this.bank(s, Math.sign(across))

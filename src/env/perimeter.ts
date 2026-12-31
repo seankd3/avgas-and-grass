@@ -1,22 +1,22 @@
-import { noise, smooth, surveyLimit as limit } from '../land'
+import { detail, noise, smooth } from '../land'
 import { farCanopy } from '../worldsim'
 import { cells, patch, row } from './patch'
 
-// Only tiles wholly beyond the close survey can drop the near LOD.
+// Only tiles wholly beyond the detailed land can drop the near LOD.
 export function exteriorTile(x: number, z: number, size: number) {
-  return x >= limit || z >= limit || x + size <= -limit || z + size <= -limit
+  return detail(x + size / 2, z + size / 2) <= -size / 2
 }
 
 export function terrainPatch(x: number, z: number, size: number) {
   const tile = patch(x, z, size)
-  if (x >= -limit && z >= -limit && x + size <= limit && z + size <= limit) return tile
+  if (detail(x + size / 2, z + size / 2) >= size / 2) return tile
 
   // Use the material's existing canopy, hardwood and burn channels, also
   // on the skirts. The whole map says where forest grows.
   const { position, normal, biome, grove } = tile.attributes
   for (let k = 0; k < position.count; k++) {
     const u = position.getX(k), v = position.getZ(k)
-    if (Math.abs(u) <= limit && Math.abs(v) <= limit) continue
+    if (detail(u, v) >= 0) continue
     const y = position.getY(k) + (k < row * row ? 0 : size / cells * 2.5)
     const forest = farCanopy(u, v)
     if (y <= 2 || !forest) continue

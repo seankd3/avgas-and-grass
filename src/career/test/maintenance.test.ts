@@ -29,7 +29,7 @@ class Memory implements Storage {
   }
 }
 
-const make = (seed = 7) => new Career(places, freshState(seed), { altitude: flat, story: false })
+const make = (seed = 7) => new Career(places, freshState(seed), { altitude: flat })
 // Every system worn enough to show: fouled plugs (leaded on the left), a glazed belt, a sulfated
 // battery, water in the sumps and a part-blocked screen.
 const worn = (): SystemsWear => ({
@@ -54,12 +54,13 @@ describe('systems wear in the save', () => {
   })
   it('loads a version 3 save from before wear was kept as a healthy machine', () => {
     const old = JSON.parse(JSON.stringify(freshState(4)))
+    old.version = 3
     delete old.plane.wear
     const store = new Memory()
     store.setItem(saveKey, JSON.stringify(old))
     const back = load(store, 4)
     expect(back.note).toBe('loaded')
-    expect(back.state.version).toBe(3)
+    expect(back.state.version).toBe(4)
     expect(back.state.plane.wear).toEqual(healthy())
     expect(back.state.plane.airframe).toBe(old.plane.airframe)
   })
@@ -78,7 +79,7 @@ describe('systems wear in the save', () => {
   })
 })
 
-describe("Hank's squawk sheet", () => {
+describe("the squawk sheet", () => {
   it('lists every diagnosed system and nothing on a healthy one', () => {
     expect(squawks(delivered)).toEqual([])
     const plane: Condition = { ...delivered, wear: worn() }
@@ -120,7 +121,7 @@ describe("Hank's squawk sheet", () => {
       expect(c.repair(j)).toBe(false)
     }
     expect(c.state.plane.wear).toEqual({ ...healthy(), hours: 812 })
-    expect(c.state.ledger.at(-1)?.memo).toMatch(/^Hank: gascolator screen cleaned/)
+    expect(c.state.ledger.at(-1)?.memo).toMatch(/^Shop: gascolator screen cleaned/)
   })
   it('services every worn system at the 100-hour', () => {
     const c = make()
@@ -171,7 +172,7 @@ describe("Hank's squawk sheet", () => {
 })
 
 describe('drum fuel', () => {
-  it("comes clean from Hank's drums and brings water and dirt from the bush", () => {
+  it("comes clean from base drums and brings water and dirt from the bush", () => {
     const c = make()
     const systems = createSystems()
     machine.push(c, systems)
@@ -242,7 +243,7 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     // Charging a healthy flat battery is labor only ($48), not a $165 replacement.
     expect(workOrder(c.state.plane, 'battery')).toEqual({ cost: 48, hours: 1 })
     expect(machine.repair(c, 'battery', systems)).toBe(true)
-    expect(c.state.ledger.at(-1)?.memo).toBe('Hank: battery charged on the shop charger')
+    expect(c.state.ledger.at(-1)?.memo).toBe('Shop: battery charged on the shop charger')
     expect(systems.electrics.charge).toBeGreaterThan(200)
     expect(machine.repair(c, 'fuel-sump', systems)).toBe(true)
     expect(systems.fuel.water).toBe(0)
@@ -258,14 +259,14 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     machine.pull(c, systems)
     expect(save(store, c.state)).toBe(true)
 
-    const loaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const loaded = new Career(places, load(store, 99).state, { altitude: flat })
     const freshSys = createSystems()
     machine.push(loaded, freshSys)
     expect(freshSys.fuel.water).toBeCloseTo(0.02)
     expect(freshSys.electrics.charge).toBeCloseTo(37.98)
 
     // Career reset delivers a clean plane with dry fuel line and full battery.
-    const resetCareer = new Career(places, freshState(100), { altitude: flat, story: false })
+    const resetCareer = new Career(places, freshState(100), { altitude: flat })
     machine.push(resetCareer, freshSys)
     expect(freshSys.fuel.water).toBe(0)
     expect(freshSys.electrics.charge).toBeGreaterThan(200)
@@ -282,7 +283,7 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     expect(c.state.fuelL).toBeCloseTo(60.75)
     expect(save(store, c.state)).toBe(true)
 
-    const loaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const loaded = new Career(places, load(store, 99).state, { altitude: flat })
     const freshSys = createSystems()
     machine.push(loaded, freshSys)
     expect(freshSys.fuel.left).toBeCloseTo(18.5)
@@ -294,14 +295,14 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     freshSys.fuel.right = 94.5
     machine.pull(loaded, freshSys)
     expect(save(store, loaded.state)).toBe(true)
-    const lrLoaded = new Career(places, load(store, 99).state, { altitude: flat, story: false })
+    const lrLoaded = new Career(places, load(store, 99).state, { altitude: flat })
     const lrSys = createSystems()
     machine.push(lrLoaded, lrSys)
     expect(lrSys.fuel.left).toBeCloseTo(90)
     expect(lrSys.fuel.right).toBeCloseTo(94.5)
 
     // Career reset restores fresh starting fuel.
-    const resetCareer = new Career(places, freshState(100), { altitude: flat, story: false })
+    const resetCareer = new Career(places, freshState(100), { altitude: flat })
     machine.push(resetCareer, lrSys)
     expect(lrSys.fuel.left + lrSys.fuel.right).toBeCloseTo(resetCareer.state.fuelL)
   })
@@ -352,7 +353,7 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
     expect(calls.some((x) => x.text.includes('SPARK PLUGS') && x.text.includes('1.5 hrs'))).toBe(true)
   })
 
-  it('refuses to debit a stale squawk quote until Hank redraws the sheet, and resets live charge/line water via career.reset()', async () => {
+  it('refuses to debit a stale squawk quote until the sheet is refreshed, and resets live charge/line water via career.reset()', async () => {
     const T = await import('three')
     const { createCareer } = await import('../index')
     const { strips } = await import('../../land')
@@ -416,7 +417,7 @@ describe('Pass 1 regressions: annual priority, live charge/line water, persisten
       // Before the 2-second redraw fires, battery sulfation crosses 0.05 (raising inspection to $825).
       systems.wear.battery = 0.06
       const first = api.interact()
-      expect(first).toMatch(/updated the squawk sheet/i)
+      expect(first).toMatch(/squawk sheet updated/i)
       expect(api.money()).toBe(startMoney)
       // Signing again accepts the updated $825 quote.
       expect(api.interact()).toBeNull()

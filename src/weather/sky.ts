@@ -103,7 +103,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     // Roofs, timber and stone catch the snow on top (src/env/snowCover.ts).
     const solid: string | undefined = aircraft || noFog ? undefined : m.userData?.snowCap
     const key = (solid ? 'cap-' + solid + '-' : '') + (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
-      (unlit ? '-sky-fill' : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
+      (unlit ? '-sky-fill' : '') + (m.userData?.snowLoad ? '-load-' + m.userData.snowLoad : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')
     m.onBeforeCompile = function (shader, renderer) {
       prepare.call(this, shader, renderer)
@@ -170,7 +170,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
       if (m.alphaToCoverage) {
         shader.fragmentShader = foliageSnow + shader.fragmentShader.replace('#include <color_fragment>', `
           #include <color_fragment>
-          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x));
+          float wxLoad=max(wxSnow,.85*smoothstep(0.,.12,wxLying.x${m.userData.snowLoad ? '*' + m.userData.snowLoad : ''}));
           ${solid ? `if(${solid}) wxLoad=0.;` : ''}
           if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }
@@ -300,6 +300,7 @@ export function skyDome(
     wxFall: { value: new T.Vector4() },
     wxCloudShadow: { value: null as T.Texture | null },
     wxLandShade: { value: null as T.Texture | null },
+    wxLandMiddle: { value: new T.Vector2() },
     wxShadowOrigin: { value: new T.Vector4() },
     wxJitter: { value: 0 },
     wxPostCloud: { value: 0 },
@@ -313,6 +314,7 @@ export function skyDome(
     gain: uniforms.gain,
     wxCloudShadow: uniforms.wxCloudShadow,
     wxLandShade: uniforms.wxLandShade,
+    wxLandMiddle: uniforms.wxLandMiddle,
     wxShadowOrigin: uniforms.wxShadowOrigin,
     wxVolume: uniforms.wxVolume,
     wxField: uniforms.wxField,
@@ -354,7 +356,6 @@ export function skyDome(
     rainMap.update(renderer, camera.position, atmosphere.time, atmosphere.conditions.rain + atmosphere.conditions.snow > 0.002,
       y - Math.max(0, altitude(x, z)))
   })
-  volumetric.quarter = new URLSearchParams(globalThis.location?.search).get('clouds') === 'quarter'
   const sky = new T.Mesh(
     new T.SphereGeometry(26000, 32, 16),
     new T.ShaderMaterial({

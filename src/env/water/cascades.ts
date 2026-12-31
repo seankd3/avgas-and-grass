@@ -58,13 +58,13 @@ export function cascadeGeometry(source: Fall) {
   // A short leap has less air to sway in, so no strand folds back on itself.
   const sway = Math.min(1, source.reach / 30)
   const launch: number[] = []
-  function row(z: number, half: number, distance: number, wave: number) {
+  // The shallow feeder hugs its bed and gathers a little toward the lip. Any deeper,
+  // and from the pool its open end would stand up over the edge of the rock.
+  const deep = (z: number) => .48 + .27 * smooth(-24, 0, z)
+  function row(z: number, half: number, distance: number, wave: number, level = 0) {
     const start = positions.length / 3
     const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))
     const free = 4 * wave * (1 - wave)
-    // The shallow feeder hugs its bed. Water deepens over the last
-    // ledge, reaching the same launch height at the lip.
-    const depth = .48 + .97 * smooth(-24, 0, distance)
     for (let j = 0; j <= columns; j++) {
       const u = j / columns
       const drift = Math.sin(8 * wave + form.seed * 17 + 3 * u)
@@ -77,7 +77,7 @@ export function cascadeGeometry(source: Fall) {
       const bed = altitude(x, v)
       // The surveyed lip can be tens of metres below the authored rise.
       // Launch each strand from the final feeder vertex on its own lane.
-      if (!wave) launch[j] = bed + depth
+      if (!wave) launch[j] = level
       const drop = launch[j] * wave * wave
       const y = wave ? Math.max(bed + 0.3, launch[j] - drop) : launch[j]
       positions.push(x, y, v)
@@ -94,12 +94,22 @@ export function cascadeGeometry(source: Fall) {
   // The rope's feeder gathers in a short run above the notch, then pinches
   // into it. A cataract's feeder spreads out to meet its broad lip.
   const run = 40
+  // Water only ever runs down to the lip. Where its bed dips it stands level with what lies ahead.
+  const level: number[] = []
+  for (let i = 16, y = -Infinity; i >= 0; i--) {
+    const z = (-run * (16 - i)) / 16
+    for (const u of [-1.05, -0.5, 0, 0.5, 1.05]) {
+      const at = place(source, u * form.lip, z)
+      y = Math.max(y, altitude(at.x, at.z) + deep(z))
+    }
+    level[i] = y
+  }
   for (let i = 0; i <= 16; i++) {
     const t = i / 16
     const half = form.rope
       ? form.lip * (0.9 + 0.5 * smooth(0.3, 0.7, t) * smooth(0.99, 0.8, t) + 0.1 * smooth(0.86, 1, t))
       : form.lip * (0.6 + 0.4 * t ** 5)
-    row(-run * (1 - t), half, -run * (1 - t), 0)
+    row(-run * (1 - t), half, -run * (1 - t), 0, level[i])
   }
   // Equal steps in time. The authored drop sets the spread so the
   // landing positions remain registered to the pool shader.
@@ -251,16 +261,19 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // Broad surges pull finer filaments sideways as they accelerate.
         float sheet=air*(1.-rope);
         float strand=lane+air*(1.7+6.8*fall)*(profile-.5);
-        float streak=texture2D(field,vec2(strand/26.+form.z,phase*.12)).b;
+        // A rope is a few metres wide, too narrow for broad lanes to show in it.
+        // Finer ones keep it from falling as a flat slab.
+        float streak=texture2D(field,vec2(strand/mix(26.,2.4,rope)+form.z,phase*mix(.12,.47,rope))).b;
         // The last sample resolves individual white threads and the
         // gradient across them. Its mips soften the fine spray in flight.
         vec4 fibres=texture2D(field,vec2((strand+1.8*air*(streak-.5))/8.6-form.z,phase*.36));
         float grain=fibres.b;
+        float lace=mix(1.,smoothstep(.34,.68,.62*streak+.38*grain),rope*air);
         // The rope stays dense for its first tens of metres, then breaks
         // into comets and translucent veils that spread to the mesh edge.
         float frays=smoothstep(14.,80.,d);
         float core=lip*(.78+.22*exp(-max(d,0.)/8.))*(1.+.5*frays);
-        float rod=1.-smoothstep(.55*core,1.2*core,abs(across)+1.6*(streak-.5)*frays*core);
+        float rod=1.-smoothstep(.55*core,1.2*core,abs(across)+(1.6*(streak-.5)*frays+.42*(1.-lace))*core);
         rod*=1.-.6*frays*smoothstep(.48,.66,grain);
         float veil=frays*smoothstep(.42,.58,profile+.5*(streak-.5))*(1.-smoothstep(.55,1.,side));
         float ropeBody=d<0.?1.-smoothstep(.7,1.,side):max(rod,.9*veil);
@@ -271,13 +284,16 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // Short, steep steps aerate the upstream feeder too. The water
         // clears over flatter shelves and gathers again before the lip.
         vec3 n=normalize(sheetNormal);
+        // A sheet of spray has no thickness. Seen along itself it thins to nothing,
+        // where its folds would show as a flat pale board.
+        body*=mix(1.,smoothstep(.06,.62,abs(dot(n,normalize(cameraPosition-world)))),rope*air);
         float rapid=(1.-smoothstep(.79,.94,n.y))*(1.-smoothstep(-20.,0.,d));
         body*=mix(1.,(.46+.54*threads)*(1.-smoothstep(.36,.95,side+.61*(grain-.5))),rapid);
         float quick=smoothstep(-34.,0.,d);
         float stir=mix(.3*smoothstep(.6,.76,grain),smoothstep(.42,.7,grain+.5*(streak-.5)),quick);
         stir=mix(stir,.23+.68*threads,rapid);
         float white=mix(stir,clamp(.55+.9*(streak-.5)+.7*(grain-.5),0.,1.),air)*mix(1.,.3,smoothstep(-6.,0.,d)*(1.-air));
-        white=max(white,rope*air*max(.75*rod,.7*veil));
+        white=max(white,rope*air*max(.75*rod,.7*veil)*(.38+.62*lace));
         // Entrained air whitens the dense cores even at a distance where
         // the individual moving strands average out to the same midtone.
         float bubbles=sheet*ribs*(.48+.38*fall);
@@ -290,6 +306,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(above))+ambient(n.y,above))+.15*(1.-white)*skyLight;
         // As the falling sheet accelerates its optical thickness drops.
         // The thinnest strands dissolve into spray above the impact.
+        body*=mix(1.,.42+.58*lace,rope*(.35+.65*smoothstep(.3,1.,abs(across)/max(.1,core))));
         float thickness=mix(.86,(.47+.44*white)*(1.-.37*fall),air);
         thickness=mix(thickness,.68+.31*threads,bubbles);
         float alpha=body*thickness*smoothstep(-40.,-30.,d)*(1.-smoothstep(.87+.08*sheet,1.,fall));

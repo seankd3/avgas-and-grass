@@ -41,10 +41,10 @@ function open(species: keyof typeof row, fps = 60) {
 
 describe('animals on the real trails', () => {
   it('meet a walker who follows one, and keep to it', () => {
-    const t = trails!, land = { altitude, trails: t }
+    const t = trails!, land = { altitude, trails: t }, lines = Array.from({ length: t.count }, (_, k) => t.line(k)).filter(({ x, z }) => Math.hypot(x[0], z[0]) < 18000)
     // Where the first good herd or lone walker is already under way, on ground without a strip.
     let on = 0, cells = 0
-    for (const line of t.lines) {
+    for (const line of lines) {
       const k = line.x.length >> 1, x = line.x[k], z = line.z[k]
       if (runway(x, z)) continue
       cells++
@@ -54,7 +54,7 @@ describe('animals on the real trails', () => {
       for (const a of band) expect(off(t, a)).toBeLessThan(1.5)
     }
     expect(on).toBeGreaterThan(cells / 12)
-    const line = t.lines.find(({ x, z }) => {
+    const line = lines.find(({ x, z }) => {
       const k = x.length >> 1, band = populate(Math.floor(x[k] / cellSize), Math.floor(z[k] / cellSize), 18, land, () => true)
       return band[0]?.travel && x.length > 60
     })!

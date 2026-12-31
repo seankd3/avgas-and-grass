@@ -108,7 +108,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
-  barMoss = 0, wxSnow = 0, lying = 0, curvature = 0.8, slope = 1, exposure = 1 } = {}) {
+  barMoss = 0, wxSnow = 0, lying = 0, sheerFace = 0, curvature = 0.8, slope = 1, exposure = 1, grain = 0.5, dist = 100 } = {}) {
   const shadeScale = exposure
   const mixedMoss = moss + (tree - moss) * canopy
   const barOut = 0.25 * (1 - barMoss) + mixedMoss * barMoss
@@ -122,7 +122,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     's', 'clamp', 'smoothstep', 'mix', 'vec3', 'dot',
     `const { max, min } = Math;
      const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
-     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, slope,
+     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope, sheerFace,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}
      return { diffuse, wxDust };`,
@@ -132,6 +132,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       diffuse: soil * shadeScale,
       wxSnow,
       wxLying: { x: lying, y: 0 },
+      sheerFace,
       wxLain: { x: 0, y: 0, z: 0, w: 0 },
       wet: 0,
       pool: 0,
@@ -142,7 +143,10 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
       wxSun: { x: 0, y: 1, z: 0 },
       rough: { b: 0.5 },
       broad: { b: 0.5 },
-      grain: { b: 0.5 },
+      grain: { b: grain },
+      grit: { b: 0.5 },
+      cavity: 0,
+      dist,
       slope,
       snow: 0,
       land: { w: 0 },
@@ -235,6 +239,22 @@ it('loads sheltered benches gradually, scours ribs and lights the lee lip', () =
     expect(dust).toBeGreaterThanOrEqual(response({ flurry }).dust)
     previous = dust
   }
+})
+
+it('lays half a cover of snow in patches near by, and as an even tone far off', () => {
+  const thin = { rock: 1, lying: .1, slope: .65, curvature: 0 }
+  const [high, low] = [.8, .2].map(grain => compositeShader({ ...thin, grain }).wxDust)
+  expect(high).toBeGreaterThan(.9)
+  expect(low).toBeLessThan(.1)
+  const [a, b] = [.8, .2].map(grain => compositeShader({ ...thin, grain, dist: 6000 }).wxDust)
+  expect(Math.abs(a - b)).toBeLessThan(.1)
+  expect(a).toBeGreaterThan(.2)
+  expect(a).toBeLessThan(.8)
+})
+
+it('lets no fresh snow stand on a wall beside a level ledge', () => {
+  expect(compositeShader({ rock: 1, lying: .4, slope: 1 }).wxDust).toBeGreaterThan(.8)
+  expect(compositeShader({ rock: 1, lying: .4, slope: 1, sheerFace: 1 }).wxDust).toBe(0)
 })
 
 const mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'
@@ -355,7 +375,7 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     [80, '0,1,0', 12, 100, 9],     // open tundra
     [600, '1,0,0', 12, 100, 11],   // cliff
     [600, '1,1,1', 12, 100, 25],   // three projections
-    [1600, '0,1,0', 12, 100, 15],  // snow over scanned scree, two reads more
+    [1600, '0,1,0', 12, 100, 16],  // snow over scanned scree, two reads more, and its own grain
     [80, '0,1,0', 100, 100, 9],    // beyond bed, one read more for the scrub
     [600, '1,0,0', 2000, 100, 6],  // beyond fine detail
   ] as const
@@ -368,12 +388,13 @@ it('bounds terrain texture reads against b113962', ({ skip }) => {
     #define textureGrad(s,uv,dx,dy) sampleTap()
     #define textureLod(s,uv,lod) sampleTap()
     #define varying
-    ${source.slice(source.indexOf('varying vec4 species'), source.indexOf('#define LAMBERT'))}
+    const vec3 cameraPosition = vec3(0.);
+    ${source.slice(source.indexOf('varying float bluejoint'), source.indexOf('#define LAMBERT'))}
     void main(){
       uint i = gl_GlobalInvocationID.x;
       vec4 diffuseColor = vec4(1.);
       vec4 land = vec4(100.,100.,0.,0.), strip = vec4(0.), species = vec4(0.);
-      vec3 ground, up, vViewPosition;
+      vec3 ground, up, vViewPosition, toEye = vec3(0.);
       ${cases.map(([height, normal, distance, boundary], i) =>
         `if(i==${i}u){ ground=vec3(0.,${height}.,0.); up=vec3(${normal}); vViewPosition=vec3(0.,0.,${distance}.); land.y=${boundary}.; }`
       ).join('\n')}
@@ -416,7 +437,7 @@ it('blocks the Split Tail 20:12 sunset highlight behind the ridge while leaving 
     const light = { direction, color: 1 }, directionalLights = [{direction: 1}];
     const equal = (a,b) => a === b, all = x => x, nl = 1, RECIPROCAL_PI = 1;
     const n = 1, v = 1, dot = () => 1, inversesqrt = () => 1, saturate = x => x;
-    const pow2 = x => x*x, terrainGGX = () => 1, reflected = {directSpecular: 0};
+    const { min } = Math, pow2 = x => x*x, terrainGGX = () => 1, reflected = {directSpecular: 0};
     ${direct.replace(/#.*$/gm, '').replace(/\b(float|vec3) /g, 'let ')}
     }
     return reflected.directSpecular;

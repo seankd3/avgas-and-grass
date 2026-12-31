@@ -5,7 +5,7 @@ import { inland, runoff } from '../../worldsim'
 import { stream } from '../../../tests/spots'
 import { channelGeometry, surfaceCurrent } from './channel'
 import { fragmentShader, vertexShader } from './shader'
-import { glacialRiver } from '../river'
+import { glacialRiver, waterExtent, waterLevel } from '../river'
 
 function patch(heights: number[], surface = (_x: number, _z: number) => -4) {
   const positions = Float32Array.from(
@@ -125,4 +125,16 @@ it('leaves the sea still and runs every stream down its own valley', () => {
     v += 5 * Math.sin(way.angle)
   }
   expect(level(u, v)).toBeLessThan(level(x, z) + 1.5)
+})
+
+it('measures how near water is to the water itself, not to the land its patch also holds', () => {
+  // A wide patch with land on the left, a gravel bank, and sea only on the far right.
+  const patch = {
+    position: new Float32Array([0, 9, 0, 1000, 0.1, 0, 1800, 0, -50, 2000, 0, 50]),
+    flow: new Float32Array([0, 0, 0, 0, 0, 0, 1, -1, 0, 0, 2, 0, 0, 0, 5, 0]),
+  }
+  const level = waterLevel(patch), extent = waterExtent(patch, level)
+  expect(level).toBe(0)
+  expect(extent.min.x).toBe(1800)
+  expect(extent.distanceToPoint(new T.Vector3(0, 0, 0))).toBeCloseTo(1800)
 })

@@ -8,7 +8,7 @@ import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
 import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
-import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, worldBounds, worldReady } from './land'
+import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, stripsBy, worldBounds, worldReady } from './land'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
@@ -19,8 +19,7 @@ import { createTapes, type TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
 import { arrivals } from './env/arrival'
 import { loadPlants } from './env/flora/atlas'
-import { createDog, terrain } from './dog'
-import type { Footing } from './career/people'
+import { createDog } from './dog'
 import { rooms } from './render/rooms'
 import { castShade } from './env/shade'
 import { sides } from './places/solid'
@@ -193,15 +192,12 @@ let stageLock: StageLock | null = null
 let preLockWeather: { mode: ReturnType<typeof world.weather.snapshotMode>; preset: string } | null = null
 const autoWeather = () => world.weather.automatic(!!stageLock)
 if (carried.forecast !== forecast) world.weather.set(forecast, carried.forecast ? 20 : 0)
-// What people on foot walk on and around, once there is a world to collide with.
-let footing: Footing | undefined
-const wayOn = { x: 0, z: 0 }
 /** Standing on the land or on lake ice. */
 const onGround = (feet: { x: number; y: number; z: number }) => Math.abs(feet.y - contact(feet.x, feet.z, world.season()).bed) < 0.15
 const career = createCareer(scene, {
   legs: false, // The articulated pilot stays with the player through the doorway.
   fuel: tanks,
-  // The systems' wear: the career saves it, loads it back onto them and has Hank service them.
+  // The systems' wear: the career saves it, loads it back onto them and services them at the shop.
   machine: systems,
   aircraft: () => {
     const { wx, wz, temp } = world.weather.conditions
@@ -216,35 +212,19 @@ const career = createCareer(scene, {
   strips,
   altitude,
   going: (x, z, reach) => tracks.at(x, z, true, reach),
-  obstacles: world.obstacles,
   storage: localStorage,
   // A wreck or a mauling is not somewhere to come back to.
   parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
   muted: () => sound.muted,
   radioOut: () => sound.mixer?.voices,
-  // People: on the intercom when aboard, or out in the air, which the cabin muffles.
-  people: () => {
-    const intercom = sound.bus('radio'),
-      outside = sound.bus('people')
-    return intercom && outside ? { intercom, outside } : undefined
-  },
-  footing: () => footing,
-  // Those coming to the pilot share the dog's and the bears' way round things.
-  guide: (from, to) => {
-    const me = mode === 'walk' ? onFoot.feet() : undefined
-    if (!me || Math.hypot(to.x - me.x, to.z - me.z) > 3) return
-    return ways.toward(from.x, altitude(from.x, from.z), from.z, wayOn) ? wayOn : undefined
-  },
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
-  doorOpen: () => !aircraftModel.cockpitControls.state.doorLatched,
   // Hold radio lines while the crew radio is listening or speaking.
   quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
-  wind: (x, y, z, out) => world.weather.windAt(x, y, z, undefined, out),
-  // The weather the pilot is flying in: fares and story scenes read it.
+  // The weather the pilot is flying in: fares read it.
   weather: () => {
     const c = world.weather.conditions
     return {
@@ -380,9 +360,6 @@ const wildlife = createWildlife(scene, {
 })
 // Loons, wolves, mosquitoes and the rest that are heard and not seen.
 const wild = soundscape(sound, career.model().state.seed, country)
-footing = terrain(aircraftModel.root, {
-  season: world.season, blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, standing: solids,
-})
 const dog = createDog(scene, aircraftModel.root, {
   season: world.season,
   blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound, standing: solids, ways,
@@ -421,7 +398,7 @@ const onFoot = await walkAround({
   tankCapacityL: () => tankLimit(career.model().kit.longRange),
   pourTarget: (eye, dir) => field.pourTarget(eye, dir),
   // The use button falls through to field repairs with the toolbox, then to the career (slips,
-  // passengers, the office), when nothing of the on-foot module's is under the dot. Job freight
+  // freight, the office), when nothing of the on-foot module's is under the dot. Job freight
   // is carried and loaded on foot.
   // Before them, what the pilot has built: a switch to throw or a stove to stoke (src/build).
   use: () => tapePlayers.use() ?? field.use() ?? fieldRepair() ?? career.interact(),
@@ -819,9 +796,12 @@ function home() {
 function title() {
   visible('resume', !!career.model().state.parked)
 }
+// Without its detailed land a place would not match what was left there.
+const comeTo = (s?: Snapshot) => s && world.settle(s.plane).catch(console.error)
 // Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
-function carryOn() {
+async function carryOn() {
   career.catchUp(true)
+  await comeTo(career.model().state.parked as Snapshot | undefined)
   if (!goOn()) return home()
   career.play()
   if (!p.ground) pause()
@@ -1322,7 +1302,7 @@ function syncLoad() {
     onFoot.stowed(),
     dog.payload,
   )
-  // Loaded freight and passengers occupy the rear cushion. Keep the dog in the mass
+  // Freight can occupy the rear cushion. Keep the dog in the mass
   // calculation without drawing through whatever is riding in the rear seat.
   dog.mesh.visible = !dog.payload || !sheet.stowed.some(item => item.station === 'rear')
   p.vgs = career.model().kit.vgs
@@ -1509,7 +1489,7 @@ const fieldDone: Record<Damage.FieldWork, string> = {
 function fieldRepair() {
   const work = toolboxWork()
   if (!work) return undefined
-  if (work === 'shop') return 'Needs Hank at Spruce Creek · sign the squawk sheet'
+  if (work === 'shop') return 'Needs shop service at Spruce Creek · sign the squawk sheet'
   return career.fieldRepair(work) ? fieldDone[work] : 'The toolbox has nothing for that'
 }
 // The right stick turns the view at a rate and leaves it where it was looking. Y with D-pad → recenters.
@@ -1626,7 +1606,7 @@ function steerLock(dx: number, dy: number) {
 // For a runway, the lock takes its far end: looking down the centerline toward where you'll stop.
 function landmarks() {
   const spots: T.Vector3[] = []
-  for (const s of strips) {
+  for (const s of stripsBy(camera.position.x, camera.position.z)) {
     const half = s.length / 2
     const dx = Math.sin((s as { heading?: number }).heading ?? 0),
       dz = -Math.cos((s as { heading?: number }).heading ?? 0)
@@ -2451,6 +2431,7 @@ if (import.meta.env.DEV)
       replay: async (taped: import('./record/tape').Tape) => (await import('./record/tape')).replay(taped) ?? 'identical',
     },
     ready: world.ready,
+    settle: world.settle,
     water: world.waterControls,
     season: world.season,
     aov: (mode: string | number) => world.setAov?.(mode) ?? 0,
@@ -2574,7 +2555,9 @@ if (import.meta.env.DEV)
     },
   }
 // ── end inspection handle ──
-if (live && (carried.career || reloaded()) && goOn()) career.play(!!carried.career)
+const parked = live && (carried.career || reloaded()) ? (career.model().state.parked as Snapshot | undefined) : undefined
+await comeTo(parked)
+if (parked && goOn()) career.play(!!carried.career)
 else home()
 nav.setJob(from, p.destination)
 if (!carried.scene) {

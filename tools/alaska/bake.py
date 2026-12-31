@@ -43,30 +43,33 @@ def inlet(level, cell):
     return gap[np.argmin(level[gap, -1])], -1
 
 
-def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7, rounds=4, gates=None, doors=None, reach=26_000., creep=.05, spill=1.):
-    """Water works for one step. Returns drainage and net loss of rock.
+def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7, rounds=4, gates=None, doors=None, reach=26_000., creep=.05, spill=1., fine='f8'):
+    """Water works for one step. Returns the new ground.
 
     `doors` are places where a river arrives from beyond the map, as
     (row, column, water a year). The whole map has one, in the east. `creep` is
     how fast soil slides downhill, m2 a year, and `spill` the share of the
-    sediment at each mouth that stays near the shore.
+    sediment at each mouth that stays near the shore. `fine` is the precision.
     """
     h, cell = world.h, world.cell
-    order, receiver, length, level, wet = rivers.drain(h, sea, wander, seed, gates)
-    water = (rain*cell*cell).astype('f8')
-    fed = np.zeros_like(water)
+    order, receiver, level, wet = rivers.drain(h, sea, wander, seed, gates, fine)
+    water = (rain*cell*cell).astype(fine)
+    fed = [(0, 0.)]
     if doors is None:
         # The interior river is born beyond the eastern edge, low in the basin.
         doors = [(*inlet(level, cell), UPSTREAM)]
     for r, c, arrives in doors:
         if not wet[r, c]:
             water[r, c] += arrives
-            fed[r, c] += min(arrives*SILT*years/cell**2, 900.*(800/cell)**2)
+            fed.append((int(r)*h.shape[1]+int(c) % h.shape[1], float(min(arrives*SILT*years/cell**2, 900.*(800/cell)**2))))
     flow = rivers.gather(order, receiver, water)
-    new, load = rivers.cut(h, lift, order, receiver, length, level, wet, flow,
-                           (soft*K).astype('f8'), stand.astype('f8'),
-                           rain.astype('f8'), settle, sea, cell,
-                           years, rounds, fed)
+    del water
+    new, load = rivers.cut(h, lift, order, receiver, level, wet, flow,
+                           (soft*K).astype(fine, copy=False), stand.astype(fine, copy=False),
+                           rain.astype(fine, copy=False), settle, sea, cell,
+                           years, rounds, np.array(fed))
+    # The biggest map only just fits, so let go of what is done with.
+    del order, receiver, flow
     new = np.where(wet, h+lift, new).astype('f')
     # Frost and roots work soil downhill and keep small valleys from running
     # dead straight side by side.
@@ -74,9 +77,11 @@ def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7
     for _ in range(int(np.ceil(creep/.1))):
         new += min(.1, creep)*nd.laplace(new, mode='nearest')*inland
     new = rivers.settle_lakes(new, h, level, 12)
+    del level, inland
     # Gather small mouths into the largest one nearby.
     block = max(1, int(3000/cell))
     into = np.where(wet, load*spill, 0)
+    del load
     if block > 1 and into.any():
         r, c = np.nonzero(into > 0)
         tag = (r//block)*100_000+c//block
@@ -93,7 +98,7 @@ def wash(world, years, lift, rain, soft, stand, sea, seed, wander=.85, settle=.7
     rough = blur(new, 1200/cell)
     waves = ramp(sea-160, sea-40, new)
     new = np.where(under, np.minimum(still+(rough-still)*waves, sea-2), new).astype('f')
-    return new, dict(order=order, receiver=receiver, length=length, level=level, wet=wet, flow=flow)
+    return new
 
 
 def grow(seed, out, cell=800., old=9, young=14):
@@ -123,7 +128,7 @@ def grow(seed, out, cell=800., old=9, young=14):
             lift = (uplift/parts+bend(lost, cell)*REBOUND).astype('f')
             start = world.h+lift
             world.maps['raised'] += lift
-            world.h, _ = wash(world, step/parts, lift, rain, soft, stand*.75, 0., int(rng.integers(1 << 30)))
+            world.h = wash(world, step/parts, lift, rain, soft, stand*.75, 0., int(rng.integers(1 << 30)))
             lost = start-world.h
             gone += lost
         eroded = resample(gone, crust.shape, 1)
@@ -140,7 +145,7 @@ def rise(world, crust, years, eroded, volcanoes=0., clock=0., span=1.):
     soft, stand, _ = geology.rock(world, crust)
     world.maps['raised'] += lift
     start = world.h+lift
-    world.h, _ = wash(world, years, lift.astype('f'), rain, soft, stand, 0., int(clock*1e9) % 2**31)
+    world.h = wash(world, years, lift.astype('f'), rain, soft, stand, 0., int(clock*1e9) % 2**31)
     lost = start-world.h
     world.maps['rebound'] = bend(lost, world.cell)*REBOUND
     if volcanoes:
@@ -199,7 +204,7 @@ def ice_age(world, crust, number, chill=CHILL, span=60_000., run=2400., dt=3.):
     world.maps['ice'] = world.maps['deep ice'] = thick.astype('f')
     # Meltwater spreads what is left beyond the ice.
     wash_out = np.minimum(blur(out, 1100/cell), 60).astype('f')
-    world.h, _ = wash(world, 4_000., wash_out, rain*1.5, soft, stand*1.25, sea, number+100)
+    world.h = wash(world, 4_000., wash_out, rain*1.5, soft, stand*1.25, sea, number+100)
     lost = before-world.h
     world.maps['rebound'] = bend(lost, cell)*REBOUND
     world.h += world.maps['rebound']
@@ -214,7 +219,7 @@ def thaw(world, crust, years, number, steps=4):
     for k in range(steps):
         _, _, rain = weather(world.h, world.cell)
         soft, stand, _ = geology.rock(world, crust)
-        world.h, water = wash(world, years/steps, np.zeros_like(world.h), rain, soft, stand*1.3, 0., number*50+k)
+        world.h = wash(world, years/steps, np.zeros_like(world.h), rain, soft, stand*1.3, 0., number*50+k)
     return world
 
 

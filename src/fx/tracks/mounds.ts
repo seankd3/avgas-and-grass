@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, localPoint, stripDistance, strips, surveyAltitude } from '../../land'
+import { altitude, localPoint, stripDistance, stripsBy, surveyAltitude, type Strip } from '../../land'
 import { dress, pave } from '../../env/patch'
 import { lieAt, type Lie } from '../../sim/lie'
 import { bankHeight, bankStep, bankWide, breadth, faces, lip, tail, type Bank, type Drifts, type Mound } from '../../sim/drifts'
@@ -75,7 +75,7 @@ export function createMounds(scene: T.Scene, material: T.Material, drifts: Drift
     }
     lieAt(x, z, land)
     lie.setXYZW(n, land[0] / 4, land[1] / 4, land[2] / 4, 0)
-    const s = strips.find(s => !s.staked && Math.abs(x - s.x) < 700 && Math.abs(z - s.z) < 700 && stripDistance(s, x, z) < 80)
+    const s = stripsBy(x, z).find(s => !s.staked && Math.abs(x - s.x) < 700 && Math.abs(z - s.z) < 700 && stripDistance(s, x, z) < 80)
     if (s) pave(x, z, s, airfield.array as Float32Array, k)
     else airfield.setXYZW(n, 0, 0, 0, 0)
   }
@@ -91,7 +91,7 @@ export function createMounds(scene: T.Scene, material: T.Material, drifts: Drift
     sheet(ahead.length, lines, k * verts + lee.length * lines, index)
   }
   const drawn = make(slots * verts, index)
-  let banks: Sheets | undefined, strip: (typeof strips)[number] | undefined, bankVersion = -1
+  let banks: Sheets | undefined, strip: Strip | undefined, bankVersion = -1
 
   /** The mound each thing has in the picture and its place there, and those still to be shaped. */
   const shown = new Map<string, { m: Mound; slot: number }>(), free = Array.from({ length: slots }, (_, k) => slots - 1 - k)
@@ -154,7 +154,7 @@ export function createMounds(scene: T.Scene, material: T.Material, drifts: Drift
       bankVersion = -1
       return
     }
-    const s = strips.find(s => (s.x - eye.x) ** 2 + (s.z - eye.z) ** 2 < 2500 ** 2 && drifts.bank(s, 1))
+    const s = stripsBy(eye.x, eye.z).find(s => (s.x - eye.x) ** 2 + (s.z - eye.z) ** 2 < 2500 ** 2 && drifts.bank(s, 1))
     if (s !== strip) {
       strip = s
       banks?.mesh.removeFromParent()

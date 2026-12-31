@@ -22,7 +22,7 @@ export function aboard(
   companionKg = 0,
 ): Partial<Load> {
   return {
-    passenger: companionKg, // people on the career sheet already travel as named cargo
+    passenger: companionKg, // the dog rides in the rear seat
     baggage: 0,
     fuel,
     cargo: [

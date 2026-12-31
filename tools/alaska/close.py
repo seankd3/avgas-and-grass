@@ -23,7 +23,7 @@ class Edge:
     def __init__(self, world, west, south, size):
         cell = world.cell
         mean, swing, rain = weather(world.h, cell)
-        order, receiver, _, _, wet = rivers.drain(world.h, 0., .35, 5)
+        order, receiver, _, wet = rivers.drain(world.h, 0., .35, 5)
         off, _ = ground.yield_of(mean, swing, rain)
         flow = rivers.gather(order, receiver, (off*cell*cell).astype('f8'))
         rows, cols = world.shape
@@ -98,7 +98,7 @@ def grow_closer(world, crust, east, north, size=44_000., fine=10.):
                 tilt = np.hypot(*np.gradient(nd.gaussian_filter(near.h, 40/cell), cell))
                 wear = soft*(1+(harsh-1)*ramp(.12, .5, tilt))
             before = near.h+lift
-            near.h, _ = wash(near, years, lift, off, wear, stand, 0., seed+k,
+            near.h = wash(near, years, lift, off, wear, stand, 0., seed+k,
                              gates=gates, doors=doors, reach=2_500., creep=.006, settle=settle, spill=spill)
             near.maps['raised'] += lift
             if steady:

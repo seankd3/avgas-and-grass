@@ -6,7 +6,7 @@
 
 export const muskegBog = /* glsl */ `
   float bogMoisture = drainage + .14 * (1. - smoothstep(26., 53., land.x));
-  float bogBurn = species.y;
+  float bogBurn = max(species.y,0.);
   float bogChannel = 0.;
   #ifdef TERRAIN_FIELDS
     bogMoisture = max(bogMoisture, region * (water.g + .18 * hollowGround));

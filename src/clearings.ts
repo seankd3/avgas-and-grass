@@ -1,4 +1,4 @@
-import { region } from './worldsim'
+import { towns } from './worldsim'
 import type { Point } from './places/solid'
 import type { Village } from './places/village'
 
@@ -65,8 +65,7 @@ export function clearOf(streets: readonly Street[]) {
 let known: readonly Town[] | undefined, gap: (x: number, z: number) => number
 /** Metres from ground a town has cleared, negative on it. Infinite beyond 24 m. */
 export function townGap(x: number, z: number) {
-  const towns = region?.towns
-  if (!towns?.length) return Infinity
+  if (!towns.length) return Infinity
   if (known !== towns) {
     known = towns
     gap = clearOf(towns.flatMap(t => t.streets))

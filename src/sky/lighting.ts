@@ -13,7 +13,8 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
   const sky = skyRadiance()
   const probe = environment(scene, sky)
   const direction = new T.Vector3(), ground = new T.Color()
-  const blue = new T.Color(0.54, 0.72, 1), grey = new T.Color(0.73, 0.79, 0.84)
+  // The sky's light is blue already. Bend it only a little further, or woods in shade turn navy.
+  const blue = new T.Color(0.65, 0.75, 0.9), grey = new T.Color(0.73, 0.79, 0.84)
   const soil = new T.Color(0.51, 0.36, 0.24), wet = new T.Color(0.18, 0.16, 0.13)
   const moonlight = new T.Color(0.53, 0.73, 1)
   const light = new T.Color(), gain = { value: 1 }

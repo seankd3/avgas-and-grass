@@ -1,11 +1,13 @@
 import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { worldReady } from '../land'
+import { landAt, region, workerName } from '../worldsim'
+import { discharge, enlist, landMoved } from '../roam'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
 import { behindRidges } from './ridges'
+import { plainCrown } from './crowns'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
 
@@ -14,6 +16,8 @@ const CELL_PLOTS = 3
 const CELL_SIZE = size * CELL_PLOTS
 const INITIAL_CAPACITY = 2048
 const MAX_FREE_MESHES = 24
+// The sprays of a crown fold away at 168 m (forest.ts).
+const sprayRange = 190
 
 type Plot = {
   id: number
@@ -57,6 +61,7 @@ export function streamStands(
   far: T.Material,
   near: T.InstancedMesh[],
 ) {
+  const plain = plainCrown(cards)
   const plots = new Map<number, Plot>()
   const cells = new Map<number, SuperCell>()
   const dirtyCells = new Set<SuperCell>()
@@ -78,10 +83,10 @@ export function streamStands(
   // Only the immediate neighbourhood participates in collisions. Prepare
   // outer stands on a bounded queue, consuming finished plots in update().
   let worker = typeof Worker === 'undefined' ? undefined :
-    new Worker(new URL('./stands.worker.ts', import.meta.url), {
+    enlist(new Worker(new URL('./stands.worker.ts', import.meta.url), {
       type: 'module',
-      name: worldReady ? 'world-sim' : '',
-    })
+      name: workerName(),
+    }))
   const waiting = new Set<number>()
   const ready = new Map<number, Float32Array>()
   if (worker) {
@@ -90,7 +95,7 @@ export function streamStands(
       if (!data.failed && !plots.has(data.id)) ready.set(data.id, data.data)
     }
     worker.onerror = () => {
-      worker?.terminate()
+      discharge(worker)?.terminate()
       worker = undefined
       next = 0
       waiting.clear()
@@ -280,7 +285,7 @@ export function streamStands(
       const y = data[b + 1]
       // Finalize the shared collision, shadow and render height once on
       // admission, for both worker replies and synchronous plots.
-      data[b + 3] = stemHeight(y, data[b + 5], data[b + 6], data[b + 3])
+      data[b + 3] = stemHeight(y, data[b + 2], data[b + 5], data[b + 6], data[b + 3])
       const h = data[b + 3]
       maxWidth = Math.max(maxWidth, data[b + 4])
       if (y < minY) minY = y
@@ -315,8 +320,14 @@ export function streamStands(
     dirtyCells.add(cell)
     visDirty = true
   }
+  // Off the detailed land no tree has a place to stand. Such plots wait for it to come.
+  const surveyed = (i: number, j: number) => !region || !!landAt((i + 0.5) * size, (j + 0.5) * size)
+  const again = () => { next = 0 }
+  landMoved.add(again)
   cards.addEventListener('dispose', () => {
-    worker?.terminate()
+    landMoved.delete(again)
+    plain.dispose()
+    discharge(worker)?.terminate()
     for (const cell of cells.values()) {
       cell.mesh?.removeFromParent()
       cell.mesh?.dispose()
@@ -357,7 +368,7 @@ export function streamStands(
           const core = data[b + 10]
           hitTree.x = x
           hitTree.y = y - rootSink
-          hitTree.lean = stemLean(hitTree.y, width, data[b + 5], data[b + 6])
+          hitTree.lean = stemLean(hitTree.y, z, width, data[b + 5], data[b + 6])
           hitTree.z = z
           hitTree.h = h
           hitTree.w = core
@@ -371,8 +382,9 @@ export function streamStands(
     return false
   }
   const offsets: { a: number; b: number; d: number }[] = []
-  for (let a = -10; a <= 10; a++)
-    for (let b = -10; b <= 10; b++) if (a * a + b * b <= 100) offsets.push({ a, b, d: a * a + b * b })
+  const ring = Math.ceil(crownRange / size), keep = (ring + 1) ** 2
+  for (let a = -ring; a <= ring; a++)
+    for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
   let last = Infinity,
     next = 0,
@@ -389,11 +401,13 @@ export function streamStands(
       if (key(i, j) !== last) {
         last = key(i, j)
         next = 0
-        ready.clear()
         for (const [id, plot] of plots) {
           const dx = Math.round((id - last) / 1024),
             dz = id - last - dx * 1024
-          if (dx * dx + dz * dz <= 121) continue
+          // A cell of plots leaves as one. Taking out its plots one by one would
+          // write thousands of trees anew every few seconds of flight.
+          const cx = CELL_PLOTS * cellCoord(i + dx) + 1 - i, cz = CELL_PLOTS * cellCoord(j + dz) + 1 - j
+          if (Math.max(0, Math.abs(cx) - 1) ** 2 + Math.max(0, Math.abs(cz) - 1) ** 2 <= keep) continue
           plots.delete(id)
           if (plot.count) {
             const cell = cells.get(plot.cellId)
@@ -412,7 +426,7 @@ export function streamStands(
         ready.delete(id)
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
-        if (dx * dx + dz * dz <= 121 && !plots.has(id)) {
+        if (dx * dx + dz * dz <= keep && !plots.has(id)) {
           load(i + dx, j + dz, data)
         }
         if (performance.now() >= end) break
@@ -420,7 +434,7 @@ export function streamStands(
       while (next < offsets.length && (next < 9 || performance.now() < end)) {
         const { a, b } = offsets[next]
         const id = key(i + a, j + b)
-        if (!plots.has(id) && !ready.has(id)) {
+        if (!plots.has(id) && !ready.has(id) && surveyed(i + a, j + b)) {
           if (next < 9 || !worker) load(i + a, j + b, plantPacked(i + a, j + b))
           else if (!waiting.has(id)) {
             if (waiting.size + ready.size >= 8) break
@@ -447,7 +461,9 @@ export function streamStands(
           if (!mesh) continue
           const { center, radius } = cell.sphere
           const limit = crownRange + radius + (mesh.visible ? 48 : 0)
-          mesh.visible = center.distanceToSquared(p) <= limit * limit
+          const d = center.distanceTo(p)
+          mesh.visible = d <= limit
+          mesh.geometry = d - radius > sprayRange ? plain : cards
         }
       }
     },

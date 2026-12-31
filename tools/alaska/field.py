@@ -11,9 +11,10 @@ from numba import njit, prange
 from scipy import ndimage as nd
 import geology, ground, life, rivers, ways
 from bake import load, say
+from bands import BIG, each, local, noise
 from climate import weather
 from close import PAD, air
-from world import HEIGHT, World, axes, blur, drape, noise, ramp, resample, zoom
+from world import HEIGHT, World, axes, blur, drape, ramp, resample, zoom
 
 REACH = 22_000  # half the square the game holds at 10 m
 SECOND = 3.156e7
@@ -88,8 +89,17 @@ def distance(shape, cell, s):
     return np.maximum(across-s['width']/2, np.abs(along)-s['length']/2), across, along
 
 
+def _under(a, b, k):
+    """The lower of two grounds, with the edge between them worn round over k metres."""
+    near = np.maximum(0, 1-np.abs(a-b)/np.maximum(k, .01))
+    return np.minimum(a, b)-near*near*k/4
+
+
 def grade(h, cell, s):
-    """Cut and fill a level bench, and trim what stands in the approaches."""
+    """Cut and fill a level bench, and trim what stands in the approaches.
+
+    The banks steepen as they rise, so the work ends near the field and never
+    shaves a mountain beyond it."""
     n = int((s['length']/2+1900)/cell)
     r, c = int(s['z']/cell), int(s['x']/cell)
     box = np.s_[max(0, r-n):r+n, max(0, c-n):c+n]
@@ -100,22 +110,31 @@ def grade(h, cell, s):
         x, z = np.indices(part.shape)[1]*cell-local['x'], np.indices(part.shape)[0]*cell-local['z']-190
         out = np.minimum(out, np.maximum(np.abs(x+44)-41, np.abs(z+5)-71))
     room = np.maximum(0, out-40)
+    # No hillside is cut to one slope. Its foot wanders and its spurs stand forward.
+    rng = np.random.default_rng([int(s['x']), int(s['z'])])
+    rough = [nd.gaussian_filter(rng.standard_normal(part.shape, 'f4'), size/cell) for size in (110, 38)]
+    wander, spurs = (a/a.std() for a in rough)
+    steeper = np.exp(np.clip(.5*wander+.3*spurs, -1, 1.1))
     steep = .07 if s['type'] == 'base' else .55 if s['y'] > 250 else .3
-    new = np.clip(part, s['y']-steep*room, s['y']+steep*room)
+    far = np.maximum(0, room-60)
+    bank = steep*room+((steeper-1)*.6*steep*far if s['type'] != 'base' else 0)+.0015*far**2
+    worn = np.minimum(30, .15*np.maximum(0, room-20))
+    new = -_under(-_under(part, s['y']+bank, worn), bank-s['y'], worn)
     end = np.abs(along)-s['length']/2
     open_end = (end > 0) & ((along > 0) | (not s['oneWay']))
-    glide = s['y']+.045*np.maximum(0, end)+.5*np.maximum(0, across-55)
-    new = np.where(open_end & (end < 1500), np.minimum(new, np.maximum(glide, s['y'])), new)
+    beside = np.maximum(0, across-55-45*np.clip(.5-.6*wander, 0, 1.4))
+    glide = s['y']+.064*np.maximum(0, end)+.0012*np.maximum(0, end-1400)**2+steeper*(.5*beside+.006*beside**2)
+    new = np.where(open_end, _under(new, glide, worn), new)
     h[box] = np.where(part > 0, np.maximum(new, .6), part)
 
 
 @njit(cache=True)
-def _stamp(rank, level, receiver, flow, ground, cell, least):
+def _stamp(level, flow, ground, cell, least):
     """Widen every river from a line of cells to its true breadth."""
     rows, cols = ground.shape
-    near = np.full((rows, cols), 1e9)
-    depth = np.zeros((rows, cols))
-    top = np.zeros((rows, cols))
+    near = np.full((rows, cols), 9., np.float32)
+    depth = np.zeros((rows, cols), np.float32)
+    top = np.zeros((rows, cols), np.float32)
     for r in range(rows):
         for c in range(cols):
             q = flow[r, c]
@@ -135,31 +154,39 @@ def _stamp(rank, level, receiver, flow, ground, cell, least):
     return depth, top
 
 
+def _flats(h, cell):
+    """How much of a river plain each place is, from 0 to 1."""
+    dy, dx = np.gradient(nd.gaussian_filter(h, 10), cell)
+    return ramp(.05, .012, np.hypot(dx, dy)).astype('f')*(h > 0)
+
+
 def threads(h, cell, water, gates, seed, least, plain, sea):
     """Rivers wander over their own gravel. Follow several floods, each on
     slightly different ground, and keep every bed they have used."""
-    smooth = nd.gaussian_filter(h, 6)
-    dy, dx = np.gradient(nd.gaussian_filter(h, 10), cell)
-    flat = ramp(.05, .012, np.hypot(dx, dy)).astype('f')*(h > 0)
-    total = np.zeros(h.shape)
+    flat = local(lambda a: _flats(a, cell), h, pad=45)
+    broad = local(lambda a, f: a*(1-f*.75)+nd.gaussian_filter(a, 6)*f*.75, h, flat, pad=26)
+    total = np.zeros(h.shape, 'f')
     floods = (.44, .26, .18, .12)
     for k, share in enumerate(floods):
-        bumps = noise(cell, .34, seed+300+k, 4)*1.5*flat
-        bed = h*(1-flat*.75)+smooth*flat*.75+bumps
+        bed = noise(cell, .34, seed+300+k, 4)*np.float32(1.5)*flat+broad
         # By the sea each flood takes its own winding way over the plain.
-        bed = np.where(plain, np.minimum(plain_of(plain, sea, cell, seed+320+k), h), bed).astype('f')
-        order, receiver, _, level, wet = rivers.drain(bed, 0., .5, seed+k, gates)
-        q = rivers.gather(order, receiver, water)/SECOND*share
-        total += q
-    return total, flat
+        low = np.minimum(plain_of(plain, sea, cell, seed+320+k), h)
+        bed = np.where(plain, low, bed).astype('f')
+        del low
+        order, receiver, _, _ = rivers.drain(bed, 0., .5, seed+k, gates, 'f8' if h.size < BIG else 'f4')
+        q = rivers.gather(order, receiver, water)
+        total += q*np.float32(share/SECOND)
+        say(f'flood {k+1} of {len(floods)}')
+    return total
 
 
 @njit(cache=True)
 def _creep(cost, plain, start):
     """Cheapest way to every cell of a plain from the shore it drains to."""
     rows, cols = cost.shape
-    far = np.where(start, 0., np.inf).ravel()
-    keys, items = np.empty(plain.sum()*6+start.sum()+16), np.empty(plain.sum()*6+start.sum()+16, np.int64)
+    far = np.where(start, np.float32(0), np.float32(np.inf)).ravel()
+    room = plain.sum()*6+start.sum()+16
+    keys, items = np.empty(room, np.float32), np.empty(room, np.int32)
     n = 0
     for i in np.flatnonzero(start.ravel()):
         n = rivers._push(keys, items, n, 0., i)
@@ -183,7 +210,7 @@ def plain_of(plain, sea, cell, seed):
     """A river plain: every point falls to the sea by a winding way, for water
     takes the softest ground. It has no hollow in it anywhere."""
     shore = nd.binary_dilation(sea) & ~sea
-    cost = np.exp(1.25*noise(cell, .6, seed, 5)).astype('f8')*cell
+    cost = np.exp(np.float32(1.25)*noise(cell, .6, seed, 5))*np.float32(cell)
     way = _creep(cost, plain, shore)
     return np.where(np.isfinite(way), 1.7*(1-np.exp(-way/35))+.0021*way, 0).astype('f')
 
@@ -193,50 +220,58 @@ def lowlands(h, cell, seed):
 
     Rivers raise their plains a couple of metres for every kilometre inland,
     so a plain drains, and waves smooth its edge."""
-    broad = blur(h, 90/cell)
-    dy, dx = np.gradient(broad, cell)
-    flat = ramp(.03, .010, np.hypot(dx, dy))*ramp(30, 12, broad)*ramp(-14, -5, broad)
-    flat = np.minimum(flat, 1-ramp(3, 9, np.abs(h-broad)))
-    even = h+(broad-h)*flat
+    def level(a):
+        broad = blur(a, 90/cell)
+        dy, dx = np.gradient(broad, cell)
+        flat = ramp(.03, .010, np.hypot(dx, dy))*ramp(30, 12, broad)*ramp(-14, -5, broad)
+        flat = np.minimum(flat, 1-ramp(3, 9, np.abs(a-broad)))
+        return flat, a+(broad-a)*flat
+    flat, even = local(level, h, pad=40, dtypes=('f4', 'f4'))
     # A basin the sea no longer reaches is where the rivers drop their mud.
-    lagoon = (even <= 0) & ~rivers.ocean(even, 0., True) & (even > -40)
-    lagoon = nd.binary_dilation(lagoon, iterations=4) & ~rivers.ocean(even, 0., True)
-    flat = np.maximum(flat, blur(lagoon.astype('f'), 30/cell)*(even < 9))
-    flat[lagoon] = 1
-    even = np.where(lagoon, np.maximum(even, .05), even)
+    sea = rivers.ocean(even, 0., True)
+    lagoon = (even <= 0) & ~sea & (even > -40)
+    lagoon = nd.binary_dilation(lagoon, iterations=4) & ~sea
+    even[lagoon] = np.maximum(even[lagoon], .05)
+    flat = local(lambda f, m, e: np.where(m, 1, np.maximum(f, blur(m.astype('f'), 30/cell)*(e < 9))), flat, lagoon, even, pad=16)
+    del lagoon
     sea = rivers.ocean(even, 0., True)
     plain = (flat > .2) & (even > 0) & ~sea
     fall = plain_of(plain, sea, cell, seed+401)
-    # Raise the plain where it lies low and let floods level its old scars.
-    rise = np.where(plain, np.maximum(even*(1-flat)+fall*flat, fall), even)
-    soft = blur(rise, 30/cell)
-    return np.where(plain, np.maximum(fall, rise+(soft-rise)*.5), even).astype('f'), plain & (fall > 0), sea
+    def silt(f, e, p, g):
+        # Raise the plain where it lies low and let floods level its old scars.
+        rise = np.where(p, np.maximum(e*(1-f)+g*f, g), e)
+        return np.where(p, np.maximum(g, rise+(blur(rise, 30/cell)-rise)*.5), e)
+    return local(silt, flat, even, plain, fall, pad=16), plain & (fall > 0), sea
 
 
-def survey(world, crust, near, seed=3):
-    """The living ground of the close-up. Returns everything `write` needs."""
-    cell = near.cell
-    edge = near.edge
-    west, south, wide = near.frame
-    zoom(west, south, wide, wide)
-    h, plain, sea = lowlands(near.h, cell, near.seed)
-    sheet = weather(world.h, world.cell)
-    # The whole map says how high today's glaciers stand. Fill the finer
-    # valleys to that level, so sharp ridges rise through the ice.
+def surface(world, sheet, h, cell):
+    """Today's glaciers on the part in view: their top, their thickness and
+    the water that runs off, in metres a year.
+
+    The whole map says how high they stand. Fill the finer valleys to that
+    level, so sharp ridges rise through the ice."""
     there = drape(world.maps['ice'], cell, 1)
     level = drape(world.h+world.maps['ice'], cell, 1)
-    thick = np.clip(level-blur(h, 60/cell), 0, there*1.6+30)*ramp(3, 30, there)
-    say(f'glaciers {(thick > 8).mean():.3f} of the square, {thick.max():.0f} m thick')
-    ice = thick
+    ice = np.clip(level-blur(h, 60/cell), 0, there*1.6+30)*ramp(3, 30, there)
     # Snow slides off a wall before it can turn to ice.
     ice *= ramp(1.5, .8, np.hypot(*np.gradient(nd.gaussian_filter(h, 3), cell)))
     ice[ice < 4] = 0
     top = h+ice
     # Crevassed, wind-worked ice is smoother than the bed below it.
     top = np.where(ice > 0, top+(nd.gaussian_filter(top, 5)-top)*ramp(4, 40, ice), top).astype('f')
-    mean, swing, rain = air(sheet, world.h, top, cell, 0.)
-    off = ground.yield_of(mean, swing, rain)[0]
-    gates, doors = edge.at(top, cell)
+    return top, ice, ground.yield_of(*air(sheet, world.h, top, cell, 0.))[0]
+
+
+def survey(world, crust, near):
+    """The living ground of the close-up. Returns everything `write` needs."""
+    cell = near.cell
+    west, south, wide = near.frame
+    zoom(west, south, wide, wide)
+    h, plain, sea = lowlands(near.h, cell, near.seed)
+    sheet = weather(world.h, world.cell)
+    top, ice, off = surface(world, sheet, h, cell)
+    say(f'glaciers {(ice > 8).mean():.3f} of the square, {ice.max():.0f} m thick')
+    gates, doors = near.edge.at(top, cell)
     water = (off*cell*cell).astype('f8')
     for r, c, q in doors:
         water[r, c] += q
@@ -246,7 +281,7 @@ def survey(world, crust, near, seed=3):
 def seek(world, crust, near, s):
     """Choose home and the other fields, and grade them."""
     cell, h, ice = near.cell, s['h'], s['ice']
-    order, receiver, _, level, wet = rivers.drain(h, 0., .4, 5, s['gates'])
+    order, receiver, level, wet = rivers.drain(h, 0., .4, 5, s['gates'])
     flow = rivers.gather(order, receiver, s['water'])/SECOND
     s['flow'] = flow
     pool = (level-h > .8) & ~wet
@@ -354,12 +389,22 @@ def seek(world, crust, near, s):
     return s
 
 
+@njit(cache=True)
+def _deepest(tag, level, ground, count):
+    out = np.zeros(count+1, np.float32)
+    t, a, b = tag.ravel(), level.ravel(), ground.ravel()
+    for i in range(len(t)):
+        if t[i]:
+            out[t[i]] = max(out[t[i]], a[i]-b[i])
+    return out
+
+
 def under_ice(level, ground, ice, sea):
     """A lake against a glacier drains beneath it, down to where they touch."""
     full = (level > ground) & ~sea
     tag, count = nd.label(full, np.ones((3, 3)))
     touch = full & ice & nd.binary_dilation(full & ~ice, np.ones((3, 3)))
-    lowest = np.full(count+1, np.inf)
+    lowest = np.full(count+1, np.inf, 'f4')
     np.minimum.at(lowest, tag[touch], ground[touch])
     held = np.minimum(level, np.maximum(ground, lowest[tag]))
     out = np.where(full, held, level)
@@ -369,7 +414,9 @@ def under_ice(level, ground, ice, sea):
 def flood(near, s):
     """Settle the rivers into beds and lakes into basins, in whole decimetres."""
     cell, h, ice = near.cell, s['h'], s['ice']
-    pads = np.full(h.shape, 1e9, 'f')
+    if h.size > BIG:
+        del s['h']  # the biggest map needs the room
+    pads = np.full(h.shape, 999, 'f2')
     for strip in s['strips']:
         n = int((strip['length']/2+400)/cell)
         r, c = int(strip['z']/cell), int(strip['x']/cell)
@@ -381,78 +428,92 @@ def flood(near, s):
             d = np.minimum(d, np.maximum(np.abs(c2-local['x']+44)-41, np.abs(r2-local['z']-190+5)-71))
         pads[box] = np.minimum(pads[box], d)
     # Rivers are led around the fields, never across them.
-    dyke = h+6*ramp(60, 25, pads)
+    dyke = h+6*ramp(60, 25, pads.astype('f'))
     # A skin of snow is not a glacier. Water stands on it as on any ground.
-    ice = np.where(ice > 3, ice, 0)
+    ice = ice > 3
     least = .05
-    flow, flat = threads(dyke, cell, s['water'], s['gates'], 11, least, s['plain'], s['shore'])
-    open_ = (ice <= 0) & (pads > 45) & (h > 0)
-    flow = np.where(open_, flow, 0)
+    flow = threads(dyke, cell, s['water'], s['gates'], 11, least, s['plain'], s['shore'])
+    del dyke
+    open_ = ~ice & (pads > 45) & (h > 0)
+    flow[~open_] = 0
     carved = np.where(flow > least, h-np.minimum(.9, .25+.2*flow**.3), h)
     dm = np.where(h > 0, np.maximum(1, np.rint(carved*10)), 0).astype('f')
-    order, receiver, _, level, wet = rivers.drain(dm, .5, 0., 1, s['gates'])
-    level = np.rint(level)
+    del h, carved
+    order, receiver, level, wet = rivers.drain(dm, .5, 0., 1, s['gates'])
+    np.rint(level, out=level)
     # Silt soon fills a hollow that a flood can reach over. Deeper ones hold.
     tag, count = nd.label((level > dm) & ~wet)
-    deepest = np.r_[0, nd.maximum(level-dm, tag, np.arange(1, count+1))]
-    # Nothing stands on the river plains at all.
+    deepest = _deepest(tag, level, dm, count)
+    # Nothing stands on the river plains at all, but for lakes set there on purpose.
     shallow = (deepest[tag] < 14) | nd.binary_dilation(s['plain'], iterations=3)
+    if 'kept' in s:
+        shallow &= ~s['kept']
     dm = np.where((tag > 0) & shallow, level, dm).astype('f')
     total = rivers.gather(order, receiver, s['water'])/SECOND
-    level, drained = under_ice(level, dm, ice > 0, wet)
-    flow = np.where(drained, 0, flow)
-    depth, top = _stamp(order, level.astype('f8'), receiver, np.where(open_, flow, 0), dm.astype('f8'), cell, least)
+    level, drained = under_ice(level, dm, ice, wet)
+    flow[drained | ~open_] = 0
+    del order, tag, shallow, drained
+    depth, top = _stamp(level, flow, dm, cell, least)
     # `level`, `dm` and `top` are in decimetres; depth in metres.
-    still = (level-dm > 6) & ~wet & (ice <= 0) & (pads > 45)
+    still = (level-dm > 6) & ~wet & ~ice & (pads > 45)
     tag, _ = nd.label(still)
     size = np.bincount(tag.ravel())
     still &= size[tag] > 5
     stream = (depth > 0) & ~still & ~wet & open_
-    head = np.where(still, level, np.where(stream, np.minimum(np.where(top > 0, top, level), level+6), np.where(still | wet, level, np.maximum(dm, np.where(level-dm < 6, level, dm)))))
+    head = np.where(still | wet, level, np.where(stream, np.minimum(np.where(top > 0, top, level), level+6), np.where(level-dm < 6, np.maximum(level, dm), dm)))
     code = np.where(still, np.clip(level-dm, 1, 220), 0)
     code = np.where(stream, 220+np.clip(np.rint(depth*10), 2, 34), code)
     code = np.where(wet, 255, code)
     head = np.where(wet, 0, np.maximum(head, 1))
-    s.update(head=head.astype('u2'), code=code.astype('u1'), order=order, receiver=receiver, total=total, thread=flow, pads=pads, flat=flat, sea=wet)
+    s.update(head=head.astype('u2'), code=code.astype('u1'), receiver=receiver.reshape(head.shape), total=total, thread=flow, pads=pads, sea=wet)
     say(f"lakes {still.mean():.4f}, rivers {stream.mean():.4f} of the square, biggest {total.max():.0f} m3/s")
     return s
 
 
-def plants(world, crust, near, s):
-    """Ground water, frost, soil and a thousand years of forest, at 20 m."""
-    west, south, wide = near.frame
-    zoom(west, south, wide, wide)
-    n = near.h.shape[0]//2
-    half = lambda a: a[:2*n, :2*n].reshape(n, 2, n, 2).mean((1, 3)).astype('f')
-    w = World(20., half(s['head']*.1), near.seed)
-    w.h[half(s['sea'].astype('f')) > .5] = -5
-    # The game keeps glacier surface as ground, so lay no more ice on top.
-    ice = half(s['ice'])
-    w.maps = dict(ice=ice*0, till=half(near.maps['till']))
+def half(a):
+    """Means of two by two cells."""
+    rows, cols = (n//2 for n in a.shape)
+    out = np.empty((rows, cols), 'f')
+    for i in range(0, rows, 256):
+        part = a[2*i:min(2*i+512, 2*rows), :2*cols]
+        out[i:i+256] = part.reshape(-1, 2, cols, 2).mean((1, 3), dtype='f')
+    return out
+
+
+def plants(world, crust, near, s, kind=None, **water):
+    """Ground water, frost, soil and a thousand years of forest, at 20 m.
+    `kind` is the rock below and `water` how rivers cross the border."""
+    zoom(*near.frame[:2], s['head'].shape[1]*near.cell, s['head'].shape[0]*near.cell)
+    w = World(20., half(s['head'])*np.float32(.1), near.seed)
+    w.h[half(s['sea']) > .5] = -5
     mean, swing, rain = air(s['sheet'], world.h, w.h, 20., 0.)
-    _, _, kind = geology.rock(World(20., w.h, near.seed, {k: half(near.maps[k]) for k in ('raised', 'lava')}), crust)
-    gates, doors = near.edge.at(w.h, 20.)
-    ground.settle(w, mean, swing, rain, kind, gates=gates)
+    if kind is None:
+        _, _, kind = geology.rock(World(20., w.h, near.seed, {k: half(near.maps[k]) for k in ('raised', 'lava')}), crust)
+        water = dict(gates=near.edge.at(w.h, 20.)[0])
+    # The game keeps glacier surface as ground, so lay no more ice on top.
+    w.maps = dict(ice=np.zeros_like(w.h), till=near.maps['till'] if near.maps['till'].shape == w.h.shape else half(near.maps['till']))
+    ground.settle(w, mean, swing, rain, kind, **water)
     m = w.maps
-    m['ice'] = ice
-    m['lake'] = np.where(half((s['code'] > 0) & (s['code'] < 255)) > .3, 1., 0).astype('f')
+    for k in ('receiver', 'order', 'runoff'):
+        m.pop(k)
+    m['ice'] = half(s['ice'])
+    m['lake'] = (half((s['code'] > 0) & (s['code'] < 255)) > .3).astype('f')
     life.grow(w, step=20)
     say('plants', {k: round(float((m['cover'][i] > .3).mean()), 3) for i, k in enumerate(life.NAMES)})
     return w
 
 
-def bars(near, s, w):
+def bars(cell, seed, thread, head, code, ice):
     """Bare gravel where rivers have lately been, on ground they still reach."""
-    cell = near.cell
-    big = s['thread']*(s['thread'] > .8)
+    big = thread*(thread > .8)
     near_water = np.zeros_like(big, dtype='f')
     for width, share in ((3, .9), (7, .8), (14, .55)):
         near_water = np.maximum(near_water, share*ramp(.0, .22, nd.gaussian_filter((big > (0.8 if width < 5 else 4 if width < 10 else 16)).astype('f'), width)*(1 if width < 5 else 1.6)))
-    level = nd.grey_erosion(s['head'].astype('f')*.1, 9)
-    low = ramp(2.6, .9, s['head']*.1-nd.gaussian_filter(level, 4))
-    patchy = ramp(-.9, .5, noise(cell, .22, near.seed+400, 3))
-    bar = near_water*low*(.35+.65*patchy)*ramp(.09, .03, np.hypot(*np.gradient(nd.gaussian_filter(s['head']*.1, 2), cell)))
-    bar[(s['code'] > 0) | (s['ice'] > 0)] *= .6
+    head = head.astype('f')*.1
+    low = ramp(2.6, .9, head-nd.gaussian_filter(nd.grey_erosion(head, 9), 4))
+    patchy = ramp(-.9, .5, noise(cell, .22, seed+400, 3))
+    bar = near_water*low*(.35+.65*patchy)*ramp(.09, .03, np.hypot(*np.gradient(nd.gaussian_filter(head, 2), cell)))
+    bar[(code > 0) | ice] *= .6
     return bar.astype('f')
 
 
@@ -461,7 +522,7 @@ def waterfalls(near, s, most=9):
     cell, head = near.cell, s['head']*.1
     n = head.shape[1]
     flow = np.where(s['code'] > 220, s['total'], 0)
-    receiver = s['receiver']
+    receiver = s['receiver'].ravel()
     found = []
     zero = s['zero']
     for i in np.flatnonzero((flow.ravel() > .12) & (flow.ravel() < 40)):
@@ -522,124 +583,139 @@ def waterfalls(near, s, most=9):
     return out
 
 
-def write(world, crust, near, s, w, public, sheet):
-    """Pack the square, the whole map and the list of what stands on them."""
-    public.mkdir(parents=True, exist_ok=True)
-    cell = near.cell
-    falls = waterfalls(near, s)
-    bar = bars(near, s, w)
-    row, col = round(s['zero'][1]/cell), round(s['zero'][0]/cell)
+SIDE, HALF_SIDE, SPARE = 881, 441, 64  # nodes along a tile, and fine nodes to spare around it
+
+
+def wrung(a):
+    """Sixteen-bit numbers as steps along rows, then down them, with the sign
+    in the lowest bit. Low bytes, then high bytes. Smooth ground packs well."""
+    a = np.asarray(a).astype('<u2')
+    a[:, 1:] = np.diff(a, axis=1)
+    a[1:] = np.diff(a, axis=0)
+    a = a.view('<i2')
+    a = ((a << 1) ^ (a >> 15)).view('<u2')
+    return (a & 255).astype('u1').tobytes()+(a >> 8).astype('u1').tobytes()
+
+
+def tile(near, s, w, j, k):
+    """One 8.8 km square as the game reads it, or None for open sea. Row 0 and
+    column 0 are the north-west corner of the square around home."""
+    cell, m = near.cell, w.maps
+    rows, cols = s['head'].shape
     n = round(REACH/cell)
-    fine = np.s_[row-n:row+n+1, col-n:col+n+1]
-    head, code = s['head'][fine].copy(), s['code'][fine].copy()
-    assert head.shape == (2*n+1, 2*n+1)
-    # 20 m nodes sit on every second 10 m node.
-    r20, c20 = (np.arange(row-n, row+n+1, 2)-.5)/2, (np.arange(col-n, col+n+1, 2)-.5)/2
-    at = np.meshgrid(r20, c20, indexing='ij')
-    pick = lambda a, order=1: nd.map_coordinates(np.asarray(a, 'f'), at, order=order, mode='nearest')
-    m = w.maps
-    cover = {k: pick(m['cover'][i]) for i, k in enumerate(life.NAMES)}
-    sea = s['sea']
-    gap = (nd.distance_transform_edt(~sea)-nd.distance_transform_edt(sea)).astype('f')*cell
-    gap = nd.gaussian_filter(gap-np.sign(gap)*cell/2, .8)
-    shore = np.clip(np.rint(gap[fine][::2, ::2]*10), -3000, 3000).astype('<i2')
-    area = s['total']*SECOND/.6/400.  # as cells of 20 m under ordinary rain
-    strong = nd.maximum_filter(area, 3)
+    top, left = round(s['zero'][1]/cell)-n+j*(SIDE-1), round(s['zero'][0]/cell)-n+k*(SIDE-1)
+    r, c = np.arange(top-SPARE, top+SIDE+SPARE), np.arange(left-SPARE, left+SIDE+SPARE)
+    # Past the east and west edges the land is its own mirror image. North and
+    # south there is only sea.
+    fold = lambda i, size: size-1-np.abs(size-1-np.abs(i))
+    r_, c_ = np.clip(r, 0, rows-1), fold(c, cols)
+    at = np.ix_(r_, c_)
+    code = s['code'][at]
+    if (code == 255).all():
+        return None
+    west, south, wide = near.frame
+    size = len(r)*cell
+    zoom(west+c[0]*cell, south+rows*cell-(r[-1]+1)*cell, size, size)
+    fine, broad = np.s_[SPARE:-SPARE, SPARE:-SPARE], np.s_[SPARE:-SPARE:2, SPARE:-SPARE:2]
+    head = s['head'][at]
+    # 20 m nodes sit on every second 10 m node, between the cells of `w`.
+    r20, c20 = (r[SPARE:-SPARE:2]-.5)/2, (c[SPARE:-SPARE:2]-.5)/2
+    cut = [np.arange(int(np.floor(x[0]))-8, int(np.floor(x[-1]))+10) for x in (r20, c20)]
+    half = np.ix_(np.clip(cut[0], 0, m['ice'].shape[0]-1), fold(cut[1], m['ice'].shape[1]))
+    where = np.meshgrid(r20-cut[0][0], c20-cut[1][0], indexing='ij')
+    pick = lambda a, order=1: nd.map_coordinates(np.asarray(a, 'f'), where, order=order, mode='nearest')
+    lift = lambda name: m[name][half]
+    cover = {name: pick(m['cover'][i][half]) for i, name in enumerate(life.NAMES)}
+    sea = s['sea'][at]
+    gap = np.full(sea.shape, 1e4) if not sea.any() else nd.distance_transform_edt(~sea)-nd.distance_transform_edt(sea)
+    gap = nd.gaussian_filter((gap-np.sign(gap)/2).astype('f')*cell, .8)
+    shore = np.clip(np.rint(gap[broad]*10), -3000, 3000).astype('<i2')
+    area = s['total'][at]*SECOND/.6/400.  # as cells of 20 m under ordinary rain
     pits = np.argmax(np.stack([np.roll(area, (-i, -j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1)]), 0)
-    del strong
     rr, cc = np.indices(area.shape)
-    src = np.clip(rr+pits//3-1, 0, area.shape[0]-1)*area.shape[1]+np.clip(cc+pits % 3-1, 0, area.shape[1]-1)
-    to = s['receiver'][src]
-    dz, dx = to//area.shape[1]-src//area.shape[1], to % area.shape[1]-src % area.shape[1]
+    rr, cc = np.clip(rr+pits//3-1, 0, len(r)-1), np.clip(cc+pits % 3-1, 0, len(c)-1)
+    to = s['receiver'][at][rr, cc]
+    dz, dx = to//cols-r_[rr], (to % cols-c_[cc])*np.where((c < 0) | (c >= cols), -1, 1)[cc]
     turn = np.rint(np.arctan2(dz, dx)/(np.pi/4)).astype(int) & 7
-    flow = (np.minimum(31, np.floor(2*np.log2(np.maximum(1, area.ravel()[src])))).astype('u1') << 3) | turn.astype('u1')
-    flow = flow[fine][::2, ::2]
-    ice20 = pick(m['ice'])
-    glacier = np.rint(ramp(3, 22, ice20)*255).astype('u1')
-    wetness, frozen, slope = pick(m['wetness']), pick(m['frozen']), pick(m['slope'])
-    near_river = ramp(9, 2.5, pick(m['over']))*ramp(3e6, 6e7, nd.maximum_filter(pick(m['flow']), 7))
-    sunny = ramp(.02, .2, pick(m['sun']))*ramp(.45, .2, wetness)
-    gravel = bar[fine][::2, ::2]
+    flow = (np.minimum(31, np.floor(2*np.log2(np.maximum(1, area[rr, cc])))).astype('u1') << 3) | turn.astype('u1')
+    glacier = np.rint(ramp(3, 22, pick(lift('ice')))*255).astype('u1')
+    wetness, frozen, slope = pick(lift('wetness')), pick(lift('frozen')), pick(lift('slope'))
+    near_river = ramp(9, 2.5, pick(lift('over')))*ramp(3e6, 6e7, pick(nd.maximum_filter(lift('flow'), 7)))
+    sunny = ramp(.02, .2, pick(lift('sun')))*ramp(.45, .2, wetness)
+    gravel = bars(cell, near.seed, s['thread'][at], head, code, s['ice'][at] > 0)[broad]
     clean = 1-np.clip(gravel*1.2, 0, 1)
     birch = cover['birch']*clean
     total = np.clip(sum(cover.values()), 0, 1)*clean
     trees = [cover['black_spruce']*clean, (cover['white_spruce']+cover['rainforest'])*clean,
              birch*(1-near_river)*(1-.75*sunny), birch*(1-near_river)*.75*sunny, birch*near_river]
+    # A tree or two in a square kilometre is only a stray in the arithmetic.
+    trees = [t*ramp(.015, .06, sum(trees)) for t in trees]
     canopy = np.clip(sum(trees), 0, 1)
     bare = np.maximum(np.clip(1-total*1.25, 0, 1), gravel)*(glacier < 90)
     fields = [*trees, cover['willow']*clean, cover['alder']*clean, cover['heath']*.35*clean, np.clip(cover['tussock']+cover['sedge'], 0, 1)*clean,
-              cover['heath']*.65*clean, bare, canopy, np.clip(.12+.62*wetness, 0, 1), wetness, np.clip(pick(m['soil'])/1.6, 0, 1), frozen]
+              cover['heath']*.65*clean, bare, canopy, np.clip(.12+.62*wetness, 0, 1), wetness, np.clip(pick(lift('soil'))/1.6, 0, 1), frozen]
     nib = [np.rint(np.sqrt(np.clip(f, 0, 1))*15).astype('u1') for f in fields]
-    age = np.minimum(255, pick(m['burnt'], 0)).astype('u1')
-    habitat = [a | (b << 4) for a, b in zip(nib[::2], nib[1::2])]+[age]
-    size = 0
-    planes = [flow, glacier, (shore.view('<u2') & 255).astype('u1'), (shore.view('<u2') >> 8).astype('u1'), *habitat]
-    for j in range(5):
-        for k in range(5):
-            t = np.s_[880*j:880*j+881, 880*k:880*k+881]
-            q = np.s_[440*j:440*j+441, 440*k:440*k+441]
-            up = head[t].astype('<u2')
-            up[:, 1:] = np.diff(up, axis=1)
-            raw = b''.join(p.tobytes() for p in ((up & 255).astype('u1'), (up >> 8).astype('u1'), code[t]))
-            raw += b''.join(p[q].tobytes() for p in planes)
-            blob = gzip.compress(raw, 7, mtime=0)
-            (public/f'{j}-{k}.bin').write_bytes(blob)
-            size += len(blob)
-    snow = ramp(-6.5, -10.5, pick(m['mean'])+pick(m['swing'])*.35+2*pick(m['sun']))*ramp(1.15, .55, slope)
-    silt = np.clip(gravel+.5*ramp(3, 14, pick(m['till']))*ramp(.3, .08, slope)*(1-canopy), 0, 1)
-    blob = gzip.compress(np.rint(silt*255).astype('u1').tobytes()+np.rint(snow*255).astype('u1').tobytes(), 7, mtime=0)
-    (public/'surface.bin').write_bytes(blob)
-    size += len(blob)
+    habitat = [a | (b << 4) for a, b in zip(nib[::2], nib[1::2])]+[np.minimum(255, pick(lift('burnt'), 0)).astype('u1')]
+    snow = ramp(-6.5, -10.5, pick(lift('mean'))+pick(lift('swing'))*.35+2*pick(lift('sun')))*ramp(1.15, .55, slope)
+    silt = np.clip(gravel+.5*ramp(3, 14, pick(lift('till')))*ramp(.3, .08, slope)*(1-canopy), 0, 1)
+    planes = [flow[broad], glacier, *habitat, *(np.rint(p*255).astype('u1') for p in (silt, snow))]
+    return gzip.compress(wrung(head[fine])+code[fine].tobytes()+wrung(shore.view('<u2'))+b''.join(p.tobytes() for p in planes), 9, mtime=0)
 
-    side, bed = ways.plane(s, np.arange(row-n, row+n+1, 2), np.arange(col-n, col+n+1, 2), cell)
-    blob = gzip.compress(side.tobytes()+bed.tobytes(), 7, mtime=0)
-    (public/'ways.bin').write_bytes(blob)
-    size += len(blob)
 
-    # Lay the close-up back into the whole map, easing out over its margin.
+def tiles(near, s, w, public, wanted):
+    """Write every square that has land. Returns their [row, column]."""
+    def one(i):
+        blob = tile(near, s, w, *wanted[i])
+        if blob:
+            (public/f'{wanted[i][0]}_{wanted[i][1]}.bin').write_bytes(blob)
+        return len(blob or b'')
+    sizes = each(one, len(wanted))
     zoom()
-    west, south, wide = near.frame
-    big = world.h+world.maps['ice']*(world.maps['ice'] > 5)
-    lakes = world.maps['lake']
-    coarse = world.cell
-    east, north = np.broadcast_arrays(*axes(coarse))
-    x, y = (east*1000-west)/cell-.5, (south+wide-north*1000)/cell-.5
-    inside = (x > 0) & (x < s['h'].shape[1]-1) & (y > 0) & (y < s['h'].shape[0]-1)
-    level = np.where(s['sea'], s['h'], s['head']*.1)
-    soft = blur(level, coarse/cell*.4)
-    part = nd.map_coordinates(soft, [y[inside], x[inside]], order=1)
-    x0, y0 = x[inside]-s['zero'][0]/cell, y[inside]-s['zero'][1]/cell
-    ease = ramp(PAD-1300, 200, np.maximum(0, np.maximum(np.abs(x0), np.abs(y0))*cell-REACH))
-    big[inside] += (part-big[inside])*ease
-    lakes = np.where(inside, 0, lakes)
-    big = np.where(lakes > 0, big+lakes, big)
-    canopy = np.clip(world.maps['cover'][:4].sum(0), 0, 1)
+    say(f'{sum(map(bool, sizes))} squares, {sum(sizes)/1e6:.1f} MB')
+    return [at for at, size in zip(wanted, sizes) if size]
+
+
+def chart(big, lakes, canopy, ice, public):
+    """The whole map at 200 m: ground or water, lakes, forest and ice."""
     tall = np.rint((np.clip(big, -999, 5500)+1000)*10).astype('<u2')
     tall[:, 1:] = np.diff(tall, axis=1)
     raw = b''.join(p.tobytes() for p in ((tall & 255).astype('u1'), (tall >> 8).astype('u1'), np.clip(np.rint(lakes*10), 0, 250).astype('u1'),
-                                         np.rint(canopy*255).astype('u1'), np.rint(ramp(4, 25, world.maps['ice'])*255).astype('u1')))
-    blob = gzip.compress(raw, 8, mtime=0)
-    (public/'chart.bin').write_bytes(blob)
-    size += len(blob)
+                                         np.rint(canopy*255).astype('u1'), np.rint(ramp(4, 25, ice)*255).astype('u1')))
+    (public/'chart.bin').write_bytes(gzip.compress(raw, 9, mtime=0))
+
+
+def horizon(big, public):
+    """The same ground at 100 m, for the ranges seen from afar."""
+    (public/'far.bin').write_bytes(gzip.compress(wrung(np.rint((np.clip(big, -999, 5500)+1000)*10).astype('<u2')), 9, mtime=0))
+
+
+def write(world, near, s, w, public, sheet, wanted, broad):
+    """Pack the whole map, the roads and the list of what stands about home."""
+    cell = near.cell
+    west, south, wide = near.frame
     ox, oz = s['zero']
     home_east, home_north = west+ox, south+wide-oz
+    row, col = round(oz/cell), round(ox/cell)
+    n = round(REACH/cell)
+    side, bed = ways.plane(s, np.arange(row-n, row+n+1, 2), np.arange(col-n, col+n+1, 2), cell)
+    (public/'ways.bin').write_bytes(gzip.compress(side.tobytes()+bed.tobytes(), 9, mtime=0))
+    chart(*broad, public)
     place = lambda b: dict({k: round(v, 2) for k, v in b.items()}, x=round(b['x']-ox, 1), z=round(b['z']-oz, 1))
     trails = [dict(kind=t['kind'], ends=t['ends'], km=round(t['km'], 1),
                    line=[[round(c*cell-ox), round(r*cell-oz)] for r, c in [*t['line'][:-1:8], t['line'][-1]]]) for t in s['ways']]
     strips = [dict(t, x=round(t['x']-ox), z=round(t['z']-oz)) for t in s['strips']]
     rows, cols = world.shape
-    # What the simulation settled inside the square. towns.ts gives each its streets.
+    # What the simulation settled. towns.ts gives each its streets.
     settled = []
     for p in world.places:
-        x, z = (p['col']+.5)*coarse-home_east, home_north-HEIGHT+(p['row']+.5)*coarse
-        if max(abs(x), abs(z)) < REACH-1000:
-            settled.append(dict(name=p['name'], kind=p['kind'], people=int(p['people']), x=round(x), z=round(z)))
-    (public/'towns.bin').write_bytes(gzip.compress(b'[]', 7, mtime=0))
+        x, z = (p['col']+.5)*world.cell-home_east, home_north-HEIGHT+(p['row']+.5)*world.cell
+        settled.append(dict(name=p['name'], kind=p['kind'], people=int(p['people']), x=round(x), z=round(z)))
+    (public/'towns.bin').write_bytes(gzip.compress(b'[]', 9, mtime=0))
     sheet.write_text(json.dumps(dict(
-        map=dict(cols=cols, rows=rows, cell=coarse, west=round(-home_east), north=round(home_north-HEIGHT)),
-        strips=strips, falls=falls, sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']], places=settled), indent=1)+'\n')
+        map=dict(cols=cols, rows=rows, cell=world.cell, west=round(-home_east), north=round(home_north-HEIGHT)),
+        tiles=[f'{j}_{k}' for j, k in wanted],
+        strips=strips, outposts=[], roads=[], falls=s['falls'], sites=sites(near, s, w), bridges=[place(b) for b in s['bridges']], places=settled), indent=1)+'\n')
     (sheet.parent/'ways.json').write_text(json.dumps(trails, separators=(',', ':'))+'\n')
-    say(f'{size/1e6:.1f} MB for the game')
 
 
 def sites(near, s, w):
@@ -690,6 +766,25 @@ def sites(near, s, w):
         bank=spot(bank, da*2., db*2.))
 
 
+def laid_back(world, near, s):
+    """The close-up in the whole map, easing out over its margin."""
+    zoom()
+    west, south, wide = near.frame
+    cell, coarse = near.cell, world.cell
+    big = world.h+world.maps['ice']*(world.maps['ice'] > 5)
+    lakes = world.maps['lake']
+    east, north = np.broadcast_arrays(*axes(coarse))
+    x, y = (east*1000-west)/cell-.5, (south+wide-north*1000)/cell-.5
+    inside = (x > 0) & (x < s['h'].shape[1]-1) & (y > 0) & (y < s['h'].shape[0]-1)
+    soft = blur(np.where(s['sea'], s['h'], s['head']*.1), coarse/cell*.4)
+    part = nd.map_coordinates(soft, [y[inside], x[inside]], order=1)
+    x0, y0 = x[inside]-s['zero'][0]/cell, y[inside]-s['zero'][1]/cell
+    ease = ramp(PAD-1300, 200, np.maximum(0, np.maximum(np.abs(x0), np.abs(y0))*cell-REACH))
+    big[inside] += (part-big[inside])*ease
+    lakes = np.where(inside, 0, lakes)
+    return np.where(lakes > 0, big+lakes, big), lakes, np.clip(world.maps['cover'][:4].sum(0), 0, 1), world.maps['ice']
+
+
 if __name__ == '__main__':
     ask = argparse.ArgumentParser()
     ask.add_argument('world'); ask.add_argument('near')
@@ -701,4 +796,10 @@ if __name__ == '__main__':
     zoom(west, south, wide, wide)
     s = ways.lay(near, flood(near, seek(world, crust, near, survey(world, crust, near))))
     w = plants(world, crust, near, s)
-    write(world, crust, near, s, w, Path(args.public), Path(args.sheet))
+    s['falls'] = waterfalls(near, s)
+    public = Path(args.public)
+    public.mkdir(parents=True, exist_ok=True)
+    wanted = tiles(near, s, w, public, [(j, k) for j in range(5) for k in range(5)])
+    broad = laid_back(world, near, s)
+    horizon(resample(broad[0], tuple(2*n for n in world.shape)), public)
+    write(world, near, s, w, public, Path(args.sheet), wanted, broad)

@@ -10,10 +10,11 @@ import { clearFootprint, dryVertex } from './alpine/footprint'
 import { dryPlant } from './flora/clearance'
 import { groundModels } from './boughs'
 import { capacity, groundPlots } from './flora/cover'
-import { castShade, shadeField, shadeSpan } from './shade'
+import { castShade, castStones, shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
 import { plotSize } from './stands'
 import { groundBatch, type MicroPiece } from './groundBatch'
+import { wade } from './water/lakeMargin'
 import { groundRelief } from './tundra'
 
 it('casts shadows across plot seams and clears the reused slot after travelling', () => {
@@ -33,6 +34,41 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.update(pos.set(0, 0, 0))
   expect(shade()).toBeLessThan(128)
   field.texture.dispose()
+})
+
+it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {
+  const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
+  const { data, width } = field.texture.image, step = shadeSpan / width, eye = new T.Vector3(40, 0, 60)
+  const at = (x: number, z: number) => data![2 * (Math.floor(z / step) * width + Math.floor(x / step))]
+  const settle = () => { let n = 0; do { field.update(eye); n++ } while (field.pending() && n < 200) }
+  try {
+    sunlight.set(-1, 0.6, 0).normalize()
+    settle()
+    // The game knows its rocks for 160 m about, less than a whole plot.
+    const stone = { x: 80, z: 72, w: 2, d: 2, h: 2 }, known = 160
+    expect(known).toBeLessThan(plotSize)
+    castStones('test', eye, [stone], known)
+    settle()
+    expect(at(82, 72)).toBeLessThan(120)
+    expect(at(92, 72)).toBe(255)
+    const version = field.texture.version
+    eye.x += 60
+    castStones('test', eye, [stone], known)
+    settle()
+    expect(field.texture.version).toBe(version)
+    // Out of sight it keeps its shadow. Only a look at the bare ground takes it away.
+    eye.x += 400
+    castStones('test', eye, [], known)
+    settle()
+    expect(at(82, 72)).toBeLessThan(120)
+    eye.x -= 400
+    castStones('test', eye, [], known)
+    settle()
+    expect(at(82, 72)).toBe(255)
+  } finally {
+    sunlight.copy(saved)
+    field.texture.dispose()
+  }
 })
 
 it('keeps overhead shelter stationary as beams turn, combines crowns and releases both channels', () => {
@@ -164,8 +200,8 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
   const map = groundRelief()
   const { data, width, height, depth } = map.image
   if (!data) throw Error('Missing ground texture')
-  expect(depth).toBe(2)
-  expect(data.byteLength).toBeLessThanOrEqual(8 * 1024 * 1024)
+  expect(depth).toBe(6)
+  expect(data.byteLength).toBeLessThanOrEqual(24 * 1024 * 1024)
   expect(map.generateMipmaps).toBe(true)
   expect(map.minFilter).toBe(T.LinearMipmapLinearFilter)
   expect([map.wrapS, map.wrapT]).toEqual([T.RepeatWrapping, T.RepeatWrapping])
@@ -182,6 +218,12 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
     expect(Math.abs(dz / count)).toBeLessThan(1)
     return { relief, tint }
   })
+  // The plants hand over to a flat half grey, so they fade without a change of brightness.
+  for (let layer = 2; layer < depth; layer++) {
+    const sum = [0, 0, 0]
+    for (let i = layer * count * 4; i < (layer + 1) * count * 4; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c]
+    for (const s of sum) expect(Math.abs(s / count - 127.5)).toBeLessThan(2)
+  }
   const [litter, gravel] = layers
   expect(litter.relief).toBeGreaterThan(0)
   expect(gravel.relief).toBeGreaterThan(litter.relief)
@@ -193,7 +235,6 @@ it('filters grit and litter independently, with no tilt in the distant mip', () 
 const holds = (kind: string, least = 12) => (left: number, top: number) => {
   // Look first at what grows there. Building a plot to find out is slow.
   const eco = ecology(left + 64, top + 64)
-  if (kind === 'hummock' && !(eco && eco.canopy < 0.2 && eco.tussock + 0.6 * eco.permafrost + 0.4 * eco.heath > 0.09 && altitude(left + 64, top + 64) < 540)) return false
   if (kind === 'root' && !(eco && eco.canopy > 0.5)) return false
   const pieces: MicroPiece[] = []
   groundBatch(left, top, 128, pieces)?.dispose()
@@ -395,7 +436,7 @@ describe('surveyed ground props', () => {
     return { g, p, color, index, pieces, point }
   }
 
-  it.each(['cobble', 'shingle', 'hummock', 'root'] as const)('seats outward-wound %s on the 2 m mesh', kind => {
+  it.each(['cobble', 'shingle', 'root'] as const)('seats outward-wound %s on the 2 m mesh', kind => {
     const kinds = [kind]
     const [left, top] = plot(holds(kind))
     const { g, p, color, index, pieces, point } = micro(left, top)
@@ -431,7 +472,7 @@ describe('surveyed ground props', () => {
     let planarMounds = 0
     for (const piece of pieces) {
       const [v0, v1] = piece.vertices
-      const mound = piece.kind === 'hummock' || piece.kind === 'root'
+      const mound = piece.kind === 'root'
       for (let i = v0; i < v1; i++) {
         const x = p.getX(i), z = p.getZ(i)
         expect(clearFootprint(x, z, 0), `${piece.kind} vertex in a clearance at ${x}, ${z}`).toBe(true)
@@ -580,8 +621,9 @@ describe('surveyed ground props', () => {
     expect(index.length / 3).toBeLessThanOrEqual(32000)
     const light = (i: number) => color.getX(i) + color.getY(i) + color.getZ(i)
     let feet = 0, drift = 0
+    // Shore stones and roots may stand in the shallows, but not beyond.
     function dry(x: number, z: number) {
-      if (bank(x, z) <= 0 || inland(x, z) > 0) throw Error(`wet footprint at ${x}, ${z}`)
+      if (bank(x, z) <= 0 || inland(x, z) > wade + 0.3) throw Error(`wet footprint at ${x}, ${z}`)
       if (approach(x, z) || apron(x, z) < 4 || strips.some(s => stripDistance(s, x, z) < 8))
         throw Error(`obstructed landing area at ${x}, ${z}`)
     }

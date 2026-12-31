@@ -4,9 +4,9 @@
 //
 // Every write puts a new stamp on the save. A career may replace only the save it came from: once
 // another tab has written, the stamps differ and the older copy is refused.
-import { deliveredCount, freshState, scenario, type CareerState } from './model'
+import { deliveredCount, freshState, type Active, type CareerState } from './model'
+import type { Job } from './missions'
 import { startMinutes } from './clock'
-import { freshStory } from './plot'
 import { normalize } from '../sim/damage'
 import { capacity } from '../systems/electrics'
 import { readWear } from '../systems/maintenance'
@@ -18,7 +18,7 @@ import { fingerprint, onMap } from '../build/extent'
 import { readBuilds, readStrips } from '../build/state'
 
 export const saveKey = 'gg-career'
-export const currentVersion = 3
+export const currentVersion = 4
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & { key?(i: number): string | null; length?: number }
 
 // Version 0 is the game before the career: it kept only best times per route under gg-time-*.
@@ -46,21 +46,37 @@ const migrations: Record<number, (old: any, seed: number) => any> = {
     }
     return s
   },
-  // Version 2 adds the story. A career already under way starts it from where the pilot is now,
-  // so the opening week plays from today instead of being skipped or crammed into the past.
-  1: (old: Omit<CareerState, 'version' | 'story' | 'builds' | 'customStrips'> & { version: 1 }) => ({
-    ...old,
-    version: 2,
-    story: freshStory(Number.isFinite(old.minutes) ? old.minutes : startMinutes),
-  }),
+  1: old => ({ ...old, version: 2 }),
   // Version 3 adds what the pilot builds in the field and the strips they stake. Nothing was built
   // before it, so an older career starts with an empty field.
-  2: (old: Omit<CareerState, 'version' | 'builds' | 'customStrips'> & { version: 2 }): CareerState => ({
+  2: old => ({
     ...old,
     version: 3,
     builds: [],
     customStrips: [],
   }),
+  // Retire campaign orders without recording failures or touching other loads.
+  3: old => {
+    const { story, calls, pending, frontCue, ...s } = old
+    const retired = new Set<string>()
+    const keep = (job: Job & { scenario?: string }) => {
+      if (!job.scenario && !job.cargo.some(c => c.passenger)) return true
+      retired.add(job.id)
+      return false
+    }
+    s.board = (s.board ?? []).filter(keep)
+    s.active = s.active.filter((a: Active) => keep(a.job)).map((a: Active) => ({
+      job: a.job, accepted: a.accepted, damage: a.damage, tookOff: a.tookOff,
+      extension: a.extension, extended: a.extended, flewFreight: a.flewFreight,
+    }))
+    s.cargo = Object.fromEntries(Object.entries(s.cargo as CareerState['cargo']).filter(
+      ([, c]) => !retired.has(c.spec?.job) && !c.spec?.passenger,
+    ))
+    s.memory = (s.memory ?? []).flatMap((m: { kind?: string; at: number; scenario: string; place: string; text: string }) =>
+      m.kind === 'freight' ? [{ at: m.at, job: m.scenario, place: m.place, text: m.text }] : [],
+    )
+    return { ...s, version: 4 }
+  },
 }
 
 export function migrate(save: AnySave, seed: number): CareerState {
@@ -75,29 +91,9 @@ function validate(s: CareerState): CareerState {
   const ok =
     Number.isFinite(s.minutes) && Array.isArray(s.ledger) && Array.isArray(s.active) && typeof s.cargo === 'object' && s.cargo
   if (!ok) throw new Error('Save is missing required fields')
-  // Regional weather derives from the saved seed and clock. Only a live
-  // story override needs storage. Reconstruct active story cues from legacy saves.
   const cue = s.frontCue
   if (cue && (!['storm', 'freeze'].includes(cue.cue) || !Number.isFinite(cue.start) ||
     !Number.isFinite(cue.until) || cue.start > s.minutes || cue.until <= s.minutes)) delete s.frontCue
-  if (!s.frontCue) {
-    for (const a of s.active) {
-      if (!a.job?.scenario || a.job.deadline <= s.minutes) continue
-      const beats = scenario(a.job.scenario)?.beats ?? []
-      for (let i = 0; i < beats.length; i++) {
-        const b = beats[i]
-        const effect = b.effects?.find((e): e is 'storm' | 'freeze' => e === 'storm' || e === 'freeze')
-        if (!effect || !a.fired?.includes(b.on + '#' + i)) continue
-        const start = b.on.startsWith('remaining:')
-          ? Math.min(s.minutes, a.job.deadline - Number(b.on.slice(10)))
-          : b.on === 'call'
-            ? a.accepted
-            : (a.tookOff ?? a.accepted)
-        const until = Math.max(start + 30, a.job.deadline)
-        if (start <= s.minutes && until > s.minutes) s.frontCue = { cue: effect, start, until }
-      }
-    }
-  }
   for (const a of s.active) {
     if (a.extension && a.extended === undefined) a.extended = 120
     if (a.flewFreight === undefined && a.job && deliveredCount(s.cargo, a.job) > 0) a.flewFreight = true
@@ -142,7 +138,6 @@ function validate(s: CareerState): CareerState {
     ...fresh,
     ...s,
     plane,
-    story: { ...fresh.story, ...s.story, flags: { ...s.story?.flags } },
   }
 }
 

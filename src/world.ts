@@ -4,6 +4,8 @@ import * as T from 'three'
 import { contact as waterContact } from './wilderness/water'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
+import { roam, roaming, settle } from './roam'
+import { pourer } from './render/pour'
 import { sceneReadiness } from './env/readiness'
 import { shoulders } from './env/shoulders'
 import { sward } from './env/flora/sward'
@@ -20,6 +22,8 @@ import { surfaceNoise, weather } from './env/weather'
 export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number; lean?: { x: number; z: number } }
 export type Obstacles = Obstacle[] & {
   nearby?: (pos: T.Vector3, test: (tree: Obstacle) => boolean, includeLean?: boolean) => boolean
+  /** The same for what only stands there while the land about it is near: ice and moored boats. No axe or wing goes through it. */
+  firm?: (pos: T.Vector3, test: (block: Obstacle) => boolean) => boolean
 }
 type LandscapeQuality = { reflection: number; highDetailCrowns: boolean }
 export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflection, highDetailCrowns }: LandscapeQuality) {
@@ -35,11 +39,13 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const river = glacialRiver(scene, detail, altitude, false, reflection)
   let current: Season = baseline
   const close = closeGround(renderer)
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close)
+  const maps = pourer(renderer)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
   const settled = towns(scene, obstacles, places, light.system.wind)
+  obstacles.firm = (p, test) => ground.firm(p, test) || settled.firm(p, test)
   const grass = shoulders(scene)
   const meadow = sward(scene, trees.shadows, plantWind)
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
@@ -50,7 +56,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
         rendered() {
           readiness.rendered(
             !!region?.surface,
-            ground.pendingTiles() + close.pending(),
+            ground.pendingTiles() + close.pending() + +(roaming() || maps.busy),
             ground.pendingGroves() + trees.pendingGroves(),
             ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
           )
@@ -82,8 +88,12 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
+    /** Bring the detailed land to a place before anyone stands there. */
+    settle,
     update(camera: T.Camera, focus: T.Vector3) {
       const seconds = performance.now() * 0.001
+      roam(camera.position)
+      maps.update()
       plantWind.update()
       grass(camera.position)
       meadow(camera.position, current)

@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { altitude, clamp, smooth } from '../land'
-import { freshwaterKind, region, runoff, surveyStep } from '../worldsim'
+import { freshwaterKind, hasFreshwater, runoff, surveyStep } from '../worldsim'
 import type { Season } from '../wilderness/seasons'
 import type { Atmosphere } from './atmosphere'
 
@@ -30,7 +30,7 @@ const unit = (x: number) => (Number.isFinite(x) ? clamp(x) : 0)
  */
 export function riverNear(x: number, z: number, season: Season) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
-  if (!region?.hasFreshwater(x - reach, z - reach, 2 * reach, 0)) return 0
+  if (!hasFreshwater(x - reach, z - reach, 2 * reach)) return 0
   let level = 0
   const cell = surveyStep
   for (let u = Math.floor((x - reach) / cell) * cell; u <= x + reach; u += cell)

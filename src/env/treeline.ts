@@ -1,14 +1,15 @@
 import * as T from 'three'
-import { altitude, bank, random, smooth } from '../land'
-import { ecology, hardwoods } from './ecology'
+import { altitude, bank, random } from '../land'
+import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { crownSampling } from './crowns'
 import { canopyLift, distantCrown, groveGround, groveSite } from './flora/distantMix'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
 import { exteriorTile } from './perimeter'
+import { crownRange } from './plant'
 
-export const groveFar = 3650
-export const groveVisibleRange = 3700
-export const grovePrefetchRange = 3950
+export const groveFar = 4900
+export const groveVisibleRange = 4950
+export const grovePrefetchRange = 5200
 
 // Keep angular grove height constant across DPR, dynamic render scale, and the
 // 432 px river reflection pass while respecting the GPU's hardware point limit.
@@ -72,7 +73,10 @@ export function treelineMaterial() {
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           float d=distance(position,cameraPosition);
-          visibility=smoothstep(550.,980.,d)*(1.-smoothstep(2850.,${groveFar}.,d));
+          // The single trees of a stand leave by their height (forest.ts), and
+          // its groves come in just before they do.
+          float reach=min(${crownRange}.,280.+88.*tree.y);
+          visibility=smoothstep(max(650.,.62*reach),max(950.,.9*reach),d)*(1.-smoothstep(3700.,${groveFar}.,d));
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
@@ -113,7 +117,9 @@ export function treelineMaterial() {
           // raised forest floor as the individual trees disappear.
           float cap=groveViewport.y*d*max(.001,ray.z)/(groveViewport.x*projectionMatrix[1][1]*${groveSpan});
           float h=min(tree.y,cap);
-          transformed.y+=.5*h+.72*canopyLift(d,cover,-brush);
+          // Tall stands barely rise with it, so the skyline keeps its height.
+          float lift=canopyLift(d,cover,-brush);
+          transformed.y+=.5*h+max(.25*lift,lift-.5*h);
         `)
         .replace('gl_PointSize = size;', `gl_PointSize = tree.y * ${groveSpan} * projectionMatrix[1][1];`)
         .replace('gl_PointSize *= ( scale / - mvPosition.z );', 'gl_PointSize *= ( groveViewport.x / - mvPosition.z );')
@@ -146,8 +152,9 @@ export function treelineMaterial() {
         #endif
         // Interlocked lower boughs see blue skylight. Exposed leaders
         // and the crowns facing the sun retain the warm direct beam.
-        vec3 ambient=mix(vec3(.48,.62,.79),vec3(.91,.98,1.06),shape.w);
-        vec3 light=ambient+direct*vec3(1.32,1.12,.78)*(.42+.78*shape.z);
+        // Kept low, for no hill casts its shadow on them.
+        vec3 ambient=mix(vec3(.30,.38,.46),vec3(.58,.64,.66),shape.w);
+        vec3 light=ambient+direct*vec3(1.30,1.09,.76)*(.42+.78*shape.z);
         diffuseColor.rgb*=tone*shape.w*light;
       `)
   }
@@ -169,45 +176,37 @@ export function treeline() {
   }
 }
 
-export const groveLimit = 144
+const across = 28
+export const groveLimit = across * across
 
-// A jittered survey doubles as the candidate set. Compare neighbouring
-// samples instead of resampling four more terrain/ecology sites per root.
+// One grove is about as many trees as the near forest grows on 37 m square,
+// so the share of sites that carry one is simply the cover of the wood.
 function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
   const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
-  const sites = Array.from({ length: 256 }, (_, i) => {
-    const u = x + ((i % 16) + .1 + .8 * rng()) * 64
-    const v = z + ((i >> 4) + .1 + .8 * rng()) * 64
+  const step = 1024 / across
+  for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) {
+    const u = x + (i + .05 + .9 * rng()) * step, v = z + (j + .05 + .9 * rng()) * step
+    const chance = rng(), roll = rng(), variant = rng(), size = rng()
     const y = altitude(u, v)
-    const shore = y > 2.4 && y < 600 ? bank(u, v) : 0
-    const stand = shore > 5 ? ecology(u, v, y, shore) : undefined
-    const cover = stand ? stand.canopy * (1 - stand.burn) : 0
-    return { u, v, y, shore, cover, score: 0 }
-  })
-  for (let i = 0; i < sites.length; i++) {
-    const site = sites[i]
-    if (site.cover < .08) continue
-    const west = i % 16 ? sites[i - 1] : site
-    const east = i % 16 < 15 ? sites[i + 1] : site
-    const north = sites[i - 16] ?? site, south = sites[i + 16] ?? site
-    const edge = site.cover - Math.min(west.cover, east.cover, north.cover, south.cover)
-    const crest = site.y - Math.min(Math.max(west.y, east.y), Math.max(north.y, south.y))
-    const priority = Math.max(smooth(.14, .55, edge), smooth(2, 10, crest), 1 - smooth(24, 65, site.shore))
-    site.score = site.cover * (.29 + .71 * priority) - rng()
-  }
-  const selected = sites.filter(s => s.score > 0).sort((a, b) => b.score - a.score)
-  for (const { u, v, y, shore, cover } of selected.slice(0, groveLimit)) {
+    if (y < 2.4 || y > lastTree) continue
+    const shore = bank(u, v)
+    if (shore < 8) continue
     const south = (y - altitude(u, v + 6)) / 6
     const east = (y - altitude(u + 6, v)) / 6
     const slope = Math.max(Math.abs(south), Math.abs(east))
-    if (slope > .72) continue
+    if (slope > steepest) continue
     const stand = ecology(u, v, y, shore, slope, south)
-    const [tree, h] = distantCrown(stand, u, v, rng(), rng(), rng())
-    const scrub = cover < .26 || stand.willow + stand.alder > .54
+    if (chance >= stand.canopy * (1 - stand.burn)) continue
+    // A third of the crowns in a mixed grove are gold, and all of them in a pure
+    // one. Split the two so that together they show the share the near trees have.
     const gold = hardwoods(stand)
-    const mixed = gold > .18 && gold < .65
+    const pure = Math.max(gold * .25, gold * 1.5 - .5)
+    const pick = roll < pure ? roll / pure * gold : gold + (roll - pure) / (1 - pure) * (1 - gold)
+    const mixed = rng() * (1 - pure) < 3 * (gold - pure)
+    const [tree, h] = distantCrown(stand, u, v, pick, variant, size)
+    const scrub = stand.willow + stand.alder > .54
     const twisted = stand.high > .48 && tree < 8
-    const id = twisted ? krummholz : scrub ? 12 + Math.floor(3 * rng()) :
+    const id = twisted ? krummholz : scrub ? 12 + Math.floor(3 * variant) :
       tree >= 8 ? Math.floor(tree) : (mixed ? 4 : 0) + Math.floor(tree) % 4
     roots.push(u, y, v)
     trees.push(groveSite(id, tree % 1, stand, east, south), twisted || scrub ? Math.max(4.1, h * .62) : h)

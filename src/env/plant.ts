@@ -4,13 +4,15 @@ import { scatter } from './scatter'
 import { altitude, bank, noise, random } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
-import { ecology, hardwoods } from './ecology'
+import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { trailGap } from '../wildlife/trails'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
 export const flyway = { left: -198, right: 330, top: -546, bottom: 240 }
-export const crownRange = 1450
+export const crownRange = 2200
+/** Metres between stems before any are left out. A closed forest shows no ground from the side. */
+export const stemStep = 9
 export const size = 192
 export type Stem = Obstacle & { id: number; tint: T.Color; width: number; angle: number }
 
@@ -21,13 +23,13 @@ export function sampleStem(
   rng: () => number,
 ): Stem | undefined {
   const y = surface(x, z)
-  if (y < 2.4 || y > 600) return
+  if (y < 2.4 || y > lastTree) return
   const shore = bank(x, z)
-  if (shore < 15) return
+  if (shore < 8) return
   const dx = (y - surface(x + 6, z)) / 6
   const south = (y - surface(x, z + 6)) / 6
   const slope = Math.max(Math.abs(dx), Math.abs(south))
-  if (slope > 0.72) return
+  if (slope > steepest) return
   const site = ecology(x, z, y, shore, slope, south)
   // Low brush on the inner bank belongs to the flexible understory.
   if (rng() >= site.canopy * (1 - site.willow - site.alder * 0.5)) return
@@ -88,7 +90,7 @@ export function packStems(trees: Stem[]) {
 export function plant(i: number, j: number) {
   const rng = random(Math.imul(i, 174337) ^ Math.imul(j, 751813) ^ 92)
   const trees: Stem[] = []
-  scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, 12.5, (x, z) => {
+  scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, stemStep, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
     const stem = sampleStem(x, z, altitude, rng)
     if (stem && !siteClearing(x, z)) trees.push(stem)

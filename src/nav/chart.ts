@@ -1,4 +1,5 @@
-import { strips, worldReady } from '../land'
+import { strips } from '../land'
+import { workerName } from '../worldsim'
 import { learnNames, type Name } from '../names'
 import { projection } from './course'
 
@@ -10,7 +11,7 @@ export type Chart = { sheet: ImageBitmap; water: ImageBitmap; names: Name[] }
 let cached: Promise<Chart> | undefined
 export function chart() {
   return cached ??= new Promise<Chart>((resolve, reject) => {
-    const worker = new Worker(new URL('./chart.worker.ts', import.meta.url), { type: 'module', name: worldReady ? 'world-sim-chart' : '' })
+    const worker = new Worker(new URL('./chart.worker.ts', import.meta.url), { type: 'module', name: workerName('world-sim-chart') })
     worker.onmessage = ({ data }) => {
       worker.terminate()
       learnNames(data.names)

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { strips, type Strip } from '../land'
+import { outposts, strips, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
@@ -181,13 +181,18 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
+const perStack = 24
+/** Wood smoke. The graphics card moves it, so a whole town's chimneys cost no work each frame. */
 export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
-  const perStack = 24
   const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
-  const age = new T.BufferAttribute(new Float32Array(puffs.count), 1)
+  const order = new T.BufferAttribute(new Float32Array(puffs.count), 1)
+  for (let i = 0; i < puffs.count; i++) {
+    puffs.setXYZ(i, ...stacks[Math.floor(i / perStack)])
+    order.setX(i, i % perStack)
+  }
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', puffs)
-  geo.setAttribute('age', age)
+  geo.setAttribute('order', order)
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
   const c = canvas.getContext('2d')!,
@@ -207,16 +212,29 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
       size: 1,
     }),
   )
+  const drift = { value: new T.Vector3() }
   smoke.material.onBeforeCompile = (shader) => {
     shader.uniforms.afterDark = afterDark
+    shader.uniforms.drift = drift
     shader.vertexShader =
-      'attribute float age; varying float density, warmth;\n' +
+      'attribute float order; uniform vec3 drift; varying float density, warmth; float age;\n' +
       shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      // A coherent curl travels up the stack. Start vertically, then
+      // carry the thinning smoke downwind without a fixed compass bias.
+      age = fract(order/${perStack}.+drift.z*.069+position.x*.013);
+      float phase = drift.z*1.24-age*9.+position.x+position.z;
+      float carried = age*age*(11.-3.6*age);
+      transformed += vec3(drift.x*carried+age*(1.1*sin(phase)+.35*cos(order)),
+        .15+19.*age-7.*age*age+.4*age*cos(phase),
+        drift.y*carried+age*(.95*cos(phase)+.4*sin(order)));`,
+      ).replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(.52+6.4*age);
-      warmth = 1.-smoothstep(.03,.38,age);
-      density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.036,age);`,
+      gl_PointSize = size*(.52+10.5*age);
+      warmth = 1.-smoothstep(.015,.19,age);
+      density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.02,age);`,
       )
     shader.fragmentShader =
       'varying float density, warmth; uniform float afterDark;\n' +
@@ -230,22 +248,8 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
   smoke.frustumCulled = false
   parent.add(smoke)
   return (t: number, dx: number, dz: number) => {
-    for (let i = 0; i < puffs.count; i++) {
-      const [x, y, z] = stacks[Math.floor(i / perStack)],
-        a = (i / perStack + t * 0.138 + x * 0.013 + 2) % 1
-      age.setX(i, a)
-      // A coherent curl travels up the stack. Start vertically, then
-      // carry the thinning smoke downwind without a fixed compass bias.
-      const phase = t * 1.24 - a * 9 + x + z
-      const drift = a * a * (4.6 - 1.45 * a)
-      puffs.setXYZ(
-        i,
-        x + dx * drift + a * (0.57 * Math.sin(phase) + 0.18 * Math.cos(i)),
-        y + 0.15 + 8.4 * a - 2.8 * a * a + 0.21 * a * Math.cos(phase),
-        z + dz * drift + a * (0.49 * Math.cos(phase) + 0.21 * Math.sin(i)),
-      )
-    }
-    puffs.needsUpdate = age.needsUpdate = true
+    // Small enough to keep its fractions when the page has been open for days.
+    drift.value.set(dx, dz, t % 86400)
   }
 }
 
@@ -314,7 +318,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
       if (details.visible) smoke?.(t, dx, dz)
     }
   }
-  const sites = strips.map(site)
+  const sites = [...strips, ...outposts].map(site)
   function update(camera: T.Vector3) {
     updateLights()
     const t = performance.now() * 0.001

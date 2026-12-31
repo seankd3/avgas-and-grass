@@ -529,7 +529,7 @@ export class Plane {
     this.resetContacts()
   }
   // What a change of gear would fit next, if one can be made here. Tyres are a jack and two nuts
-  // anywhere. Skis and floats go on and come off only at home, and Hank tows a floatplane between the
+  // anywhere. Skis and floats go on and come off only at home, and the shop tows a floatplane between the
   // strip and the water, so it always stands where it can be used.
   next(floats = false, skis = false): Fitted | 'Floats' | undefined {
     if (Mooring.moored(this.moorings) || !this.ground || this.groundSpeed > (this.floats ? 1 : 0.1)) return

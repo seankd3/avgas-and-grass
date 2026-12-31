@@ -1,15 +1,17 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { altitude, apron, bank, runway, stakedStrip, strips } from '../../land'
+import { altitude, apron, bank, runway, stakedStrip, stripDistance, strips, stripsBy } from '../../land'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { weather } from '../weather'
+import { bluejoint } from './groundGroups'
 import { clump, sward } from './sward'
 import { PlantWind } from './wind'
 
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
   const scene = new T.Scene(), shade = new T.Texture()
   sward(scene, shade, new PlantWind())
-  expect(scene.children).toHaveLength(1)
+  // The grass, and the shrubs that carry on past it.
+  expect(scene.children).toHaveLength(2)
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   expect(mesh.material.transparent).toBe(false)
   const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
@@ -69,7 +71,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   const { system } = weather(scene, shade)
   system.update(new T.PerspectiveCamera())
   sward(scene, shade, new PlantWind(system))
-  const mesh = scene.children.at(-1) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const mesh = scene.children.at(-2) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
   expect(shader.fragmentShader).toContain('float through = leafTransmission')
@@ -146,7 +148,7 @@ it('keeps the middle layer planted across a walking step within the previous sur
   const update = sward(scene, shade, new PlantWind())
   const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const meadow = near.children[0] as typeof near
-  expect(near.children).toHaveLength(2)
+  expect(near.children).toHaveLength(5)
   const outer = near.children[1] as typeof near
   expect(meadow.material).toBe(near.material)
   expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(22)
@@ -166,7 +168,7 @@ it('keeps the middle layer planted across a walking step within the previous sur
     // The outer tufts fill over several calls, then stay within their own budget.
     const count = () => outer.geometry.instanceCount
     const first = count()
-    for (let i = 0; i < 40; i++) update(eye, baseline)
+    for (let i = 0; i < 400; i++) update(eye, baseline)
     expect(count()).toBeGreaterThan(first)
     expect(count() * outer.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(130000)
     const outerRoots = outer.geometry.getAttribute('root') as T.InterleavedBufferAttribute
@@ -187,6 +189,12 @@ it('keeps the middle layer planted across a walking step within the previous sur
       const d = Math.hypot(u - eye.x, v - eye.z)
       if (d >= 12 && d < 18) middle++
       if (d < limit - 2) persistent.push(record(i))
+    }
+    // Where bluejoint stands over it, most of what covers the ground is that.
+    const high = (near.children[3] as typeof near).geometry, tops = high.getAttribute('root')
+    for (let i = 0; i < high.instanceCount; i++) {
+      const d = Math.hypot(tops.getX(i) - eye.x, tops.getZ(i) - eye.z)
+      if (d >= 12 && d < 18) middle++
     }
     expect(middle).toBeGreaterThan(700)
     update(eye.clone().setX(x + 2), baseline)
@@ -212,4 +220,63 @@ it('gathers grass into tussocks that share a lean and a colour', () => {
     kinds.add([a.leanX, a.leanZ, a.tint].join())
   }
   expect(kinds.size).toBeGreaterThan(25)
+})
+
+it('grows bluejoint tall and thick on damp thawed ground, clear of the field, and none on frost', () => {
+  const damp = { moisture: .4, permafrost: 0, scree: 0, soil: 1, willow: 0, alder: 0, canopy: .1 }
+  expect(bluejoint(damp)).toBeGreaterThan(.95)
+  for (const spoilt of [{ permafrost: 1 }, { scree: .5 }, { moisture: .1 }, { soil: .1 }, { canopy: .9 }]) expect(bluejoint({ ...damp, ...spoilt })).toBeLessThan(.05)
+  expect(bluejoint({ ...damp, canopy: .9 }, true)).toBeGreaterThan(.95)
+
+  const scene = new T.Scene(), shade = new T.Texture(), update = sward(scene, shade, new PlantWind())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const tall = near.children.slice(2) as (typeof near)[]
+  // A meadow in the woods east of the lake, and the ground beside the home field.
+  for (const [x, z] of [[8980, -9200], [40, -420]]) {
+    const eye = new T.Vector3(x, altitude(x, z) + 1.7, z)
+    for (let i = 0; i < 400; i++) update(eye, baseline)
+    let triangles = 0
+    for (const { geometry: g } of tall) {
+      triangles += g.instanceCount * g.getIndex()!.count / 3
+      const root = g.getAttribute('root') as T.InterleavedBufferAttribute
+      expect(g.instanceCount).toBeLessThanOrEqual(root.count)
+      for (let k = 0; k < g.instanceCount; k++) if (stripsBy(root.getX(k), root.getZ(k)).some(s => stripDistance(s, root.getX(k), root.getZ(k)) < 6)) throw Error('Tall grass on the edge of a field')
+    }
+    expect(triangles).toBeLessThan(900000)
+    if (z < -4000) {
+      const root = tall[0].geometry.getAttribute('root') as T.InterleavedBufferAttribute, n = tall[0].geometry.instanceCount
+      expect(n).toBeGreaterThan(2500)
+      const heights = Array.from({ length: n }, (_, k) => root.getW(k)).sort((a, b) => a - b)
+      expect(heights[n >> 1]).toBeGreaterThan(.55)
+      expect(heights.at(-1)! / heights[Math.floor(n / 20)]).toBeGreaterThan(1.5)
+    }
+  }
+  for (const mesh of [near, ...near.children as (typeof near)[]]) mesh.geometry.dispose()
+  near.material.dispose()
+  shade.dispose()
+})
+
+it('gathers one layer of tall grass a frame on a run through a meadow, and has them all again soon after', () => {
+  const scene = new T.Scene(), shade = new T.Texture(), update = sward(scene, shade, new PlantWind())
+  const near = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
+  const roots = (near.children.slice(2) as (typeof near)[]).map(m => m.geometry.getAttribute('root') as T.InterleavedBufferAttribute)
+  const eye = new T.Vector3(8980, altitude(8980, -9200) + 1.7, -9200)
+  const versions = () => roots.map(r => r.data.version)
+  for (let i = 0; i < 400; i++) update(eye, baseline)
+  let most = 0
+  for (let i = 0; i < 300; i++) {
+    const before = versions()
+    eye.x += .08
+    eye.y = altitude(eye.x, eye.z) + 1.7
+    update(eye, baseline)
+    most = Math.max(most, versions().filter((v, k) => v !== before[k]).length)
+  }
+  expect(most).toBe(1)
+  for (let i = 0; i < 60; i++) update(eye, baseline)
+  const settled = versions()
+  update(eye, baseline)
+  expect(versions()).toEqual(settled)
+  for (const mesh of [near, ...near.children as (typeof near)[]]) mesh.geometry.dispose()
+  near.material.dispose()
+  shade.dispose()
 })

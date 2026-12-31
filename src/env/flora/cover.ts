@@ -1,12 +1,13 @@
 import * as T from 'three'
-import { apron, bank, barren, ecology, noise, random, stripDistance, strips } from '../../land'
+import { apron, bank, barren, ecology, noise, random, stripDistance, stripsBy } from '../../land'
+import { lastSoil, soilless } from '../ecology'
 import { nearSupply } from '../../places/settlements'
-import { region } from '../../worldsim'
+import { hasFreshwater } from '../../worldsim'
 import { trailGap } from '../../wildlife/trails'
-import { plotCache } from '../../render/plots'
 import { dryPlant } from './clearance'
 import { canopy } from '../canopy'
-import { besideLimb, cushionSlot, exposedLitter, groundGroup, localRelief, plant, wetSite, type Limb } from './groundGroups'
+import { landPlots } from './plots'
+import { besideLimb, cushionSlot, exposedLitter, groundGroup, heathMat, localRelief, plant, wetSite, type Limb } from './groundGroups'
 
 // The instance buffers are refreshed after one metre of camera travel.
 // Beyond that margin the vertex shader has already collapsed the plant.
@@ -126,7 +127,7 @@ export function groundPlots(
     const bed = plantBed(surface)
     const scratchIdx = new Uint8Array(count)
     const scratchMat = new Float32Array(count * 16)
-    const cache = plotCache<PackedPlot>(radius, (u, v) => {
+    const cache = landPlots<PackedPlot>(8, radius, (u, v) => {
       bed.begin(u * 8, v * 8)
       let n = 0
       let limb: Limb | undefined
@@ -134,8 +135,8 @@ export function groundPlots(
       // Half a plot diagonal + half the longest log + the moss fringe.
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
       const rng = random(Math.imul(u, 23849) ^ Math.imul(v, 513943) ^ (inner ? 7483 : 0))
-      const pads = strips.filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
-      const freshwater = region?.hasFreshwater(u * 8 - 4, v * 8 - 4, 16, 0)
+      const pads = stripsBy(u * 8, v * 8).filter((s) => stripDistance(s, u * 8 + 4, v * 8 + 4) < 66)
+      const freshwater = hasFreshwater(u * 8 - 4, v * 8 - 4, 16)
       function clear(x: number, z: number) {
         return apron(x, z) >= 3 && !barren(x, z) && trailGap(x, z) > 0.12 && (!freshwater || dryPlant(x, z)) &&
           !nearSupply(x, z, 0.4) &&
@@ -154,12 +155,12 @@ export function groundPlots(
         if (patch < (inner ? 0.1 : 0.17)) continue
         const heath = noise(x / 8 - 13, z / 6)
         const fallen = nearby && besideLimb(x, z, nearby)
-        const bare = !fallen && exposedLitter(patch, heath)
+        const habitat = ecology(x, z), mat = heathMat(habitat)
+        const bare = !fallen && mat < .35 && exposedLitter(patch, heath)
         // The first six coarse slots still get their log and river brush checks.
         if (bare && (inner || i >= 6)) continue
         const y = surface(x, z)
-        if (y < 0.6 || y > 575) continue
-        const habitat = ecology(x, z)
+        if (y < 0.6 || soilless(y, habitat?.scree, 575)) continue
         if (habitat && scale < habitat.scree) continue
         obj.rotation.set(0, angle, 0)
         let meshIdx: number
@@ -187,7 +188,7 @@ export function groundPlots(
         } else {
           if (bare) continue
           const group = groundGroup({
-            x, z, inner, roll, patch, heath, habitat, fallen, shore, y,
+            x, z, inner, roll, patch, heath, habitat, mat, fallen, shore, y,
             verge: !inner && pads.some(s => stripDistance(s, x, z) < 23),
             shade: habitat?.canopy ?? canopy(x, z),
             wet: wetSite(x, z, shore, habitat),
@@ -242,7 +243,7 @@ export function groundPlots(
     const limit2 = limit * limit
     return (camera: T.Vector3) => {
       // Skip 8 m plot generation entirely when flying well above ground cover.
-      if (camera.y > 575 + limit) return
+      if (camera.y > lastSoil + limit) return
       const groundHi = Math.max(
         surface(camera.x, camera.z),
         surface(camera.x + limit, camera.z),
@@ -277,7 +278,7 @@ export function groundPlots(
   const fine = grid(true),
     coarse = grid(false)
   return (camera: T.Vector3) => {
-    if (camera.y >= 615) return
+    if (camera.y >= lastSoil + 60) return
     const agl = camera.y - surface(camera.x, camera.z)
     if (agl < 56) coarse(camera)
     if (agl < 26) fine(camera)

@@ -3,8 +3,10 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { clamp, noise, random, smooth, surveyAltitude } from '../../land'
 import { granite, layered, metamorphic, rockKind, rockKindsNear, type Rock } from './bedrock'
 import { standsOut } from './cliff'
+import { cleavage, looks } from './strata'
 import { clearFootprint, dryVertex } from './footprint'
 import type { Sink } from './stone'
+export { cleavage, looks } from './strata'
 
 /** Shapes cut for each kind of rock. */
 export const shapes = 5
@@ -14,19 +16,6 @@ export const shapes = 5
  * the five, so the ground in sight never needs more than one set.
  */
 export const shapesHere = (x: number, z: number) => Math.floor(shapes / rockKindsNear(x, z))
-
-/**
- * How each kind looks: its colour against plain grey granite, the streaks it
- * shows to the metre, and how far its pieces come to rest from lying flat.
- */
-export const looks: Record<Rock, { tone: readonly [number, number, number]; streaks: number; tumble: number }> = {
-  0: { tone: [0.98, 0.88, 0.76], streaks: 4.5, tumble: 0.16 },
-  1: { tone: [1.12, 1.09, 1.06], streaks: 0, tumble: 0.5 },
-  2: { tone: [0.7, 0.78, 0.77], streaks: 13, tumble: 0.3 },
-  3: { tone: [0.4, 0.375, 0.375], streaks: 0, tumble: 0.4 },
-}
-/** Metamorphic rock splits along this plane, and its streaks run in it. */
-export const cleavage = new T.Vector3(0.12, 0.8, 0.59).normalize()
 
 type Cut = { n: T.Vector3; d: number }
 /** Planes that bound a piece, how sharp their edges are, how worn its faces, and the ledges of its beds. */
@@ -52,13 +41,19 @@ function breakRock(kind: Rock, shape: number, rng: () => number): Break {
   if (kind === granite) {
     // Three sets of joints square to one another. Weather gets in at the
     // corners first, and rounds what frost has loosened.
-    for (let k = 0; k < 10; k++) {
-      const axis = k % 3, side = k % 6 < 3 ? 1 : -1, lean = k < 6 ? 0.13 : 0.34
-      const n = [off(lean), off(lean), off(lean)]
-      n[axis] = side
-      cut(n[0], n[1], n[2], k < 6 ? 0.48 + 0.2 * rng() : 0.6 + 0.14 * rng())
+    // They are never spaced alike, so a block is seldom a cube, and frost has
+    // knocked great corners off it. It lies on its flattest side.
+    const wide = [1, 0.74 + 0.3 * rng(), 0.55 + 0.45 * rng()]
+    for (let k = 0; k < 6; k++) {
+      const axis = k % 3, lean = k === 4 ? 0.1 : 0.26, n = [off(lean), off(lean), off(lean)]
+      n[axis] = k < 3 ? 1 : -1
+      cut(n[0], n[1], n[2], (0.46 + 0.18 * rng()) * wide[axis])
     }
-    return { cuts, edge: 10, wear: 0.04, squash: new T.Vector3(1, 0.8 + 0.16 * rng(), 0.84 + 0.16 * rng()) }
+    for (let k = 0; k < 6; k++) {
+      const a = start + k * 2.39996, y = -0.1 + rng()
+      cut(Math.cos(a), y, Math.sin(a), 0.52 + 0.2 * rng())
+    }
+    return { cuts, edge: 15, wear: 0.06, squash: new T.Vector3(1, 1, 1) }
   }
   if (kind === metamorphic) {
     // Split along the cleavage and snapped across it: a wedge on a flat foot.
@@ -173,6 +168,46 @@ function cutStone(kind: Rock, shape: number, detail: number) {
   return geometry
 }
 
+/** Shapes of block that still hold in a wall. One set serves every kind, stretched to its joints. */
+export const heldShapes = 4
+/**
+ * A corner of a wall that has begun to come apart: a few blocks still stacked as they grew,
+ * each parted from the next along a joint and slid a little, with the corners knocked off.
+ * Unlike fallen rock nothing has rounded it, so the faces are flat and the edges sharp.
+ */
+export function heldBlock(shape: number) {
+  const rng = random(7109 + shape * 1187), points: number[] = []
+  const v = new T.Vector3(), chips: Cut[] = []
+  // Each course of blocks is set back from the one under it, or juts past it.
+  let foot = -0.62
+  for (let k = 0; k < 3; k++) {
+    const size = new T.Vector3(0.75 + 0.5 * rng(), k === 1 ? 0.55 : 0.3 + 0.2 * rng(), 0.7 + 0.5 * rng())
+    const middle = new T.Vector3((rng() - 0.5) * 0.5, foot + size.y / 2, (rng() - 0.5) * 0.5)
+    foot += size.y - 0.01
+    const yaw = (rng() - 0.5) * 0.12
+    chips.length = 0
+    for (let c = 0; c < 4; c++) {
+      const n = new T.Vector3(rng() < 0.5 ? -1 : 1, (rng() - 0.3) * 1.2, rng() < 0.5 ? -1 : 1)
+      n.x *= 0.4 + rng()
+      n.normalize()
+      const corner = (Math.abs(n.x) * size.x + Math.abs(n.y) * size.y + Math.abs(n.z) * size.z) / 2
+      chips.push({ n, d: corner * (0.66 + 0.24 * rng()) })
+    }
+    const box = new T.BoxGeometry(size.x, size.y, size.z, 3, 2, 3).toNonIndexed(), p = box.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i)
+      for (const { n, d } of chips) v.addScaledVector(n, -Math.max(0, v.dot(n) - d))
+      v.applyAxisAngle(up, yaw).add(middle)
+      points.push(v.x, v.y, v.z)
+    }
+    box.dispose()
+  }
+  const geometry = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 // The same shapes baked into a plot's shared batch, for boulders and broken
 // pieces that belong to one plot and need no instance of their own.
 const templates = new Map<string, T.BufferGeometry>()
@@ -264,8 +299,10 @@ export function rest(
     low = Math.min(low, surveyAltitude(x + foot.x, z + foot.z) - foot.y)
   }
   const y = low - Math.min(0.03, 0.1 * size)
-  // Too broken a place for it to settle: most of it would vanish.
-  if (y + top * size * squat - ground < 0.45 * height * size * squat) return
+  // Too broken a place for it to settle: it would stand on its tips, or most
+  // of it would vanish.
+  if (y - ground > 0.88 * size) return
+  if (y + top * size * squat - ground < 0.37 * height * size * squat) return
   return { matrix: new T.Matrix4().compose(new T.Vector3(x, y, z), turn, scale), turn: turn.clone(), ground }
 }
 

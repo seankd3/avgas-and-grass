@@ -5,13 +5,14 @@ import { writeFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { clearOf, type Street, type Town } from '../../src/clearings'
-import { approach, bank, strips, surveyAltitude, surveyLimit } from '../../src/land'
+import { approach, bank, detail, strips, surveyAltitude, surveyLimit } from '../../src/land'
 import { buildVillage, drawPlan, landFrom, planVillage, type Land, type Site, type Village } from '../../src/places/village'
 import { nearSupply } from '../../src/places/settlements'
 import { Yard } from '../../src/places/yard'
 import type { Solid } from '../../src/places/solid'
 import survey from '../../src/survey.json'
-import { coverWidth, ecology, inland, loadRegion, region, wayGap } from '../../src/worldsim'
+import { squaresAbout } from '../../src/roam'
+import { ecology, inland, loadRegion, moveRegion, wayGap } from '../../src/worldsim'
 
 type Point = { x: number; z: number }
 type Field = Point & { y: number; turn: number; long: number; oneWay: boolean }
@@ -46,7 +47,7 @@ function seats(town: Point & { kind: string }, from: Point, within: number, step
   for (let x = from.x - within; x <= from.x + within; x += step)
     for (let z = from.z - within; z <= from.z + within; z += step) {
       const away = Math.hypot(x - from.x, z - from.z)
-      if (away > within || Math.max(Math.abs(x), Math.abs(z)) > surveyLimit - 900) continue
+      if (away > within || detail(x, z) < 900) continue
       const y = surveyAltitude(x, z), sea = bank(x, z)
       if (town.kind === 'port' && (sea < 25 || sea > 110 || y < 1.5 || y > 22)) continue
       if (strips.some(s => far(s, { x, z }) < 420)) continue
@@ -81,7 +82,7 @@ function grow(place: Omit<Town, 'streets'>, maps?: string): Town | undefined {
   while (streets.length < wanted) {
     const first = !streets.length, land: Land = { ...landFrom(surveyAltitude), taken: spoken(streets) }
     let best: { v: Village; score: number } | undefined
-    for (const at of seats(place, middle, first ? (place.kind === 'port' ? 6500 : 1200) : 900, first ? 160 : 110)) {
+    for (const at of seats(place, middle, first ? (place.kind === 'port' ? 6500 : 3200) : 900, first ? (place.kind === 'port' ? 160 : 130) : 110)) {
       const site: Site = { name: first ? place.name : `${place.name} ${streets.length + 1}`, kind: place.kind,
         people: Math.max(5, Math.min(185, place.people - housed)), homesOnly: !first, x: at.x, z: at.z }
       const v = planVillage(site, land)
@@ -90,7 +91,7 @@ function grow(place: Omit<Town, 'streets'>, maps?: string): Town | undefined {
       const score = (homesOf(v) + (first ? 3 * shared : 0)) / (1 + far(v.center, middle) / (first ? 9000 : 900))
       if (!best || score > best.score) best = { v, score }
     }
-    if (!best || homesOf(best.v) < (place.people > 60 ? 6 : 2)) break
+    if (!best || homesOf(best.v) < (place.people > 60 ? 6 : place.people > 12 ? 2 : 1)) break
     const { v } = best
     if (first) middle = v.center
     housed += homesOf(v) * 4.4
@@ -117,14 +118,14 @@ function fields(town: Town, long: number, oneWay: boolean): Field[] {
   const spots: (Field & { cost: number })[] = []
   for (let x = town.x - 2600; x <= town.x + 2600; x += 60) for (let z = town.z - 2600; z <= town.z + 2600; z += 60) {
     const away = Math.min(...doors.map(p => far(p, { x, z })))
-    if (away < 100 || away > 2400 || wet(x, z, 40) || Math.max(Math.abs(x), Math.abs(z)) > surveyLimit - 700) continue
+    if (away < 100 || away > 2400 || wet(x, z, 40) || detail(x, z) < 700) continue
     if (strips.some(s => far(s, { x, z }) < 1300) || quiet.some(s => far(s, { x, z }) < 450)) continue
     for (let turn = 0; turn < (oneWay ? 360 : 180); turn += 12) {
       const a = turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a)
       const at = (u: number, v: number) => ({ x: x + u * cos - v * sin, z: z + u * sin + v * cos })
       const heights: number[] = []
       let ok = true
-      for (let v = -long / 2 - 70; ok && v <= long / 2 + 70; v += 20) for (const u of [-75, -50, -25, 0, 25, 50, 75]) {
+      for (let v = -long / 2 - 70; ok && v <= long / 2 + 70; v += 20) for (const u of [-125, -100, -75, -50, -25, 0, 25, 50, 75, 100, 125]) {
         const p = at(u, v)
         if (inland(p.x, p.z) > 0 || (Math.abs(u) <= 50 && bank(p.x, p.z) < 15) || wayGap(p.x, p.z) < 12) { ok = false; break }
         if (Math.abs(u) <= 25 && Math.abs(v) <= long / 2 + 10) heights.push(surveyAltitude(p.x, p.z))
@@ -168,55 +169,39 @@ function join(town: Town, spots: readonly Field[]): { field: Field; road: Point[
   }
 }
 
-/** Add roads to the plane that ways.py wrote: side and distance of the nearest way, then its width. */
-function pave(ways: Uint8Array, roads: readonly Point[][]) {
-  const side = coverWidth, cell = 2 * surveyLimit / (side - 1), half = 2.6
-  for (const road of roads) {
-    const near = new Map<number, number>()
-    for (let i = 1; i < road.length; i++) {
-      const a = road[i - 1], b = road[i], dx = b.x - a.x, dz = b.z - a.z, run = Math.hypot(dx, dz), reach = 62
-      for (let r = Math.ceil((Math.min(a.z, b.z) - reach + surveyLimit) / cell); r * cell - surveyLimit <= Math.max(a.z, b.z) + reach; r++)
-        for (let c = Math.ceil((Math.min(a.x, b.x) - reach + surveyLimit) / cell); c * cell - surveyLimit <= Math.max(a.x, b.x) + reach; c++) {
-          const x = c * cell - surveyLimit - a.x, z = r * cell - surveyLimit - a.z, t = Math.max(0, Math.min(1, (x * dx + z * dz) / run ** 2))
-          const d = Math.hypot(x - t * dx, z - t * dz), k = r * side + c
-          if (d < reach && d < Math.abs(near.get(k) ?? Infinity)) near.set(k, (z * dx - x * dz < 0 ? -1 : 1) * Math.max(d, 1e-6))
-        }
-    }
-    for (const [k, d] of near) {
-      if (ways[k] !== 255 && Math.abs(ways[k] - 128) / 2 < Math.abs(d)) continue
-      ways[k] = Math.max(1, Math.min(254, Math.round(128 + 2 * d)))
-      ways[side * side + k] = Math.round(half * 50)
-    }
-  }
-}
+/** What an outlying place gets for a field. Few can do better than gravel. */
+const lengths = (kind: string) => kind === 'port' ? [600, 500, 400, 320] : ['river town', 'Arctic village', 'mine'].includes(kind) ? [450, 380, 320] : [320, 260]
 
 export async function settle(maps?: string) {
   const none = gzipSync('[]')
-  await loadRegion(async name => gunzipSync(name === 'towns' ? none : await readFile(`public/worldsim/${name}.bin`)))
+  const read = async (name: string) => new Uint8Array(gunzipSync(name === 'towns' ? none : await readFile(`public/worldsim/${name}.bin`)))
+  await loadRegion(read)
   if (maps) await mkdir(maps, { recursive: true })
-  const roads: Point[][] = [], towns: Town[] = [], sheet = JSON.parse(await readFile('src/survey.json', 'utf8'))
+  const towns: Town[] = [], sheet = JSON.parse(await readFile('src/survey.json', 'utf8'))
   for (const p of survey.places) {
+    // Hold the land about home for the places there, whose roads and fields reach across it.
+    const local = Math.max(Math.abs(p.x), Math.abs(p.z)) < surveyLimit - 1000
+    await moveRegion(read, ...local ? [0, 0] as const : squaresAbout(p.x, p.z))
     const town = grow(p, maps)
     let air: ReturnType<typeof join>
     if (!town) {
       console.log(`${p.name}: no ground to build on`)
       continue
     }
-    if (p.kind === 'port') {
-      const sizes = [false, true].flatMap(oneWay => [600, 500, 400, 320].map(long => ({ long, oneWay })))
+    if (p.kind === 'port' || !local) {
+      const sizes = [false, true].flatMap(oneWay => lengths(p.kind).map(long => ({ long, oneWay })))
       for (const { long, oneWay } of sizes) air ??= join(town, fields(town, long, oneWay))
       if (air) {
         const { field: f, road } = air
-        roads.push(road)
-        sheet.strips.push({ name: p.name, type: 'port', surface: 'gravel', x: Math.round(f.x), z: Math.round(f.z), length: f.long, width: wide,
-          y: f.y, degrees: f.turn > 180 ? f.turn - 360 : f.turn, oneWay: f.oneWay })
+        sheet.roads.push(road.flatMap(q => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10]))
+        const field = { name: p.name, type: p.kind.toLowerCase(), surface: 'gravel', x: Math.round(f.x), z: Math.round(f.z), length: f.long, width: wide,
+          y: f.y, degrees: f.turn > 180 ? f.turn - 360 : f.turn, oneWay: f.oneWay }
+        sheet[local ? 'strips' : 'outposts'].push(field)
         console.log(`${p.name}: runway at ${f.x.toFixed(0)}, ${f.z.toFixed(0)}, ${f.y} m up, ${f.long} m long, heading ${f.turn}${f.oneWay ? ', one way' : ''}, ${5 * road.length} m of road`)
       } else console.log(`${p.name}: no ground for a runway`)
     }
     towns.push(town)
   }
-  pave(region!.ways!, roads)
-  await writeFile('public/worldsim/ways.bin', gzipSync(region!.ways!, { level: 9 }))
   await writeFile('src/survey.json', JSON.stringify(sheet, null, 1) + '\n')
   const blob = gzipSync(JSON.stringify(towns), { level: 9 })
   await writeFile('public/worldsim/towns.bin', blob)

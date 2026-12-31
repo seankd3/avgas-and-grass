@@ -217,7 +217,7 @@ describe('the mask', () => {
 
   it('draws a game trail with prints up close, as one line from the air, and hides it under snow', () => {
     const trail = new Trails(pack([{ use: 1, points: [-80, -50, -20, 10, 40, 70].map(x => ({ x: x * 4, z: 0 })) }]))
-    const store = make(), gpu = screen(), { x, z } = trail.lines[0], k = x.length >> 1
+    const store = make(), gpu = screen(), { x, z } = trail.line(0), k = x.length >> 1
     const mask = trackMask(gpu.renderer, store, wornTrails(trail, () => store.exposure.fresh)), eye = { x: x[k], z: z[k] + 1 }
     mask.update(eye, 2)
     expect(gpu.depth(0, x[k], z[k])).toBeGreaterThan(0.03)

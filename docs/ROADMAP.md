@@ -2,7 +2,7 @@
 
 The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build Lab are in [BUILDLAB-LESSONS.md](BUILDLAB-LESSONS.md). This doc turns them into tracks, quality bars and agent assignments.
 
-**Where we are:** a playable 44 km Alaska with ten strips, a Super Cub with working controls and surfaces, a realistic flight model, weather, water, wildlife, a career with rescue scenarios, a physical chart and GPS, and live development with no reloads. Sean: "Controls are great. Now everything else." Everything else means graphics, performance, missions, story, flight dynamics, buildings and ground.
+**Where we are:** a playable 44 km Alaska with ten strips, a Super Cub with working controls and surfaces, a realistic flight model, weather, water, wildlife, optional freight contracts, a physical chart and GPS, and live development with no reloads. Sean: "Controls are great. Now everything else." Everything else means graphics, performance, jobs, flight dynamics, buildings and ground.
 
 ## How we work
 
@@ -31,7 +31,6 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 | **Flight dynamics** | Claude Opus | *new* | A model built from the parts list, validated against PA-18 handbook figures (takeoff, climb, stall, spin, crosswind) |
 | **Aircraft systems** | Claude Opus | Engine, fuel, electrical, lights, starter | Failures and wear by cause, then maintenance in the hangar |
 | **On foot** | Claude Opus | Guns, items, fueling, boarding with exit and entry animation | Survival: health, cold, hunger, camp gear, bear encounters |
-| **Missions and story** | Claude Opus | *new* | A story spine across the first season: characters, an opening, and arcs that build to set-piece rescues |
 | **Career** | Claude Opus | Jobs, money, logbook, radio | Integrate payload with the flight model and the sky with the career clock; then upgrades and a hangar |
 | **Audio** | Claude Opus | Engine, prop, wind, gear | Every system routed through the shared mix; radio realism; ambient wilderness |
 | **Navigation** | GPT-6.3 Astra | Chart and GPS | Physical pages and waypoints for missions; VOR and NDB later |
@@ -40,7 +39,7 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 ## Milestones
 
 1. **Smooth and beautiful (now):** 60 fps on the laptop, fog and sky fixed, terrain and ground at photographic quality, a perfect Cub outside and inside, real buildings at every strip.
-2. **The first season:** a story spine and the opening week of missions, systems with failures, on-foot survival, full career integration with payload, fuel and weather in the flight model, night flying.
+2. **Sandbox flying.** Keep work optional. Connect payload, fuel, mechanical wear, field repairs and weather to the choices a pilot makes.
 3. **Engineering:** parts-based airframe and engine, maintenance and repairs in the hangar, upgrades with real effects (Build Lab R1 to R6).
 4. **The world:** more regions and seasons (freeze-up, winter skis, spring breakup), more aircraft, more wildlife behavior.
 

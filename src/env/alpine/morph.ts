@@ -29,17 +29,17 @@ export function needsTransition(childPos: Float32Array, parentPos: Float32Array,
 // Each fine vertex is either a parent sample or the midpoint of one
 // parent edge. Keep the original height and normal for exact restoration.
 // The skirt shares the same x,z and follows its corresponding rim height.
-export function transition(parent: BufferGeometry, child: BufferGeometry) {
+export function transition(parent: BufferGeometry, child: BufferGeometry, of?: { size: number; left: 0 | 1; top: 0 | 1 }) {
   const pos = child.getAttribute('position')
   const normal = child.getAttribute('normal')
   const coarse = parent.getAttribute('position')
   const face = parent.getAttribute('normal')
   const indices = parent.getIndex()!
-  // Cliff faces lean off the sample grid, so count nodes instead of measuring
-  // them. The parent is always coarse enough to sit exactly on the grid.
-  const step = (coarse.getX(1) - coarse.getX(0)) / 2
-  const left = Math.round((pos.getX(0) - coarse.getX(0)) / (step * cells)) * cells
-  const top = Math.round((pos.getZ(0) - coarse.getZ(0)) / (step * cells)) * cells
+  // Cliff faces lean off the sample grid, on small tiles those of the parent too. So whoever knows
+  // where the two lie should tell. Measured, it only holds for a parent on the grid.
+  const step = of ? of.size / cells / 2 : (coarse.getX(1) - coarse.getX(0)) / 2
+  const left = cells * (of ? of.left : Math.round((pos.getX(0) - coarse.getX(0)) / (step * cells)))
+  const top = cells * (of ? of.top : Math.round((pos.getZ(0) - coarse.getZ(0)) / (step * cells)))
   // Bound both endpoints so a moving crest cannot be culled while the
   // worker-supplied bounding sphere still reflects the fine mesh alone.
   if (!child.boundingSphere) child.computeBoundingSphere()
@@ -69,8 +69,8 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     target[base] = source[base] + fade * (height - skirt - source[base])
     source[base + 4] = pos.getX(k)
     source[base + 5] = pos.getZ(k)
-    target[base + 4] = source[base + 4] + fade * (coarse.getX(0) + x * step - source[base + 4])
-    target[base + 5] = source[base + 5] + fade * (coarse.getZ(0) + z * step - source[base + 5])
+    target[base + 4] = source[base + 4] + fade * ((coarse.getX(lo) + coarse.getX(hi)) / 2 - source[base + 4])
+    target[base + 5] = source[base + 5] + fade * ((coarse.getZ(lo) + coarse.getZ(hi)) / 2 - source[base + 5])
     if (fade > 0 && target[base] !== source[base]) active = true
     radius2 = Math.max(radius2,
       (pos.getX(k) - bounds.center.x) ** 2 +
@@ -104,5 +104,50 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
       normArr[v + 2] = source[b + 3] + q * (target[b + 3] - source[b + 3])
     }
     pos.needsUpdate = normal.needsUpdate = true
+  }
+}
+
+/** What stands and lies on a tile: its attributes of four numbers to a vertex. */
+export type Dress = Record<'biome' | 'grove' | 'lie', ArrayLike<number>>
+const worn = ['biome', 'grove', 'lie'] as const
+/**
+ * Lets the plants, snow and water of a fine tile grow out of its parent's, the way transition()
+ * does its shape. Otherwise a wood or a bare patch would change all at once where a tile splits.
+ * `left` and `top` tell which quarter of the parent this is. Gives nothing where the two agree.
+ */
+export function dressing(parent: Dress, child: Dress, left: 0 | 1, top: 0 | 1, indices: ArrayLike<number>) {
+  const source = worn.map(name => new Float32Array(child[name]))
+  const target = source.map(a => new Float32Array(a.length))
+  // Metres to water, metres to a yard, and the rest run 0 to 1. Snow and wet lie as shorts.
+  const least = [[2, 4, 0.02, 0.02], [0.02, 0.02, 0.1, 0.02], [300, 300, 300, 300]]
+  const los = new Int32Array(count), his = new Int32Array(count)
+  let apart = false
+  for (let k = 0; k < count; k++) {
+    const node = k < row * row ? k : edgeNodes[k - row * row]
+    const x = left * cells + (node % row), z = top * cells + Math.floor(node / row)
+    const i = x >> 1, j = z >> 1
+    let lo = j * row + i, hi = lo + (x & 1) + (z & 1) * row
+    if ((x & 1) && (z & 1) && indices[(j * cells + i) * 6 + 2] === lo + 1) hi = lo + row, lo++
+    los[k] = 4 * lo
+    his[k] = 4 * hi
+  }
+  for (let a = 0; a < worn.length; a++) {
+    const from = parent[worn[a]], fine = source[a], out = target[a], most = least[a]
+    for (let k = 0; k < count; k++) for (let c = 0; c < 4; c++) {
+      const was = (from[los[k] + c] + from[his[k] + c]) / 2
+      out[4 * k + c] = was
+      if (!apart && Math.abs(was - fine[4 * k + c]) > most[c]) apart = true
+    }
+  }
+  if (!apart) return
+  const now = source.map(a => a.slice())
+  let previous = 0
+  /** Blends to `amount` of the parent and hands back what to draw, or nothing if that has not changed. */
+  return (amount: number): Record<keyof Dress, Float32Array> | undefined => {
+    const q = Math.round(amount * 16) / 16
+    if (q === previous) return
+    previous = q
+    for (let a = 0; a < now.length; a++) for (let k = 0; k < now[a].length; k++) now[a][k] = source[a][k] + q * (target[a][k] - source[a][k])
+    return { biome: now[0], grove: now[1], lie: now[2] }
   }
 }

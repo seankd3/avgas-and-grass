@@ -34,6 +34,10 @@ function cellAt(x: number, z: number) {
   return b * cols + a
 }
 
+/** The map as it lies on the land, for a copy of it on the graphics card. */
+export const rockSheet = { cols, rows, cell, west, north, wander }
+export const rockCode = (col: number, row: number) => rock[row * cols + col] as Rock
+
 export const rockKind = (x: number, z: number) => rock[cellAt(x, z)] as Rock
 
 /**

@@ -1,11 +1,10 @@
-import { worldScale } from '../career/scale'
 import { airHeight, clean, dustHeight } from './air'
 
-// Alaska is drawn smaller than life, so its air is too. Shrinking every
-// length of the atmosphere by the same factor thickens the haze per metre
-// and keeps the depth looking straight up equal to the sky table's.
-// Half the world's own scale: at all of it, a hill one kilometre off is already blue.
-export const shrink = worldScale / 2
+// How many times thicker the air is over the land than in life. Any more shrinks every length of the
+// atmosphere by the same factor, which keeps the depth looking straight up equal to the sky table's.
+// Alaska is drawn smaller than life, but its clear air is the real thing: a town still reads at five
+// kilometres and ridges keep their own tones to the edge of the land.
+export const shrink = 1
 /** Metres of ground drawn around the eye. Matches `horizon` in env/tiles.ts. */
 export const drawnGround = 60000
 

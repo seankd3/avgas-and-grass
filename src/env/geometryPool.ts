@@ -45,6 +45,8 @@ function slab(attrs: readonly AttrSpec[], vertices: number, indices: number, pre
   if (index) geometry.setIndex(index.attr)
   // Nothing is drawn until a camera has chosen its parts.
   geometry.setDrawRange(0, 0)
+  // Without this three.js measures every vertex, only to sort one draw.
+  geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
   previous?.geometry.dispose()
   return {
     geometry, streams, index, vertices, indices,
@@ -78,7 +80,7 @@ export function fixedTilePool(
   mesh.matrixAutoUpdate = false
   mesh.matrixWorldAutoUpdate = false
   mesh.visible = false
-  drawParts(mesh, slots, reach)
+  drawParts(mesh, slots, reach, true)
 
   function add(arrays: Record<string, Float32Array>, localIndices: T.TypedArray, visible = true): FixedTileHandle {
     const slot = freeSlots.pop() ?? slots.length
@@ -170,7 +172,8 @@ export type MergedChunk = Part & {
 
 // Merged pool for variable-sized static world-space chunks (brush, water,
 // treeline). Each chunk uploads once, into the tightest free stretch. Only a
-// pool that has truly run out of room sends everything again.
+// pool that has truly run out of room sends everything again. That takes a tenth
+// of a second and more, so start a pool at the size the densest land needs.
 export function mergedGeometryPool(
   attrs: readonly AttrSpec[],
   indexed: boolean,
@@ -183,6 +186,7 @@ export function mergedGeometryPool(
   const chunks = new Set<MergedChunk>()
   let pending: MergedChunk[] = []
   let shown = 0
+  let sent = false
   const objects = new WeakSet<T.Object3D>()
 
   /** `splitAt` indices come first and draw before any chunk's remainder, keeping gravel under water. */
@@ -255,6 +259,11 @@ export function mergedGeometryPool(
     if (!objects.has(object)) {
       objects.add(object)
       drawParts(object, chunks, reach)
+      const { onAfterRender } = object
+      object.onAfterRender = (...args) => {
+        sent = true
+        onAfterRender.apply(object, args)
+      }
     }
     for (const chunk of pending)
       if (chunks.has(chunk) && !place(chunk)) {
@@ -263,7 +272,9 @@ export function mergedGeometryPool(
       }
     pending.length = 0
     object.geometry = data.geometry
-    object.visible = shown > 0
+    // The first draw sends the whole empty buffer. Let that happen while the game loads, not on
+    // the first flight that brings a chunk near.
+    object.visible = shown > 0 || !sent
   }
 
   /** The chunk's arrays were changed in place. */

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { patch, row } from '../patch'
 import { connectCrests } from './crest'
 import { ridgeMap, rootSize } from './horizon'
-import { needsTransition, transition } from './morph'
+import { dressing, needsTransition, transition, type Dress } from './morph'
 
 it('stores shared root heights once across negative coordinates and ignores skirts', () => {
   const { map, record } = ridgeMap()
@@ -127,4 +127,39 @@ it('needsTransition matches the 70 m lowland floor and skirt lift of transition(
   c.setY(0, 20)
   c.setY(row * row, 71 - step * 2.5)
   expect(needsTransition(cArr, pArr, step)).toBe(true)
+})
+
+it('grows the plants and snow of a fine tile out of its parent, meets its neighbours all the way and lands on its own', () => {
+  const read = (g: ReturnType<typeof patch>) => Object.fromEntries((['biome', 'grove', 'lie'] as const).map(n => [n, g.getAttribute(n).array])) as unknown as Dress
+  // Wooded slopes behind home, where the canopy changes from one node to the next.
+  const x = -4096, z = -4096, whole = patch(x, z, 128), indices = whole.getIndex()!.array
+  const west = dressing(read(whole), read(patch(x, z, 64)), 0, 0, indices)!, east = dressing(read(whole), read(patch(x + 64, z, 64)), 1, 0, indices)!
+  const own = read(patch(x, z, 64)), last = row - 1
+  for (const amount of [1, 0.5, 0.25]) {
+    const a = west(amount)!, b = east(amount)!
+    for (let j = 0; j < row; j++) for (const n of ['biome', 'grove', 'lie'] as const) for (let c = 0; c < 4; c++)
+      expect(a[n][4 * (j * row + last) + c]).toBeCloseTo(b[n][4 * j * row + c], 3)
+    if (amount < 1) continue
+    // Whole on the parent's side it is the parent, at the nodes they share.
+    for (let j = 0; j < row; j += 2) for (let i = 0; i < row; i += 2) for (let c = 0; c < 4; c++)
+      expect(a.biome[4 * (j * row + i) + c]).toBeCloseTo(read(whole).biome[4 * ((j / 2) * row + i / 2) + c], 3)
+  }
+  expect(west(0.25)).toBeUndefined()
+  const back = west(0)!
+  for (const n of ['biome', 'grove', 'lie'] as const) expect(Array.from(back[n])).toEqual(Array.from(own[n]))
+})
+
+it('tells snow to keep back from a wall at every point that touches one, and nowhere else', () => {
+  const g = patch(-3704, -9216, 64), p = g.getAttribute('position'), grove = g.getAttribute('grove')
+  let kept = 0
+  for (let j = 1; j < row - 1; j++) for (let i = 1; i < row - 1; i++) {
+    const k = j * row + i
+    let steepest = 0
+    for (const to of [k - 1, k + 1, k - row, k + row, k - row - 1, k - row + 1, k + row - 1, k + row + 1])
+      steepest = Math.max(steepest, Math.abs(p.getY(to) - p.getY(k)) / Math.max(.01, Math.hypot(p.getX(to) - p.getX(k), p.getZ(to) - p.getZ(k))))
+    if (grove.getY(k) > 0) continue
+    if (steepest > 2.25) expect(grove.getY(k)).toBeLessThan(-.95), kept++
+    if (steepest < 1.35) expect(grove.getY(k)).toBeCloseTo(0, 5)
+  }
+  expect(kept).toBeGreaterThan(20)
 })

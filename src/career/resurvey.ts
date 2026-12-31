@@ -48,21 +48,17 @@ export function resurvey(state: CareerState, land: Land): string[] {
     for (const c of job.cargo) if (c.drop && !at(c.drop)) c.drop = base.id
     if (job.circuit)
       for (const [k, id] of Object.entries(job.circuit)) if (!at(id)) (job.circuit as Record<string, string>)[k] = base.id
-    if (!job.search) continue
-    const near = at(job.search.near) ?? base
-    job.search.near = near.id
-    if (!dry(job.search.x, job.search.z)) Object.assign(job.search, beside(near, 30, 0))
   }
 
   // Freight on the ground goes back to the pad it is picked up from.
   const pads = new Map<string, number>()
   for (const c of Object.values(state.cargo)) {
-    if (!['pad', 'ground', 'following'].includes(c.at)) continue
+    if (!['pad', 'ground'].includes(c.at)) continue
     const job = state.active.find((a) => a.job.id === c.spec.job)?.job
     const place = (job && at(job.from)) ?? base
     const n = pads.get(place.id) ?? 0
     pads.set(place.id, n + 1)
-    Object.assign(c, land.pad(place, n), { at: c.at === 'following' ? 'ground' : c.at })
+    Object.assign(c, land.pad(place, n))
   }
 
   const indoors = bayFloor({ ...base, cos: Math.cos(base.heading), sin: Math.sin(base.heading) }, hangarBay, 0)

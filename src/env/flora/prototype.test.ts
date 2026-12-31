@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 // The most triangles each prototype may spend, and the widest radial extent
 // of each species in prototype units. Up to a few hundred stand near the eye.
-const triangles = [2400, 2400, 2400, 2400, 2000, 2000, 2000, 2000, 1800, 1800, 1700, 1400, 340, 340, 430, 430]
+const triangles = [2400, 2400, 2400, 2400, 2000, 2000, 2000, 2000, 2100, 2000, 2100, 1950, 340, 340, 480, 480]
 const envelope = [0.56, 0.56, 0.56, 0.56, 0.55, 0.55, 0.55, 0.55, 0.62, 0.62, 0.62, 0.62, 0.68, 0.68, 0.513, 0.513]
 
 it('packs isolated crown views on mip-safe boundaries', async () => {

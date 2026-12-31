@@ -8,7 +8,7 @@ import { canopyAt } from '../worldsim'
 // short ones go under and tall ones poke through.
 
 /** Points along each side of the square around the eye where the share of the snow is kept. */
-const nodes = 24
+const nodes = 48
 /** How many points the square moves at a time, and the largest share of the snow anywhere. */
 const stride = 6, most = 2.4
 const shares = new T.DataTexture(new Uint8Array(nodes * nodes), nodes, nodes, T.RedFormat)

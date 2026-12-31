@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { glsl } from '../../tests/glsl'
 import { canCompile, validate } from '../../tests/shaderProbe'
 import { Atmosphere, presets } from './atmosphere'
-import { boltGeometry, charge, flashAt, Lightning, lightningSky, soundSpeed, type Strike } from './lightning'
+import { boltGeometry, charge, cornerLib, flashAt, Lightning, lightningSky, soundSpeed, type Strike } from './lightning'
 import { thunder, thunderAt } from './thunder'
 
 function run(preset: keyof typeof presets, seconds: number, dt: number) {
@@ -112,4 +113,15 @@ it('lights the ground and draws one forked channel without touching the light th
     validate(bolt.material.fragmentShader.replace(/#include <\w+>/g, ''))
   }
   sky.dispose()
+})
+
+it('draws both legs of the channel at full width into every sharp corner', () => {
+  const { corner } = glsl(cornerLib)
+  for (let turn = -3.1; turn < 3.14; turn += 0.1) {
+    const c = Math.cos(turn), s = Math.sin(turn), [x, y] = corner([1, 0], [c, s])
+    expect(Math.hypot(x, y)).toBeLessThan(3.001)
+    if (Math.abs(turn) > 2.4) continue
+    expect(y).toBeCloseTo(1)
+    expect(-s * x + c * y).toBeCloseTo(1)
+  }
 })

@@ -313,15 +313,17 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
           : 0.32 * film
         // Off a clean bottom it is clear water. Off a wet strip it carries the strip's own silt.
         const shade = skim ? water : muddy
-        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 3600); j > 0; j--) {
+        // A puddle on a soaked strip throws no less than the strip does.
+        for (let j = count(slot.filmDrop + i, skim || puddle ? Math.max(force * 1500, film * 3600) : film * 3600); j > 0; j--) {
           // Fine drops break away at the crest of the sheet and make up most of it. A few are fat.
           const size = rng() ** 3
-          const v = (skim || puddle ? force : 0.38 + 0.45 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
+          const v = Math.max(skim || puddle ? force : 0, film > 0 ? 0.38 + 0.45 * film : 0) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
           emit(
             drop,
-            shade,
+            // What the tread flicks up is mostly the clear water on top, and catches the sky.
+            rng() < 0.7 ? water : shade,
             0.9,
-            0.0017 + size * 0.005,
+            0.002 + size * 0.006,
             0,
             0.4 + v * 0.62,
             sign * (0.35 + v * 6 * rng() + 2.4 * kick),
@@ -331,12 +333,12 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
           )
         }
         // It takes speed to beat water to mist.
-        const beaten = smooth(2.5, 11, velocity)
-        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 2.6) * 110); j > 0; j--)
+        const beaten = smooth(2, 9, velocity)
+        for (let j = count(slot.filmMist + i, beaten * Math.max(skim || puddle ? force : 0, film * 2.6) * 110); j > 0; j--)
           emit(
             sprayMist,
             shade,
-            0.13 + 0.16 * (skim || puddle ? force : film),
+            0.13 + 0.16 * Math.max(skim || puddle ? force : 0, film),
             0.09 + 0.14 * rng(),
             0.5 + (0.4 + force) * rng(),
             0.6 + rng() * 0.8,

@@ -171,7 +171,7 @@ export class Region {
     const { head, water } = this, runs = (i: number) => water[i] > 220 && water[i] < 255
     const beside = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1], uneven = new Set<number>()
     for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++)
-      if (runs(i) && beside.some(n => runs(i + n) && Math.abs(head[i + n] - head[i]) > 8)) uneven.add(i)
+      if (runs(i) && beside.some(n => runs(i + n) ? Math.abs(head[i + n] - head[i]) > 8 : !water[i + n] && head[i + n] > head[i] + 25 && beside.filter(m => runs(i + n + m)).length >= 5)) uneven.add(i)
     // One dry node with the stream about it would stand as a hill that carries water on its sides. The rapids run over it.
     for (let more = true; more;) {
       const rocks = new Set<number>()

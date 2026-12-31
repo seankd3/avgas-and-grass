@@ -62,7 +62,6 @@ it('constructs headlessly, stays deterministic while locked, and releases every 
   mesh.geometry.addEventListener('dispose', disposed)
   expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
   expect(mesh.geometry.groups).toHaveLength(0)
-  expect(mesh.material.map && mesh.material.normalMap && mesh.material.roughnessMap).toBeTruthy()
   update(true)
   dog.whistle(camera)
   for (let i = 0; i < 20; i++) update(true)
@@ -189,17 +188,12 @@ it('keeps the entire skinned dog mesh out of solid Spruce Creek hangar walls whi
       let hits = 0
       for (let i = 0; i < pos.count; i++) {
         vx.fromBufferAttribute(pos, i)
-        const b0 = skinIndex.getX(i), w0 = skinWeight.getX(i)
-        const b1 = skinIndex.getY(i), w1 = skinWeight.getY(i)
-        const m0 = worldBones[b0].elements
-        let x = (m0[0] * vx.x + m0[4] * vx.y + m0[8] * vx.z + m0[12]) * w0
-        let y = (m0[1] * vx.x + m0[5] * vx.y + m0[9] * vx.z + m0[13]) * w0
-        let z = (m0[2] * vx.x + m0[6] * vx.y + m0[10] * vx.z + m0[14]) * w0
-        if (w1 > 0) {
-          const m1 = worldBones[b1].elements
-          x += (m1[0] * vx.x + m1[4] * vx.y + m1[8] * vx.z + m1[12]) * w1
-          y += (m1[1] * vx.x + m1[5] * vx.y + m1[9] * vx.z + m1[13]) * w1
-          z += (m1[2] * vx.x + m1[6] * vx.y + m1[10] * vx.z + m1[14]) * w1
+        let x = 0, y = 0, z = 0
+        for (let k = 0; k < 4; k++) {
+          const w = skinWeight.getComponent(i, k), m = worldBones[skinIndex.getComponent(i, k)].elements
+          x += (m[0] * vx.x + m[4] * vx.y + m[8] * vx.z + m[12]) * w
+          y += (m[1] * vx.x + m[5] * vx.y + m[9] * vx.z + m[13]) * w
+          z += (m[2] * vx.x + m[6] * vx.y + m[10] * vx.z + m[14]) * w
         }
         for (const o of nearSolids) {
           if (

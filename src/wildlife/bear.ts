@@ -1,159 +1,110 @@
+import { smooth } from '../land'
+import { bone, limb, mirrored, plain, type Frame } from './bones'
 import { Coat } from './coat'
+import { ears, eye, forms, mix, mottle, paws, spot, type Design, type Painter } from './features'
+import { Axis, Clay, type Section, type Skin } from './sculpt'
 
-const dark = 0x38241b,
-  brown = 0x614330,
-  silver = 0x90694a,
-  black = 0x181418
+const frame: Frame = {
+  unit: 1,
+  hips: [0.82, -0.5], chest: [0.84, 0], neck: [0.96, 0.52], nape: [1.0, 0.7], head: [1.04, 0.83], jaw: [0.985, 0.9],
+  tail: [0.94, -0.76], ear: [0.118, 1.132, 0.86],
+  hind: [[0.2, 0.78, -0.5], [0.2, 0.34, -0.64], [0.2, 0.085, -0.58]],
+  fore: [[0.2, 0.8, 0.44], [0.2, 0.36, 0.47], [0.2, 0.085, 0.47]],
+  nose: [0.89, 1.165], face: 0.34, feed: { face: 0.72, height: 0.12 }, girth: 0.36,
+}
+const spine = new Axis(0, 0, 0), throat = new Axis(0.95, 0.5, 0.2), skull = new Axis(1.04, 0.85, -0.32)
+// The muzzle is laid out longer than it is, then drawn in.
+const short = 0.8, drawn = (s: number) => (s > 0.17 ? 0.17 + (s - 0.17) * short : s)
+const face = (x: number, h: number, s: number) => skull.at(x, h, drawn(s))
+const brown = 0x614733, dark = 0x3a2a1f, saddle = 0x4b3728, gold = 0x8b6c4c, muzzle = 0x8f7153, black = 0x120e0c
+const nostril = face(0.021, -0.026, 0.433), socket = face(0.066, 0.036, 0.158)
 
-export function grizzly(trunk = new Coat(), head = new Coat(), jaw = new Coat(), teeth = new Coat()) {
-  // The high scapular hump and sloping rump distinguish a brown bear in silhouette.
-  trunk.loft(
-    [
-      [-1.01, 0.86, 0.01, 0.01, dark],
-      [-0.94, 0.87, 0.22, 0.27, brown],
-      [-0.76, 0.88, 0.35, 0.39, brown],
-      [-0.53, 0.87, 0.4, 0.43, 0x73513a],
-      [-0.12, 0.84, 0.417, 0.385, brown],
-      [0.105, 0.872, 0.406, 0.424, 0x765339],
-      [0.39, 0.997, 0.418, 0.542, silver],
-      [0.54, 1.005, 0.39, 0.508, 0x886246],
-      [0.713, 0.986, 0.341, 0.337, brown],
-      [0.86, 1, 0.27, 0.28, dark],
-      [0.97, 1, 0.02, 0.025, dark],
-    ],
-    0.081,
-    false,
-    (p, n, c) => {
-      // Dark saddle, pale scapular mantle and a warm flank underneath the guard coat.
-      const cape = Math.exp(-((p.z - 0.4) ** 2) * 9) * Math.max(0, n.y + 0.22)
-      c.r *= 0.82 + cape * 0.34
-      c.g *= 0.86 + cape * 0.55
-      c.b *= 0.94 + cape * 0.87
-    },
-    true,
-    { mantle: true, density: 0.95 },
-  )
-  head.loft(
-    [
-      [-0.19, 0, 0.02, 0.02, brown],
-      [-0.07, 0, 0.26, 0.245, 0x73503b],
-      [0.08, 0.005, 0.278, 0.246, 0x674631],
-      [0.184, 0.002, 0.244, 0.222, brown],
-      [0.268, -0.009, 0.187, 0.17, 0x503526],
-      [0.335, -0.051, 0.141, 0.111, 0x89684e],
-      [0.403, -0.064, 0.127, 0.104, 0x967259],
-      [0.514, -0.041, 0.117, 0.104, 0x977254],
-      [0.565, -0.06, 0.086, 0.068, dark],
-      [0.58, -0.058, 0.01, 0.01, black],
-    ],
-    0.022,
-    false,
-    (p, n, c) => {
-      const mask = Math.exp(-((Math.abs(p.x) - 0.135) ** 2 * 305 + (p.y - 0.053) ** 2 * 180))
-      if (p.z > 0.17) c.multiplyScalar(1 - mask * 0.72)
-      if (p.z > 0.34) c.multiplyScalar(0.94 + 0.25 * n.y)
-    },
-  )
-  head.oval([0, -0.039, 0.557], [0.099, 0.061, 0.057], 0x201d1e, -0.19, 0, 0.84)
-  head.oval([0, -0.089, 0.558], [0.056, 0.052, 0.044], 0x191616, 0, 0, 0.48)
-  head.oval([0, -0.142, 0.406], [0.125, 0.033, 0.148], black, 0, 0, 0.42)
-  head.oval([0, -0.18, 0.232], [0.14, 0.093, 0.102], 0x271315)
-  jaw.oval([0, -0.024, 0.146], [0.113, 0.056, 0.182], dark)
-  jaw.oval([0, 0.008, 0.163], [0.117, 0.036, 0.165], black)
-  jaw.oval([0, 0.031, 0.139], [0.095, 0.033, 0.136], 0x61242d, 0, 0, 0.53)
-  for (const s of [-1, 1]) {
-    head.oval([s * 0.202, 0.195, 0.033], [0.084, 0.086, 0.058], 0x684b34, -0.34, -s * 0.38)
-    head.oval([s * 0.209, 0.206, 0.073], [0.057, 0.057, 0.029], 0x221918, -0.34, -s * 0.38)
-    head.oval([s * 0.128, 0.05, 0.28], [0.069, 0.046, 0.041], dark, 0, s * 0.24)
-    // A small eye set back in the fur. The brow ridge overhangs it and the
-    // wet cornea makes its own catchlight.
-    head.oval([s * 0.127, 0.043, 0.304], [0.024, 0.016, 0.016], 0x0f0b0a, 0, 0, 0.84, [16, 10])
-    head.oval([s * 0.13, 0.043, 0.313], [0.013, 0.013, 0.009], 0x5a3118, 0, 0, 0.9, [16, 10])
-    head.oval([s * 0.131, 0.043, 0.318], [0.009, 0.01, 0.007], 0x090707, 0, 0, 1, [18, 12])
-    head.oval([s * 0.137, 0.072, 0.296], [0.06, 0.019, 0.035], 0x44291b, -0.2, s * 0.24)
-    head.oval([s * 0.048, -0.036, 0.609], [0.028, 0.014, 0.011], 0x070507, 0, -s * 0.43)
-    // Raised lip of the rhinarium and the dark crease of the nostril.
-    head.sweep(
-      [
-        [s * 0.021, -0.041, 0.612],
-        [s * 0.04, -0.018, 0.612],
-        [s * 0.067, -0.022, 0.601],
-        [s * 0.081, -0.052, 0.586],
-      ],
-      [0.002, 0.006, 0.008, 0.001],
-      0x302829,
-      0,
-      0.59,
-    )
-    head.tine([s * 0.067, -0.044, 0.598], [s * 0.09, -0.073, 0.577], 0.009, 0.002, 0x130f0e)
-    teeth.tine([s * 0.089, -0.163, 0.483], [s * 0.084, -0.214, 0.467], 0.019, 0.004, 0xc9b88e)
-    jaw.tine([s * 0.069, 0.022, 0.226], [s * 0.069, 0.085, 0.231], 0.015, 0.003, 0xc9b88e)
-    for (let j = 0; j < 3; j++) {
-      teeth.tine(
-        [s * (0.011 + j * 0.021), -0.165, 0.515],
-        [s * (0.011 + j * 0.021), -0.193, 0.515],
-        0.012,
-        0.007,
-        0xcdbb98,
-      )
-      head.tine(
-        [s * 0.118, -0.094 + j * 0.009, 0.485],
-        [s * 0.206, -0.13 + j * 0.02, 0.51 + j * 0.024],
-        0.0013,
-        0.0003,
-        0xb9a68e,
-      )
-    }
+const paint: Painter = (p, n, out) => {
+  const { color: c } = out, blotch = mottle(p, 7), fine = mottle(p, 30)
+  const raw = skull.along(p.y, p.z), s = raw > 0.17 ? 0.17 + (raw - 0.17) / short : raw, h = skull.above(p.y, p.z), head = smooth(-0.04, 0.05, s)
+  c.set(brown)
+  mix(c, saddle, smooth(0.2, 0.9, n.y) * smooth(0.25, -0.2, p.z) * 0.8 + blotch * 0.7)
+  mix(c, gold, smooth(0.02, 0.35, p.z) * smooth(0.95, 1.2, p.y + 0.12 * blotch) * 0.6 * (1 - head))
+  const low = smooth(0.7, 0.36, p.y + 0.14 * blotch)
+  mix(c, dark, Math.max(low, 0.6 * smooth(-0.1, -0.8, n.y)))
+  // Longest over the hump and shoulders, where the wind parts it.
+  out.fur = 0.07 + 0.04 * smooth(1.0, 1.25, p.y) * smooth(0, 0.3, p.z) - 0.035 * low
+  out.density = 1.05
+  out.frost = 0.55 * smooth(0.72, 1.0, p.y + 0.12 * blotch) * smooth(-0.9, 0.2, p.z) * (1 - 0.65 * head)
+  if (head) {
+    c.lerp(c.clone().set(0x68482f), head * 0.8)
+    mix(c, muzzle, head * smooth(0.19, 0.28, s) * smooth(-0.075, -0.05, h))
+    mix(c, 0x4a3323, head * 0.6 * smooth(0.02, 0.05, h) * smooth(0.18, 0.3, s))
+    mix(c, dark, 0.7 * smooth(0.055, 0.02, Math.hypot(Math.abs(p.x) - 0.062, h - 0.036, s - 0.165)))
+    out.fur += (0.04 * smooth(0.22, 0.0, s) + 0.011 * smooth(0.42, 0.34, s) + 0.003 - out.fur) * head
+    out.lay.set(0, -0.2, -1)
   }
-  return { trunk, head, jaw, teeth }
+  // A small grainy pad, more matt than wet, and dark lips.
+  const pad = smooth(0.4, 0.412, s + 0.35 * Math.max(0, h + 0.02)) * smooth(-0.062, -0.052, h) * smooth(0.052, 0.044, Math.abs(p.x))
+  const lip = smooth(0.011, 0.005, Math.abs(h + 0.066 - 0.02 * smooth(0.2, 0.1, s))) * smooth(0.13, 0.17, s) * head
+  mix(c, 0x1b1614, Math.max(pad, lip * 0.9, spot(p, socket, 0.024)))
+  mix(c, 0x050404, Math.max(spot(p, nostril, 0.0145), pad * smooth(0.004, 0.0015, Math.abs(p.x)) * smooth(-0.01, -0.03, h)))
+  if (pad > 0.5) out.fur = 0
+  out.gloss = pad * 0.24
+  c.multiplyScalar(1 + (0.45 + pad) * fine + 0.35 * blotch)
 }
 
-export function bearLeg(front: boolean) {
-  const upper = new Coat(),
-    lower = new Coat(),
-    paw = new Coat()
-  upper.loft(
-    [
-      [0.32, 0, 0.01, 0.01, brown],
-      [0.18, 0, 0.162, 0.205, brown],
-      [0, 0, 0.2, front ? 0.25 : 0.296, 0x513627],
-      [-0.24, front ? -0.049 : 0.038, 0.164, 0.22, dark],
-      [-0.435, 0, 0.124, 0.152, dark],
-      [-0.53, 0, 0.04, 0.044, dark],
-    ],
-    0.055,
-    true,
-  )
-  lower.loft(
-    [
-      [0.1, 0, 0.018, 0.018, dark],
-      [0, 0, 0.123, 0.149, dark],
-      [-0.168, front ? 0.012 : -0.055, 0.109, 0.131, 0x301f16],
-      [-0.315, 0.024, 0.098, 0.116, 0x291b16],
-      [-0.346, 0.06, 0.05, 0.064, black],
-    ],
-    0.039,
-    true,
-  )
-  paw.oval([0, 0, 0.069], [0.131, 0.089, 0.174], 0x33231c)
-  // The heel and five toe pads meet the same sole plane as the planted paw.
-  paw.oval([0, -0.071, 0.063], [0.098, 0.017, 0.109], 0x191619, 0, 0, 0.18, [12, 6])
-  for (let i = -2; i <= 2; i++) {
-    const z = 0.206 - i * i * 0.009,
-      x = i * 0.047
-    paw.oval([x, -0.025, z], [0.036, 0.057, 0.067], 0x271b16, 0, 0, 0, [10, 7])
-    paw.oval([x, -0.073, z], [0.026, 0.015, 0.046], 0x1c1615, 0, 0, 0.2, [8, 5])
-    const length = (front ? 0.135 : 0.093) - i * i * 0.004
-    paw.sweep(
-      [
-        [x, -0.024, z + (front ? 0.046 : 0.025)],
-        [x * 1.05, -0.017, z + length * 0.67],
-        [x * 1.11, -0.034, z + length * 0.91],
-        [x * 1.14, -0.076, z + length],
-      ],
-      [0.014, 0.011, 0.007, 0.0003],
-      0x9f876c,
-    )
+function body(clay: Clay) {
+  const { hips, chest, neck, nape, head, jaw, tail } = bone
+  clay.tube([[-0.42, hips], [0.06, chest]], spine, [
+    [-0.83, 0.85, 0.03, 0.04, 0.04], [-0.79, 0.86, 0.17, 0.17, 0.15], [-0.66, 0.855, 0.275, 0.265, 0.26], [-0.42, 0.845, 0.335, 0.3, 0.35],
+    [-0.1, 0.83, 0.36, 0.305, 0.37], [0.18, 0.845, 0.35, 0.35, 0.375], [0.42, 0.89, 0.315, 0.41, 0.38], [0.6, 0.92, 0.255, 0.32, 0.33], [0.74, 0.94, 0.15, 0.19, 0.2], [0.8, 0.94, 0.04, 0.05, 0.05],
+  ], 0.08)
+  clay.tube([[-0.05, chest], [0.08, neck], [0.18, neck], [0.27, nape], [0.4, head]], throat, [
+    [-0.12, 0, 0.21, 0.25, 0.27], [0.1, 0, 0.215, 0.21, 0.25], [0.27, 0, 0.185, 0.165, 0.2], [0.38, 0, 0.15, 0.13, 0.15], [0.45, 0, 0.05, 0.05, 0.05],
+  ], 0.09)
+  clay.rod([chest, limb(3, 0)], [0.17, 0.98, 0.36], [0.215, 0.62, 0.47], 0.2, 0.125, 0.1, 0.72)
+  clay.rod(limb(3, 0), [0.215, 0.62, 0.45], [0.2, 0.36, 0.47], 0.12, 0.085, 0.07, 0.92)
+  clay.rod([hips, limb(1, 0)], [0.15, 0.84, -0.52], [0.215, 0.54, -0.42], 0.25, 0.15, 0.1, 0.7)
+  clay.rod(limb(1, 0), [0.215, 0.54, -0.44], [0.2, 0.32, -0.62], 0.145, 0.085, 0.08, 0.85)
+  for (const [leg, [, knee, ankle]] of [[1, frame.hind], [3, frame.fore]] as const) {
+    clay.ball([limb(leg, 0), limb(leg, 1)], knee, 0.082, 0.04)
+    clay.rod(limb(leg, 1), knee, [ankle[0], ankle[1] + 0.02, ankle[2]], 0.082, 0.074, 0.04, 0.95)
+    // A broad flat foot with five toes in a shallow curve.
+    clay.ball(limb(leg, 2), [ankle[0], 0.062, ankle[2] + 0.03], [0.085, 0.062, leg === 1 ? 0.14 : 0.11], 0.04)
+    for (let i = -2; i <= 2; i++) clay.ball(limb(leg, 2), [ankle[0] + i * 0.036, 0.036, ankle[2] + 0.128 - i * i * 0.007], [0.0215, 0.036, 0.042], 0.012)
   }
-  return { upper, lower, paw }
+  clay.ball(tail, [0, 0.92, -0.81], [0.045, 0.06, 0.04], 0.05)
+  // A broad skull, dished between the eyes, and a long straight muzzle.
+  clay.tube([[0, head]], skull, [
+    [-0.16, 0, 0.05, 0.06, 0.06], [-0.09, 0, 0.13, 0.105, 0.12], [0.01, 0, 0.165, 0.115, 0.135], [0.1, -0.003, 0.143, 0.095, 0.12], [0.17, -0.014, 0.095, 0.068, 0.095],
+    [0.24, -0.026, 0.084, 0.056, 0.074], [0.33, -0.028, 0.075, 0.054, 0.058], [0.395, -0.028, 0.061, 0.045, 0.043], [0.425, -0.03, 0.042, 0.036, 0.032], [0.438, -0.032, 0.02, 0.02, 0.015],
+  ].map(([s, ...rest]) => [drawn(s), ...rest] as Section), 0.05)
+  clay.ball(head, face(0.09, -0.035, 0.03), [0.07, 0.085, 0.1], 0.05)
+  clay.ball(head, face(0.056, 0.055, 0.135), [0.04, 0.022, 0.05], 0.03)
+  clay.ball(head, face(0, -0.012, 0.42), [0.042, 0.032, 0.024], 0.014, -0.3)
+  clay.ball(head, face(0.03, -0.058, 0.37), [0.03, 0.018, 0.045], 0.015)
+  clay.rod([jaw, jaw], face(0, -0.09, 0.12), face(0, -0.086, 0.35), 0.055, 0.03, 0.025, 1.25)
+  clay.carve(face(0.079, 0.036, 0.168), [0.016, 0.0115, 0.0165], 0.004, 0.25)
+  clay.carve(nostril, [0.0105, 0.0085, 0.013], 0.004, 0.3)
+}
+
+function sculpt(out: Skin) {
+  const clay = new Clay()
+  body(clay)
+  clay.skin(out, 0.0098, paint, { mirror: mirrored })
+  eye(out, face(0.0655, 0.0355, 0.158), 0.0135, 0x24130a, 1)
+  ears(out, frame, { long: 0.088, wide: 0.112, up: [0.62, 1, -0.2], open: [0.35, 0.1, 1], back: 0x4a3222, inner: 0x2a1c14, rim: 0x7c5b3d, fur: 0.034, round: 1 })
+  paws(out, frame, 0.093, black, 0xa08a68, [0.105, 0.05])
+  // The canines, which show when the jaw drops.
+  const upper = new Coat(), lower = new Coat()
+  upper.tine(face(0.035, -0.055, 0.345), face(0.036, -0.098, 0.34), 0.0085, 0.002, 0xcfc2a0)
+  lower.tine(face(0.027, -0.08, 0.34), face(0.029, -0.045, 0.35), 0.0085, 0.002, 0xcfc2a0)
+  for (const [part, at] of [[upper, bone.head], [lower, bone.jaw]] as const) {
+    const g = part.geometry()
+    out.add(g.clone(), at).add(g, at, 0, true)
+  }
+}
+
+export const bear: Design = {
+  frame, sculpt, hair: 48000,
+  forms: forms([
+    { name: 'bull', share: 0.4, scale: 1.08, shape: plain },
+    { name: 'cow', share: 0.6, scale: 0.92, shape: { neck: 0.92, head: 0.95, trunk: 0.96 } },
+  ]),
 }

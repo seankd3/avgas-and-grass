@@ -15,7 +15,7 @@ const living = (wildlife: ReturnType<typeof createWildlife>, at: T.Vector3, rang
   return out.filter((a) => !a.flight)
 }
 // Long winding trails over open, level ground through many cells: one by the sea for moose, one inland for caribou.
-const row = { moose: 0, caribou: -80 }
+const row = { moose: 0, caribou: -30 }
 const winding = new Trails(pack(Object.values(row).map((j) => ({
   use: 1, points: Array.from({ length: 900 }, (_, k) => ({ x: (k * 9 - 200) * 4, z: Math.round(j * cellSize + 60 + 40 * Math.sin(k / 14)) * 4 })),
 }))))
@@ -165,4 +165,37 @@ it('a lone moose walks to a trail near by and takes it', () => {
   expect(moose.travel).toBeDefined()
   expect(off(winding, moose)).toBeLessThan(1.2)
   wildlife.dispose()
+})
+
+it('looks once for a way round what stops it, and turns to that without walking on the spot', () => {
+  const land = { altitude: () => 388 }
+  for (let i = 3; i < 60; i++) {
+    const [first] = populate(i, row.moose, 18, land, () => true)
+    if (first?.brain.species !== 'moose') continue
+    // Open ground only behind it.
+    let checks = 0, walled = false
+    const back = first.p.clone(), away = { x: Math.sin(first.yaw), z: Math.cos(first.yaw) }
+    const solids = { open: () => 1, clear: (p: T.Vector3) => (checks++, !walled || (p.x - back.x) * away.x + (p.z - back.z) * away.z < 0.01) }
+    const wildlife = createWildlife(new T.Scene(), { ...land, solids }), camera = new T.PerspectiveCamera(60, 1.6, 0.1, 5000)
+    camera.position.set(first.p.x, 520, first.p.z + 60)
+    wildlife.update(0, camera, plane, false, 18)
+    const moose = living(wildlife, camera.position).find((a) => a.id.i === i && a.id.j === row.moose)!
+    moose.course = moose.yaw
+    walled = true
+    checks = 0
+    let turned = 0, yaw = moose.yaw, others = living(wildlife, camera.position).length
+    for (let k = 0; k < 8 * 60; k++) {
+      wildlife.update(1 / 60, camera, plane, false, 18)
+      turned += Math.abs(Math.atan2(Math.sin(moose.yaw - yaw), Math.cos(moose.yaw - yaw)))
+      yaw = moose.yaw
+    }
+    expect((moose.p.x - back.x) * away.x + (moose.p.z - back.z) * away.z).toBeLessThan(0.1)
+    expect(moose.p.distanceTo(back)).toBeGreaterThan(1)
+    expect(turned).toBeLessThan(8)
+    // Little more than the one step it takes each time.
+    expect(checks / others).toBeLessThan(8 * 60 * 1.3)
+    wildlife.dispose()
+    return
+  }
+  throw Error('No moose')
 })

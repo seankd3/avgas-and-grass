@@ -126,3 +126,24 @@ it('finds its way out of a U-shaped wall to a player on the other side', () => {
   }
   expect(seconds).toBeLessThan(15)
 })
+
+it('goes round a shrub on its way, and through a thicket that has no way round', () => {
+  const walk = (thicket: (x: number, z: number) => boolean) => {
+    const dog = new Companion(), ground = { height: () => 5, depth: () => 0, clear: () => true, shelter: () => undefined, thicket }
+    dog.mode = 'following'
+    dog.y = 5
+    const frame = { player: { x: 0, y: 6, z: 10 }, exit: { x: 0, y: 5, z: 0 }, walking: true, weather: { temp: 12, rain: 0, snow: 0 } }
+    let inside = 0
+    for (let i = 0; i < 60 * 8; i++) {
+      dog.step(1 / 60, frame, ground)
+      if (thicket(dog.x, dog.z)) inside++
+    }
+    return { inside, left: Math.hypot(dog.x, 10 - dog.z) }
+  }
+  const one = walk((x, z) => Math.hypot(x - 0.05, z - 4) < 0.6)
+  expect(one.inside).toBe(0)
+  expect(one.left).toBeLessThan(3)
+  const hedge = walk((_, z) => Math.abs(z - 4) < 0.5)
+  expect(hedge.inside).toBeGreaterThan(0)
+  expect(hedge.left).toBeLessThan(3)
+})

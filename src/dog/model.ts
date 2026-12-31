@@ -2,13 +2,44 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { blend, clamp, smooth } from '../land'
 import type { Coat } from '../wildlife/coat'
+import { unpack } from '../wildlife/pack'
+import { comb } from '../wildlife/sculpt'
 import * as anatomy from './anatomy'
 import type { Companion } from './behavior'
 import { undercoat } from './coat'
 import { Paw } from './gait'
+import { joints } from './sculpture'
+import packed from './skin.json'
 
 const down = new T.Vector3(0, -1, 0)
 const sides = [-1, 1]
+const lengths = [0.17, 0.16, 0.095]
+const delta = new T.Vector3()
+/** Lays a bone of the leg from one joint to the next. */
+function segment(bone: T.Bone, from: T.Vector3, to: T.Vector3, length: number) {
+  bone.position.copy(from)
+  delta.subVectors(to, from)
+  bone.scale.y = delta.length() / length
+  bone.quaternion.setFromUnitVectors(down, delta.normalize())
+}
+
+/** The trunk and legs, ready to join the rest, each point held by up to four bones. */
+function hide() {
+  const [{ mesh }] = unpack(Uint8Array.from(atob(packed.skin), (c) => c.charCodeAt(0))), { position, normal, color, surface, joints, weights, index, skin } = comb(mesh, 8800)
+  // Hairs about the soles are trodden flat.
+  for (let i = 1; i < position.length; i += 3) position[i] = Math.max(0, position[i])
+  const g = new T.BufferGeometry(), n = position.length / 3, pick = (from: ArrayLike<number>, each: number, f: (v: number) => number) => Float32Array.from({ length: n * each }, (_, i) => f(from[Math.floor(i / each) * 4 + (i % each)]))
+  g.setAttribute('position', new T.BufferAttribute(position, 3))
+  g.setAttribute('normal', new T.BufferAttribute(pick(normal, 3, (v) => v / 127), 3))
+  // Colours come as their square root, with how much of the sky reaches each point.
+  g.setAttribute('color', new T.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => (color[Math.floor(i / 3) * 4 + (i % 3)] / 255) ** 2 * (0.45 + 0.55 * color[Math.floor(i / 3) * 4 + 3] / 255)), 3))
+  g.setAttribute('surface', new T.BufferAttribute(Uint8Array.from({ length: n * 2 }, (_, i) => surface[(i >> 1) * 4 + (i & 1)]), 2, true))
+  g.setAttribute('skinIndex', new T.BufferAttribute(Uint16Array.from(joints), 4))
+  g.setAttribute('skinWeight', new T.BufferAttribute(pick(weights, 4, (v) => v / 255), 4))
+  g.setIndex(new T.BufferAttribute(Uint16Array.from(index), 1))
+  g.userData.skin = skin
+  return g
+}
 export type Ride = { bank: number; load: number; door: boolean; perk: number }
 
 export function dogModel() {
@@ -16,60 +47,68 @@ export function dogModel() {
   // aircraft without rebasing individual bones or losing precision on foot.
   const bones: T.Bone[] = [], parts: T.BufferGeometry[] = []
   const rig = new T.Group()
-  function joint(part: Coat, lay: 'down' | 'back' = 'down', links = 1) {
-    const g = part.geometry(), pos = g.attributes.position
-    const uv = new T.BufferAttribute(new Float32Array(pos.count * 2), 2)
-    const index = new T.BufferAttribute(new Uint16Array(pos.count * 4), 4)
-    const weight = new T.BufferAttribute(new Float32Array(pos.count * 4), 4)
-    for (let i = 0; i < pos.count; i++) {
-      // Align the underfur with the projected guard hairs in bind space.
-      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-      const across = lay === 'back' ? 0.8 * y - 0.62 * z : 0.09 * y - z
-      const along = lay === 'back' ? 0.62 * y + 0.8 * z : y + 0.09 * z
-      uv.setXY(i, (x + across * 0.78) * 6.8, along * 3.6)
-      const t = clamp(z / 0.43) * (links - 1), k = Math.floor(t)
-      index.setXY(i, bones.length + k, bones.length + Math.min(links - 1, k + 1))
-      weight.setXY(i, 1 - (t - k), t - k)
-    }
-    g.setAttribute('uv', uv).setAttribute('skinIndex', index).setAttribute('skinWeight', weight)
-    parts.push(g)
+  function link(count: number) {
     const first = bones.length
-    for (let i = 0; i < links; i++) {
+    for (let i = 0; i < count; i++) {
       const bone = new T.Bone()
       bones.push(bone)
       rig.add(bone)
     }
+    return first
+  }
+  function joint(part: Coat, links = 1) {
+    const g = part.geometry(), pos = g.attributes.position
+    const index = new T.BufferAttribute(new Uint16Array(pos.count * 4), 4)
+    const weight = new T.BufferAttribute(new Float32Array(pos.count * 4), 4)
+    const first = link(links)
+    for (let i = 0; i < pos.count; i++) {
+      const t = clamp(pos.getZ(i) / 0.43) * (links - 1), k = Math.floor(t)
+      index.setXY(i, first + k, first + Math.min(links - 1, k + 1))
+      weight.setXY(i, 1 - (t - k), t - k)
+    }
+    g.setAttribute('skinIndex', index).setAttribute('skinWeight', weight)
+    parts.push(g)
     return bones[first]
   }
-  const body = joint(anatomy.body(), 'back'), neck = joint(anatomy.ruff()), head = joint(anatomy.skull(), 'back')
-  const jaw = joint(anatomy.jaw(), 'back'), ears = sides.map(() => joint(anatomy.ear()))
+  // The trunk and legs are one skin, sculpted standing (sculpture.ts). Their bones come in its order.
+  parts.push(hide())
+  const body = bones[link(1)], neck = joint(anatomy.ruff()), head = joint(anatomy.skull())
+  const jaw = joint(anatomy.jaw()), ears = sides.map(() => joint(anatomy.ear()))
   head.add(jaw, ...ears)
   jaw.position.set(0, -0.052, 0.053)
   ears.forEach((ear, i) => ear.position.set(sides[i] * 0.057, 0.064, -0.013))
   const legs = [false, true].flatMap(front => sides.map(side => {
-    const [upper, lower, ankle, paw] = anatomy.leg(front).map(part => joint(part))
+    const first = link(4), [upper, lower, ankle, paw] = bones.slice(first)
     return { front, side, upper, lower, ankle, paw, planted: false, step: new Paw() }
   }))
   const tail = bones.length
-  joint(anatomy.brush(), 'back', 9)
+  joint(anatomy.brush(), 9)
   const coat = undercoat()
   const mesh = new T.SkinnedMesh(mergeGeometries(parts), coat.material)
   for (const part of parts) part.dispose()
   mesh.name = 'Alaskan bush dog'
   mesh.bindMode = T.DetachedBindMode
   const inverses = bones.map((_, i) => new T.Matrix4().makeTranslation(0, 0, -Math.max(0, i - tail) * 0.43 / 8))
+  // Where the sculpted ones stood.
+  body.position.set(0, 0.432, -0.2)
+  for (const { front, side, upper, lower, ankle, paw } of legs) {
+    const [hip, knee, hock, sole] = joints[front ? 1 : 0].map(([x, y, z]) => new T.Vector3(x * side, y, z))
+    segment(upper, hip, knee, lengths[0])
+    segment(lower, knee, hock, lengths[1])
+    segment(ankle, hock, sole, lengths[2])
+    paw.position.copy(sole)
+  }
+  bones.forEach((bone, i) => {
+    if (i && !legs.some(({ upper, lower, ankle, paw }) => bone === upper || bone === lower || bone === ankle || bone === paw)) return
+    bone.updateMatrix()
+    inverses[i].copy(bone.matrix).invert()
+  })
   mesh.bind(new T.Skeleton(bones, inverses), new T.Matrix4())
   mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0.4, 0), 1.15)
   mesh.castShadow = mesh.receiveShadow = true
 
-  const hip = new T.Vector3(), knee = new T.Vector3(), hock = new T.Vector3(), delta = new T.Vector3()
+  const hip = new T.Vector3(), knee = new T.Vector3(), hock = new T.Vector3()
   const tip = new T.Vector3(), muzzle = new T.Vector3()
-  function segment(bone: T.Bone, from: T.Vector3, to: T.Vector3, length: number) {
-    bone.position.copy(from)
-    delta.subVectors(to, from)
-    bone.scale.y = delta.length() / length
-    bone.quaternion.setFromUnitVectors(down, delta.normalize())
-  }
 
   const home = new T.Matrix4()
   let sit = 0, curl = 0, disposed = false
@@ -135,9 +174,9 @@ export function dogModel() {
         knee.y += sit * 0.042
         knee.z -= curl * 0.075
       }
-      segment(upper, hip, knee, 0.17)
-      segment(lower, knee, hock, 0.16)
-      segment(ankle, hock, paw.position, 0.095)
+      segment(upper, hip, knee, lengths[0])
+      segment(lower, knee, hock, lengths[1])
+      segment(ankle, hock, paw.position, lengths[2])
     }
 
     tip.set(0, 0.032, -0.083).applyQuaternion(body.quaternion).add(body.position)

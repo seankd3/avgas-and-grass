@@ -1,7 +1,11 @@
 import * as T from 'three'
-import { apron, bank, noise, random, runway } from '../land'
+import { apron, bank, ice, noise, random, runway } from '../land'
+import { ecology } from '../env/ecology'
+import type { Season } from '../wilderness/seasons'
 import type { Obstacles } from '../world'
 import { Behavior, bird, type Species } from './behavior'
+import type { Carriage } from './bones'
+import { designs } from './designs'
 import type { Loose } from './impact'
 import type { Kill } from './kills'
 import type { Trails } from './trails'
@@ -11,6 +15,8 @@ export type Habitat = {
   altitude: (x: number, z: number) => number
   obstacles?: Obstacles
   surface?: (x: number, z: number) => number
+  /** Whether the lakes are open or frozen. Autumn when left out. */
+  season?: () => Season
   /** Game trails, for those that walk. */
   trails?: Trails
 }
@@ -22,10 +28,13 @@ export function habitat(
   cover: number,
   hour: number,
   roll: number,
+  glacier = 0,
 ): Species | undefined {
   const h = ((hour % 24) + 24) % 24
   const twilight = Math.abs(h - 6) < 2 || Math.abs(h - 19) < 2
   if (roll < 0.046) return shore < 145 && h >= 5 && h < 22 ? 'eagle' : 'raven'
+  // Nothing grows on a glacier, so nothing stands about on one.
+  if (glacier > 0.12) return
   if (y < 0.6 || y > 1370 || slope > 0.74 || shore < 3) return
   if (y > 630 || (y > 360 && slope > 0.36)) return roll < 0.26 ? 'sheep' : undefined
   if (roll < 0.09) return 'fox'
@@ -42,8 +51,12 @@ export type Animal = {
   yaw: number
   course: number
   scale: number
+  /** Bull, cow or calf: its place in its species' list. */
+  form: number
   brain: Behavior
   elapsed: number
+  /** The way it is turning to, round something it walked up to, and how long it then keeps to it, s. */
+  round?: { way: number; left: number }
   /** The cell it was grown in and its place there: who it is, for as long as the world lasts. */
   id: { i: number; j: number; k: number }
   /** Everyone it runs with, itself included. */
@@ -53,6 +66,12 @@ export type Animal = {
   looked: number
   /** Where it last knew the pilot to be. */
   seen?: { x: number; z: number }
+  /** How it holds itself, and the slope it stands on: up to the front and to the right, and where that was measured. */
+  how?: Carriage
+  lie?: { x: number; z: number; yaw: number; ahead: number; right: number }
+  /** How steeply a bird is rolled into its turn and nosed up, radians. */
+  bank?: number
+  pitch?: number
   loose?: Loose
   /** Its walk along a game trail, while it is on one, and how long it stays off them, s. */
   travel?: Travel
@@ -60,6 +79,13 @@ export type Animal = {
   kill?: Kill
 }
 export const cellSize = 124
+/** Which form of its kind an animal is, settled by who it is. One alone is grown. */
+export function formOf(s: Species, { i, j, k }: Animal['id'], alone: boolean) {
+  if (bird(s)) return 0
+  const forms = designs[s].forms, grown = alone ? forms.filter((f) => f.name !== 'calf') : forms
+  let roll = random(Math.imul(i, 40503) ^ Math.imul(j, 30029) ^ Math.imul(k + 1, 9176))() * grown.reduce((sum, f) => sum + f.share, 0)
+  return Math.max(0, grown.findIndex((f) => (roll -= f.share) < 0))
+}
 export function populate(
   i: number,
   j: number,
@@ -73,8 +99,10 @@ export function populate(
   const y = land.altitude(x, z),
     shore = bank(x, z)
   const slope = Math.hypot(land.altitude(x + 6, z) - y, land.altitude(x, z + 6) - y) / 6
-  const s = habitat(y, shore, slope, noise(x / 138, z / 138), hour, rng())
+  const s = habitat(y, shore, slope, noise(x / 138, z / 138), hour, rng(), ice(x, z))
   if (!s) return []
+  // Bands keep to the open, where they can see a wolf coming.
+  if (s === 'sheep' && ecology(x, z).canopy > 0.2) return []
   const count =
     s === 'caribou'
       ? 9 + Math.floor(11 * rng())
@@ -86,6 +114,7 @@ export function populate(
   const course = rng() * Math.PI * 2,
     animals: Animal[] = []
   for (let k = 0; k < count; k++) {
+    const id = { i, j, k }, form = formOf(s, id, count === 1)
     const a = k * 2.4,
       radius = 5 * Math.sqrt(k) * (0.8 + rng() * 0.48)
     let px = x + Math.sin(a) * radius,
@@ -116,10 +145,11 @@ export function populate(
       flight,
       yaw,
       course: yaw,
-      scale: 0.88 + rng() * 0.22,
+      scale: (0.92 + rng() * 0.16) * (bird(s) ? 1 : designs[s].forms[form].scale),
+      form,
       brain: new Behavior(s, rng()),
       elapsed: 0,
-      id: { i, j, k },
+      id,
       band: animals,
       view: 0,
       looked: -Infinity,

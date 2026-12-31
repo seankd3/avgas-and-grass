@@ -642,7 +642,9 @@ export const fragmentShader = /* glsl */ `
     // Water by the sea and by the ice is not blue. Rock flour from the glaciers
     // hangs in it in long fronts, thickest off the beaches and the river mouths.
     vec2 frontScale = vec2(.00044,.00036);
-    float fronts = textureGrad(field,p*frontScale+.05*(reach.rg-.5),pDx*frontScale,pDy*frontScale).b;
+    // Only its broad shapes, gently bent. Its finest texels, or a hard bend, would
+    // tear dark scraps out of the silt.
+    float fronts = textureLod(field,p*frontScale+.006*(reach.rg-.5),max(4.,log2(max(1.,sqrt(span*side)*frontScale.x*float(textureSize(field,0).x))))).b;
     float milk = (1.-river)*(1.-influence)*(salt>0. ? smoothstep(.34,.70,fronts+.12*(shoal.b-.5)+.20*(1.-smoothstep(2.,14.,depth)))
       : .55*smoothstep(.52,.70,fronts)*(1.-.8*tannin));
     // It hides the bed a few metres down, and the rocks and weed that stand on it.

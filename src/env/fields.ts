@@ -4,6 +4,7 @@ import type { pourer } from '../render/pour'
 import { coverWidth, heldSize, region, surveyWidth } from '../worldsim'
 import type { Painted } from './fields.worker'
 import { coverBytes } from './cover'
+import { loadOf, setLoad } from './alpine/flow'
 import { buildReliefBytes } from './relief'
 
 // Maps of the detailed land, with v increasing south. From its middle, sample
@@ -45,7 +46,8 @@ export function createTerrainFields(pour?: ReturnType<typeof pourer>['pour']) {
   if (!region?.surface) return
   const { head, water, left, top } = region
   const middle = { value: new T.Vector2(left + heldSize / 2, top + heldSize / 2) }
-  const cover = { value: coverMap(coverBytes(region)) }
+  const painted = coverBytes(region), cover = { value: coverMap(painted) }
+  setLoad(loadOf(painted, left, top))
   const relief = { value: reliefMap(new Uint8Array([128, 128, 128, 255]), 1) }
   firstRelief(relief, head, water)
   function repaint(maps: Painted) {
@@ -57,6 +59,7 @@ export function createTerrainFields(pour?: ReturnType<typeof pourer>['pour']) {
         relief.value.dispose()
         cover.value = next.cover
         relief.value = next.relief
+        setLoad(maps.load)
         middle.value.set(maps.x + heldSize / 2, maps.z + heldSize / 2)
       },
     })

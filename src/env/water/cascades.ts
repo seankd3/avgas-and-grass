@@ -58,13 +58,13 @@ export function cascadeGeometry(source: Fall) {
   // A short leap has less air to sway in, so no strand folds back on itself.
   const sway = Math.min(1, source.reach / 30)
   const launch: number[] = []
-  function row(z: number, half: number, distance: number, wave: number) {
+  // The shallow feeder hugs its bed and gathers a little toward the lip. Any deeper,
+  // and from the pool its open end would stand up over the edge of the rock.
+  const deep = (z: number) => .48 + .27 * smooth(-24, 0, z)
+  function row(z: number, half: number, distance: number, wave: number, level = 0) {
     const start = positions.length / 3
     const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))
     const free = 4 * wave * (1 - wave)
-    // The shallow feeder hugs its bed. Water deepens over the last
-    // ledge, reaching the same launch height at the lip.
-    const depth = .48 + .97 * smooth(-24, 0, distance)
     for (let j = 0; j <= columns; j++) {
       const u = j / columns
       const drift = Math.sin(8 * wave + form.seed * 17 + 3 * u)
@@ -77,7 +77,7 @@ export function cascadeGeometry(source: Fall) {
       const bed = altitude(x, v)
       // The surveyed lip can be tens of metres below the authored rise.
       // Launch each strand from the final feeder vertex on its own lane.
-      if (!wave) launch[j] = bed + depth
+      if (!wave) launch[j] = level
       const drop = launch[j] * wave * wave
       const y = wave ? Math.max(bed + 0.3, launch[j] - drop) : launch[j]
       positions.push(x, y, v)
@@ -94,12 +94,22 @@ export function cascadeGeometry(source: Fall) {
   // The rope's feeder gathers in a short run above the notch, then pinches
   // into it. A cataract's feeder spreads out to meet its broad lip.
   const run = 40
+  // Water only ever runs down to the lip. Where its bed dips it stands level with what lies ahead.
+  const level: number[] = []
+  for (let i = 16, y = -Infinity; i >= 0; i--) {
+    const z = (-run * (16 - i)) / 16
+    for (const u of [-1.05, -0.5, 0, 0.5, 1.05]) {
+      const at = place(source, u * form.lip, z)
+      y = Math.max(y, altitude(at.x, at.z) + deep(z))
+    }
+    level[i] = y
+  }
   for (let i = 0; i <= 16; i++) {
     const t = i / 16
     const half = form.rope
       ? form.lip * (0.9 + 0.5 * smooth(0.3, 0.7, t) * smooth(0.99, 0.8, t) + 0.1 * smooth(0.86, 1, t))
       : form.lip * (0.6 + 0.4 * t ** 5)
-    row(-run * (1 - t), half, -run * (1 - t), 0)
+    row(-run * (1 - t), half, -run * (1 - t), 0, level[i])
   }
   // Equal steps in time. The authored drop sets the spread so the
   // landing positions remain registered to the pool shader.

@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
-import { coverWidth, surveyWidth } from '../../worldsim'
-import { flowBytes } from './flow'
+import { altitude, ice } from '../../land'
+import { coverWidth, region, surveyWidth } from '../../worldsim'
+import { flowBytes, loadOf, moraine, setLoad } from './flow'
+import { icePieces } from './rocks'
 
 // A tongue that bends: ice in a ring about the north-west corner, falling as it goes round.
 function bend() {
@@ -28,4 +30,24 @@ it('runs with the ice round a bend and carries its stripes along', () => {
   expect(across).toBeGreaterThan(2 * same)
   // Nothing flows where there is no ice.
   expect([...bytes.subarray(at(200, 0.8), at(200, 0.8) + 4)]).toEqual([0, 128, 128, 128])
+})
+
+it('lays rock on the ice where its stripes are, and nowhere off it', () => {
+  const land = region!, cover = new Uint8Array(16 * coverWidth * coverWidth)
+  cover.set(flowBytes(land), 12 * coverWidth * coverWidth)
+  setLoad(loadOf(cover, land.left, land.top))
+  let bare = 0, thick = 0, off = 0, stones = 0
+  for (let x = -21000; x < 21000; x += 190) for (let z = -21000; z < 21000; z += 190) {
+    const m = moraine(x, z, altitude(x, z))
+    if (ice(x, z) < 0.5) off = Math.max(off, m)
+    else if (m > 0.8) {
+      thick++
+      if (thick % 9 === 0) stones += icePieces(Math.floor(x / 16), Math.floor(z / 16), false).length
+    } else if (m < 0.05) bare++
+  }
+  setLoad(undefined)
+  expect(off).toBe(0)
+  expect(thick).toBeGreaterThan(60)
+  expect(bare).toBeGreaterThan(thick)
+  expect(stones / Math.floor(thick / 9)).toBeGreaterThan(6)
 })

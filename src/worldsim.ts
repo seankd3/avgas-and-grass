@@ -149,6 +149,7 @@ export class Region {
         if (code !== 255) this.freshwater[at] = Math.max(this.freshwater[at], depth(code))
       }
     }
+    this.settleStreams(first)
     const corner = row * (half - 1) * wide + col * (half - 1), planes = 3 * count
     unwring(bytes, planes, half, (x, z, d) => { this.shore[corner + z * wide + x] = d })
     for (let z = 0; z < half; z++) {
@@ -159,6 +160,46 @@ export class Region {
       for (let p = 0; p * covers < this.habitat.length; p++) this.habitat.set(plane(4 + p), p * covers + i)
       if (this.surface) for (let p = 0; p < 2; p++) this.surface.set(plane(13 + p), p * covers + i)
     }
+  }
+
+  /**
+   * A steep stream a few nodes wide came down node by node, so two that lie abreast can stand metres
+   * apart, and the water folds over humps between them. Even them out along with their neighbours.
+   * The edge nodes stay, for the next square holds them too. A real fall is a greater step, and stays.
+   */
+  private settleStreams(first: number) {
+    const { head, water } = this, runs = (i: number) => water[i] > 220 && water[i] < 255
+    const beside = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1], uneven = new Set<number>()
+    for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++)
+      if (runs(i) && beside.some(n => runs(i + n) && Math.abs(head[i + n] - head[i]) > 8)) uneven.add(i)
+    const nodes = Int32Array.from(uneven), next = new Float32Array(nodes.length)
+    // One dry node with the stream about it is a rock in the rapids, not a hill that carries water on its sides.
+    const rocks = new Set<number>()
+    for (const i of uneven) for (const n of beside) {
+      const k = i + n, x = (k - first) % width, z = Math.floor((k - first) / width)
+      if (x > 0 && z > 0 && x < side - 1 && z < side - 1 && !water[k] && beside.filter(m => runs(k + m)).length >= 5) rocks.add(k)
+    }
+    const lower = () => {
+      for (const k of rocks) {
+        const about = beside.filter(m => runs(k + m))
+        head[k] = Math.min(head[k], Math.round(about.reduce((sum, m) => sum + head[k + m], 0) / about.length) + 3)
+      }
+    }
+    lower()
+    // The water may sink as it likes, but never rise over a bank.
+    const brim = Float32Array.from(nodes, i => beside.reduce((low, n) => water[i + n] ? low : Math.min(low, head[i + n]), Infinity))
+    for (let pass = 0; pass < 4; pass++) {
+      nodes.forEach((i, k) => {
+        let sum = 2 * head[i], all = 2
+        for (const n of beside) if (runs(i + n) && Math.abs(head[i + n] - head[i]) < 80) {
+          sum += head[i + n]
+          all++
+        }
+        next[k] = Math.min(sum / all, Math.max(head[i], brim[k]))
+      })
+      nodes.forEach((i, k) => { head[i] = Math.round(next[k]) })
+    }
+    lower()
   }
 
   /** Open water, far from any land. */

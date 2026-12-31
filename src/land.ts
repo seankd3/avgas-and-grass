@@ -244,14 +244,48 @@ function beds(x: number, z: number, height: number, face: number, foot: number, 
   return 0.6 * thick * strong * (smooth(foot, top, f) - f)
 }
 
-// Falling water launches from the surveyed lip, so leave its rock exactly as surveyed.
+// Falling water launches from the surveyed lip, so its lane keeps the surveyed rock, from the stream
+// behind the lip to the pool. The cliff on either hand breaks into ledges like any other.
 export function clearOfFalls(x: number, z: number) {
   let clear = 1
   for (const f of falls) {
-    const reach = Math.hypot(x - f.x, z - f.z)
-    if (reach < 400) clear = Math.min(clear, smooth(f.rise + 60, f.rise + 160, reach))
+    const dx = x - f.lip.x, dz = z - f.lip.z
+    if (Math.abs(dx) + Math.abs(dz) > 900) continue
+    const c = Math.cos(f.heading), s = Math.sin(f.heading), across = Math.abs(dx * c + dz * s), out = dz * c - dx * s
+    // The spray and the pool are wider than the water that falls.
+    const half = f.width / 2 + 5 + 0.12 * f.rise * smooth(-8, f.reach, out)
+    clear = Math.min(clear, Math.max(smooth(half, half + 16, across), smooth(-45, -75, out), smooth(f.reach + 30, f.reach + 70, out)))
   }
   return clear
+}
+
+/**
+ * The rock a fall pours over. At 10 m the survey can only hold it as a lone spire with humps behind,
+ * so the hard bed that makes the fall is laid here: a shelf that runs back under the stream, broken
+ * off in ledges at the front, with the stream's own bed worn into it.
+ */
+function fallRock(x: number, z: number, y: number) {
+  for (const f of falls) {
+    const dx = x - f.lip.x, dz = z - f.lip.z
+    if (Math.abs(dx) + Math.abs(dz) > 130) continue
+    const c = Math.cos(f.heading), s = Math.sin(f.heading), along = dx * c + dz * s, out = dz * c - dx * s
+    const side = Math.abs(along), half = f.width / 2, back = Math.max(0, -out), lip = f.y + f.rise - 0.6
+    // The front breaks off unevenly, except under the water, which leaves from one line.
+    const ragged = smooth(half + 1, half + 7, side)
+    const ahead = out + ragged * (9 * (noise(x / 14 + 3, z / 14) - 0.5) + 4 * (noise(x / 5, z / 5 - 8) - 0.5))
+    const bed = lip + 0.03 * back
+    // Twice as steep as the water falls, so the water stands clear of it. Each bed leaves a ledge.
+    const fallen = Math.max(0, ahead) * ((2 * f.rise) / f.reach), layer = 7 + 0.05 * f.rise
+    const q = fallen / layer + ragged * noise(along / 23, f.x), step = q - Math.floor(q)
+    const front = fallen + ragged * layer * 0.8 * (smooth(0.4, 0.95, step) - step)
+    const ends = half + 8 + 5 * noise(along / 40, out / 17)
+    const shelf = bed + ragged * 1.6 - front - 2.4 * Math.max(0, side - ends) - 1.5 * Math.max(0, back - 34)
+    // Behind the lip the stream has cut down through whatever stood in its way.
+    const upstream = Math.max(0, back - 10)
+    const cut = bed + 0.5 * upstream + 0.03 * upstream ** 2 + 1.6 * Math.max(0, side - half - 1.5) + 8 * Math.max(0, out)
+    y = Math.min(Math.max(y, shelf), cut)
+  }
+  return y
 }
 
 function surveyed(x: number, z: number, data: Region) {
@@ -271,7 +305,7 @@ function surveyed(x: number, z: number, data: Region) {
 function natural(x: number, z: number) {
   const data = landAt(x, z)
   if (!data) return far(x, z)
-  const y = surveyed(x, z, data), edge = detail(x, z)
+  const y = fallRock(x, z, surveyed(x, z, data)), edge = detail(x, z)
   return edge < 300 ? blend(far(x, z), y, smooth(0, 300, edge)) : y
 }
 

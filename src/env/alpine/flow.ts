@@ -1,4 +1,4 @@
-import { clamp, smooth } from '../../land'
+import { clamp, ice, noise, smooth } from '../../land'
 import { coverWidth, surveyWidth, type Region } from '../../worldsim'
 
 // Which way each glacier moves, and what it carries. Ice creeps down the slope
@@ -125,7 +125,24 @@ export function flowBytes(land: Pick<Region, 'head' | 'glacier' | 'left' | 'top'
   }
   const tension = settle(pull, frozen, list, 2)
 
-  for (const i of list) {
+  // Carry it all a little way past the edge, or the edge would mix with bare zeros and show the cells.
+  const maps = [load, trail, u, v, tension], known = Uint8Array.from(frozen)
+  let edge: ArrayLike<number> & Iterable<number> = list
+  const reached = [...list]
+  for (let ring = 0; ring < 3; ring++) {
+    const next = new Set<number>()
+    for (const i of edge) for (const k of [i - 1, i + 1, i - side, i + side])
+      if (!known[k] && k % side > 0 && k % side < side - 1 && k >= side && k < side * (side - 1)) next.add(k)
+    edge = [...next]
+    for (const k of edge) {
+      const near = [k - 1, k + 1, k - side, k + side].filter(n => known[n])
+      for (const map of maps) map[k] = near.reduce((sum, n) => sum + map[n], 0) / near.length
+    }
+    for (const k of edge) known[k] = 1
+    reached.push(...edge)
+  }
+
+  for (const i of reached) {
     const x = i % side, z = (i / side) | 0
     for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
       const px = x + a / 2, pz = z + b / 2, o = 4 * ((2 * z + b) * coverWidth + 2 * x + a)
@@ -136,4 +153,29 @@ export function flowBytes(land: Pick<Region, 'head' | 'glacier' | 'left' | 'top'
     }
   }
   return bytes
+}
+
+/** The stripes of rock on the ice in view, for whatever lies on it: one byte to 40 m, cut out of the cover map. */
+export type Load = { left: number; top: number; bytes: Uint8Array }
+export function loadOf(cover: Uint8Array, left: number, top: number): Load {
+  const bytes = new Uint8Array(side * side), from = 4 * flowLayer * coverWidth * coverWidth
+  for (let j = 0, k = 0; j < side; j++) for (let i = 0; i < side; i++, k++) bytes[k] = cover[from + 4 * (2 * j * coverWidth + 2 * i)]
+  return { left, top, bytes }
+}
+let load: Load | undefined
+/** Counts the maps held so far. What was laid out by one map is stale under the next. */
+export let loads = 0
+export const setLoad = (next: Load | undefined) => { load = next; loads++ }
+/** How much rock the ice at a place wears, 0 to 1. The ground shader judges alike (`debris` in ice.ts). */
+export function moraine(x: number, z: number, y: number) {
+  if (!load) return 0
+  const u = (x - load.left) / pitch, v = (z - load.top) / pitch
+  if (u < 0 || v < 0 || u >= side - 1 || v >= side - 1) return 0
+  const frozen = ice(x, z)
+  if (frozen < 0.5) return 0
+  const i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, k = j * side + i, { bytes } = load
+  const carried = ((bytes[k] * (1 - f) + bytes[k + 1] * f) * (1 - g) + (bytes[k + side] * (1 - f) + bytes[k + side + 1] * f) * g) / 255
+  const below = clamp((clamp(1750 + 0.0065 * z, 420, 2300) - y) / 800), margin = 1 - smooth(0.52, 0.97, frozen)
+  const need = 0.655 - 0.045 * below - 0.09 * margin - 0.07 * smooth(0.75, 1, below) * margin
+  return smooth(need - 0.012, need + 0.034, carried + 0.06 * (noise(x / 61, z / 61) - 0.5)) * smooth(0.02, 0.12, below)
 }

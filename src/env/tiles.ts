@@ -2,7 +2,7 @@ import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
 import { altitude, detail } from '../land'
 import { discharge, enlist, landMoved } from '../roam'
-import { workerName } from '../worldsim'
+import { region, workerName } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { dressing, needsTransition, transition, transitionWeight, type Dress } from './alpine/morph'
@@ -91,6 +91,8 @@ type Tile = {
   stitchKey?: string
   children?: Tile[]
   parent?: Tile
+  /** How many of 25 of its points lay on detailed land when it was asked for or made. */
+  surveyed?: number
   // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
@@ -115,6 +117,8 @@ const rootId = (i: number, j: number) => i * 1024 + j
 // ground stays at the base density, and cost goes to ribs and gullies.
 const reliefAngle = 0.0031
 const baseRange = 1.28, ruggedRange = 5
+// Far ranges make the skyline, where straight edges show against the sky, so their large tiles split sooner.
+const skylineAngle = 0.0023, skylineRange = 6.5
 function lostRelief(grove: Float32Array, step: number) {
   let sum = 0
   for (let j = 1; j < cells; j++)
@@ -272,13 +276,23 @@ export function stream(
   const brushResults = new Map<Tile, Packed | null>()
   // Far land is drawn from the chart. Where detailed land has since come in, a
   // new tile is worked out beside the old one, and takes its place when done.
-  const sketched = new Map<Tile, number>(), renewed = new Map<Tile, Tile>()
-  /** How many of 25 points of a root lie on detailed land. */
-  const surveyed = (t: Tile) => {
+  const renewed = new Map<Tile, Tile>()
+  /** How many of 25 points of a tile lie on detailed land. The page also holds the land about home, the worker does not. */
+  const surveyed = (t: Tile, page: boolean) => {
     let n = 0
     for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++)
-      if (detail(t.x + (i * root) / 4, t.z + (j * root) / 4) >= 300) n++
+{
+      const x = t.x + (i * t.size) / 4, z = t.z + (j * t.size) / 4
+      if ((page ? detail(x, z) : region?.within(x, z) ?? 0) >= 300) n++
+    }
     return n
+  }
+  /** Whether more of a tile, or of any below it, is known in detail now than when it was made. */
+  const outdone = (t: Tile): boolean => t.built && t.surveyed! < 25 && surveyed(t, !worker) > t.surveyed! || !!t.children?.some(outdone)
+  /** The worker answers with the land it holds as it takes the order, which is the land about the player now. */
+  function ask(t: Tile, order: object) {
+    const n = surveyed(t, false)
+    if (jobs!.send(t, order)) t.surveyed = n
   }
   let moved = false
   const recheck = () => { moved = true }
@@ -287,7 +301,7 @@ export function stream(
     if (moved) {
       moved = false
       // A tile keeps what it has when its land goes. Only more is worth the work.
-      for (const [t, before] of sketched) if (surveyed(t) > before) {
+      for (const t of roots.values()) if (outdone(t)) {
         const old = renewed.get(t)
         if (old) {
           jobs?.drop(old)
@@ -305,7 +319,7 @@ export function stream(
       }
       const result = results.get(t)
       if (worker && !result) {
-        if (!jobs!.has(t)) jobs!.send(t, { x: t.x, z: t.z, size: root })
+        if (!jobs!.has(t)) ask(t, { x: t.x, z: t.z, size: root })
         continue
       }
       results.delete(t)
@@ -316,11 +330,8 @@ export function stream(
     }
   }
   function plantRoot(id: number, t: Tile, result?: FinishedTile) {
-    for (const old of sketched.keys()) if (old.x === t.x && old.z === t.z) sketched.delete(old)
     roots.set(id, t)
     build(t, result, true)
-    const n = surveyed(t)
-    if (n < 25) sketched.set(t, n)
   }
   function stop() {
     landMoved.delete(recheck)
@@ -567,6 +578,7 @@ export function stream(
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
+    if (!result) t.surveyed = surveyed(t, true)
     if (result?.land) {
       landArrays = unpackArrays(result.land)
       // Worker already ran crestIndices when size <= 1024 and only sends an
@@ -780,7 +792,9 @@ export function stream(
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
-    const budget = performance.now() + (worker ? 0.8 : 1.6)
+    // In flight a few pieces are owed at a time. After a jump the whole land is, and until it comes far
+    // ranges stand as flat facets, so take in more of what the worker has ready.
+    const budget = performance.now() + (worker ? (pendingTiles > 120 ? 3 : 0.8) : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     low = closeUp(0, height)
     pendingTiles = pendingGroves = 0
@@ -831,7 +845,8 @@ export function stream(
         if (t.points) treelinePool.setVisible(t.points, d < groveVisibleRange)
       }
       const alpineRange = 2.9
-      const rugged = Math.min(ruggedRange * t.size, (t.coarse ?? 0) / reliefAngle)
+      const skyline = t.size >= 1024
+      const rugged = Math.min((skyline ? skylineRange : ruggedRange) * t.size, (t.coarse ?? 0) / (skyline ? skylineAngle : reliefAngle))
       // A child must finish blending into its parent before it splits, so
       // each level reaches at most 0.7 of the way out to the one above.
       const own = Math.max(baseRange * t.size, Math.min(rugged, parentRange * 0.7))
@@ -894,26 +909,26 @@ export function stream(
           release(t)
           ridges.hide(t.x, t.z, t.size)
           roots.delete(id)
-          sketched.delete(t)
         }
       renew()
       pendingTiles += renewed.size
-      let rootsCommitted = 0
       const a = Math.floor(p.x / root),
-        b = Math.floor(p.z / root)
+        b = Math.floor(p.z / root), bare: { id: number; t: Tile; d: number }[] = []
       for (let i = a - reachRoots; i <= a + reachRoots; i++)
         for (let j = b - reachRoots; j <= b + reachRoots; j++) {
           const id = rootId(i, j)
           if (roots.has(id)) continue
-          const t: Tile = { x: i * root, z: j * root, size: root }
-          if (distance(t, p) > horizon) continue
-          if (!initial && rootsCommitted && performance.now() > budget) {
-            pendingTiles++
-            continue
-          }
-          rootsCommitted++
-          plantRoot(id, t)
+          const t: Tile = { x: i * root, z: j * root, size: root }, d = distance(t, p)
+          if (d <= horizon) bare.push({ id, t, d })
         }
+      // Where one is missing the cut side of the next stands open to view. In flight a few come in at a
+      // time on the horizon. After a jump the whole land does, so lay it quickly, the nearest first.
+      bare.sort((a, b) => a.d - b.d)
+      const laid = performance.now() + (bare.length > 40 ? 6 : 0)
+      bare.forEach(({ id, t }, k) => {
+        if (!initial && k && performance.now() > Math.max(budget, laid)) pendingTiles++
+        else plantRoot(id, t)
+      })
       roots.forEach((t) => visit(t))
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0
@@ -935,7 +950,7 @@ export function stream(
               const { x, z, size } = child
               const brush = size === 128 && distance(child, p) < 430 && height < 420 && !exteriorTile(x, z, size)
               const crowns = size === 2048 && distance(child, p) < grovePrefetchRange && !exteriorTile(x, z, size)
-              jobs!.send(child, { x, z, size, brush, crowns })
+              ask(child, { x, z, size, brush, crowns })
             }
             continue
           }

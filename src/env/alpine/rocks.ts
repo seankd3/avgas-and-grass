@@ -8,6 +8,7 @@ import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
 import { cliffFace } from './cliff'
 import { fabrics } from './strata'
+import { loads, moraine } from './flow'
 import { granite, kinds, rockKind, type Rock as Kind } from './bedrock'
 import { cleavage, fracturedRock, heldBlock, heldShapes, large, looks, rest, shapes, shapesHere } from './fracture'
 
@@ -130,6 +131,27 @@ export function wallPieces(i: number, j: number): Rock[] {
       x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.05 + 0.25 * tint, proud: 0.99, fast: true,
       matrix: new T.Matrix4().compose(place, setting, stretch.set(length * size, height * size, depth * size)),
     })
+  }
+  return pieces
+}
+
+/** What a glacier carries on its back: blocks and cobbles, thick along the moraines and none elsewhere. */
+export function icePieces(i: number, j: number, fine: boolean): Rock[] {
+  const span = fine ? 8 : cell, left = i * span, top = j * span, pieces: Rock[] = []
+  const wears = (u: number, v: number) => moraine(left + u * span, top + v * span, altitude(left + u * span, top + v * span))
+  if (Math.max(wears(0.5, 0.5), wears(0, 0), wears(1, 0), wears(0, 1), wears(1, 1)) < 0.15) return pieces
+  const rng = random(Math.imul(i, 71993) ^ Math.imul(j, 35027) ^ (fine ? 811 : 4243))
+  for (let k = 0, all = fine ? 80 : 46; k < all; k++) {
+    const x = left + rng() * span, z = top + rng() * span, pick = rng(), stay = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
+    if (stay > moraine(x, z, altitude(x, z)) * (0.35 + 0.9 * noise(x / 6, z / 7)) || clearOfFalls(x, z) < 1) continue
+    // Nothing has sorted it. Grit, cobbles and a few blocks as large as a car lie together.
+    const size = fine ? 0.05 + 0.105 * pick * pick : 0.16 + 0.42 * pick ** 2.2 + (pick > 0.9 ? 1.9 * ((pick - 0.9) / 0.1) ** 3 : 0)
+    if (!clearFootprint(x, z, size)) continue
+    const kind = rockKind(x, z), shape = Math.floor(cut * shapesHere(x, z))
+    const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, 1.4 * (lean - 0.5), 1.4 * (tint - 0.5))
+    if (!lie) continue
+    const seat = lie.matrix.elements[13]
+    pieces.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint, proud: (seat - lie.ground) / size })
   }
   return pieces
 }
@@ -331,7 +353,10 @@ function plots(radius: number, fine: boolean, inside = -1) {
     }
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
   const built = new Map<number, Rock[]>()
+  let of = loads
   return (eye: T.Vector3, deadline: number, visit: (plot: Rock[]) => void) => {
+    if (of !== loads) built.clear()
+    of = loads
     const a = Math.floor(eye.x / size), b = Math.floor(eye.z / size)
     if (built.size > offsets.length * 3) built.clear()
     let full = true, fresh = 0
@@ -344,6 +369,7 @@ function plots(radius: number, fine: boolean, inside = -1) {
           continue
         }
         plot = rockPlot(a + i, b + j, fine, boulders)
+        for (const piece of icePieces(a + i, b + j, fine)) if (!boulders || piece.size >= boulder) plot.push(piece)
         if (!fine) for (const piece of wallPieces(a + i, b + j)) if (!boulders || piece.size >= boulder) plot.push(piece)
         built.set(key, plot)
         fresh++
@@ -386,7 +412,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
   const all = layers.flatMap(layer => layer.meshes)
   const coarse = plots(nearPlots, false), beyond = plots(farPlots, false, nearPlots), litter = plots(3, true)
   const last = new T.Vector3(Infinity, 0, 0)
-  let complete = false
+  let complete = false, of = loads
   function put({ cuts, meshes }: (typeof layers)[number], rock: Rock) {
     const cut = cuts[rock.fast ? rock.shape : rock.kind * shapes + rock.shape]
     let mesh = meshes.find(m => m.geometry === cut)
@@ -404,8 +430,9 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     mesh.count++
   }
   function update(eye: T.Vector3) {
-    if (complete && last.distanceToSquared(eye) < 9) return
+    if (complete && of === loads && last.distanceToSquared(eye) < 9) return
     last.copy(eye)
+    of = loads
     for (const mesh of all) mesh.count = 0
     const height = eye.y - altitude(eye.x, eye.z)
     const deadline = performance.now() + 1.6

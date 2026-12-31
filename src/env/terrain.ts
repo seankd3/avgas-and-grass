@@ -53,7 +53,9 @@ export function terrain(
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
   // shadow plumbing. Both render equations are replaced with terrainLighting.
-  const material = new T.MeshLambertMaterial()
+  // At 45 km two depths less than 270 m apart are one and the same, and ten times that on foot. Land is drawn
+  // nearest first, with the skirts of a tile after its face, so on a tie what is there already must stay.
+  const material = new T.MeshLambertMaterial({ depthFunc: T.LessDepth })
   const bed = groundRelief()
   // The crowns of the canopy, the cracks of the ice, then which rock lies where.
   const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
@@ -298,7 +300,9 @@ export function terrain(
             soilGone = mix(soilGone,smoothstep(.38,.72,textureLod(cover,vec3((off+22010.)/44020.,1.),0.).b+.3*(rough.b-.5)+.2*(grain.b-.5)),reliefRegion);
             // In the north frost breaks up the ground far below the mountains.
             // Bars of river gravel are bare too, but round and washed.
-            bareHigh = max(bareHigh,soilGone*reliefRegion*(1.-smoothstep(.5,.8,textureLod(cover,vec3((off+22010.)/44020.,0.),0.).a)));
+            float washed = reliefRegion*textureLod(cover,vec3((off+22010.)/44020.,0.),0.).a;
+            bareHigh = max(bareHigh,soilGone*reliefRegion*(1.-smoothstep(.5,.8,washed)));
+            bareBank = max(bareBank,smoothstep(.34,.62,washed+.34*(grain.b-.5)+.2*(rough.b-.5)));
           #endif
           float bareStrip = kind>=3. && kind!=4. ? (1.-smoothstep(.0,1.8,max(edge.x,edge.y))) : 0.;
           // High ground is broken rock, not the rounded gravel of a river.
@@ -446,7 +450,7 @@ export function terrain(
           // ridge field for both talus and snow accumulation.
           float seams = .68*rough.b+.32*broad.b;
           if(shore>0. || glacier>0. || kind>=3.)
-            seams = textureGrad(field, p/vec2(155.,490.) + broad.rg*.22, pDx/vec2(155.,490.), pDy/vec2(155.,490.)).b;
+            seams = textureGrad(field, p/vec2(155.,490.) + .22*(broad.ba-.5), pDx/vec2(155.,490.), pDy/vec2(155.,490.)).b;
           vec3 stones = mix(vec3(.165,.142,.115),vec3(.415,.352,.272),rough.b+.52*(seams-.5));
           float dampSlope = clamp(1.9*drainage-.28,0.,1.);
           float extent = smoothstep(.22,.88,glacier+.22*(rough.b-.5))*smoothstep(.29,.79,slope+.22*(rough.b-.5))*smoothstep(14.,52.,ground.y+60.*smoothstep(.72,.98,glacier));
@@ -713,7 +717,19 @@ export function terrain(
               // The sea washes out the silt and leaves grey sand, with shingle above.
               float shingle = smoothstep(.30,.62,bar*.55+.34*smoothstep(.3,1.5,ground.y)+.5*(rough.b-.5));
               strand = mix(strand,mix(vec3(.158,.152,.138),vec3(.205,.204,.198),shingle)*(.72+.56*seams),coast);
-              if(dist<320.){
+              // Underfoot a bar is what the river bed is: washed stones the size of a fist, with sand
+              // settled among them in drifts. The broad stains above would lie on them like marble.
+              float underfoot = 1.-smoothstep(16.,60.,dist);
+              if(underfoot>0.){
+                vec4 cob = textureGrad(pbrAlbedo,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5);
+                vec2 cobLean = photoNormal(textureGrad(pbrNormal,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5).rg,5.);
+                float drifted = smoothstep(.44,.66,.6*rough.b+.4*grain.b+.35*(.5-cob.a));
+                vec3 washed = mix(vec3(.225,.200,.168),vec3(.196,.193,.186),coast)*clamp(cob.rgb/vec3(.270,.231,.181),vec3(.3),vec3(2.2))*(.55+.8*cob.a);
+                washed = mix(washed,mix(vec3(.245,.208,.152),vec3(.158,.152,.138),coast)*(.86+.28*grit.b),.85*drifted);
+                strand = mix(strand,washed*(.86+.28*seams),underfoot);
+                groundPbrNorm = mix(groundPbrNorm,cobLean*(1.-.8*drifted),shore*underfoot);
+              }
+              if(dist<320. && underfoot<1.){
                 // Modulate riverbank cobbles with Layer 1 photogrammetry so the
                 // dry/damp bank matches the warm pebbles below y = 0.48 m.
                 float cobbleVis = 1.-smoothstep(140.,320.,dist);
@@ -722,9 +738,9 @@ export function terrain(
                 vec4 cNormS = textureGrad(pbrNormal,vec3(cUv,1.),pDx/6.2,pDy/6.2);
                 float cLum = clamp(dot(cPhoto.rgb,vec3(.3,.58,.12))/.096,.55,1.55);
                 vec3 cTint = mix(vec3(1.),clamp(cPhoto.rgb/vec3(.112,.094,.076),vec3(.65),vec3(1.45))*(.72+.52*cPhoto.a),.62*cobbleVis);
-                strand *= cTint*mix(1.,.84+.32*cLum,.35*cobbleVis);
+                strand *= mix(vec3(1.),cTint*mix(1.,.84+.32*cLum,.35*cobbleVis),1.-underfoot);
                 vec2 cNorm = vec2(cNormS.r-.5097,.4994-cNormS.g)*2.2;
-                groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75);
+                groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75*(1.-underfoot));
               }
               soil = mix(moss,strand,shore);
               crownWeight *= 1.-shore;

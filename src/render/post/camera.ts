@@ -17,13 +17,20 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
-  uniform float aspect, shadeRecovery, burning;
+  uniform float aspect, shadeRecovery, burning, dark;
   uniform sampler2D flames;
   // Lift deep shade before the ACES toe. The
   // shoulder remains unchanged and zero radiance still maps to black.
   float shadeGain(float y, float recovery){
     float toe = .045 / (.045 + max(0., y));
     return 1. + recovery * toe * toe;
+  }
+  // Eyes in the dark see by their rods, which know no colour and take most from blue and green.
+  // What is lit brightly enough, a lamp or a dial, keeps its own.
+  vec3 byNight(vec3 c, float dark){
+    float bright = max(c.r, max(c.g, c.b));
+    float rods = dark * (1. - smoothstep(.03, .18, bright));
+    return mix(c, dot(c, vec3(.12,.60,.28)) * vec3(.72,.98,1.45), .68 * rods);
   }
   // Cloud that hides the land hides its edges and its distance too. There, before every ridge alike,
   // take the cloud of the sky: it is settled everywhere, also where land has only just come into view.
@@ -256,8 +263,10 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // neutral whites and keep the grade out of the instrument paint.
     float y = luma(c);
     c = mix(vec3(y),c,mix(.98,1.09,smoothstep(.018,.24,y)));
+    if (dark > 0.) c = byNight(c, dark);
     c *= shadeGain(y,shadeRecovery);
-    c *= mix(vec3(.93,.955,.99),vec3(1.075,1.02,.945),smoothstep(.05,.6,y));
+    // Falling snow has neither sun nor shade.
+    c *= mix(mix(vec3(.93,.955,.99),vec3(1.075,1.02,.945),smoothstep(.05,.6,y)),vec3(1.),.85*wxSnow);
     vec2 r = vUv-.5;
     c *= 1. - .5 * dot(r,r) * dot(r,r);
     gl_FragColor = vec4(c,1.);

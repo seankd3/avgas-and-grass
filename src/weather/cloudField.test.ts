@@ -14,16 +14,16 @@ function grain(u: number, v: number) {
   return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy
 }
 const plain = (name: string, globals = {}) => shaderFunction(cloudField, name, globals)
-const wxTower = plain('wxTower')
-const fetches = { wxTower, wxGrain: grain, wxBillow: billowAt }
+const wxTower = plain('wxTower'), wxBody = plain('wxBody')
+const fetches = { wxTower, wxBody, wxGrain: grain, wxBillow: billowAt }
 const drawnCumulus = plain('wxCumulus', fetches), drawnSheet = plain('wxSheet', fetches)
 const drawnCumulusExtinction = plain('wxCumulusExtinction', { wxTower }), drawnSheetExtinction = plain('wxSheetExtinction')
 const drawnRim = plain('wxDeckRim'), drawnWeight = plain('wxSheetWeight'), drawnShower = plain('wxShower')
 
 function drawn(c: CloudDeck, x: number, y: number, z: number) {
   const up = y - c.base, w = drawnWeight(c.cover), rank = cloudRank(x, z)
-  return (1 - w) * drawnCumulus(x, up, z, clamp(up / c.depth), rank, c.cover, -2) * drawnCumulusExtinction(rank) +
-    w * drawnSheet(x, up, z, c.depth, drawnRim(c.base, c.depth, c.mist), rank, c.cover, 0) * drawnSheetExtinction(c.mist)
+  return (1 - w) * drawnCumulus(x, up, z, clamp(up / c.depth), rank, c.cover, -6) * drawnCumulusExtinction(rank) +
+    w * drawnSheet(x, up, z, c.depth, drawnRim(c.base, c.depth, c.mist), rank, c.cover, -6) * drawnSheetExtinction(c.mist)
 }
 
 it.each(['clear', 'overcast', 'drizzle', 'rain'] as const)('flies in the cloud that is drawn: %s', preset => {

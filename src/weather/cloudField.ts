@@ -88,16 +88,17 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
 }
 
 function sheet(x: number, y: number, z: number, depth: number, rim: number, rank: number, cover: number) {
-  const cell = 0.4 * (rank - 0.5)
-  const h = y - 1.32 * rim * cell
+  const roll = cloudGrain((x * 0.8 + z * 0.6) / 19000, (z * 0.8 - x * 0.6) / 5600) - 0.5
+  const cell = 0.4 * (rank - 0.5) + 1.3 * roll
+  const h = y - 0.9 * rim * cell
   const edge = Math.min(h, depth - h) / rim
   if (edge <= -1) return 0
-  const curl = cloudGrain((x + y * 0.63) / 902.8, (z - y * 0.47) / 902.8) - 0.5
-  const u = x / 1480, v = y / 1480, w = z / 1480
-  const puff = billowAt(u, v, w) - 0.54, lump = billowAt(w * 3.4 + 0.21, u * 3.4 + 0.47, v * 3.4 + 0.13) - 0.54
-  const shred = billowAt(v * 11 + 0.33, w * 11 + 0.71, u * 11 + 0.05) - 0.54
+  const u = x / 1480 + 0.05 * roll, v = y / 1480, w = z / 1480
+  const puff = billowAt(u, v, w, 0.5) - 0.54
+  const lump = billowAt(w * 3.4 + 0.21 + 0.12 * puff, u * 3.4 + 0.47 - 0.1 * puff, v * 3.4 + 0.13, 0.4) - 0.54
+  const shred = billowAt(v * 11 + 0.33, w * 11 + 0.71 + 0.12 * lump, u * 11 + 0.05 - 0.12 * lump, 0.3) - 0.54
   const breaks = smooth(-0.06, 0.06, rank - 1.08 + 1.14 * cover)
-  return Math.max(0, smooth(-0.15, 0.27, edge + 0.62 * puff + 0.42 * curl + 0.46 * lump + 0.28 * shred) * (0.76 + 0.46 * puff + 0.36 * cell) * breaks)
+  return Math.max(0, smooth(-0.04, 0.2, edge + 0.66 * puff + 0.44 * lump + 0.2 * shred) * (0.8 + 0.3 * puff + 0.4 * cell) * breaks)
 }
 
 export type CloudDeck = { base: number; depth: number; cover: number; mist: number }
@@ -114,7 +115,7 @@ export function cloudExtinction(c: CloudDeck, x: number, y: number, z: number, d
   let extinction = 0
   if (w < 1)
     extinction += (1 - w) * cumulus(u, height, v, clamp(height / c.depth), rank, c.cover) * blend(0.08, 0.12, smooth(0.72, 0.96, rank))
-  if (w > 0) extinction += w * sheet(u, height, v, c.depth, rim, rank, c.cover) * blend(0.034, 0.045, c.mist * c.mist)
+  if (w > 0) extinction += w * sheet(u, height, v, c.depth, rim, rank, c.cover) * blend(0.045, 0.055, c.mist * c.mist)
   return extinction
 }
 /** 0 in open air, 1 well inside the drawn cloud. */
@@ -184,26 +185,24 @@ export const cloudField = /* glsl */ `
   }
   float wxCumulusExtinction(float rank){ return mix(.08,.12,wxTower(rank)); }
 
-  // Rolls a few hundred metres across, lumps on the rolls and shreds on the lumps.
-  float wxSheet(float x,float y,float z,float depth,float rim,float rank,float cover,float lod,out float relief,out float curl){
+  // Long rolls a kilometre or more apart, thicker and thinner. Puffs on the rolls, lumps on the puffs
+  // and shreds on the lumps. lod counts from the finest texels of the puffs, 12 m.
+  float wxSheet(float x,float y,float z,float depth,float rim,float rank,float cover,float lod,out float relief,out float cell){
     relief=0.;
-    curl=0.;
-    float cell=.4*(rank-.5);
-    float h=y-1.32*rim*cell;
+    float roll=wxGrain((x*.8+z*.6)/19000.,(z*.8-x*.6)/5600.,max(0.,lod-1.))-.5;
+    cell=.4*(rank-.5)+1.3*roll;
+    float h=y-.9*rim*cell;
     float edge=min(h,depth-h)/rim;
-    // The most the noise can add is .84.
-    if(edge<=-1.) return 0.;
-    curl=wxGrain((x+y*.63)/902.8,(z-y*.47)/902.8,max(0.,lod+1.))-.5;
-    if(edge+.42*curl<=-.78) return 0.;
-    // The steps along the ray are longer than the shreds, but neighbouring rays still tell them apart.
-    float u=x/1480., v=y/1480., w=z/1480.;
-    float puff=wxBillow(u,v,w,max(0.,lod))-.54;
-    float lump=wxBillow(w*3.4+.21,u*3.4+.47,v*3.4+.13,clamp(lod+1.2,0.,5.))-.54;
+    // The most the noise can add is .6.
+    if(edge<=-.7) return 0.;
+    float u=x/1480.+.05*roll, v=y/1480., w=z/1480.;
+    float puff=wxBillow(u,v,w,max(.5,lod))-.54;
+    float lump=wxBillow(w*3.4+.21+.12*puff,u*3.4+.47-.1*puff,v*3.4+.13,clamp(lod+1.8,.4,5.))-.54;
     // Well inside, the smallest no longer changes anything.
-    float shred=edge>1.3 ? 0. : wxBillow(v*11.+.33,w*11.+.71,u*11.+.05,clamp(lod+2.2,0.,5.))-.54;
-    relief=.62*puff+.46*lump+.28*shred;
+    float shred=edge>1.3 ? 0. : wxBillow(v*11.+.33,w*11.+.71+.12*lump,u*11.+.05-.12*lump,clamp(lod+3.4,.3,5.))-.54;
+    relief=.66*puff+.44*lump+.2*shred;
     float breaks=smoothstep(-.06,.06,rank-1.08+1.14*cover);
-    return max(0.,smoothstep(-.15,.27,edge+relief+.42*curl)*(.76+.46*puff+.36*cell)*breaks);
+    return max(0.,smoothstep(-.04,.2,edge+relief)*(.8+.3*puff+.4*cell)*breaks);
   }
-  float wxSheetExtinction(float mist){ return mix(.034,.045,mist*mist); }
+  float wxSheetExtinction(float mist){ return mix(.045,.055,mist*mist); }
 `

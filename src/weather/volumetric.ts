@@ -38,9 +38,13 @@ const valley = /* glsl */ `
         if(here.b*below<=0.) continue;
         // Rain slants downwind from the part of the deck that dropped it.
         vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
-        float shower=wxShower(wxRank(source,1.));
-        float streak=textureLod(wxField,source/850.,1.5).b;
-        float ground=smoothstep(-20.,min(160.,.45*here.r),p.y);
+        // Read no finer than the steps, or a far shower breaks up into upright bars. Single streaks
+        // show only close by. From afar a shower is one soft shaft under its own cloud.
+        float shower=wxShower(wxRank(source,max(1.,log2(width/60.))));
+        float streak=mix(textureLod(wxField,source/850.,1.5).b,.5,smoothstep(1200.,3600.,t));
+        // It frays and dries as it falls.
+        float fall=clamp(p.y/here.r,0.,1.), torn=textureLod(wxField,source/5200.,1.).b;
+        float ground=smoothstep(-20.,min(160.,.45*here.r),p.y)*mix(1.,smoothstep(-.35,.55,fall+1.6*(torn-.5)),smoothstep(900.,3000.,t));
         float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
         // The air here is already hazed for the weather here. Add what stands ahead beyond it.
         veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);
@@ -59,7 +63,7 @@ const valley = /* glsl */ `
       light*=reach;
     }
     opacity*=visible;
-    vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxThick.z);
+    vec3 veil=wxLight*wxAir*mix(vec3(.40,.46,.54),vec3(.96),wxThick.z);
     float dawnShaft=1.+1.35*wxGrazing()*pow(mu,4.);
     vec3 shaftTint=mix(vec3(1.,.82,.58),vec3(1.,.74,.44),wxGrazing());
     vec3 shaft=wxLight*shaftTint*visible*forwardLight*light*.0000019*dawnShaft;
@@ -212,17 +216,18 @@ const rebuildFrag = /* glsl */ `
     vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
     float far=texelFetch(wxSparseAt,min(block,size-1),0).r;
     vec3 last=wxLastSeen(d,far);
-    // A cut or a jump in the light has nothing to carry forward.
-    if(wxHistoryValid<.5 || last.z<.5){
-      gl_FragColor=marched ? fresh : around;
-      return;
-    }
     vec4 lo=fresh, hi=fresh, soft=vec4(0.);
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
       vec4 near=texelFetch(wxSparse,clamp(block+ivec2(x,y),ivec2(0),size-1),0);
       lo=min(lo,near);
       hi=max(hi,near);
       soft+=near/float(4<<(x*x+y*y));
+    }
+    // Sky new to the view, or a jump in the light, has nothing to carry forward. Bare rays would
+    // stay on as square crumbs.
+    if(wxHistoryValid<.5 || last.z<.5){
+      gl_FragColor=soft;
+      return;
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
     float moving=wxMoving(movePx,far);

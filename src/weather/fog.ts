@@ -297,8 +297,9 @@ export const air = /* glsl */ `
     // can tell apart close by. Range over the whole step, or every ray cuts the same shells and
     // draws their edges as combed lines.
     float width=min(clamp(.16*wxRim()/max(.12,abs(d.y)),12.,140.),20.+.1*span.x);
-    float start=span.x;
+    float start=span.x, open=span.x;
     float stop=min(span.y,limit);
+    bool found=false;
     // From inside there are no lit and shaded sides to see. The same grey comes from everywhere,
     // most of all where snow is falling.
     vec3 around=wxAirColor(sunward);
@@ -319,23 +320,50 @@ export const air = /* glsl */ `
       p.y-=here.r;
       float thickness=wxDepthOver(here.r);
       float rim=wxDeckRim(here.r,thickness,wxHaze.y);
-      float lod=log2(max(1.,stride)/46.);
-      float rank=wxRank(p.xz,max(0.,lod-1.));
-      float relief, curl;
-      float density=wxSheet(p.x,p.y,p.z,thickness,rim,rank,here.g,lod,relief,curl);
-      if(density<=0.) continue;
-      float cell=.4*(rank-.5);
-      float h=(p.y-1.32*rim*cell)/thickness;
-      float top=smoothstep(-.18,.96,h);
-      // Below, light soaks down through the cloud: a hollow is thin and bright, a sagging lump
-      // thick and dark. On top it comes from the sun. Either way a lump shades what lies behind it.
-      vec3 q=(p+mix(vec3(0.,70.,0.),70.*wxBeam.xyz,top*wxBeam.w))/1480.;
-      float shade=.62*(billows(q,max(0.,lod))-.54)+.46*(billows(q.zxy*3.4+vec3(.21,.47,.13),clamp(lod+1.2,0.,5.))-.54);
-      float swell=mix(clamp(p.y/rim,-1.,1.2),clamp((p.y-thickness)/rim,-1.2,1.),top);
-      float light=clamp(.4+.08*top+1.4*(relief-shade)+.24*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
-      vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.27,.34,.44),top);
-      vec3 litCol=mix(wxAir*1.38,vec3(.97,.95,.93),top);
-      vec3 color=mix(mix(baseCol,litCol,light),around,within);
+      float lod=log2(max(.0014*t,.5)/11.6);
+      float rank=wxRank(p.xz,max(0.,lod-1.5));
+      float relief, cell;
+      float density=wxSheet(p.x,p.y,p.z,thickness,rim,rank,here.g,lod,relief,cell);
+      if(density<=0.){ open=t; continue; }
+      if(!found){
+        found=true;
+        if(stride>20. && span.x>0.){
+          // Go back to the face that this step has jumped behind, and on in short steps from there.
+          float far=t;
+          for(int k=0;k<4;k++){
+            float mid=.5*(open+far), a, b;
+            vec3 m=eye+d*mid;
+            if(wxSheet(m.x,m.y-here.r,m.z,thickness,rim,rank,here.g,lod,a,b)>0.) far=mid;
+            else open=mid;
+          }
+          start=far;
+          width=max(10.,.006*far);
+          continue;
+        }
+      }
+      float h=(p.y-.9*rim*cell)/thickness;
+      float top=smoothstep(.1,.9,h);
+      // Below, light soaks down through the cloud: a hollow or a break between the rolls is thin and
+      // bright, a sagging lump or a thick roll dark.
+      vec3 q=(p+mix(vec3(0.,60.,0.),50.*wxBeam.xyz,top))/1480.+vec3(.015*cell,0.,0.);
+      float puff=billows(q,max(.5,lod))-.54;
+      float behind=.66*puff+.44*(billows(q.zxy*3.4+vec3(.21,.47,.13)+puff*vec3(.12,-.1,0.),clamp(lod+1.8,.4,5.))-.54);
+      float light=clamp(.46+1.1*(relief-behind)+.22*clamp(p.y/rim,-1.,1.2)-1.1*cell+.17*sunward,0.,1.);
+      vec3 color=wxAir*mix(vec3(.46,.49,.54),vec3(1.38),light);
+      if(top>0.){
+        // On top the sun lays the shade of each lump, and of the puff and the roll it stands on,
+        // over what lies behind.
+        float face=(thickness-p.y)/rim+.9*cell;
+        // Take a high sun as a slanting one, or midday leaves the deck a blank sheet.
+        vec3 sun=vec3(wxBeam.x,min(wxBeam.y,.3),wxBeam.z);
+        vec3 r=q+sun*(130./1480.);
+        float third=.66*(billows(r,max(.5,lod))-.54);
+        float tau=3.*smoothstep(-.15,.4,face-50.*sun.y/rim+behind)+5.*smoothstep(-.1,.45,face-180.*sun.y/rim+third);
+        float direct=wxBeam.w*(.62*exp(-.8*tau)+.38*exp(-.17*tau));
+        float hollow=exp(-1.4*max(0.,face+behind));
+        color=mix(color,vec3(.30,.325,.37)*(.5+.6*hollow)+.72*wxGlow*direct,top);
+      }
+      color=mix(color,around,within);
       // Rain ahead that is not falling here stands as a dark bank in lighter air. Its far end
       // dissolves with the ridges instead of stopping at the march range.
       float ahead=1.-wxDeck.w;

@@ -29,7 +29,9 @@ export const wheelPaths = /* glsl */ `
 
 /** Under mown grass lies nothing but its own thatch. */
 export const sodFloor = /* glsl */ `
-  bool sod = kind==2. && max(edge.x,edge.y)+2.5*(grain.b-.5)<.6;
+  // The mower wanders a few metres past the markers.
+  float mown = max(edge.x,edge.y)-3.5+5.*(rough.b-.5)+4.*(grain.b-.5);
+  bool sod = kind==2. && mown<.6;
   if(sod){ floorLayer = ${beds.sedge}.; floorShare = 0.; }
 `
 /** The mower leaves no tussocks standing. */
@@ -67,14 +69,15 @@ function tile(blades: number, bent: boolean) {
     for (const [side, t] of bent ? [[-1, 0], [1, 0], [-1, 0.55], [1, 0.55], [0, 1]] : [[-1, 0], [1, 0], [0, 1]]) {
       points.push(side, t, 0)
       roots.push(x - 0.5, z - 0.5, i / thick, seed)
-      habits.push(angle, lean)
+      habits.push(angle, lean, 0)
     }
     index.push(k, k + 1, k + 2)
     if (bent) index.push(k + 2, k + 1, k + 3, k + 2, k + 3, k + 4)
   }
   return {
     position: new T.Float32BufferAttribute(points, 3), root: new T.Float32BufferAttribute(roots, 4),
-    habit: new T.Float32BufferAttribute(habits, 2), index: new T.Uint16BufferAttribute(index, 1),
+    // Which way a blade points and how far it leans. Without a normal, three would light the facets instead.
+    normal: new T.Float32BufferAttribute(habits, 3), index: new T.Uint16BufferAttribute(index, 1),
   }
 }
 
@@ -88,7 +91,6 @@ export function turf(scene: T.Scene) {
     Object.assign(shader.uniforms, trodUniforms, { field, way })
     shader.vertexShader = noiseLib + wheelPaths + trodLib + /* glsl */ `
       attribute vec4 root, place;
-      attribute vec2 habit;
       uniform vec4 field;
       uniform vec2 way;
     ` + shader.vertexShader.replace('#include <beginnormal_vertex>', /* glsl */ `
@@ -100,21 +102,21 @@ export function turf(scene: T.Scene) {
       float keep = min(1.,pow(${whole}/max(range,.1),${thin}))*(1.-smoothstep(${reach - 7}.,${reach - 1}.,range));
       // Thick and thin by the stride, with the mower's own tufts in it.
       float stand = landNoise(land/1.7+31.), tuft = landNoise(land/.31);
-      float edge = max(abs(at.x)-field.z,abs(at.y)-field.w)+.9*(stand-.5);
+      float edge = max(abs(at.x)-field.z,abs(at.y)-field.w)+3.*(stand-.5);
       vec3 paths = abs(at.x)<6. ? wheelPaths(at,field.w) : vec3(9.,1.,0.);
       float wear = paths.z*(1.-smoothstep(.08,.42,paths.x+.3*(tuft-.5)));
-      float share = keep*(.5+.62*stand)*(1.-.9*wear)*step(edge,1.1);
+      float share = keep*(.5+.62*stand)*(1.-.9*wear)*step(edge,3.4);
       float stands = share>0. ? clamp(7.*(1.-root.z/share),0.,1.) : 0.;
       if(stands<=0.){ gl_Position = vec4(2.,2.,2.,1.); return; }
       // Dead blades lie in the thatch. Clover spreads in patches, flat and round.
       float dry = step(root.w,.20+.30*landNoise(land/4.3+7.)), own = fract(root.w*37.7);
       float clover = (1.-dry)*step(.60,landNoise(land/1.3-17.))*step(.45,own);
       float t = position.y, pressed = trodFlat(trodAt(land));
-      float turn = habit.x+1.5708*place.z;
+      float turn = normal.x+1.5708*place.z;
       vec2 ahead = vec2(cos(turn),sin(turn)), side = vec2(-ahead.y,ahead.x);
-      float tall = (.032+.046*own*own)*(.62+.72*tuft)*(1.+1.9*smoothstep(-1.2,1.,edge))*mix(1.,.55,wear);
+      float tall = (.032+.046*own*own)*(.62+.72*tuft)*(1.+1.9*smoothstep(0.,3.,edge))*mix(1.,.55,wear);
       tall = mix(tall,.024+.014*own,clover)*stands;
-      float flatness = max(.92*dry,.85*pressed), lie = mix(.18+.62*habit.y,1.4,max(clover,flatness));
+      float flatness = max(.92*dry,.85*pressed), lie = mix(.18+.62*normal.y,1.4,max(clover,flatness));
       float up = tall*mix(1.,.22,flatness);
       vec3 rise = vec3(ahead.x*lie*tall*t*t,up*t*(1.32-.32*t),ahead.y*lie*tall*t*t);
       float half_ = mix(.0016+.0011*own,.0052,clover)*pow(max(keep,.02),-.5);
@@ -130,9 +132,9 @@ export function turf(scene: T.Scene) {
     `)
     buryShader(shader, 'vec3(land.x,0.,land.y)')
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+      #include <normal_fragment_maps>
       // Both faces of a blade take the light of the sod they stand in.
-      normal = normalize(vNormal);
-      #include <normal_fragment_maps>`)
+      normal *= faceDirection;`)
   }
   const root = new T.Group()
   root.visible = false
@@ -143,7 +145,7 @@ export function turf(scene: T.Scene) {
     const shape = tile(Math.ceil(thick * (from ? (whole / from) ** thin : 1)), !ring)
     return Array.from({ length: sectors }, () => {
       const geometry = new T.InstancedBufferGeometry()
-      for (const key of ['position', 'root', 'habit'] as const) geometry.setAttribute(key, shape[key])
+      for (const key of ['position', 'root', 'normal'] as const) geometry.setAttribute(key, shape[key])
       geometry.setIndex(shape.index)
       const place = new T.InstancedBufferAttribute(new Float32Array(3 * (2 * around + 3) ** 2 / 2), 3)
       place.setUsage(T.DynamicDrawUsage)
@@ -169,7 +171,7 @@ export function turf(scene: T.Scene) {
     for (let v = -around; v <= around; v++) for (let u = -around; u <= around; u++) {
       // The nearest that the eye can come to it before the next time this is laid out.
       const away = Math.hypot(span * Math.max(0, Math.abs(u) - 1), span * Math.max(0, Math.abs(v) - 1), Math.max(0, height - 1))
-      if (away > reach || stripDistance(s, x + u * span, z + v * span) > 2.2) continue
+      if (away > reach || stripDistance(s, x + u * span, z + v * span) > 4.6) continue
       const ring = away < rings[1] ? 0 : away < rings[2] ? 1 : 2
       const n = ring * sectors + Math.floor((Math.atan2(v, u) / (2 * Math.PI) + 1) * sectors) % sectors
       const { geometry, place } = wedges[n]

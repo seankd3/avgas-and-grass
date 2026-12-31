@@ -13,12 +13,13 @@ it('lays mown grass over a turf strip around the eye, and none off it or from hi
     expect(root.visible).toBe(true)
     let tiles = 0, underfoot = 0, blades = 0
     for (const mesh of root.children as T.Mesh<T.InstancedBufferGeometry>[]) {
+      expect(mesh.geometry.getAttribute('normal')).toBeDefined()
       const { geometry } = mesh, place = geometry.getAttribute('place')
       if (!mesh.visible) continue
       blades += geometry.instanceCount * geometry.index!.count / 3
       for (let i = 0; i < geometry.instanceCount; i++) {
         const u = root.position.x + place.getX(i), v = root.position.z + place.getY(i)
-        expect(stripDistance(s, u, v)).toBeLessThan(2.3)
+        expect(stripDistance(s, u, v)).toBeLessThan(4.7)
         const at = new T.Vector3(place.getX(i), 0, place.getY(i))
         expect(geometry.boundingSphere!.containsPoint(at)).toBe(true)
         tiles++
@@ -27,7 +28,7 @@ it('lays mown grass over a turf strip around the eye, and none off it or from hi
     }
     expect(underfoot).toBeGreaterThan(0)
     expect(tiles).toBeGreaterThan(900)
-    expect(blades).toBeLessThan(1200000)
+    expect(blades).toBeLessThan(1500000)
     const wild = localPoint(s, s.width / 2 + 40, 0)
     sod.update(new T.Vector3(wild.x, s.y + 1.7, wild.z), fields)
     expect(root.visible).toBe(false)

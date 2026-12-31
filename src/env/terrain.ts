@@ -809,7 +809,7 @@ export function terrain(
           if(kind>=2.){
             // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
             float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
-            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,max(edge.x,edge.y)+worn);
+            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,kind==2. ? mown : max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
             float track = paths.x;

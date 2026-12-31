@@ -88,6 +88,8 @@ export function shoulders(scene: T.Scene) {
           hues = new T.BufferAttribute(new Float32Array(floats), 3)
           tips = new T.BufferAttribute(new Int8Array(floats / 3 * 4), 4, true)
           blades.setAttribute('tip', tips)
+          // The shader has a normal of its own, but without any here three would light the facets instead.
+          blades.setAttribute('normal', tips)
           blades.setAttribute('position', positions)
           blades.setAttribute('color', hues)
         }

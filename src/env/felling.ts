@@ -173,13 +173,17 @@ export function felling(scene: T.Scene) {
     return (eye: T.Vector3, budget: number) => {
       const away = Math.hypot(eye.x - centre.x, eye.z - centre.z)
       const near = away < radius + seen && eye.y - strip.y < seen
-      if (meshes) for (const m of meshes) m.visible = near && m.count > 0
+      if (meshes) for (const m of meshes) {
+        m.visible = near && m.count > 0
+        // The shadow map reaches only a few steps from the eye.
+        m.castShadow = eye.y - strip.y < 40 && away < radius + 40
+      }
       if (!near || tried >= tries) return
       meshes ??= shapes.map((g, k) => {
         const mesh = new T.InstancedMesh(g, materials[k], k ? poles : stumps)
         mesh.count = 0
         mesh.name = k ? 'slash' : 'stumps'
-        mesh.castShadow = mesh.receiveShadow = true
+        mesh.receiveShadow = true
         mesh.matrixAutoUpdate = false
         mesh.boundingSphere = new T.Sphere(centre, radius)
         scene.add(mesh)

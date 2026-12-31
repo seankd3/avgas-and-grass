@@ -100,6 +100,8 @@ export function turf(scene: T.Scene) {
       vec2 at = field.xy+vec2(dot(spot,way),dot(spot,vec2(-way.y,way.x)));
       float range = distance(cameraPosition,vec3(land.x,modelMatrix[3].y,land.y));
       float keep = min(1.,pow(${whole}/max(range,.1),${thin}))*(1.-smoothstep(${reach - 7}.,${reach - 1}.,range));
+      // Never drawn, however thick the sod, so work out no more of it.
+      if(root.z>1.12*keep){ gl_Position = vec4(2.,2.,2.,1.); return; }
       // Thick and thin by the stride, with the mower's own tufts in it.
       float stand = landNoise(land/1.7+31.), tuft = landNoise(land/.31);
       float edge = max(abs(at.x)-field.z,abs(at.y)-field.w)+3.*(stand-.5);

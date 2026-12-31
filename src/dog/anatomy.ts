@@ -23,7 +23,7 @@ export function ruff() {
   ], 0.023, true, (p, n, c) => {
     c.lerp(pale, smooth(-0.22, 0.6, n.z + 0.17 * Math.sin(p.x * 81)))
     c.multiplyScalar(0.51 + 0.49 * smooth(0.01, 0.048, Math.abs(p.y - 0.12)))
-  }, false, { density: 1.7, strand: 0.04 })
+  }, false, { density: 1.9, strand: 0.026 })
 
   // Rolled edges sit proud of the leather and compress the underlying ruff.
   const band = [
@@ -85,7 +85,7 @@ export function skull() {
     }
     c.lerp(dark, smooth(0.193, 0.204, p.z) * smooth(0.007, 0.001, x))
     c.multiplyScalar(0.92 + 0.32 * fleck)
-  }, false, { sides: 48 })
+  }, false, { sides: 48, strand: 0.045 })
   nose(head)
   head.oval([0, -0.054, 0.142], [0.046, 0.011, 0.058], black, -0.04, 0, 0.35)
   head.sweep([[0, -0.026, 0.204], [0, -0.038, 0.203], [0, -0.05, 0.199], [0, -0.058, 0.185]],

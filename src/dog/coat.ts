@@ -41,9 +41,9 @@ export function undercoat() {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.dogWeather = { value: exposure }
     shader.uniforms.dogFibres = { value: grain }
-    const varyings = 'varying float dogGloss; varying vec3 dogAt; varying vec3 dogOut;\n'
+    const varyings = 'varying vec2 dogGloss; varying vec3 dogAt; varying vec3 dogOut;\n'
     shader.vertexShader = varyings + 'attribute vec2 surface;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n dogGloss=surface.x; dogAt=position; dogOut=normal;')
+      '#include <begin_vertex>', '#include <begin_vertex>\n dogGloss=surface; dogAt=position; dogOut=normal;')
     shader.fragmentShader = varyings + 'uniform vec2 dogWeather; uniform sampler2D dogFibres;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
         // Fibres run down and back over every part. Look at them from the side, from above and
@@ -55,11 +55,13 @@ export function undercoat() {
         const vec2 fine=vec2(11.,4.6);
         vec2 dogGrain=facing.x*texture2D(dogFibres,lie.yz*fine).rg+facing.y*texture2D(dogFibres,lie.xz*fine).rg
           +facing.z*texture2D(dogFibres,lie.xy*fine).rg;
-        float fur=1.-smoothstep(.03,.22,dogGloss);
-        float cornea=smoothstep(.87,.99,dogGloss);
+        float fur=1.-smoothstep(.03,.22,dogGloss.x);
+        float cornea=smoothstep(.87,.99,dogGloss.x);
         // Leather and nose pores have no hair direction. Leave the iris
         // completely clear so it reflects the sky as the head rotates.
         float pores=1.+(dogGrain.g-.5)*.23*(1.-cornea);
+        // A hair standing clear of the coat is a fibre itself, and has no others across it.
+        dogGrain.r=mix(dogGrain.r,.74,smoothstep(0.,.05,dogGloss.y));
         diffuseColor.rgb*=mix(pores,.12+.95*dogGrain.r,fur);
       `)
       .replace('#include <color_fragment>', `
@@ -70,7 +72,7 @@ export function undercoat() {
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.81,.86,.92),dust*.78);
       `)
       .replace('#include <roughnessmap_fragment>', `
-        float hide=mix(.83,.085,dogGloss)*pores;
+        float hide=mix(.83,.085,dogGloss.x)*pores;
         float roughnessFactor=mix(hide,(1.05-.28*dogGrain.r)*(1.-.47*dogWeather.x),fur);
       `)
       .replace('#include <normal_fragment_maps>', `

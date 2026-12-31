@@ -202,7 +202,7 @@ export class Coat {
         c.copy(colors[i])
           .lerp(colors[j], u)
           .lerp(c2.copy(colors[i + sides]).lerp(colors[j + sides], u), w)
-          .multiplyScalar((0.58 + random() * 0.68) * (0.58 + clump))
+          .multiplyScalar((0.76 + random() * 0.34) * (0.86 + 0.28 * clump))
         const b = this.positions.length / 3
         // Project the lay of the hair onto the local skin. Even on the nose
         // and rump the tip must remain above its root.
@@ -211,14 +211,14 @@ export class Coat {
         tangent
           .crossVectors(n, tip)
           .normalize()
-          .multiplyScalar(guard ? 0.00083 : h * strand)
+          .multiplyScalar(guard ? 0.00045 : h * strand)
         tip
           .multiplyScalar(h * 0.8)
           .addScaledVector(n, h * (0.28 + random() * 0.35))
           .add(p)
         this.vertex(p.add(tangent), n, c)
         this.vertex(p.addScaledVector(tangent, -2), n, c)
-        c.multiplyScalar(1.34)
+        c.multiplyScalar(1.18)
         if (silver && guard) {
           const frost = mantle
             ? ruff * (0.59 + 0.41 * smooth(-0.1, 0.74, n.y))

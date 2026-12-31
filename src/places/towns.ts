@@ -9,11 +9,14 @@ import { solid, solidCells, type Solid } from './solid'
 import { berths, harborStreet, type Harbor } from './village/harbor'
 import { mix } from './village/site'
 import { open, patchOf, unpack, type Afloat, type Patch, type Raised } from './village/raise'
-import { dress, groundMarks, markMesh } from './yard'
+import type { Marks } from './marks'
+import { lookAbout } from './mirror'
+import { dress, layMarks } from './yard'
 
 // Houses are raised while they are still smaller than a pixel, and kept a little longer.
 const seen = 8000, kept = 9200, joinery = 230
-type Look = { material: T.Material; trim: T.Material; field: T.Texture; afterDark: T.IUniform<number> }
+/** What towns are drawn with, and what stands at the other places. */
+type Look = { material: T.Material; trim: T.Material; marks: Marks; solids: readonly Solid[] }
 
 /** Boats lie off the beach where nets and skiffs are kept, on the sea only: a river's flood would leave them behind. */
 function moorings({ lots, site }: Street): Afloat[] {
@@ -39,7 +42,6 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
   for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
   const worker = typeof Worker === 'undefined' || !list.length ? undefined
     : new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })
-  let marks: T.Material | undefined
   const streets = list.map((street, id) => ({ id, street, state: 'none' as 'none' | 'asked' | 'up', root: undefined as T.Group | undefined,
     met: [] as Solid[], details: [] as { x: number; z: number; radius: number; group: T.Group }[], smoke: undefined as ReturnType<typeof smokePlumes> | undefined }))
   type Site = (typeof streets)[number]
@@ -52,6 +54,14 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
   /** The street whose ground is being read, a few rows a frame. */
   let reading: { site: Site; patch: Patch; row: number } | undefined
 
+  /** What stands where the eye might see it in a puddle. */
+  function* about(eye: T.Vector3) {
+    yield look.solids
+    for (const { street: { center, radius, solids: walls }, met } of streets) if (Math.hypot(eye.x - center.x, eye.z - center.z) < radius + 50) {
+      yield walls.map(([x, y, z, w, h, d, heading]) => solid(x, y, z, w, h, d, heading))
+      yield met
+    }
+  }
   function raised(built: Raised) {
     const site = streets[built.id], { center } = site.street
     if (site.state !== 'asked') return
@@ -59,7 +69,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     root.name = site.street.site.name
     root.position.set(center.x, surveyAltitude(center.x, center.z), center.z)
     dress(root, open(built.shell), look.material, look.trim, true)
-    if (built.marks) ground.add(markMesh(unpack(built.marks), marks ??= groundMarks(look.field, look.afterDark)))
+    layMarks(ground, { ground: built.marks && unpack(built.marks), pools: built.pools && unpack(built.pools) }, look.marks)
     root.add(ground)
     site.details = built.clusters.map(({ x, z, radius, pieces }) => {
       const group = new T.Group()
@@ -97,6 +107,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
   }
 
   return Object.assign((eye: T.Vector3) => {
+    lookAbout(eye, about(eye))
     const t = performance.now() * 0.001
     let nearest: Site | undefined, best = seen
     for (const site of streets) {

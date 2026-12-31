@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { localPoint, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
-import { panelUV } from './materials'
+import type { Marks } from './marks'
+import { finish, panelUV } from './materials'
 import type { Parked } from './parked'
 import { solid } from './solid'
 
@@ -15,6 +16,7 @@ export const cream = 0xe6d9bb,
 export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
+type Lamp = { at: T.Vector3; power: number; aim?: T.Vector3 }
 /** How near something must stand to a porch bulb to be lit, and the longest way to a lamp that is kept, m. */
 const lampReach = 5
 export const lampSpan = 32
@@ -27,7 +29,8 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
-  private lamps: { at: T.Vector3; power: number }[] = []
+  private lit: T.BufferGeometry[] = []
+  private lamps: Lamp[] = []
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   /** Airplanes tied down here. Each kind is drawn from one shared mesh. */
@@ -41,12 +44,9 @@ export class Yard {
     const pose = new T.Object3D()
     pose.position.set(x, y, z)
     pose.scale.set(w, h, d)
-    this.parts.push({
-      pose,
-      color,
-      tile: tile ?? 0,
-      geo: tile === undefined ? undefined : new T.BoxGeometry(),
-    })
+    const geo = tile === undefined ? undefined : new T.BoxGeometry()
+    if (tile === finish.beam) alongGrain(geo!, [w, h, d], x * 1.7 + y * 3.1 + z * 2.3)
+    this.parts.push({ pose, color, tile: tile ?? 0, geo })
     return pose
   }
 
@@ -90,8 +90,8 @@ export class Yard {
     return new Yard({ ...this.s, x, y, z, cos: Math.cos(heading), sin: Math.sin(heading) }, this.obstacles)
   }
 
-  /** Take in a yard that stands elsewhere, so both draw as one. Its shadows and mud are laid on `ground`. */
-  adopt(other: Yard, ground: (x: number, z: number) => number) {
+  /** Take in a yard that stands elsewhere, so both draw as one. Its shadows and mud are laid on `ground`, or on a floor at that height. */
+  adopt(other: Yard, ground: number | ((x: number, z: number) => number)) {
     const { s } = this, { s: o } = other
     const dx = o.x - s.x, dz = o.z - s.z
     const move = new T.Matrix4().compose(
@@ -105,17 +105,28 @@ export class Yard {
       part.pose.quaternion.premultiply(turn)
       this.parts.push(part)
     }
-    for (const patch of other.footprints) {
+    for (const patch of [...other.footprints, ...other.lit]) {
       const p = patch.attributes.position
+      if (typeof ground === 'number') patch.userData.floor = true
       for (let i = 0; i < p.count; i++) {
         const at = localPoint(o, p.getX(i), p.getZ(i))
-        p.setY(i, p.getY(i) + ground(at.x, at.z) - o.y)
+        p.setY(i, p.getY(i) + (typeof ground === 'number' ? ground : ground(at.x, at.z)) - o.y)
       }
-      this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
+      patch.applyMatrix4(move)
     }
-    this.lamps.push(...other.lamps.map(({ at, power }) => ({ at: at.clone().applyMatrix4(move), power })))
+    const point = new T.Vector3()
+    for (const { attributes: { lampAt, lampAim } } of other.lit) for (let i = 0; i < lampAt.count; i++) {
+      point.fromBufferAttribute(lampAt, i).applyMatrix4(move)
+      lampAt.setXYZ(i, point.x, point.y, point.z)
+      point.fromBufferAttribute(lampAim, i).applyQuaternion(turn)
+      lampAim.setXYZ(i, point.x, point.y, point.z)
+    }
+    this.footprints.push(...other.footprints)
+    this.lit.push(...other.lit)
+    this.lamps.push(...other.lamps.map(({ at, power, aim }) => ({ at: at.clone().applyMatrix4(move), power, aim: aim?.clone().applyQuaternion(turn) })))
     other.parts = []
     other.footprints = []
+    other.lit = []
   }
 
   solid(x: number, z: number, w: number, h: number, d: number, y = 0, contact = y === 0 && w * d > 1) {
@@ -138,9 +149,27 @@ export class Yard {
     this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
   }
 
-  /** A lamp that lights what stands about it after dark. A porch bulb has a power of 1. */
-  lamp(x: number, y: number, z: number, power = 1) {
-    this.lamps.push({ at: new T.Vector3(x, y, z), power })
+  /** A lamp that lights what stands about it after dark. A porch bulb has a power of 1. A window or open door lights only what lies the way it faces. */
+  lamp(x: number, y: number, z: number, power = 1, aim?: Point) {
+    this.lamps.push({ at: new T.Vector3(x, y, z), power, aim: aim && new T.Vector3(...aim) })
+  }
+
+  /** The light of such a lamp on the ground below it, or on a floor at height `floor`. */
+  pool(x: number, y: number, z: number, power = 1, aim?: Point, floor = 0) {
+    const r = lampReach * Math.sqrt(power) * 1.3, cells = r > 6 ? 10 : 4
+    // What comes out of a wall lies in front of it.
+    const patch = new T.PlaneGeometry(aim ? r : 2 * r, 2 * r, aim ? cells / 2 : cells, cells).rotateX(-Math.PI / 2)
+    if (aim) patch.translate(r / 2, 0, 0).rotateY(-Math.atan2(aim[2], aim[0]))
+    patch.translate(x, floor + 0.03, z)
+    const { count } = patch.attributes.position, at = new Float32Array(4 * count), out = new Float32Array(4 * count)
+    for (let i = 0; i < count; i++) {
+      at.set([x, y, z, r], 4 * i)
+      out.set([...aim ?? [0, 0, 0], power], 4 * i)
+    }
+    patch.deleteAttribute('uv')
+    patch.setAttribute('lampAt', new T.BufferAttribute(at, 4))
+    patch.setAttribute('lampAim', new T.BufferAttribute(out, 4))
+    this.lit.push(patch)
   }
 
   /** Trodden earth. Under a `roof` the rain never reaches, it is thin and holds no water. */
@@ -163,7 +192,7 @@ export class Yard {
     for (let i = 1; i < points.length; i++) line.add(new T.LineCurve(new T.Vector2(points[i - 1].x, points[i - 1].z), new T.Vector2(points[i].x, points[i].z)))
     const length = line.getLength()
     if (length < 0.5) return
-    const steps = Math.max(1, Math.ceil(length / step)), across = Math.max(4, Math.ceil(width / Math.min(2, step)))
+    const steps = Math.max(1, Math.ceil(length / step)), across = Math.max(4, Math.ceil(width / Math.min(2, step))), edge = Math.min(0.31 * width, 3)
     const ribbon = new T.PlaneGeometry(1, 1, across, steps), { position, uv } = ribbon.attributes
     const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4), a = new T.Vector2(), b = new T.Vector2()
     for (let j = 0; j <= steps; j++) {
@@ -175,7 +204,7 @@ export class Yard {
         const k = j * (across + 1) + i, t = i / across - 0.5
         position.setXYZ(k, at.x + dz / d * t * width, 0.018, at.y - dx / d * t * width)
         uv.setXY(k, 0.5, 0.5)
-        color.setXYZW(k, ...tone, strength * fade * Math.min(1, 3.2 * (0.5 - Math.abs(t))))
+        color.setXYZW(k, ...tone, strength * fade * Math.min(1, (0.5 - Math.abs(t)) * width / edge))
       }
     }
     ribbon.setAttribute('color', color)
@@ -247,55 +276,36 @@ export class Yard {
     this.footprints.push(patch)
   }
 
-  // Share the contact draw. Red above .5 without blue is light, and with
-  // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
-  spill(x: number, z: number, w: number, d: number, y = 0.028) {
-    // A wide one bends over the ground it falls on.
-    const patch = new T.PlaneGeometry(w, d, w > 6 ? 10 : 1, d > 6 ? 10 : 1)
-    patch.rotateX(-Math.PI / 2).translate(x, y, z)
-    const { count } = patch.attributes.position, color = new T.BufferAttribute(new Float32Array(4 * count), 4)
-    for (let i = 0; i < count; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)
-    patch.setAttribute('color', color)
-    this.footprints.push(patch)
-  }
-
-  /** Light thrown out of a doorway along +X, wider and weaker the further it goes. */
-  glow(x: number, z: number, reach: number, width: number, spread: number, strength: number) {
-    const patch = new T.PlaneGeometry(1, 1, 10, 10).rotateX(-Math.PI / 2), { position, uv } = patch.attributes
-    const color = new T.BufferAttribute(new Float32Array(position.count * 4), 4)
-    for (let i = 0; i < position.count; i++) {
-      const out = position.getX(i) + 0.5, across = 2 * position.getZ(i), soft = 0.12 + 0.75 * out
-      position.setXYZ(i, x + reach * out, 0.03, z + (across * width * (1 + spread * out) * (1 + 0.5 * soft)) / 2)
-      uv.setXY(i, 0.5, 0.5)
-      const edge = Math.min(1, Math.max(0, (1 - Math.abs(across)) / (0.5 * soft)))
-      color.setXYZW(i, 1, 0.62, 0.3, (strength * edge * (1 - out) ** 1.3) / (1 + 2.4 * out))
-    }
-    patch.setAttribute('color', color)
-    this.footprints.push(patch)
-  }
-
-  shade(parent: T.Group, field: T.Texture, near: Yard, afterDark: T.IUniform<number> = { value: 0 }) {
+  shade(parent: T.Group, marks: Marks, near: Yard) {
     this.takeMarks(near)
-    const marks = this.marks()
-    if (marks) parent.add(markMesh(marks, groundMarks(field, afterDark)))
+    layMarks(parent, this.marks(), marks)
   }
 
   /** Draw another yard's ground marks with this one's. */
   takeMarks(other: Yard) {
     this.footprints.push(...other.footprints)
+    this.lit.push(...other.lit)
     other.footprints = []
+    other.lit = []
   }
 
-  /** Mud, tracks and contact shadows as one geometry. */
-  marks() {
-    if (!this.footprints.length) return
-    const merged = mergeGeometries(this.footprints)
-    for (const footprint of this.footprints) footprint.dispose()
+  /** Mud, tracks and contact shadows as one geometry, and lamplight as another. */
+  marks(): Laid {
+    const join = (patches: T.BufferGeometry[]) => {
+      if (!patches.length) return
+      // What lies on the land rides it. What lies on a floor stays there.
+      for (const patch of patches) patch.setAttribute('onLand', new T.BufferAttribute(new Uint8Array(patch.attributes.position.count).fill(patch.userData.floor ? 0 : 1), 1))
+      const merged = mergeGeometries(patches)
+      for (const patch of patches) patch.dispose()
+      // They take the light of flat ground.
+      const { normal } = merged.attributes
+      for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0)
+      return merged
+    }
+    const laid = { ground: join(this.footprints), pools: join(this.lit) }
     this.footprints = []
-    // They take the light of flat ground.
-    const { normal } = merged.attributes
-    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0)
-    return merged
+    this.lit = []
+    return laid
   }
 
   bake(parent: T.Group, material: T.Material, trim: T.Material, cast: boolean) {
@@ -314,11 +324,15 @@ export class Yard {
       })
       out.boxes = { matrices, colors }
     }
-    const parts: T.BufferGeometry[] = [], middle = new T.Vector3()
+    const parts: T.BufferGeometry[] = [], panes: T.BufferGeometry[] = [], middle = new T.Vector3(), way = new T.Vector3()
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
       pose.updateMatrix()
       geo.applyMatrix4(pose.matrix)
+      if (tile === finish.pane) {
+        panes.push(geo)
+        continue
+      }
       panelUV(tile, geo.attributes.uv)
       const count = geo.attributes.position.count
       const colors = new T.BufferAttribute(new Uint8Array(count * 3), 3, true)
@@ -332,9 +346,10 @@ export class Yard {
       if (this.lamps.length) {
         geo.computeBoundingBox()
         geo.boundingBox!.getCenter(middle)
-        const strength = (l: { at: T.Vector3; power: number }) => l.power / l.at.distanceToSquared(middle)
-        const { at: lamp, power } = this.lamps.reduce((best, l) => strength(l) > strength(best) ? l : best)
-        if (geo.boundingBox!.distanceToPoint(lamp) < lampReach * Math.sqrt(power))
+        const strength = ({ at, power, aim }: Lamp) => aim && way.subVectors(middle, at).dot(aim) < 0.3 ? 0 : power / at.distanceToSquared(middle)
+        const best = this.lamps.reduce((best, l) => { const own = strength(l); return own > best.own ? { l, own } : best }, { l: this.lamps[0], own: 0 })
+        const { at: lamp, power } = best.l
+        if (best.own && geo.boundingBox!.distanceToPoint(lamp) < lampReach * Math.sqrt(power))
           for (let i = 0; i < count; i++)
             reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), power].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
       }
@@ -345,15 +360,33 @@ export class Yard {
       out.merged = mergeGeometries(parts)
       for (const part of parts) part.dispose()
     }
+    if (panes.length) {
+      out.panes = mergeGeometries(panes)
+      for (const pane of panes) pane.dispose()
+    }
     this.parts = []
     return out
   }
 }
 
-export type Pieces = { boxes?: { matrices: Float32Array; colors: Float32Array }; merged?: T.BufferGeometry }
+export type Pieces = { boxes?: { matrices: Float32Array; colors: Float32Array }; merged?: T.BufferGeometry; panes?: T.BufferGeometry }
+export type Laid = { ground?: T.BufferGeometry; pools?: T.BufferGeometry }
+
+/** Lay out a box of solid timber so its grain runs the long way, each stick cut from a log of its own. A sawn end starts at 100. */
+function alongGrain(geo: T.BufferGeometry, size: Point, seed: number) {
+  const { position, normal, uv } = geo.attributes, long = size.indexOf(Math.max(...size)), log = 1e4 + 37.7 * seed
+  const [u0, v0] = [log % 23, (log * 1.37) % 17]
+  for (let i = 0; i < uv.count; i++) {
+    const at = [position.getX(i) * size[0], position.getY(i) * size[1], position.getZ(i) * size[2]]
+    const face = [normal.getX(i), normal.getY(i), normal.getZ(i)].findIndex(n => Math.abs(n) > 0.5)
+    const [a, b] = [0, 1, 2].filter(k => k !== face)
+    if (face === long) uv.setXY(i, 100 + at[a], v0 + at[b])
+    else uv.setXY(i, u0 + at[long], v0 + at[a === long ? b : a] + 0.61 * face)
+  }
+}
 
 /** Draw what a yard holds, in one batch of boxes and one of everything else. */
-export function dress(parent: T.Group, { boxes, merged }: Pieces, material: T.Material, trim: T.Material, cast: boolean) {
+export function dress(parent: T.Group, { boxes, merged, panes }: Pieces, material: T.Material, trim: T.Material, cast: boolean) {
   const add = (mesh: T.Mesh) => {
     mesh.receiveShadow = true
     mesh.castShadow = cast
@@ -369,111 +402,19 @@ export function dress(parent: T.Group, { boxes, merged }: Pieces, material: T.Ma
     add(instances)
   }
   if (merged) add(new T.Mesh(merged, material))
-}
-
-export function markMesh(marks: T.BufferGeometry, material: T.Material) {
-  const mesh = new T.Mesh(marks, material)
-  mesh.receiveShadow = true
-  return mesh
-}
-
-/** The one material of all marks on the ground. */
-export function groundMarks(field: T.Texture, afterDark: T.IUniform<number>) {
-  const mat = new T.MeshLambertMaterial({
-    vertexColors: true,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  })
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.wear = { value: field }
-    shader.uniforms.afterDark = afterDark
-    shader.vertexShader =
-      'varying vec2 dirtUV, spillUV; varying float eyeRise;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;',
-      ).replace('#include <project_vertex>', `#include <project_vertex>
-        // Far ground is drawn coarser than the marks were laid on. Bring them toward the
-        // eye along its own line of sight, a hand's width close by and a few metres at 2 km.
-        float away=length(mvPosition.xyz);
-        gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.04,.12/max(away,.01)+min(.003,away*.000001))),1.);
-        eyeRise=dot(viewMatrix[1].xyz,-mvPosition.xyz)/max(away,.01);`)
-    shader.fragmentShader =
-      'varying vec2 dirtUV, spillUV; varying float eyeRise; uniform sampler2D wear; uniform float afterDark;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
-      #include <color_fragment>
-    // What shines of itself: lamplight on the ground, and the sky in a puddle.
-    vec3 shine=vec3(0.);
-    if(diffuseColor.b>.4){
-      // It holds on the crowns of the stones and has washed out from between them.
-      vec4 broad=texture2D(wear,dirtUV*.31), close=texture2D(wear,vec2(.8*dirtUV.x-.6*dirtUV.y,.6*dirtUV.x+.8*dirtUV.y)*1.9);
-      vec4 stone=texture2D(wear,dirtUV*3.7+.2*close.rg);
-      float held=.36*broad.r+.24*broad.a+.24*close.b+.16*close.a+.34*(stone.b-.5);
-      float laid=diffuseColor.a;
-      diffuseColor.a=smoothstep(.36,.66,held+(laid-.74)*.62)*min(1.,laid*1.5)*.86;
-      diffuseColor.rgb*=.72+.34*close.b+.3*(stone.a-.5);
-      #ifdef WX_CLOUD_LIGHT
-        diffuseColor.rgb*=1.-.35*max(wxHaze.z,.85*wxLying.y);
-        diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
-      #endif
-    }else if(diffuseColor.r>.5){
-      float falloff=1.-smoothstep(.04,.5,length(spillUV));
-      diffuseColor.a*=afterDark*falloff*(.52+.65*texture2D(wear,dirtUV).b);
-      shine=diffuseColor.rgb;
-      diffuseColor.rgb=vec3(0.);
-    }else if(spillUV.y < -1.){
-      // Broken, offset tread blocks fade to their mean under minification.
-      vec2 dirt=texture2D(wear,dirtUV*.38).rb;
-      float flank=abs(spillUV.x+.09*(dirt.y-.5));
-      float phase=spillUV.y*7.8+flank*1.3+.24*step(0.,spillUV.x);
-      float print=cos(phase*6.283185)*(1.-smoothstep(.1,.56,fwidth(phase)));
-      float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
-      diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
-    }else if(diffuseColor.r>0.){
-      // Bent by slow swells and dealt from two turns of the field, so no patch shows its repeats.
-      vec4 swell=texture2D(wear,dirtUV*.037+.31);
-      vec2 bent=dirtUV+.4*(swell.rb-.5);
-      vec4 dirt=texture2D(wear,bent*.23);
-      vec4 fleck=texture2D(wear,vec2(.81*bent.x-.59*bent.y,.59*bent.x+.81*bent.y)*1.13);
-      // Stones as small as a fingertip, and between them the grass they lie in.
-      vec4 stone=mix(texture2D(wear,vec2(.36*bent.x+.93*bent.y,.36*bent.y-.93*bent.x)*2.37+.13*fleck.ra),
-        texture2D(wear,vec2(.71*bent.x-.70*bent.y,.70*bent.x+.71*bent.y)*1.61+.17*fleck.ar),smoothstep(.42,.58,.6*dirt.b+.4*fleck.r));
-      float held=.4*dirt.r+.25*dirt.a+.2*fleck.b+.15*fleck.a+.3*(stone.b-.5);
-      float worn=diffuseColor.a;
-      diffuseColor.a=smoothstep(.4,.6,held+(worn-.5)*.7)*min(1.,worn*1.3);
-      diffuseColor.rgb*=(.5+.5*fleck.b+.45*dirt.a)*(.62+.76*stone.b);
-      diffuseColor.rgb*=1.+.7*smoothstep(.6,.76,stone.a)-.28*smoothstep(.44,.26,stone.a);
-      // Water stands in the hollows of trodden ground and holds the sky, more the lower the eye.
-      vec4 low=texture2D(wear,dirtUV*.083);
-      float rained=0.;
-      #ifdef WX_CLOUD_LIGHT
-        // Rain spreads the puddles.
-        rained=max(wxHaze.z,.85*wxLying.y);
-      #endif
-      float puddle=smoothstep(.69-.08*rained,.72-.08*rained,.6*low.r+.25*dirt.r+.15*low.a+.05*(stone.b-.5))*smoothstep(.5,.7,worn);
-      float glance=1.-clamp(eyeRise,0.,1.);
-      vec3 above=vec3(.24,.3,.36);
-      #ifdef WX_CLOUD_LIGHT
-        vec3 mirror=normalize(wxRay);
-        mirror.y=max(-mirror.y,.02);
-        above=mix(skyScatter(normalize(mirror))*gain,wxAirColor(0.)*wxLight,max(wxHaze.w,.25+.4*wxDeck.z));
-      #endif
-      float mirrored=.021+.979*glance*glance*glance*glance*glance;
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.034,.028,.021)*(1.-mirrored),puddle);
-      shine=above*mirrored*puddle;
-      diffuseColor.a=mix(diffuseColor.a,.94,puddle);
-    }
-    #ifdef WX_CLOUD_LIGHT
-      // Snow buries marks as it buries the ground they lie on.
-      if(diffuseColor.r>0. && diffuseColor.r<=.5) diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
-    #endif
-    `,
-      ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=shine;')
+  if (panes && material.userData.panes) {
+    // Over the water behind them.
+    const mesh = new T.Mesh(panes, material.userData.panes)
+    mesh.renderOrder = 3.5
+    parent.add(mesh)
   }
-  return mat
+}
+
+export function layMarks(parent: T.Group, { ground, pools }: Laid, materials: Marks) {
+  if (ground) {
+    const mesh = new T.Mesh(ground, materials.ground)
+    mesh.receiveShadow = true
+    parent.add(mesh)
+  }
+  if (pools) parent.add(new T.Mesh(pools, materials.pools))
 }

@@ -64,7 +64,7 @@ export function buildAddition(shell: Yard, near: Yard, a: Addition, { wall, roof
     const floor = 0.62
     shell.box(0x82715d, reach / 2, floor - 0.05, 0, reach, 0.1, a.span, f.porch)
     shell.solid(reach / 2, 0, reach, floor - low, a.span, low, false)
-    for (const [u, v] of posts) shell.box(timber, u, 1.3, v, 0.1, 2.6, 0.1, f.boards)
+    for (const [u, v] of posts) shell.box(timber, u, 1.3, v, 0.1, 2.6, 0.1, f.beam)
     shell.box(roof, reach / 2, 2.67, 0, reach + 0.3, 0.07, a.span + 0.2, roofing).rotation.z = -0.11
     for (const h of [0.5, 0.95]) {
       near.box(timber, edge, floor + h, 0, 0.05, 0.09, a.span - 0.1)
@@ -85,7 +85,7 @@ export function buildAddition(shell: Yard, near: Yard, a: Addition, { wall, roof
     near.box(iron, edge + 0.085, 1, -half * 0.3 + 0.33, 0.03, 0.16, 0.04)
     for (const h of [0.45, 1.5]) near.box(iron, edge + 0.082, h, -half * 0.3 - 0.27, 0.02, 0.05, 0.3)
   } else {
-    for (const [u, v] of posts) shell.box(timber, u, eave / 2, v, 0.12, eave, 0.12, f.boards)
+    for (const [u, v] of posts) shell.box(timber, u, eave / 2, v, 0.12, eave, 0.12, f.beam)
     near.box(timber, edge, eave - 0.06, 0, 0.09, 0.14, a.span)
     shell.box(0x67503c, reach / 2, 0.02, 0, reach, 0.12, a.span, f.boards)
     const rng = random(a.seed), n = Math.max(1, Math.floor((a.span - 0.3) / 1.95))

@@ -281,6 +281,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
   const material = siding(),
     trim = new T.MeshStandardMaterial({ roughness: 0.74, userData: { snowCap: 'true' } })
   const field = patina(),
+    solids: Obstacle[] = [],
     updateLights = lighting(scene, material, trim, field)
   function site(s: Strip) {
     const root = group(scene, s.x, s.y, s.z)
@@ -298,8 +299,9 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     camp(shell, near, stacks)
     // What a pilot sees from afar is the largest thing that stands here.
     const largest = obstacles.slice(walls).reduce((most, o) => Math.max(most, Math.min(o.h, 4), Math.max(o.w, o.d) * Math.min(1, o.h / 3)), 4)
+    solids.push(...obstacles.slice(walls))
     shell.takeMarks(line)
-    shell.shade(root, field, near, updateLights.afterDark)
+    shell.shade(root, updateLights.marks, near)
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     for (const { kind, x, y, z, turn } of shell.parked) {
@@ -369,5 +371,5 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     const t = performance.now() * 0.001
     for (const update of sites) update(camera, t)
   }
-  return Object.assign(update, { material, trim, field, afterDark: updateLights.afterDark })
+  return Object.assign(update, { material, trim, marks: updateLights.marks, solids })
 }

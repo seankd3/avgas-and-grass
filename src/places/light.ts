@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { random, smooth, strips } from '../land'
 import { hangarBay, pendants } from './hangar'
+import { clearPanes, groundMarks, lampPools, type Marks } from './marks'
 import { finish as f } from './materials'
+import { mirrorLib } from './mirror'
 import { lampSpan } from './yard'
 
 // One small periodic field. Broad damp patches, long grain / runs, fine chips.
@@ -53,6 +55,8 @@ export function lighting(
   field: T.Texture,
 ) {
   const dark = { value: 0 }
+  const marks: Marks = { ground: groundMarks(field), pools: lampPools(dark) }
+  material.userData.panes = clearPanes(field)
   const sky = scene.children.find((o): o is T.Mesh<T.BufferGeometry, T.ShaderMaterial> =>
     o instanceof T.Mesh && o.material instanceof T.ShaderMaterial && o.material.defines.WX_SKY === 1,
   )
@@ -70,11 +74,18 @@ export function lighting(
       })
       // Far from home a float steps by most of a centimetre. Grain is laid out from
       // the middle of its own mesh, so it neither blurs nor swims.
-      shader.vertexShader = (m === material ? 'attribute float finishId; attribute vec4 lamp; varying float coating; varying vec4 lampAt;\n' : '') + 'varying vec3 laidAt, laidUp;\n' +
+      shader.vertexShader = (m === material ? 'attribute float finishId; attribute vec4 lamp; varying float coating; varying vec4 lampAt;\n' : '') + 'varying vec3 laidAt, laidUp, along;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
  ${m === material ? 'coating=finishId; lampAt=lamp;' : ''}
- laidAt=transformed; laidUp=normal;
+ laidAt=transformed; laidUp=normal; along=vec3(transformed.xy,0.);
  #ifdef USE_INSTANCING
+   // Grain runs the long way of each stick, and each is cut from another log.
+   vec3 size=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)), on=transformed*size;
+   vec3 dealt=fract(instanceMatrix[3].xyz*vec3(.37,.71,.53)+instanceMatrix[3].zxy*.19)*9.;
+   bvec3 most=bvec3(size.x>=size.y && size.x>=size.z,size.y>size.x && size.y>=size.z,size.z>size.x && size.z>size.y);
+   along=most.x ? vec3(on.x,abs(normal.y)>.5 ? on.z : on.y,abs(normal.x)) : most.y ? vec3(on.y,abs(normal.x)>.5 ? on.z : on.x,abs(normal.y)) : vec3(on.z,abs(normal.x)>.5 ? on.y : on.x,abs(normal.z));
+   if(along.z>.5) along.x=most.x ? on.y : on.x;
+   along.xy+=dealt.xy+.61*abs(normal.zx);
    laidAt=(instanceMatrix*vec4(transformed,1.)).xyz;
    laidUp=mat3(instanceMatrix)*(normal/vec3(dot(instanceMatrix[0].xyz,instanceMatrix[0].xyz),dot(instanceMatrix[1].xyz,instanceMatrix[1].xyz),dot(instanceMatrix[2].xyz,instanceMatrix[2].xyz)));
  #endif`)
@@ -105,6 +116,7 @@ export function lighting(
 #ifdef USE_MAP
   if(coat==${f.spoil} || coat==${f.rock}) normal=normalize(normal+(viewMatrix*vec4(stoneLean,0.)).xyz);
   if(coat==${f.muddy}) normal=normalize(mix(normal,normalize(vNormal),.6));
+  if(coat==${f.beam} || coat==${f.net}) normal=normalize(vNormal);
 #endif`)
           .replace('#include <opaque_fragment>', illumination + '\n#include <opaque_fragment>')
     }
@@ -112,6 +124,9 @@ export function lighting(
   function releaseField() {
     material.removeEventListener('dispose', releaseField)
     field.dispose()
+    marks.ground.dispose()
+    marks.pools.dispose()
+    material.userData.panes.dispose()
   }
   material.addEventListener('dispose', releaseField)
   function update() {
@@ -128,6 +143,7 @@ export function lighting(
     // Without a sky clock, follow the career switch. Otherwise fade the
     // existing porch light and both physical bulbs along with the village.
     dark.value = solar ? smooth(0.14, -0.075, solar.value.y) : smooth(0, 7, porch?.intensity ?? 0)
+    marks.pools.visible = dark.value > 0
     if (solar && porch) {
       porch.intensity = 7 * dark.value
       porch.visible = dark.value > 0
@@ -135,14 +151,15 @@ export function lighting(
         bulb.material.emissiveIntensity = (bulb.position.equals(porch.position) ? 3 : 2) * dark.value
     }
   }
-  return Object.assign(update, { afterDark: dark })
+  return Object.assign(update, { afterDark: dark, marks })
 }
 
 const declarations = /*glsl*/ `
 uniform sampler2D wear;
 uniform float afterDark;
 uniform vec3 bayOrigin;
-varying vec3 laidAt, laidUp;
+varying vec3 laidAt, laidUp, along;
+${mirrorLib}
 // How each loose stone lies, set where the coat is painted.
 vec3 stoneLean=vec3(0.);
 // Metres along and up a flat wall, or across and down a roof, whichever way the house stands.
@@ -223,6 +240,38 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   bool sheeted=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || clad;
   bool wood=coat==${f.ply} || coat==${f.logs} || coat==${f.boards} || coat==${f.porch} || coat==${f.bark};
   bool tin=coat==${f.tin} || coat==${f.rust} || coat==${f.paint} || coat==${f.frame};
+  if(coat==${f.beam}){
+    // Heavy sawn timber: long grain, checks that open along it, and the silver of many winters.
+    bool sawn=vMapUv.x>60.;
+    vec2 st=vMapUv;
+    vec4 fine=texture2D(wear,vec2(st.y*3.1,st.x*.37)), slow=texture2D(wear,vec2(st.y*.9,st.x*.21)+.4);
+    float close=1.-smoothstep(6.,22.,farOff);
+    #ifdef USE_COLOR
+      diffuseColor.rgb=vColor.rgb*.8;
+    #endif
+    float grain=sawn ? texture2D(wear,st*5.).b : fine.g;
+    diffuseColor.rgb*=.72+.5*slow.g+.55*close*(grain-.5)+.12*(slow.b-.5);
+    if(!sawn) diffuseColor.rgb*=1.-.62*close*smoothstep(.70,.79,fine.g+.1*(slow.r-.5));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.285,.25)*(.6+.8*fine.g),(sawn ? .1 : .42)*smoothstep(.35,.7,slow.a+.25*max(0.,face.y)));
+    diffuseColor.rgb*=sawn ? .72 : 1.;
+    dull=.9;
+  }
+  if(coat==${f.net}){
+    // Diamond web a hand across. Under the top layer it is all shade, and at the thin rim one sees through it.
+    vec2 st=laidAt.xz*15.+vec2(laidAt.y*13.,laidAt.y*-9.)+1.3*(texture2D(wear,laidAt.xz*.31).ra-.5)*4.;
+    vec2 cell=abs(fract(vec2(st.x+st.y,st.x-st.y)*.5)-.5), wide=fwidth(st)*.7;
+    float blurred=smoothstep(.25,.75,max(wide.x,wide.y));
+    float cord=smoothstep(.10+wide.x,.03,min(cell.x,cell.y)), knot=smoothstep(.2,.1,max(cell.x,cell.y));
+    vec2 st2=st*1.07+vec2(2.3,.7)+laidAt.y*5.;
+    vec2 under=abs(fract(vec2(st2.x-st2.y*.8,st2.x*.7+st2.y)*.5)-.5);
+    float lower=smoothstep(.13+wide.x,.04,min(under.x,under.y));
+    float thick=fract(vMapUv.y*4.);
+    if(thick<.42 && max(cord,step(.16,thick)*lower)<.3*(1.-blurred)) discard;
+    float web=mix(max(cord,.5*lower),.42,blurred);
+    vec4 heap=texture2D(wear,laidAt.xz*.9+laidAt.y);
+    diffuseColor.rgb*=(.16+1.05*web+.25*knot*cord)*(.7+.6*heap.r);
+    dull=.95;
+  }
   if(coat==${f.rubber}){
     vec2 st=fract(vMapUv*vec2(6.,4.));
     float tread=step(.17,st.y)*step(st.y,.428);
@@ -413,9 +462,10 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   }
 #else
   // Grain across the butt ends, split paint and water-darkened trim.
-  vec2 st=abs(face.y)>.7 ? laidAt.xz : vec2(laidAt.x+laidAt.z,laidAt.y);
-  vec4 grain=texture2D(wear,st*1.1);
-  diffuseColor.rgb*=.65+.49*grain.g+.24*(grain.b-.5);
+  vec4 grain=texture2D(wear,vec2(along.y*1.9,along.x*.33)), streak=texture2D(wear,vec2(along.y*5.7,along.x*.61)+.3);
+  float nearBy=1.-smoothstep(5.,18.,length(sight));
+  diffuseColor.rgb*=.65+.49*grain.g+.24*(grain.b-.5)+nearBy*(1.-.7*along.z)*(.42*(streak.g-.5)-.3*smoothstep(.68,.8,streak.g));
+  diffuseColor.rgb*=1.-.22*along.z;
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.078,.047),smoothstep(.72,.87,grain.a*.54+grain.b*.46)*.62);
 #endif
 `
@@ -431,27 +481,21 @@ float night=afterDark;
 #ifdef USE_MAP
   if(coat==${f.glass} || coat==${f.curtain} || coat==${f.bayGlass}){
     vec3 ray=normalize(sight), r=reflect(ray,face);
-    // Hand-set panes never sit quite flat. Each one tips its reflection.
-    vec2 lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.23).rg-.5;
-    // Pressed car glass does.
-    r=normalize(r+vec3(lay.x,lay.y*.6,-lay.x)*(coat==${f.glass} ? .02 : .13));
-    float fresnel=pow(1.-abs(dot(ray,face)),4.);
-    float h=max(0.,r.y);
-    vec3 sky=mix(skyTint*.52,skyTint*vec3(.046,.106,.21),1.-exp(-4.*h));
-    vec2 uv=r.xz/(.23+h)*.38;
-    sky+=skyTint*.18*smoothstep(.44,.67,texture2D(wear,uv).r);
-    #ifdef WX_SKY_TABLE
-      // Mirror the sky that is actually overhead, at its real brightness.
-      sky=skyScatter(normalize(vec3(r.x,max(r.y,.015),r.z)))*gain;
-      sky=mix(sky,skyTint*.62,(.25+.5*wxDeck.z)*smoothstep(.40,.62,texture2D(wear,uv*.6).r));
+    vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
+    // Each light of a hand-glazed window sits a hair off true, and old glass waves a little. Car glass does neither.
+    float light=step(.5,pane.x)*11.+step(.68,pane.y)*17.;
+    #ifdef USE_COLOR
+      light+=floor(vColor.r*255.+.5);
     #endif
+    vec2 tip=fract(sin(vec2(light,light+4.7))*vec2(437.58,227.13))-.5, lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.11).ra-.5;
+    tip=coat==${f.glass} ? .02*lay : .016*tip+.010*lay;
+    r=normalize(r+vec3(tip.x,tip.y,-tip.x));
+    float fresnel=pow(1.-abs(dot(ray,face)),4.);
+    vec3 sky=mirrored(pos,r);
     #if NUM_DIR_LIGHTS > 0
       vec3 sun=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
       sky+=directionalLights[0].color*.46*pow(max(0.,dot(r,sun)),64.);
     #endif
-    float ridge=.019+.084*texture2D(wear,r.xz*2.).g+.018*texture2D(wear,r.xz*11.).b;
-    sky=mix(vec3(.012,.017,.015)*day,sky,smoothstep(ridge-.011,ridge+.011,r.y));
-    vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
     vec2 d=min(pane,1.-pane);
     vec4 film=texture2D(wear,vec2(pos.x+pos.z,pos.y)*1.8);
     if(coat==${f.glass}) film.g=film.b;
@@ -516,13 +560,72 @@ float night=afterDark;
       room+=day*(vec3(.034,.03,.025)*(.5+.7*back.y)+skyTint*.05*far+vec3(.032,.021,.013)*(shelf+books*.8));
       vec2 offset=back-vec2(.25+.5*more.z,.66);
       float bulb=(.5+.8*exp(-10.*dot(offset,offset)))*(1.-.6*shelf-.45*books);
-      float lamp=more.w<.24 ? .05 : .7+.5*pick.y;
+      // The builder says which rooms have someone in them, for their light falls on the yard too.
+      float lamp=.7+.5*pick.y;
+      #ifdef USE_COLOR
+        if(vColor.b<.3) lamp=.05;
+      #endif
       room=mix(room,dye*fold*skyTint*.3*day,cloth);
       room+=night*lamp*mix(vec3(1.,.52,.2)*bulb,vec3(1.05,.6,.27)*dye*fold*1.15,cloth)*(.6+.55*pane.y);
     }
     outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*streaks;
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
     outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
+  }
+  if(coat==${f.hall}){
+    // Look in past the wall: a wet floor, posts, two steel sorting tables, and lamps down the middle.
+    vec3 ray=normalize(sight);
+    vec2 pane=(fract(vMapUv*vec2(6.,4.))-.02)/.96;
+    vec3 p=vec3((pane.x-.5)*3.3,pane.y*3.48,0.), v=vec3(dot(ray.xz,vec2(face.z,-face.x)),ray.y,-dot(ray.xz,face.xz));
+    v=mix(v,vec3(1e-4),lessThan(abs(v),vec3(1e-4)));
+    vec3 inv=1./v, out3=max((vec3(-9.,0.,-.01)-p)*inv,(vec3(9.,4.4,11.4)-p)*inv);
+    float t=min(out3.x,min(out3.y,out3.z));
+    vec3 h=p+v*t, tone;
+    float gleam=0.;
+    if(t==out3.y){
+      tone=v.y<0. ? vec3(.16,.155,.145)*(.8+.4*texture2D(wear,h.xz*.4).r) : vec3(.15,.12,.09)*(.7+.5*step(.12,abs(fract(h.z*.8)-.5)));
+      gleam=v.y<0. ? .35 : 0.;
+    }else{
+      float w=t==out3.x ? h.z : h.x;
+      tone=mix(vec3(.36,.37,.33),vec3(.24,.19,.14),smoothstep(1.35,1.4,h.y))*(.82+.25*step(.05,abs(fract(w*4.)-.5)));
+      if(t==out3.z && abs(fract(w/4.6)-.5)<.13 && h.y>1.6 && h.y<2.7) tone=vec3(.9)*step(.03,abs(abs(fract(w/4.6)-.5)-.065));
+    }
+    for(int i=0;i<2;i++){
+      float z=3.4+4.*float(i), s=(z-p.z)*inv.z;
+      vec3 q=p+v*s;
+      if(s>0. && s<t && (abs(fract(q.x/3.6+.27)-.5)<.03 || abs(q.y-3.55)<.1)){ t=s; h=q; tone=vec3(.2,.165,.12); gleam=0.; }
+      // Table and what stands on it.
+      vec3 mid=vec3(i==0 ? 1.7 : -2.4,.86,5.3+2.2*float(i)), half3=vec3(1.9,.05,.55), k=abs(inv)*half3, a=(mid-p)*inv-k, b=(mid-p)*inv+k;
+      float near=max(a.x,max(a.y,a.z)), far=min(b.x,min(b.y,b.z));
+      if(near>0. && near<far && near<t){ t=near; h=p+v*t; tone=vec3(.42,.44,.45); gleam=near==a.y ? .5 : .1; }
+      float front=(mid.z-.5-p.z)*inv.z;
+      vec3 e=p+v*front;
+      if(front>0. && front<t && abs(e.x-mid.x)<1.85){
+        if(e.y<.82 && abs(fract((e.x-mid.x)*.8)-.5)>.46){ t=front; h=e; tone=vec3(.3); gleam=0.; }
+        float box=fract(e.x*1.1+.3*float(i));
+        if(e.y>.9 && e.y<1.18 && box>.2 && box<.72){ t=front; h=e; tone=i==0 ? vec3(.12,.22,.33) : vec3(.42,.40,.34); gleam=0.; }
+      }
+    }
+    // Day comes in at the door and thins out over the floor. After dark the lamps carry the whole room.
+    float open=1./(1.+.16*h.z*h.z+.12*h.x*h.x);
+    vec3 from=skyTint*day*(.75*open*(h.y<.02 ? 1. : .62)+.05);
+    #if NUM_DIR_LIGHTS > 0
+      vec3 beam=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
+      vec3 way=vec3(dot(beam.xz,vec2(face.z,-face.x)),beam.y,dot(beam.xz,face.xz));
+      if(way.z>.05){
+        vec3 gate=h+way*(h.z/way.z);
+        from+=directionalLights[0].color*.32*smoothstep(1.68,1.6,abs(gate.x))*smoothstep(3.52,3.42,gate.y)*max(.15,h.y<.02 ? way.y : way.z);
+      }
+    #endif
+    vec3 lampLight=vec3(0.), glow=vec3(0.);
+    for(int i=0;i<3;i++){
+      vec3 bulb=vec3(.4,3.35,2.1+3.6*float(i)), to=bulb-h;
+      lampLight+=vec3(1.3,.92,.56)/(1.2+dot(to,to));
+      float s=dot(bulb-p,v), off=length(p+v*s-bulb);
+      if(s<t+.2) glow+=vec3(1.,.72,.42)*(3.4*smoothstep(.12,.08,off)+.06/(.12+off*off*6.));
+      if(s<t && off<.24 && (p+v*s).y>bulb.y+.05){ tone=vec3(.1,.13,.12); }
+    }
+    outgoingLight=tone*(from+night*lampLight*1.5+night*.12)+night*glow+gleam*(night*vec3(.5,.36,.22)*.25+skyTint*day*.18*open);
   }
   if(coat==${f.roof} || coat==${f.tin}){
     // Sheet metal carries the sky, most of all along the roof, and flares when the sun lies right.
@@ -557,7 +660,7 @@ float night=afterDark;
     }
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
   }
-  if(night>.001 && lampAt.w>.01 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass}){
+  if(night>.001 && lampAt.w>.01 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass} && coat!=${f.hall}){
     // A shaded porch bulb. Its reflector keeps the light off everything above it.
     vec3 way=lampAt.xyz*${lampSpan}.;
     float gap=dot(way,way), far=sqrt(gap), power=lampAt.w*${lampSpan}.;

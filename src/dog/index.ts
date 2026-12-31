@@ -40,7 +40,7 @@ const clearanceRing: readonly [number, number][] = [
   [0.255, 0.255], [-0.255, 0.255], [0.255, -0.255], [-0.255, -0.255],
 ]
 
-export function terrain(plane: T.Object3D, env: Environment): Ground {
+export function terrain(plane: T.Object3D, env: Environment, thicket?: Ground['thicket']): Ground {
   const sample = new T.Vector3(), local = new T.Vector3()
   const trunk = (o: Obstacles[number]) =>
     Math.abs(o.x - sample.x) < o.w / 2 + 0.58 && Math.abs(o.z - sample.z) < o.d / 2 + 0.58
@@ -68,7 +68,7 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
       return true
     },
     sheltered: inside,
-    thicket: thickets(),
+    thicket,
     toward: env.ways?.toward,
     shelter: player => inside(player.x, player.z) ? bed : undefined,
   }
@@ -76,7 +76,7 @@ export function terrain(plane: T.Object3D, env: Environment): Ground {
 
 export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment) {
   const brain = new Companion(), model = dogModel(), { mesh } = model
-  const ground = terrain(aircraft, env), puff = breath(scene), audio = dogAudio(env.sound)
+  const shrubs = thickets(), ground = terrain(aircraft, env, shrubs.at), puff = breath(scene), audio = dogAudio(env.sound)
   const paw = new T.Vector3(), right = new T.Vector3(), relative = new T.Vector3(), exit = new T.Vector3()
   const ride: Ride = { bank: 0, load: 0, door: false, perk: 0 }
   const frame: Frame = { player: exit, exit, walking: false, weather: { temp: 0, rain: 0, snow: 0 } }
@@ -201,6 +201,7 @@ export function createDog(scene: T.Scene, aircraft: T.Object3D, env: Environment
     dispose() {
       if (disposed) return
       disposed = true
+      shrubs.close()
       audio.stop()
       puff.dispose()
       model.dispose()

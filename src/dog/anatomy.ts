@@ -4,7 +4,7 @@ import { Coat, type Point } from '../wildlife/coat'
 import { DetailedCoat, eye, nose } from './detail'
 
 const charcoal = 0x302d30, sable = 0x967353, tan = 0xc49768, cream = 0xf3e3c5, black = 0x181519
-const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Color(tan)
+const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Color(tan), fawn = new T.Color(sable)
 
 export function ruff() {
   const coat = new DetailedCoat(p => {
@@ -22,6 +22,8 @@ export function ruff() {
     [-0.053, 0, 0.089, 0.097, cream],
   ], 0.023, true, (p, n, c) => {
     c.lerp(pale, smooth(-0.22, 0.6, n.z + 0.17 * Math.sin(p.x * 81)))
+    // Down its sides and back it runs into the dark of the shoulders.
+    c.lerp(dark, 0.85 * smooth(0.08, 0, p.y + 0.05 * n.z + 0.015 * Math.sin(p.x * 57 + p.z * 31)) * smooth(0.5, -0.1, n.z))
     c.multiplyScalar(0.51 + 0.49 * smooth(0.01, 0.048, Math.abs(p.y - 0.12)))
   }, false, { density: 1.9, strand: 0.026 })
 
@@ -83,6 +85,8 @@ export function skull() {
       c.lerp(gold, smooth(0.31, 1, n.y) * 0.68)
       c.lerp(dark, smooth(-0.047, -0.061, p.y) * smooth(0.1, 0.133, p.z))
     }
+    // The pale cheek ends in the colour of the neck behind it.
+    c.lerp(fawn, smooth(0.05, -0.02, p.z + fleck * 0.05) * smooth(0.02, -0.02, rise))
     c.lerp(dark, smooth(0.193, 0.204, p.z) * smooth(0.007, 0.001, x))
     c.multiplyScalar(0.92 + 0.32 * fleck)
   }, false, { sides: 48, strand: 0.045 })

@@ -177,13 +177,15 @@ function neighbours(list: readonly Stop[]) {
 }
 
 /** Walks every pair and adds to how often each step between two nodes is taken. `whole` numbers a node over all the land. */
-function wear(g: Lattice, pairs: ReturnType<typeof neighbours>, whole: Whole, steps: Map<number, number>) {
+/** `known` are the steps worn before, near enough to be followed. Returns the new ones and how often each was taken. */
+function wear(g: Lattice, pairs: ReturnType<typeof neighbours>, whole: Whole, known: Iterable<number>) {
+  const steps = new Map<number, number>()
   const worn = new Uint8Array(g.cols * g.rows), node = (p: Stop) => ({ c: Math.round((p.x - g.x(0)) / step), r: Math.round((p.z - g.z(0)) / step) })
   const c0 = Math.round((g.x(0) - whole.x(0)) / step), r0 = Math.round((g.z(0) - whole.z(0)) / step)
   const id = (c: number, r: number) => (r + r0) * whole.cols + c + c0
   // What the tiles before this one have worn.
-  for (const known of steps.keys()) {
-    const n = Math.floor(known / 4), k = known % 4, c = (n % whole.cols) - c0, r = Math.floor(n / whole.cols) - r0
+  for (const old of known) {
+    const n = Math.floor(old / 4), k = old % 4, c = (n % whole.cols) - c0, r = Math.floor(n / whole.cols) - r0
     for (const [u, v] of [[c, r], [c + turns[k][0], r + turns[k][1]]]) if (u >= 0 && v >= 0 && u < g.cols && v < g.rows) worn[v * g.cols + u] = 1
   }
   let far = new Float64Array(0), back = new Int8Array(0)
@@ -265,7 +267,7 @@ function wear(g: Lattice, pairs: ReturnType<typeof neighbours>, whole: Whole, st
     }
     worn[a.r * g.cols + a.c] = 1
   }
-  return walked
+  return { walked, steps }
 }
 
 /** Every node of all the land, numbered. */
@@ -374,42 +376,77 @@ const grow = ({ west, north, east, south }: Bounds, by: number, most: Bounds): B
   west: Math.max(most.west, west - by), north: Math.max(most.north, north - by), east: Math.min(most.east, east + by), south: Math.min(most.south, south + by),
 })
 
-/** `hold` brings in the 44 km of land whose first square is given. */
-export async function bake(bounds: Bounds, hold: (row: number, col: number) => Promise<void>, say: (...words: unknown[]) => void = () => {}) {
-  const parts = tiles(bounds), whole = grid(bounds), fear = people(), list: Stop[] = []
-  const inside = ({ x, z }: Spot, { west, north, east, south }: Bounds) => x >= west && x < east && z >= north && z < south
-  for (const { inner, row, col } of parts) {
+type Pairs = ReturnType<typeof neighbours>
+/** What one tile has to have done, for whichever thread takes it. Each needs only the land about that tile. */
+export type Job = { k: number } & ({ find: true } | { wear: Pairs; known: Float64Array } | { lay: Route[] })
+export type Done = { stops: Stop[] } | { walked: number; ids: Float64Array; walks: Float64Array } | { routes: Route[] }
+type Hold = (row: number, col: number) => Promise<void>
+
+/** Does the jobs of any tile, one after the other. `hold` brings in the 44 km of land whose first square is given. */
+export function hand(bounds: Bounds, hold: Hold) {
+  const parts = tiles(bounds), whole = grid(bounds), fear = people()
+  return async (job: Job): Promise<Done> => {
+    const { inner, row, col } = parts[job.k]
     await hold(row, col)
-    // The passes look 400 m about them.
-    const rim = 50, wide = { west: inner.west - rim * step, north: inner.north - rim * step, east: inner.east + rim * step, south: inner.south + rim * step }
-    list.push(...stops(lattice(wide, fear), rim))
+    if ('find' in job) {
+      // The passes look 400 m about them.
+      const rim = 50, wide = { west: inner.west - rim * step, north: inner.north - rim * step, east: inner.east + rim * step, south: inner.south + rim * step }
+      return { stops: stops(lattice(wide, fear), rim) }
+    }
+    if ('lay' in job) return { routes: job.lay.flatMap(({ points, use }) => sound({ points, use })) }
+    const { walked, steps } = wear(lattice(grow(inner, 4000, bounds), fear), job.wear, whole, job.known)
+    return { walked, ids: Float64Array.from(steps.keys()), walks: Float64Array.from(steps.values()) }
   }
+}
+
+/** `all` does a list of jobs, in any order and on any number of threads, and answers in the order of the list. */
+export async function bake(bounds: Bounds, all: (jobs: Job[]) => Promise<Done[]>, say: (...words: unknown[]) => void = () => {}) {
+  const parts = tiles(bounds), whole = grid(bounds)
+  const inside = ({ x, z }: Spot, { west, north, east, south }: Bounds) => x >= west && x < east && z >= north && z < south
+  const list = (await all(parts.map((_, k) => ({ k, find: true })))).flatMap(done => (done as { stops: Stop[] }).stops)
   const pairs = neighbours(list), steps = new Map<number, number>()
   say(parts.length, 'tiles,', list.length, 'feeding grounds and passes,', pairs.length, 'neighbours')
   let walked = 0
-  for (const [k, { inner, row, col }] of parts.entries()) {
-    const here = pairs.filter(({ a, b }) => inside({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }, inner))
-    if (!here.length) continue
-    await hold(row, col)
-    walked += wear(lattice(grow(inner, 4000, bounds), fear), here, whole, steps)
-    say('tile', k + 1, 'of', parts.length, 'done,', walked, 'walked')
+  // A walk follows what is worn already, up to 4 km past its own tile. So tiles that touch take turns, in four waves,
+  // and those of one wave know nothing of each other. The outcome is the same however many threads share the work.
+  for (let wave = 0; wave < 4; wave++) {
+    const jobs: Job[] = []
+    for (const [k, { inner, row, col }] of parts.entries()) {
+      if ((Math.abs(row / 3) % 2) * 2 + (Math.abs(col / 3) % 2) !== wave) continue
+      const here = pairs.filter(({ a, b }) => inside({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }, inner))
+      if (!here.length) continue
+      const near = grow(inner, 4200, bounds)
+      const known = Float64Array.from([...steps.keys()].filter(id => {
+        const n = Math.floor(id / 4)
+        return inside({ x: whole.x(n % whole.cols), z: whole.z(Math.floor(n / whole.cols)) }, near)
+      }))
+      jobs.push({ k, wear: here, known })
+    }
+    for (const done of await all(jobs) as { walked: number; ids: Float64Array; walks: Float64Array }[]) {
+      walked += done.walked
+      done.ids.forEach((id, n) => steps.set(id, (steps.get(id) ?? 0) + done.walks[n]))
+    }
+    say('wave', wave + 1, 'of 4 done,', walked, 'walked')
   }
   const lines = join(whole, steps).map(({ nodes, walks }) => ({
     points: nodes.map((n) => ({ x: whole.x(n % whole.cols), z: whole.z(Math.floor(n / whole.cols)) })), use: clamp((walks - 1) / 4),
   }))
-  const routes: Route[] = []
-  for (const { inner, row, col } of parts) {
+  const lays: Job[] = []
+  for (const [k, { inner }] of parts.entries()) {
     const here = lines.filter(({ points }) => inside(points[points.length >> 1], inner))
-    if (!here.length) continue
-    await hold(row, col)
-    for (const { points, use } of here)
-      routes.push(...sound({ points: ease(points).map((p) => ({ x: Math.round(p.x / unit), z: Math.round(p.z / unit) })), use }))
+    if (here.length) lays.push({ k, lay: here.map(({ points, use }) => ({ points: ease(points).map((p) => ({ x: Math.round(p.x / unit), z: Math.round(p.z / unit) })), use })) })
   }
+  const routes = (await all(lays)).flatMap(done => (done as { routes: Route[] }).routes)
   say(walked, 'walked,', Math.round((routes.reduce((n, r) => n + r.points.length, 0) * step * 1.2) / 1000), 'km of trail in', routes.length, 'lines')
   return pack(routes)
 }
 
-export async function run(read: (name: string) => Promise<Uint8Array>, say: (...words: unknown[]) => void, bounds = everywhere) {
+/** The hand of one thread, with land of its own. */
+export async function ready(read: (name: string) => Promise<Uint8Array>, bounds = everywhere) {
   await loadRegion(read)
-  return bake(bounds, (row, col) => moveRegion(read, row, col), say)
+  return hand(bounds, (row, col) => moveRegion(read, row, col))
+}
+export async function run(read: (name: string) => Promise<Uint8Array>, say: (...words: unknown[]) => void, bounds = everywhere, all?: (jobs: Job[]) => Promise<Done[]>) {
+  const own = await ready(read, bounds)
+  return bake(bounds, all ?? (async jobs => { const done: Done[] = []; for (const job of jobs) done.push(await own(job)); return done }), say)
 }

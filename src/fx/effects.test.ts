@@ -15,6 +15,7 @@ import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { rotation } from './engine'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
+import { seaWaves } from '../env/water/seaWaves'
 import { probe, wakeAngle, waterProbe } from './stream'
 import { puddles } from './trails'
 import { wakes } from './wake'
@@ -176,6 +177,41 @@ it('widens and brightens the wake with speed and narrows it to a wedge over shal
   expect(wakeAngle(2, 10)).toBeCloseTo(Math.asin(1 / 3))
   expect(wakeAngle(15, 0.15)).toBeLessThan(0.15)
   for (const v of [NaN, -1, Infinity]) expect(Number.isFinite(wakeAngle(v, v))).toBe(true)
+})
+
+it('joins the pieces of a wake without a gap or a step while its float skids round', () => {
+  const scene = new T.Scene(), wake = wakes(scene, new T.Texture()), at = new T.Vector3()
+  for (let k = 0; k < 40; k++) {
+    at.set(6 * Math.sin(k / 10), 0, 6 * Math.cos(k / 10) + 0.3 * Math.sin(k))
+    wake.float(0, [at, at], at, 0.3 + 0.05 * Math.sin(k), k / 20, 12, 3 + Math.sin(k), 5, 0, 0)
+  }
+  wake.update(2)
+  const { geometry: g } = scene.children[0] as T.Mesh<T.InstancedBufferGeometry>
+  const [birth, motion, tint, shape, before] = ['birth', 'motion', 'tint', 'shape', 'before'].map((k) => g.getAttribute(k))
+  const pieces = Array.from({ length: g.instanceCount }, (_, i) => i).filter((i) => Math.floor(shape.getZ(i)) === 2)
+  expect(pieces.length).toBeGreaterThan(20)
+  for (let k = 1; k < pieces.length; k++) {
+    const i = pieces[k - 1], j = pieces[k], mark = shape.getZ(j) % 1
+    if (mark === 0.25) continue
+    expect(birth.getX(j)).toBeCloseTo(birth.getX(i) + motion.getX(i), 5)
+    expect(birth.getZ(j)).toBeCloseTo(birth.getZ(i) + motion.getZ(i), 5)
+    const across = [-motion.getZ(i), motion.getX(i)], long = Math.hypot(...across)
+    expect([Math.cos(before.getX(j)), Math.sin(before.getX(j)), before.getY(j), before.getZ(j), before.getW(j)].map((v) => +v.toFixed(4)))
+      .toEqual([across[0] / long, across[1] / long, shape.getX(i), shape.getY(i), tint.getW(i)].map((v) => +v.toFixed(4)))
+  }
+  wake.dispose()
+})
+
+it('lays its wakes on whatever sea is being drawn, made before it or after', () => {
+  const scene = new T.Scene(), wake = wakes(scene, new T.Texture())
+  const { uniforms } = (scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material
+  for (let k = 0; k < 2; k++) {
+    const sea = seaWaves()
+    wake.update(k)
+    for (const key of ['seaLong', 'seaShort', 'seaGain', 'seaFar'] as const) expect(uniforms[key]).toBe(sea.uniforms[key])
+    sea.dispose()
+  }
+  wake.dispose()
 })
 
 it('trails each float with two bow waves, a lane of foam and spray that grows with speed', () => {

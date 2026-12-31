@@ -56,7 +56,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
   const carry = new T.Vector3(),
     flat = new T.Vector3(),
     patch = new T.Vector3()
-  const met = meeting(),
+  const hulls = [meeting(), meeting()],
     bows = [new T.Vector3(), new T.Vector3()] as const
   const flung = {} as Thrown
   const rng = random(813),
@@ -108,6 +108,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
     breath.reset()
     lines.reset()
     wake.reset()
+    for (const met of hulls) met.wet = false
     flock.reset()
     cloud.reset()
     mud.reset()
@@ -165,9 +166,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
   // A float throws the water aside where its bottom comes down on it, in a sheet off each chine that
   // tears into drops, and leaves a bow wave to each side and a lane of foam behind.
   function float(i: number, sign: number, p: Plane, wheel: Plane['wheelContacts'][number]) {
+    const met = hulls[i]
     if (!(wheel.water > 0)) return false
     const level = wheel.waterLevel, speed = p.groundSpeed
-    if (!meet(root, point, sign, level, speed, met)) return false
+    if (!meet(root, point, sign, level, speed, frameDt, met)) return false
     const under = probe(wheelProbes[i], point.x, point.z, p.season)
     if (!(under.depth > 0)) return false
     // The mark lies on still water and takes the waves for itself.
@@ -346,7 +348,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
       }
       if (p.floats || (!ground && !wheel.water) || !axle) {
         lines.breakTrail(i)
-        if (!p.floats || !float(i, sign, p, wheel)) wake.leave(i)
+        if (!p.floats || !float(i, sign, p, wheel)) {
+          hulls[i].wet = false
+          wake.leave(i)
+        }
         continue
       }
       world(axle.position)

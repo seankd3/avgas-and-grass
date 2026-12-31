@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { seaVertex } from '../env/water/seaWaves'
+import { seaUniforms, seaVertex } from '../env/water/seaWaves'
 import { clamp, smooth } from '../land'
 import { airLights } from './air'
 import { attributes, pool } from './particles'
@@ -14,17 +14,13 @@ const flatSea = () => {
   map.needsUpdate = true
   return map
 }
-/** The waves of the water being drawn (src/env/water), or none. */
-function seaOf(scene: T.Scene) {
-  for (const o of scene.children) {
-    const from = o instanceof T.Mesh && o.material instanceof T.ShaderMaterial ? o.material.uniforms : undefined
-    if (from?.seaLong) return { seaLong: from.seaLong, seaShort: from.seaShort, seaGain: from.seaGain, seaFar: from.seaFar }
-  }
+/** Until there are waves to lie on. */
+function calm() {
   const still = { value: flatSea() }
   return { seaLong: still, seaShort: still, seaGain: still, seaFar: { value: new T.Vector4() } }
 }
 
-function material(scene: T.Scene, field: T.Texture) {
+function material(field: T.Texture) {
   const made = new T.ShaderMaterial({
     name: 'Wakes',
     fog: true,
@@ -32,16 +28,18 @@ function material(scene: T.Scene, field: T.Texture) {
     depthWrite: false,
     side: T.DoubleSide,
     forceSinglePass: true,
-    uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: new T.Color(0.78, 0.82, 0.83) }, ...airLights, ...seaOf(scene) },
+    uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: new T.Color(0.78, 0.82, 0.83) }, ...airLights, ...calm() },
     vertexShader:
       attributes +
       /* glsl */ `
+      // How a piece of ribbon begins, which is how the last one ended: the angle across it, its width, run and tint.a.
+      attribute vec4 before;
       ${seaVertex}
       varying vec2 on;
       varying vec3 where;
       varying float way, seconds, worn;
       flat varying float ends;
-      flat varying vec2 out2;
+      varying vec2 out2;
       void main(){
         vec4 mvPosition = vec4(0.,0.,1.,1.);
         gl_Position = vec4(2.,2.,2.,1.);
@@ -68,13 +66,18 @@ function material(scene: T.Scene, field: T.Texture) {
           // shape.w is how long the piece took to lay, so both ends are the right age.
           float age = t+(1.-way)*shape.w;
           seconds = age;
-          vec2 across = dot(motion.xz,motion.xz)>.000001 ? normalize(vec2(-motion.z,motion.x)) : vec2(1.,0.);
+          worn = age/motion.w;
+          bool first = way<.5;
+          vec2 across = first ? vec2(cos(before.x),sin(before.x))
+            : dot(motion.xz,motion.xz)>.000001 ? normalize(vec2(-motion.z,motion.x)) : vec2(1.,0.);
+          if(first) color.a = before.w;
           float spread = (1.-exp(-.32*age))/.32;
-          // shape.y is an arm's run outward, m/s.
-          out2 = across*sign(shape.y);
-          float width = shape.x*(1.+.75*sqrt(age))+spread*.13*abs(shape.y);
+          // An arm's run outward, m/s.
+          float run = first ? before.z : shape.y;
+          out2 = across*(shape.y<0. ? -1. : 1.);
+          float width = (first ? before.y : shape.x)*(1.+.75*sqrt(age))+spread*.13*abs(run);
           p.xz += way*motion.xz;
-          on = p.xz+across*(shape.y*spread+position.x*width);
+          on = p.xz+across*(run*spread+position.x*width);
           p.y += way*motion.y;
           p.xz = on+tint.rg*age;
         }
@@ -92,7 +95,7 @@ function material(scene: T.Scene, field: T.Texture) {
       varying vec3 where;
       varying float way, seconds, worn;
       flat varying float kind, ends;
-      flat varying vec2 out2;
+      varying vec2 out2;
       uniform sampler2D field;
       uniform vec3 airSun, airSky, airDir, foam;
       // Water leaning by a slope: the sky it mirrors there over the dark of the deep, and how far
@@ -108,6 +111,15 @@ function material(scene: T.Scene, field: T.Texture) {
         float graze = 1.-clamp(dot(-look,n),0.,1.);
         float fresnel = .02+.98*graze*graze*graze*graze*graze;
         return vec4(above*fresnel+vec3(.011,.030,.034)*light*(1.-fresnel),smoothstep(.0,.3,turned));
+      }
+      // The sun in water leaning by a slope and rough with ripples, for each unit of airSun.
+      float glint(vec2 slope, vec3 look){
+        vec3 h = normalize(airDir-look);
+        if(airDir.y<=0. || h.y<.05) return 0.;
+        vec2 off = slope+h.xz/h.y;
+        float graze = 1.-max(0.,dot(h,airDir));
+        float fresnel = .02+.98*graze*graze*graze*graze*graze;
+        return min(4.,fresnel*25.*exp(-dot(off,off)/.04)/(4.*max(.15,-look.y)*h.y*h.y*h.y*h.y));
       }
       void main(){
         float side = abs(uvFx.x), cloud = 1.;
@@ -138,10 +150,15 @@ function material(scene: T.Scene, field: T.Texture) {
           float milk = .5*exp(-.45*seconds)*(1.-smoothstep(.2,1.,side+.5*(big-.5)))*(1.-smoothstep(.7,1.,side));
           body = vec4(vec3(.16,.30,.31)*light,milk);
         }else if(kind==${arm}.){
-          // One wave with its crest outside and a trough behind, breaking near the hull.
-          float o = uvFx.x-.1+.5*(big-.5), crest = exp(-9.*o*o);
-          body = leaning(-2.2*o*crest*exp(-.3*seconds)*out2+.1*vec2(mid-.5,fine-.5),look,light);
-          body.a *= .75*(1.-smoothstep(.5,1.,side))*smoothstep(.22,.62,.6*big+.4*mid);
+          // One wave with its crest outside and a trough to each side, breaking near the hull.
+          float o = uvFx.x-.1+.35*(big-.5), crest = exp(-9.*o*o), edge = 1.-smoothstep(.55,1.,side);
+          vec2 slope = edge*exp(-.25*seconds)*((.75*sin(6.5*o)*exp(-4.*o*o)*mix(.55,1.1,mid))*-out2+.35*exp(-3.*o*o)*vec2(mid-.5,fine-.5));
+          // Only what the leaning takes from the water already drawn there, or adds to it.
+          vec3 level = leaning(vec2(0.),look,light).rgb+airSun*cloud*glint(vec2(0.),look);
+          vec3 change = leaning(slope,look,light).rgb+airSun*cloud*glint(slope,look)-level;
+          float most = max(abs(change.r),max(abs(change.g),abs(change.b)));
+          body.a = most/(most+dot(level,vec3(.3,.6,.1))+.0001);
+          body.rgb = max(vec3(0.),level+change/max(body.a,.0001));
           white = crest*smoothstep(.3+.75*seconds,.62+.75*seconds,froth+.12*crest);
         }else{
           // Ripples a hand or two long run off before the blast, in ragged gusts.
@@ -182,13 +199,17 @@ function material(scene: T.Scene, field: T.Texture) {
 /** The ribbons a hull lays: an arm off each side, and its lane. */
 const perFloat = 3
 export function wakes(scene: T.Scene, field: T.Texture) {
-  const marks = pool(scene, 2048, material(scene, field))
+  const marks = pool(scene, 2048, material(field), 'before')
+  const drawn = marks.mesh.material as T.ShaderMaterial
   // Slots 0 and 1 are the tyres' outer arms and 2 and 3 their lanes. Then three for each float.
   const ribbons = Array.from({ length: 4 + 2 * perFloat }, () => ({
     kind: -1, at: new T.Vector3(), time: 0,
     /** The last piece laid, to run it out from when the ribbon ends. */
     way: new T.Vector3(), took: 0, life: 0, alpha: 0, width: 0, run: 0, tint: new T.Color(),
+    /** The angle across it there. */
+    across: 0,
   }))
+  const before = [0, 0, 0, 0]
   const way = new T.Vector3(), tint = new T.Color()
   function lay(i: number, kind: number, at: T.Vector3, time: number, step: number, width: number, run: number, alpha: number, life: number) {
     const r = ribbons[i]
@@ -197,19 +218,26 @@ export function wakes(scene: T.Scene, field: T.Texture) {
     if (!(length < Infinity) || !Number.isFinite(time)) return finish(i)
     if (r.kind === kind && length < 8 && time - r.time < 0.5) {
       if (length < step) return
-      const took = time - r.time
-      marks.add(r.at, time, way.x, way.y, way.z, life, tint, alpha, width, run, r.took ? kind : kind + 0.25, took)
+      const took = time - r.time, across = Math.atan2(way.x, -way.z)
+      // Skidding round on itself, it starts again.
+      if (r.took && Math.cos(across - r.across) < 0.2) finish(i)
+      Object.assign(before, [r.took ? r.across : across, r.width, r.run, r.alpha])
+      marks.add(r.at, time, way.x, way.y, way.z, life, tint, alpha, width, run, r.took ? kind : kind + 0.25, took, before)
       r.way.copy(way)
       r.tint.copy(tint)
-      Object.assign(r, { took, life, alpha, width, run })
+      Object.assign(r, { took, life, across })
     } else r.took = 0
+    Object.assign(r, { alpha, width, run })
     r.kind = kind
     r.at.copy(at)
     r.time = time
   }
   function finish(i: number) {
     const r = ribbons[i]
-    if (r.kind >= 0 && r.took) marks.add(r.at, r.time + r.took, r.way.x, r.way.y, r.way.z, r.life, r.tint, r.alpha, r.width, r.run, r.kind + 0.5, r.took)
+    if (r.kind >= 0 && r.took) {
+      Object.assign(before, [r.across, r.width, r.run, r.alpha])
+      marks.add(r.at, r.time + r.took, r.way.x, r.way.y, r.way.z, r.life, r.tint, r.alpha, r.width, r.run, r.kind + 0.5, r.took, before)
+    }
     r.kind = -1
     r.took = 0
   }
@@ -244,7 +272,11 @@ export function wakes(scene: T.Scene, field: T.Texture) {
       ribbons.forEach((_, i) => finish(i))
       marks.reset()
     },
-    update: marks.update,
+    update(time: number) {
+      const sea = seaUniforms()
+      if (sea && drawn.uniforms.seaGain !== sea.seaGain) Object.assign(drawn.uniforms, sea)
+      marks.update(time)
+    },
     dispose: marks.dispose,
   }
 }

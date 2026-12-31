@@ -282,6 +282,8 @@ export function waveAt(x: number, z: number, time: number, out: Wave = { height:
   out.height = out.slopeX = out.slopeZ = 0
   return out
 }
+/** What `seaVertex` reads, for anything else that lies on the drawn waves. */
+export const seaUniforms = () => current?.uniforms
 /** Metres the surface stands above still water. */
 export const waveHeight = (x: number, z: number, time: number) => waveAt(x, z, time, scratch).height
 

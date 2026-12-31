@@ -4,7 +4,7 @@ import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../..
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
-export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil', 'gouge', 'tyre', 'touch'] as const
+export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil', 'gouge', 'tyre', 'touch', 'ski'] as const
 export type Shape = (typeof shapes)[number]
 export type Mark = {
   /** Where it begins. It runs `length` along `heading`, atan2(x, z). Metres. */

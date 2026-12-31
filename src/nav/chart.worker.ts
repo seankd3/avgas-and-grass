@@ -11,7 +11,9 @@ import { coast, shorelines, strands, surveyed, within, type Shoreline } from './
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
 
 const sheet = new OffscreenCanvas(width, height)
-const c = sheet.getContext('2d', { alpha: false })!
+// Kept in ordinary memory. A busy graphics card can drop a canvas this size, and the print comes out black.
+const kept = { willReadFrequently: true } as const
+const c = sheet.getContext('2d', { alpha: false, ...kept })!
 const { project, scale, x0, y0 } = projection(strips)
 const rng = random(1997)
 const ink = '#253b47', paper = '#f3e6c5', plum = '#803854'
@@ -22,7 +24,7 @@ const interval = scale > 0.15 ? 100 : 500
 function relief() {
   const w = (width - 2 * margin) / 2, h = (bottom - top) / 2
   const tile = new OffscreenCanvas(w, h)
-  const ctx = tile.getContext('2d')!
+  const ctx = tile.getContext('2d', kept)!
   const raster = ctx.createImageData(w, h)
   const levels = new Float32Array(w * h)
   const tints = [[180, 203, 160], [206, 216, 165], [236, 218, 168],
@@ -77,7 +79,7 @@ function rivers() {
 }
 /** Water in one tint over a stretch of country, for the moving map to lay its banks over. */
 function tint(lines: readonly Shoreline[], left: number, top: number, w: number, h: number, scale: number, hole?: { left: number; top: number }): Plate {
-  const plate = new OffscreenCanvas(Math.round(w * scale), Math.round(h * scale)), to = plate.getContext('2d')!
+  const plate = new OffscreenCanvas(Math.round(w * scale), Math.round(h * scale)), to = plate.getContext('2d', kept)!
   banks(to, lines, { x0: -left * scale, y0: -top * scale, scale })
   to.fillStyle = '#17291c'
   to.fill()

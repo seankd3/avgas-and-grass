@@ -322,6 +322,18 @@ export function viewModel(scene: T.Scene, m: Materials) {
         }
       }
       freightWidth = Math.max(0.29, reach + 0.15)
+      // Some things say for themselves where they are held.
+      copy.updateMatrixWorld(true)
+      const inverse = freight.matrixWorld.clone().invert()
+      for (const [hand, name] of [[right, 'Right hold'], [left!, 'Left hold']] as const) {
+        const at = copy.getObjectByName(name)
+        if (!at) continue
+        const place = inverse.clone().multiply(at.matrixWorld)
+        hand.pos = new T.Vector3().setFromMatrixPosition(place).toArray()
+        const { x, y, z } = new T.Euler().setFromRotationMatrix(place)
+        hand.rot = [x, y, z]
+        hand.grasp = 'post'
+      }
     },
     drop() {
       if (!shown) return

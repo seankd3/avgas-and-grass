@@ -523,7 +523,8 @@ export function shovel(m: Materials) {
   return { root, handle, support }
 }
 
-// A pair of bear paws, one on the other: steamed ash frames, rawhide lacing and a leather binding.
+const shoeGap = 0.0095
+// A pair of bear paws, pressed one on the other and tied at both ends: steamed ash frames, rawhide lacing and a leather binding.
 export function snowshoes(m: Materials, pair = true) {
   const root = new T.Group()
   const edge = (t: number) => {
@@ -531,7 +532,7 @@ export function snowshoes(m: Materials, pair = true) {
     const a = t * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a)
     return [0.128 * s * (1 - 0.24 * Math.max(0, c) ** 1.5), 0.335 * c] as const
   }
-  for (const [side, y] of pair ? [[-1, -0.017], [1, 0.017]] : [[1, 0]]) {
+  for (const [side, y] of pair ? [[-1, -shoeGap], [1, shoeGap]] : [[1, 0]]) {
     const rim = Array.from({ length: 28 }, (_, i) => {
       const [x, z] = edge(i / 28)
       return new T.Vector3(x, y + 0.018 * Math.max(0, -z / 0.335) ** 4, z)
@@ -562,7 +563,23 @@ export function snowshoes(m: Materials, pair = true) {
     for (const s of [-1, 1]) rod(root, m.rubber, [s * 0.05, y + 0.013, -0.04], [s * 0.035 + side * 0.004, y + 0.013, 0.075], 0.0045, 0.0045, 5)
     boxAt(root, m.chrome, 0.043, y + 0.015, 0, 0.016, 0.004, 0.018)
   }
+  // A thong wound round both frames at the toe and the tail.
+  if (pair) for (const end of [-1, 1]) for (const x of [-0.009, 0, 0.009]) {
+    const turn = add(root, new T.TorusGeometry(1, 0.13, 5, 12), m.rubber, x, end < 0 ? 0.018 : 0, end * 0.335)
+    turn.rotation.y = Math.PI / 2
+    turn.scale.set(0.0115, 0.0205, 0.0155)
+  }
   bake(root, true)
+  if (pair) for (const side of [1, -1]) {
+    // Carried across the body with a hand under each end, palm up, the fingers closed round both near rims.
+    const grip = new T.Object3D(), z = side * 0.24, x = side > 0 ? 0.0764 : 0.0893
+    grip.name = side > 0 ? 'Right hold' : 'Left hold'
+    grip.position.set(-x, side > 0 ? 0 : 0.005, z)
+    grip.quaternion.setFromEuler(new T.Euler(0, -Math.PI / 2 + side * 0.38, 0))
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(0.3, 0, 0)))
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(0, 0, -side * Math.PI / 2)))
+    root.add(grip)
+  }
   return root
 }
 

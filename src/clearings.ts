@@ -1,4 +1,4 @@
-import { noise } from './land'
+import { noise, smooth } from './land'
 import harbors from './places/harbors.json'
 import survey from './survey.json'
 import { towns } from './worldsim'
@@ -17,7 +17,7 @@ type Shape = { outline?: readonly Point[]; a?: Point; b?: Point; half: number }
 const cell = 32, reach = 24
 
 /** Distance to an outline, negative inside it. Outlines are convex. */
-function around(outline: readonly Point[], x: number, z: number) {
+export function around(outline: readonly Point[], x: number, z: number) {
   let near = Infinity, turn = 0, inside = true
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i], b = outline[(i + 1) % outline.length]
@@ -36,7 +36,7 @@ function along(a: Point, b: Point, x: number, z: number) {
 
 // The street keeps clear ground to the front of its lots, a walk to its edge.
 const verge = 4.8
-export function clearOf(streets: readonly Pick<Street, 'road' | 'lots' | 'walks'>[], yards: readonly (readonly Point[])[] = []) {
+export function clearOf(streets: readonly (Pick<Street, 'road' | 'lots'> & { walks: readonly { nodes: readonly Point[]; width: number }[] })[], yards: readonly (readonly Point[])[] = []) {
   const grid = new Map<number, Shape[]>()
   const key = (i: number, j: number) => i * 65536 + j
   const add = (shape: Shape) => {
@@ -87,30 +87,37 @@ export function padOf(s: Field): Pad | undefined {
 /** How far a pad runs along its strip, from its road to the end of the row. */
 export const padEnds = ({ road, way, planes }: Pad) => [road - way * 6, road + way * (28 + 13.2 * planes)]
 
-/** Ground trodden bare about each hand-laid camp: middle, then size, in the frame of its strip. */
-const trodden: Record<string, readonly (readonly [number, number, number, number])[]> = {
+/** A plot of bare ground: middle, then size, in the frame of its strip. */
+type Plot = readonly [number, number, number, number]
+const corners = ([u, v, w, d]: Plot) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({ x: u + (i * w) / 2, z: v + (j * d) / 2 }))
+/** Ground that wheels keep bare at a field, in its frame: the airplane park, and the yard of a mine. */
+export function drivenPlots(s: Field) {
+  const pad = padOf(s), plots: Plot[] = s.type === 'mine' ? [[-39, -3, 46, 106]] : []
+  if (pad) {
+    const [from, to] = padEnds(pad)
+    plots.push([pad.side * (pad.inner + pad.outer - 4) / 2, (from + to) / 2, pad.outer - pad.inner + 8, Math.abs(to - from)])
+  }
+  return plots.map(corners)
+}
+/** Metres that wheels have strayed out past the edge of such a plot, here more and there less. */
+export const strayed = (x: number, z: number) => 11 * smooth(0.15, 0.9, 0.7 * noise(x / 19, z / 19) + 0.3 * noise(x / 6.1, z / 6.1))
+
+/** Ground trodden bare about each hand-laid camp. */
+const trodden: Record<string, readonly Plot[]> = {
   outpost: [[-28, -3, 9, 11]],
   village: [
     [-40, 0, 5.5, 218], ...Array.from({ length: 10 }, (_, i) => [-48.5, i * 21 - 97, 16, 14.5] as const),
     [-29.5, 0, 17, 20], [-29.5, -29, 17, 17], [-29.5, -68, 18, 28], [-29.5, 63, 18, 13], [-28, 13.5, 15, 13],
   ],
-  mine: [[-39, -3, 46, 106]],
   lodge: [[-34, 0, 21, 28], ...[-36, -21, 21, 36].map(v => [Math.abs(v) > 30 ? -40 : -34, v, 14, 11] as const), [-26, 0, 5, 76]],
   homestead: [[-34, 1, 19, 38]],
 }
-/** The corners of every trodden yard and airplane park. */
-export function yards(): Point[][] {
+/** The corners of every trodden yard, or of every plot that wheels keep bare. */
+export function yards(driven: boolean): Point[][] {
   return ([...survey.strips, ...survey.outposts] as Field[]).flatMap(s => {
-    const a = (s.degrees * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), pad = padOf(s)
-    const plots = [...trodden[s.type] ?? []]
-    if (pad) {
-      const [from, to] = padEnds(pad)
-      plots.push([pad.side * (pad.inner + pad.outer - 4) / 2, (from + to) / 2, pad.outer - pad.inner + 8, Math.abs(to - from)])
-    }
-    return plots.map(([u, v, w, d]) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
-      const p = u + (i * w) / 2, q = v + (j * d) / 2
-      return { x: s.x + p * cos - q * sin, z: s.z + p * sin + q * cos }
-    }))
+    const a = (s.degrees * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a)
+    return (driven ? drivenPlots(s) : (trodden[s.type] ?? []).map(corners))
+      .map(plot => plot.map(({ x, z }) => ({ x: s.x + x * cos - z * sin, z: s.z + x * sin + z * cos })))
   })
 }
 
@@ -123,16 +130,22 @@ const waterfronts = harbors.map(({ x, z, heading, road }) => {
   }
 })
 
-let known: readonly Town[] | undefined, gap: (x: number, z: number) => number, bare: (x: number, z: number) => number
+/** Whoever built a bridge felled what stood about it and about the ramps at its ends. */
+const spans = survey.bridges.map(({ x, z, span, half, heading }) => ({
+  nodes: [-1, 1].map(k => ({ x: x - k * (span / 2 + 14) * Math.sin(heading), z: z + k * (span / 2 + 14) * Math.cos(heading) })), width: 2 * half + 7,
+}))
+
+let known: readonly Town[] | undefined, gap: (x: number, z: number) => number, bare: (x: number, z: number) => number, driven: (x: number, z: number) => number
 /** Metres from ground a town has cleared, negative on it. Infinite beyond 24 m. */
 export function townGap(x: number, z: number) {
   if (!towns.length) return Infinity
   if (known !== towns) {
     known = towns
     gap = clearOf(towns.flatMap(t => t.streets))
-    bare = clearOf(waterfronts.map(h => ({ road: h.road, lots: [], walks: [] })), [...yards(), ...waterfronts.map(h => h.yard)])
+    bare = clearOf([...waterfronts.map(h => ({ road: h.road, lots: [], walks: [] })), { road: [], lots: [], walks: spans }], [...yards(false), ...waterfronts.map(h => h.yard)])
+    driven = clearOf([], yards(true))
   }
-  const yard = bare(x, z)
+  const plot = driven(x, z), yard = Math.min(bare(x, z), plot === Infinity ? plot : plot - strayed(x, z))
   // Grass creeps in over the edge of a yard here and there, and boots wear it back elsewhere.
   return Math.min(gap(x, z), yard === Infinity ? yard : yard + 3 * (noise(x / 2.7, z / 2.7) - 0.5))
 }

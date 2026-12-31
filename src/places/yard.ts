@@ -182,6 +182,27 @@ export class Yard {
     this.footprints.push(ribbon)
   }
 
+  /** Ground coloured point by point over a plot and `out` metres round it. Colours are linear, with their strength last. */
+  sheet(plot: readonly { x: number; z: number }[], out: number, step: number, paint: (x: number, z: number) => [number, number, number, number]) {
+    const [x0, x1, z0, z1] = [Math.min(...plot.map(p => p.x)) - out, Math.max(...plot.map(p => p.x)) + out, Math.min(...plot.map(p => p.z)) - out, Math.max(...plot.map(p => p.z)) + out]
+    const patch = new T.PlaneGeometry(x1 - x0, z1 - z0, Math.ceil((x1 - x0) / step), Math.ceil((z1 - z0) / step))
+    patch.rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0.018, (z0 + z1) / 2)
+    const { position, uv } = patch.attributes, color = new T.BufferAttribute(new Float32Array(position.count * 4), 4)
+    for (let i = 0; i < position.count; i++) {
+      uv.setXY(i, 0.5, 0.5)
+      color.setXYZW(i, ...paint(position.getX(i), position.getZ(i)))
+    }
+    patch.setAttribute('color', color)
+    // Drop what holds no colour at all.
+    const index = patch.index!, kept: number[] = []
+    for (let i = 0; i < index.count; i += 3) {
+      const face = [0, 1, 2].map(k => index.getX(i + k))
+      if (face.some(k => color.getW(k) > 0)) kept.push(...face)
+    }
+    patch.setIndex(kept)
+    this.footprints.push(patch)
+  }
+
   // Follow the axle, offsetting each wheel along the local normal. Keep the
   // curves in the same ground batch as the damp patches and building shadows.
   tracks(path: T.Curve<T.Vector2>, halfAxle: number, strength: number) {

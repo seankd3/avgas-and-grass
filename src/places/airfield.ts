@@ -1,6 +1,6 @@
 import * as T from 'three'
-import type { Pad } from '../clearings'
-import { localPoint, surveyAltitude } from '../land'
+import { around, drivenPlots, strayed, type Pad } from '../clearings'
+import { localPoint, noise, smooth, surveyAltitude } from '../land'
 import { cabin, drums, type Flue } from './buildings'
 import { fuelLoad, ground, tarp } from './gear'
 import { block } from './loft'
@@ -17,6 +17,22 @@ export function lay(yard: Yard, points: { x: number; z: number }[], width: numbe
   const { s } = yard, sheet = yard.stand(s.x, 0, s.z, Math.atan2(s.sin, s.cos))
   sheet.path(points, width, strength, tone, step)
   yard.adopt(sheet, surveyAltitude)
+}
+
+/** Gravel and muck that wheels have worked out past the edges of a plot, thin where they seldom go. */
+export function churn(yard: Yard, tone: readonly [number, number, number], step: number) {
+  const { s } = yard
+  for (const plot of drivenPlots({ ...s, degrees: (Math.atan2(s.sin, s.cos) * 180) / Math.PI })) {
+    const sheet = yard.stand(s.x, 0, s.z, Math.atan2(s.sin, s.cos))
+    sheet.sheet(plot, 11, step, (x, z) => {
+      const at = localPoint(s, x, z), inside = strayed(at.x, at.z) - around(plot, x, z)
+      // The strip keeps its own edge.
+      const free = Math.min(inside / 3.5, (Math.abs(x) - s.width / 2 + 3) / 3), pale = noise(at.x / 8.3 + 40, at.z / 8.3)
+      const shade = 0.72 + 0.4 * pale + 0.3 * noise(at.x / 3.1, at.z / 3.1 + 70)
+      return [tone[0] * shade, tone[1] * shade, tone[2] * shade * (1.06 - 0.12 * pale), Math.max(0, Math.min(1, free)) * (0.8 + 0.17 * smooth(0.2, 0.5, noise(at.x / 13, at.z / 13 + 20)))]
+    })
+    yard.adopt(sheet, surveyAltitude)
+  }
 }
 
 /** Build something about its own origin, then stand it in the yard, turned like a strip's heading. */
@@ -43,8 +59,8 @@ export function freight(near: Yard, x: number, z: number, seed: number) {
 /** Where the airplanes of a place stand: gravel beside its strip, a row at their ropes, a shed, fuel and a truck. */
 export function airfield(shell: Yard, near: Yard, smoke: Flue[], { side: k, inner, outer, road, way, planes }: Pad) {
   const { s } = shell, out = (u: number) => k * u, slot = (i: number) => road + way * (15 + 13.2 * i), end = slot(planes)
-  const seed = Math.abs(Math.round(s.x * 7 + s.z * 3)), port = s.type === 'port', middle = (road + end) / 2, long = Math.abs(end - road) + 20
-  lay(shell, [{ x: out(inner - 6), z: middle }, { x: out(outer + 3), z: middle }], long, 0.96, packed, s.y > 80 ? 1.25 : 2.4)
+  const seed = Math.abs(Math.round(s.x * 7 + s.z * 3)), port = s.type === 'port'
+  churn(shell, packed, s.y > 80 ? 1.25 : 2)
   // Wheels have cut darker lanes in from the strip and along the row.
   for (let i = 0; i < planes; i++) {
     const z = slot(i), from = z - way * 11

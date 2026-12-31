@@ -18,7 +18,7 @@ export async function harbors() {
   for (const town of towns.filter(t => t.kind === 'port')) {
     const local = Math.max(Math.abs(town.x), Math.abs(town.z)) < surveyLimit - 1000
     await moveRegion(read, ...local ? [0, 0] as const : squaresAbout(town.x, town.z))
-    const gap = clearOf(town.streets, yards()), roads = town.streets.flatMap(s => s.road), why: Record<string, number> = {}
+    const gap = clearOf(town.streets, [...yards(false), ...yards(true)]), roads = town.streets.flatMap(s => s.road), why: Record<string, number> = {}
     let best: { x: number; z: number; heading: number; road: Point[]; cost: number } | undefined
     const seen = new Set<string>()
     // Take the straightest and lowest shore there is. Settle for a rougher one only where that finds none.

@@ -140,7 +140,7 @@ export const cumulus = /* glsl */ `
     // Light that has bent little on its way through. It lines thin edges beside the sun with silver.
     float silver=wxBeam.w*(.16*pow(max(0.,forward),6.)+.9*pow(max(0.,forward),40.));
     // The glowing foot of the sky round a sun that has just gone lights every underside.
-    float low=1.-smoothstep(-.02,.3,wxBeam.y), ember=.2*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
+    float low=(1.-smoothstep(-.02,.3,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.13*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
     float climb=max(.05,abs(wxBeam.y));
     // Every ray looks at other depths, so no depth shows as a stripe.
     float edge=start+g*min(reachOut*growth,marchEnd-start), open=start, inside=0.;
@@ -217,16 +217,16 @@ export const cumulus = /* glsl */ `
         float wall=wxBody(clamp(past,0.,1.),over,here.g,wxTower(over));
         float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(6.*heart+.2,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
         // Each scattering forgets a little more of the way the light came, and goes deeper.
-        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.22*tau));
+        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.36*tau));
         // The open sky lights the dark side too: a lump's crown more than the hollow under it.
         float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
         // Creases lie deeper in the cloud than the florets between them, and get less of it.
-        sky*=mix(.62,1.,h)*mix(.68,1.06,exp(-5.*max(0.,heavy+.04)))*(1.1-.6*hollow);
+        sky*=mix(.62,1.,h)*mix(.68,1.06,exp(-5.*max(0.,heavy+.04)))*(1.12-.72*hollow);
         // Thin cloud has little in it to throw light back.
         float mass=1.-.35*exp(-density*8.);
         // Once the sun is low the shade has only the blue of the sky.
-        vec3 cool=mix(vec3(1.),vec3(.92,1.12,1.5),low);
-        vec3 base=mix(vec3(.33,.335,.35)*cool*sky+vec3(.05,.045,.03)*(1.-h)*(1.-h)+wxGlow*ember*sky,wxAir*(.38+.37*sky),shade);
+        vec3 cool=mix(vec3(1.),vec3(1.12,1.3,1.7),low);
+        vec3 base=mix(vec3(.37,.375,.39)*cool*sky+vec3(.05,.045,.03)*(1.-h)*(1.-h)+wxGlow*ember*sky,wxAir*(.38+.37*sky),shade);
         vec3 lit=mix(wxGlow,wxAir*1.24,shade);
         light=(base+lit*direct)*mass+wxGlow*silver*exp(-.35*tau)*(1.-shade);
       }

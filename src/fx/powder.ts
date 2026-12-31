@@ -30,7 +30,7 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
       uniform vec3 drift, heart;
       varying vec2 xy;
       varying vec4 from;
-      varying float opacity, size, vDepth;
+      varying float opacity, size, vDepth, vHigh;
       varying vec3 toward;
       ${airLib}
       void main(){
@@ -58,7 +58,10 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         vec2 v=(mat3(viewMatrix)*motion.xyz).xy*exp(-1.15*t);
         float pace=length(v);
         vec2 along=pace>.2 ? v/pace : vec2(0.,1.), across=vec2(along.y,-along.x);
-        mvPosition.xy+=(across*xy.x+along*xy.y*(1.+min(1.2,.1*pace)))*size;
+        vec2 out_=(across*xy.x+along*xy.y*(1.+min(1.2,.1*pace)))*size;
+        mvPosition.xy+=out_;
+        // How far above the ground this corner stands.
+        vHigh=p.y-shape.w+dot(viewMatrix[1].xy,out_);
         vDepth=-mvPosition.z;
         // One that would cover the whole view hands over to the ones behind it.
         opacity=tint.a*smoothstep(0.,.12,age)*(1.-smoothstep(.45,1.,age))*smoothstep(.25,1.,vDepth/size);
@@ -74,7 +77,7 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
       uniform sampler2D field;
       varying vec2 xy;
       varying vec4 from, vHaze;
-      varying float opacity, size, vDepth;
+      varying float opacity, size, vDepth, vHigh;
       varying vec3 toward, vSun, vAbove, vBelow;
       ${sceneZ}
       ${developed}
@@ -85,6 +88,8 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         float a=opacity*smoothstep(0.,.8,1.1*(1.-d)+1.1*(n-.5)+.5*(fine-.5)-.1)*(1.-smoothstep(.6,1.,d))*(.5+.8*n);
         // Thin where it meets the ground and the airplane.
         if(useSceneDepth>.5) a*=smoothstep(0.,.45*size,sceneZ()-vDepth);
+        // Seen along flat ground that is a hard line, so it thins with its height as well.
+        a*=smoothstep(0.,.34*size,vHigh);
         if(a<.004) discard;
         // Snow sends on nearly all the light it gets, so even the shaded side of the cloud is pale.
         float sun=clamp(.42+.28*dot(xy,toward.xy)+.12*toward.z+1.6*(n-texture2D(field,from.xy+.04*toward.xy).r),.08,1.);

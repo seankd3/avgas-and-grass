@@ -15,7 +15,7 @@ export const cream = 0xe6d9bb,
 export const sides = [-1, 1]
 type Part = { pose: T.Object3D; color: number; geo?: T.BufferGeometry; tile: number }
 type Point = [number, number, number]
-/** How near something must stand to be lit, and the longest way to a lamp that is kept, m. */
+/** How near something must stand to a porch bulb to be lit, and the longest way to a lamp that is kept, m. */
 const lampReach = 5
 export const lampSpan = 32
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
@@ -27,7 +27,7 @@ const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADep
 export class Yard {
   private parts: Part[] = []
   private footprints: T.PlaneGeometry[] = []
-  private lamps: T.Vector3[] = []
+  private lamps: { at: T.Vector3; power: number }[] = []
   /** Where someone stands to open each door. */
   readonly doors: { x: number; z: number }[] = []
   /** Airplanes tied down here. Each kind is drawn from one shared mesh. */
@@ -113,7 +113,7 @@ export class Yard {
       }
       this.footprints.push(patch.applyMatrix4(move) as T.PlaneGeometry)
     }
-    this.lamps.push(...other.lamps.map(lamp => lamp.clone().applyMatrix4(move)))
+    this.lamps.push(...other.lamps.map(({ at, power }) => ({ at: at.clone().applyMatrix4(move), power })))
     other.parts = []
     other.footprints = []
   }
@@ -138,9 +138,9 @@ export class Yard {
     this.obstacles.push(solid(at.x, s.y + y, at.z, w, h, d, Math.atan2(s.sin, s.cos)))
   }
 
-  /** A lamp that lights what stands about it after dark. */
-  lamp(x: number, y: number, z: number) {
-    this.lamps.push(new T.Vector3(x, y, z))
+  /** A lamp that lights what stands about it after dark. A porch bulb has a power of 1. */
+  lamp(x: number, y: number, z: number, power = 1) {
+    this.lamps.push({ at: new T.Vector3(x, y, z), power })
   }
 
   /** Trodden earth. Under a `roof` the rain never reaches, it is thin and holds no water. */
@@ -311,10 +311,11 @@ export class Yard {
       if (this.lamps.length) {
         geo.computeBoundingBox()
         geo.boundingBox!.getCenter(middle)
-        const lamp = this.lamps.reduce((best, l) => l.distanceToSquared(middle) < best.distanceToSquared(middle) ? l : best)
-        if (geo.boundingBox!.distanceToPoint(lamp) < lampReach)
+        const strength = (l: { at: T.Vector3; power: number }) => l.power / l.at.distanceToSquared(middle)
+        const { at: lamp, power } = this.lamps.reduce((best, l) => strength(l) > strength(best) ? l : best)
+        if (geo.boundingBox!.distanceToPoint(lamp) < lampReach * Math.sqrt(power))
           for (let i = 0; i < count; i++)
-            reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), lampSpan].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
+            reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), power].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
       }
       geo.setAttribute('lamp', new T.BufferAttribute(reach, 4, true))
       parts.push(geo)

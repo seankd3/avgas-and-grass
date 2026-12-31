@@ -3,7 +3,7 @@ import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { lay } from './airfield'
-import { cabin, drums, leanTo, sign, type Flue } from './buildings'
+import { cabin, drums, lampPost, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { plankWalls } from './cladding'
 import { block, loft, plate, stone, vessel, type Spot } from './loft'
@@ -262,13 +262,14 @@ export function mine(shell: Yard, near: Yard) {
   fuelLoad(near, -28, -6)
   fuelLoad(near, -28, -8, true)
   dozer(shell, near, -28, 5)
-  // Floodlights on the bin for the night shift, and one over each bunkhouse door.
+  // Lamps on the bin and a pole for the night shift, and one over each bunkhouse door.
   for (const k of sides) {
     near.box(iron, -34.75, 7.75, k * 2.5, 0.2, 0.3, 0.4, f.paint).rotation.z = -0.5
     shell.box(0xffe8c0, -34.62, 7.68, k * 2.5, 0.05, 0.24, 0.34, f.lamp).rotation.z = -0.5
     for (const yard of [shell, near]) yard.lamp(-33.9, 7.6, k * 2.5)
-    shell.spill(-28, k * 5, 15, 13)
   }
+  lampPost(shell, near, -31.5, 0, 1)
+  shell.spill(-29.5, 2, 16, 16)
   for (const z of [-36, -26, 22, 31]) {
     near.box(iron, -28.1, 2.72, z, 0.24, 0.12, 0.16, f.paint)
     shell.box(0xffe2b0, -28.08, 2.64, z, 0.13, 0.05, 0.11, f.lamp)

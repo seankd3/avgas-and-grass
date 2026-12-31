@@ -794,6 +794,16 @@ export function hangar(shell: Yard, near: Yard) {
 }
 
 /** Boards, corner trim and a tin roof over the bare walls of the air service office. */
+/** A yard lamp on a pole, reaching out along +X. */
+export function lampPost(shell: Yard, near: Yard, x: number, y: number, z: number) {
+  shell.rod(timber, [x, y - 0.5, z], [x, y + 5.4, z], 0.11, 0.085, 8, f.bark)
+  near.rod(iron, [x, y + 5.1, z], [x + 0.8, y + 5.3, z], 0.025, 0.025, 6)
+  near.shape(0x59625f, turned([[0.17, 0], [0.15, 0.05], [0.05, 0.13], [0.03, 0.2]], 12), x + 0.8, y + 5.12, z, f.paint)
+  shell.shape(0xffe2b0, new T.SphereGeometry(0.075, 8, 6), x + 0.8, y + 5.1, z, f.lamp)
+  for (const yard of [shell, near]) yard.lamp(x + 0.8, y + 5, z, 9)
+  shell.solid(x, z, 0.22, 5.4, 0.22, y, false)
+}
+
 export function officeWalls(shell: Yard, near: Yard) {
   // Its back wall is at -3.2 from its front, which stands at the place's own origin.
   const x = -24.5, z = 0.332 * shell.s.length, back = x - 3.2, half = 2.2, wall = 0x93835f, trim = 0xd8cfb8

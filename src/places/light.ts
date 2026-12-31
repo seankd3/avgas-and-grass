@@ -557,12 +557,12 @@ float night=afterDark;
     }
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
   }
-  if(night>.001 && lampAt.w>.001 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass}){
+  if(night>.001 && lampAt.w>.01 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass}){
     // A shaded porch bulb. Its reflector keeps the light off everything above it.
     vec3 way=lampAt.xyz*${lampSpan}.;
-    float gap=dot(way,way), far=sqrt(gap);
-    outgoingLight+=night*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
-      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(4.,9.,far))/(.16+gap);
+    float gap=dot(way,way), far=sqrt(gap), power=lampAt.w*${lampSpan}.;
+    outgoingLight+=night*power*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
+      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(4.,9.,far/sqrt(power)))/(.16+gap);
   }
   if(coat==${f.diffuser}) outgoingLight=skyTint*1.6*day*(1.-night)+night*vec3(.045,.028,.013);
   if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;

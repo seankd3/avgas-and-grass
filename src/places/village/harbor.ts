@@ -1,7 +1,7 @@
 import * as T from 'three'
 import type { Street } from '../../clearings'
 import { localPoint, random } from '../../land'
-import { cabin, drums, sign, windowFrame, type Flue } from '../buildings'
+import { cabin, drums, lampPost, sign, windowFrame, type Flue } from '../buildings'
 import { gableEnd, louver, plankWalls } from '../cladding'
 import { turned } from '../hardware'
 import harbors from '../harbors.json'
@@ -141,13 +141,8 @@ export function buildHarbor(shell: Yard, near: Yard, smoke: Flue[], harbor: Harb
 
   // Lamps on poles light the planks where people work.
   for (const [u, v, y] of [[4.6, -25, deck], [12.9, 20.5, deck], [4.6, 36.8, deck], [-17, -14, ground(-17, -14)], [-23, 20.5, ground(-23, 20.5)]]) {
-    shell.rod(timber, [u, y - 0.5, v], [u, y + 5.4, v], 0.11, 0.085, 8, f.bark)
-    near.rod(iron, [u, y + 5.1, v], [u + 0.8, y + 5.3, v], 0.025, 0.025, 6)
-    near.shape(0x59625f, turned([[0.17, 0], [0.15, 0.05], [0.05, 0.13], [0.03, 0.2]], 12), u + 0.8, y + 5.12, v, f.paint)
-    shell.shape(0xffe2b0, new T.SphereGeometry(0.075, 8, 6), u + 0.8, y + 5.1, v, f.lamp)
-    for (const yard of [shell, near]) yard.lamp(u + 0.8, y + 4.6, v)
+    lampPost(shell, near, u, y, v)
     set(u + 0.8, y, v, 0, a => a.spill(0, 0, 13, 13, 0.02))
-    shell.solid(u, v, 0.22, 5.4, 0.22, y, false)
   }
 }
 

@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
-import { altitude, ecology } from '../../land'
+import { altitude, ecology, setCloseRelief, surveyAltitude } from '../../land'
+import { species } from '../boughs'
+import { plant } from '../plant'
 import { surfaceNoise } from '../weather'
 import { fieldAt, pool } from './pools'
 
@@ -23,4 +25,23 @@ it('finds water in the hollows of the bog short of Last Light, and none on a dry
   }
   expect(wet / all).toBeGreaterThan(.01)
   expect(wet / all).toBeLessThan(.7)
+})
+
+it('leaves bog ponds to the water: no living tree stands in one', () => {
+  let trees = 0, water = 0
+  for (let i = 0; i < 8; i++) for (let j = -9; j < 2; j++) for (const t of plant(i, j)) {
+    const e = ecology(t.x, t.z)
+    if (!e) continue
+    trees++
+    const grade = Math.hypot(surveyAltitude(t.x + 2, t.z) - t.y, surveyAltitude(t.x, t.z + 2) - t.y) / 2
+    if (t.id < species.snag.start && pool(t.x, t.z, t.y, grade, e) > .5) water++
+  }
+  expect(trees).toBeGreaterThan(1000)
+  expect(water / trees).toBeLessThan(.002)
+  // The page knows bumps underfoot that no worker does. Both must plant the same trees.
+  const before = plant(2, -6).length
+  setCloseRelief(() => .4)
+  const after = plant(2, -6).length
+  setCloseRelief(undefined)
+  expect(after).toBe(before)
 })

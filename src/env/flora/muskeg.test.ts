@@ -133,7 +133,7 @@ it('confines pools to flat, saturated peat hollows and separates damp clearings 
   expect(dampClearing.pool).toBe(0)
 
   // Closed canopy suppresses pools.
-  expect(evalMuskeg(true, { p: hollowPt, land: { x: 110, y: 250, z: 0.35, w: 0 } }).pool).toBe(0)
+  expect(evalMuskeg(true, { p: hollowPt, land: { x: 110, y: 250, z: 0.55, w: 0 } }).pool).toBe(0)
 })
 
 it('never climbs hillsides, masks landing strips, enters banks/channels or invades dry burn scars', () => {
@@ -179,7 +179,7 @@ it('lets plants know of the same pools that are painted', () => {
     const x = at(.7549, -4000, 4000), z = at(.5698, -4000, 4000), y = at(.8192, 0, 160)
     const broad = at(.6711, .42, .8), rough = at(.5497, .25, .75), grain = at(.4503, .25, .75), sag = at(.2899, .4, .8), slope = at(.3688, .994, 1)
     const moisture = at(.2481, .4, 1), shore = at(.2036, 15, 90), toe = shore + at(.167, -4, 4)
-    const field = at(.137, 20, 200), canopy = at(.1124, 0, .3)
+    const field = at(.137, 20, 200), canopy = at(.1124, 0, .5)
     const mine = flark({ x, z, y, broad, rough, grain, sag, slope, moisture, shore, toe, dry: field, canopy })
     const painted = evalMuskeg(true, {
       p: [x, z], h: y, broad: v4(.5, .5, broad), rough: v4(.5, .5, rough), grain: v4(.5, .5, grain), sag, slope,

@@ -53,7 +53,7 @@ export const muskegFloor = /* glsl */ `
     // hollows behind one clean shore. Most of a bog is wet moss, not water.
     float sunk = smoothstep(.49, .62, sag + .20 * (rough.b - .5) + .10 * (grain.b - .5));
     float gap = smoothstep(.50, .80, bog + .16 * (grain.b - .5));
-    float clearing = 1. - smoothstep(.14, .30, land.z);
+    float clearing = 1. - smoothstep(.25, .50, land.z);
     float flatBed = smoothstep(.9945, .9992, slope);
     float away = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * smoothstep(10., 24., boundary) * smoothstep(20., 45., fieldGap);
     float brimful = mix(.42, 1., sunk) * gap * clearing * flatBed * away;

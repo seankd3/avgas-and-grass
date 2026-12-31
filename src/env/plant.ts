@@ -1,7 +1,7 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { altitude, bank, ecology as soil, noise, random } from '../land'
+import { bank, ecology as soil, noise, random, surveyAltitude, type altitude } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
 import { ecology, hardwoods, lastTree, steepest } from './ecology'
@@ -97,7 +97,9 @@ export function plant(i: number, j: number) {
   const trees: Stem[] = []
   scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, stemStep, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
-    const stem = sampleStem(x, z, altitude, rng)
+    // By the survey, as in a worker: the page also knows the bumps underfoot, and
+    // with those it would plant trees on a marsh too low for them.
+    const stem = sampleStem(x, z, surveyAltitude, rng)
     if (stem && !siteClearing(x, z)) trees.push(stem)
   })
   return trees

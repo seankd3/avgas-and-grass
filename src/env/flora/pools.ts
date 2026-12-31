@@ -52,7 +52,7 @@ export function flark({ x, z, y, broad, rough, grain, sag, slope, moisture, shor
   const top = .5 + (.31 * Math.sin(a * 1.08 + b * .58 + bend) + .14 * Math.sin(b * 1.27 - a * .44 + 4 * (rough - .5))) * ribs +
     (.5 - .2 * ribs) * (rough - .5) + (1.2 - .9 * ribs) * (.5 - sag) + .3 * (grain - .5)
   const sunk = smooth(.49, .62, sag + .2 * (rough - .5) + .1 * (grain - .5))
-  const brimful = (.42 + .58 * sunk) * smooth(.5, .8, bog + .16 * (grain - .5)) * (1 - smooth(.14, .3, canopy)) * smooth(.9945, .9992, slope) * bank * smooth(20, 45, dry)
+  const brimful = (.42 + .58 * sunk) * smooth(.5, .8, bog + .16 * (grain - .5)) * (1 - smooth(.25, .5, canopy)) * smooth(.9945, .9992, slope) * bank * smooth(20, 45, dry)
   return smooth(-.03, .03, .94 * brimful - .36 - top)
 }
 
@@ -71,7 +71,8 @@ export function pool(x: number, z: number, y: number, grade: number, { moisture,
   if (!flark(bed)) return 0
   return flark({
     ...bed, dry: Math.min(apron(x, z), ...stripsBy(x, z).map(s => stripDistance(s, x, z))),
-    // Trees cut back for a flight path or a yard shade nothing.
-    canopy: canopy > .14 ? Math.min(canopy, treesAt(x, z).canopy) : canopy,
+    // No tree grows this near the level of the sea (patch.ts), and those cut back for
+    // a flight path or a yard shade nothing.
+    canopy: y <= 2.4 ? 0 : canopy > .25 ? Math.min(canopy, treesAt(x, z).canopy) : canopy,
   })
 }

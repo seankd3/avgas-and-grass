@@ -624,7 +624,7 @@ export function treeModels() {
 function cushion(id: number) {
   const mound = new Branches(), rng = random(4177 + id), sides = 8
   // The scan of lichen is cold and pale. In the shade it would turn blue.
-  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.74, 0.66, 0.5)
+  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.7, 0.61, 0.43)
   // Lay the upper half of the scan over it, once for each side, so that its feathered edge
   // goes all round. `out` measures along the surface from the top, so nothing smears.
   const point = (x: number, y: number, z: number, light: number, turn: number, out: number) => {
@@ -652,8 +652,8 @@ function cushion(id: number) {
       inner = ring
     }
   }
-  dome([[0.3, 0.8, 0.19], [0.64, 0.24, 0.46]], 1, 0)
-  dome([[0.46, -0.4, 0.3]], 0.72, 2.2)
+  dome([[0.33, 0.74, 0.2], [0.62, -0.02, 0.43]], 1, 0)
+  dome([[0.38, -0.4, 0.3]], 0.66, 2.2)
   for (let k = 0; k < 4; k++) {
     const a = k * 1.8 + rng(), out = new V(Math.cos(a), 0, Math.sin(a)), across = new V(-out.z, 0, out.x).multiplyScalar(0.15 + 0.05 * rng())
     const foot = out.clone().multiplyScalar(0.1 + 0.2 * rng()).setY(0.62), tip = foot.clone().addScaledVector(out, 0.1).setY(1.04 + 0.12 * rng())
@@ -738,12 +738,12 @@ function fallenLog() {
     const tip = root.clone().addScaledVector(way, 0.35 * thick(x) + reach), side = new V().crossVectors(way, new V(1, 0.2, 0.1)).normalize(), up = new V().crossVectors(way, side)
     const ray = (j: number) => side.clone().multiplyScalar(Math.cos(1.2566 * j)).addScaledVector(up, Math.sin(1.2566 * j))
     const ring = (p: T.Vector3, r: number, ragged: number) => Array.from({ length: 5 }, (_, j) => p.clone().addScaledVector(ray(j), r).addScaledVector(way, ragged * ((j * 2) % 5 - 2)))
-    const foot = ring(root, 0.85 * wide, 0), torn = ring(tip, 0.36 * wide, 0.75 * wide)
+    const foot = ring(root, 0.85 * wide, 0), torn = ring(tip, 0.4 * wide, 0.36 * wide)
     for (let j = 0; j < 5; j++) {
       const n = (j + 1) % 5
       log.quad([foot[j], foot[n], torn[n], torn[j]], [ray(j), ray(n), ray(n), ray(j)], tile.bark, bark.clone().multiplyScalar(0.85), 1,
         [0.05 + 0.15 * j, 0.2, 0.2 + 0.15 * j, 0.2 + 7 * reach])
-      facet(tip.clone().addScaledVector(way, -1.6 * wide), torn[j], torn[n], heart, 0.6)
+      facet(tip.clone().addScaledVector(way, -0.9 * wide), torn[j], torn[n], heart, 0.6)
     }
   }
   // Fallen wood stays rigid.

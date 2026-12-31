@@ -16,8 +16,8 @@ it('layers arched blades over dispersed low shoots within a bounded opaque fan',
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   expect(mesh.material.transparent).toBe(false)
   const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
-  expect(p.count).toBeLessThanOrEqual(71)
-  expect(index.count / 3).toBeLessThanOrEqual(49)
+  expect(p.count).toBeLessThanOrEqual(73)
+  expect(index.count / 3).toBeLessThanOrEqual(51)
   const tri = new T.Triangle(), normal = new T.Vector3()
   let area = 0, top = 0, arched = 0, shoots = 0
   for (let i = 0; i < index.count; i += 3) {
@@ -157,7 +157,7 @@ it('keeps the middle layer planted across a walking step within its budget', asy
   const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
   const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
   // What the two spruce-walk cameras may cost, by the few joints a shoot has.
-  for (const [x, vertices, triangles] of [[35, 390000, 245000], [101, 390000, 245000]]) {
+  for (const [x, vertices, triangles] of [[35, 390000, 254000], [101, 390000, 254000]]) {
     const eye = new T.Vector3(x, altitude(x, -180) + 1.65, -180)
     update(eye, baseline)
     expect(meadow.visible).toBe(true)

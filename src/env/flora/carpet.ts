@@ -72,7 +72,7 @@ export const carpetLib = /* glsl */ `
   vec3 carpetTone(float layer, vec4 g, vec3 soil){
     vec3 tone = layer==${glsl(beds.moss)} ? carpetRamp(vec3(.150,.082,.042),vec3(.160,.146,.056),vec3(.074,.108,.036),g.a)
       : layer==${glsl(beds.heath)} ? carpetRamp(vec3(.142,.064,.036),vec3(.078,.084,.038),vec3(.192,.198,.142),g.a)
-      : carpetRamp(vec3(.104,.116,.044),vec3(.222,.176,.088),vec3(.150,.096,.050),g.a);
+      : carpetRamp(vec3(.104,.116,.044),vec3(.206,.176,.102),vec3(.146,.102,.060),g.a);
     return layer==${glsl(beds.litter)} ? soil : tone*(.5+g.b);
   }
 `

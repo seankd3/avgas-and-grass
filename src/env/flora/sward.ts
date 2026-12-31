@@ -21,11 +21,13 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const bent = coarse && !tall && !inner, shoots = bent ? 5 : coarse ? 6 : 12
   const rng = random(82409)
   // Enough joints that none shows as an elbow to somebody kneeling, and most on the recurved leaf.
+  // No joint may turn by much more than a tenth of a right angle. A leaf with fewer of them is straighter.
+  const turn = .065
   const arcs = [
-    { segments: 5, sweep: .82, length: 1.5 },
+    { segments: 4, sweep: .82, length: 1.5 },
     { segments: 5, sweep: 1.05, length: 1.32 },
-    { segments: 6, sweep: 1.56, length: 1.34 },
-    { segments: 3, sweep: .65, length: 1.02 },
+    { segments: 9, sweep: 1.56, length: 1.34 },
+    { segments: 2, sweep: .65, length: 1.02 },
   ]
   for (let i = 0; i < shoots; i++) {
     // Tall leaves are combed one way by the wind, short ones fan out all round.
@@ -62,7 +64,8 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
       if (i < 2 || bent) {
         // An even arc from the foot to the tip, so that no joint shows as an elbow.
-        const n = !bent ? 2 : i < 2 ? 5 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
+        const n = !bent ? 2 : i < 2 ? 5 : 2, chord = Math.atan2(offset, h + sunk)
+        const start = Math.max(.06, chord - n * turn), end = 2 * chord - start
         for (let j = 0; j <= n; j++) {
           const t = j / n, pitch = start + (end - start) * t
           const out = offset * (Math.cos(start) - Math.cos(pitch)) / (Math.cos(start) - Math.cos(end))
@@ -77,8 +80,8 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
     } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
-      const { sweep, length } = arcs[i % arcs.length], n = tall ? i < 5 ? 4 : i < 8 ? 3 : 2 : arcs[i].segments
-      const start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
+      const { sweep: whole, length } = arcs[i % arcs.length], n = tall ? i < 5 ? 4 : i < 8 ? 3 : 2 : arcs[i].segments
+      const sweep = Math.min(whole, n * 2.6 * turn), start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
       for (let j = 0; j <= n; j++) {
         const t = j / n, pitch = start + sweep * t
         const offset = radius * (Math.cos(start) - Math.cos(pitch))

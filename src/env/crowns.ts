@@ -90,7 +90,7 @@ export const crownSampling = /* glsl */ `
 export const foliageSnow = /* glsl */ `
   float snowSeat = -1.;
   vec3 foliageSnow(vec3 color, float snow) {
-    if(snowSeat>=0.) return mix(color*(1.-.12*snow),vec3(.8,.85,.9),min(1.,snowSeat));
+    if(snowSeat>=0.) return mix(color*(1.-.12*snow),vec3(.9,.92,.95),min(1.,snowSeat));
     float value = dot(color, vec3(.25,.65,.1));
     float warm = (color.r - color.b) / max(value, 1e-4);
     float shelf = smoothstep(.045, .085, value) * (1. - smoothstep(.35, .8, warm));

@@ -13,7 +13,7 @@ function billows() {
   if (billow) return billow
   const rng = random(7023)
   const data = new Uint8Array(size ** 3)
-  function lobe(x: number, y: number, z: number, radius: number) {
+  function lobe(x: number, y: number, z: number, radius: number, height = 255) {
     const scale = 1 / (radius * radius)
     for (let k = Math.ceil(z - radius); k <= z + radius; k++) {
       for (let j = Math.ceil(y - radius); j <= y + radius; j++) {
@@ -22,7 +22,7 @@ function billows() {
         for (let l = Math.ceil(x - radius); l <= x + radius; l++) {
           const idx = row + (l & mask)
           const weight = 1 - (d + (l - x) ** 2) * scale
-          data[idx] = Math.max(data[idx], 255 * weight)
+          data[idx] = Math.max(data[idx], height * weight)
         }
       }
     }
@@ -43,9 +43,10 @@ function billows() {
       lobe(x + r * flat * Math.cos(a), y + r * b * 0.7, z + r * flat * Math.sin(a), crown * (0.32 + 0.36 * rng()))
     }
   }
-  for (let f = 0; f < 210; f++) lobe(rng() * size, rng() * size, rng() * size, 4.2 + 4.6 * rng())
-  // Small florets fill the hollows between lobes with cauliflower relief.
-  for (let f = 0; f < 1700; f++) lobe(rng() * size, rng() * size, rng() * size, 1.9 + 2.4 * rng())
+  for (let f = 0; f < 210; f++) lobe(rng() * size, rng() * size, rng() * size, 4.2 + 4.6 * rng(), 200)
+  // Small florets fill the hollows between lobes with cauliflower relief. They stay low, or each
+  // would stand in the air as a ball.
+  for (let f = 0; f < 1700; f++) lobe(rng() * size, rng() * size, rng() * size, 1.9 + 2.4 * rng(), 150)
   return (billow = data)
 }
 
@@ -117,7 +118,7 @@ export const cumulus = /* glsl */ `
     return 1./(1.+exp(-1.32*(4.*grain(p)-edge)));
   }
   // How solid the cloud is a little way off, from its broad form there and the lobes on it.
-  float wxLobes(vec3 q,float broad,float erode,float lod){ return broad+erode*(billows(q,max(.5,lod+1.7))-.54); }
+  float wxLobes(vec3 q,float broad,float erode,float lod){ return broad+erode*(billows(q,max(1.1,lod+1.7))-.54); }
   vec4 marchClouds(vec3 d,float start,float end,float mu,vec3 horizon,float limit,out float hitT){
     float marchEnd=min(end,limit);
     hitT=clamp(.5*(start+marchEnd),100.,wxReach);
@@ -138,19 +139,21 @@ export const cumulus = /* glsl */ `
     float forward=dot(d,wxBeam.xyz);
     // Light that has bent little on its way through. It lines thin edges beside the sun with silver.
     float silver=wxBeam.w*(.16*pow(max(0.,forward),6.)+.9*pow(max(0.,forward),40.));
+    // The glowing foot of the sky round a sun that has just gone lights every underside.
+    float low=1.-smoothstep(-.02,.3,wxBeam.y), ember=.2*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
     float climb=max(.05,abs(wxBeam.y));
-    float edge=start, open=start, inside=0.;
+    // Every ray looks at other depths, so no depth shows as a stripe.
+    float edge=start+g*min(reachOut*growth,marchEnd-start), open=start, inside=0.;
     vec3 light=vec3(0.);
     float seen=2., pace=1.;
     for(int i=0;i<88;i++){
       if(edge>=marchEnd || trans<.03) break;
-      float coarse=(edge-start+reachOut)*growth*pace;
-      // Range over the whole step. Any part never looked at shows as a stripe.
-      float width=min(inside>0. ? min(inside,coarse) : coarse,marchEnd-edge);
+      float coarse=(edge-start+reachOut)*growth;
+      float width=inside>0. ? min(min(inside,coarse),marchEnd-edge) : 0.;
       float t=edge+g*width;
       vec3 at=eye+t*d;
       vec4 here=wxHere(at.xz+wxDrift);
-      float loose=1.-wxSheetWeight(here.g), density=0., broad=-1., twist, crown, rank, h, depth, lod;
+      float loose=1.-wxSheetWeight(here.g), density=0., broad=-1., twist, crown, heavy, rank, h, depth, lod;
       if(loose>0. && here.g>.001){
         at.y-=here.r;
         depth=wxDepthOver(here.r);
@@ -158,41 +161,39 @@ export const cumulus = /* glsl */ `
         // As fine as a pixel can tell apart.
         lod=log2(max(.0014*t,.5)/37.);
         rank=wxRank(at.xz,max(0.,lod+.45));
-        density=wxCumulus(at.x,at.y,at.z,h,rank,here.g,lod,broad,twist,crown);
+        density=wxCumulus(at.x,at.y,at.z,h,rank,here.g,lod,broad,twist,crown,heavy);
       }
       if(density<=0.){
         open=t;
-        edge+=width;
         // Look harder beside a cloud.
         pace=broad>-.2 ? clamp(-4.*broad,.25,.8) : 1.;
+        edge=t+(edge-start+reachOut)*growth*pace;
         inside=0.;
         continue;
       }
       if(inside<=0.){
+        // This step has met cloud. Go back to where it begins, so that every ray finds the same
+        // face, and go on in short steps from there.
         inside=max(7.,.003*t);
-        if(coarse>1.6*inside){
-          // A long step has met cloud. Go back to where it begins, so that every ray finds the same
-          // face, and go on in short steps from there.
-          float far=t;
-          for(int k=0;k<4;k++){
-            float mid=.5*(open+far), a, b, c;
-            vec3 m=eye+mid*d;
-            m.y-=here.r;
-            if(wxCumulus(m.x,m.y,m.z,clamp(m.y/depth,0.,1.),wxRank(m.xz,max(0.,lod+.45)),here.g,lod,a,b,c)>0.) far=mid;
-            else open=mid;
-          }
-          edge=far;
-          continue;
+        for(int k=0;k<4;k++){
+          float mid=.5*(open+t), a, b, c, e;
+          vec3 m=eye+mid*d;
+          m.y-=here.r;
+          if(wxCumulus(m.x,m.y,m.z,clamp(m.y/depth,0.,1.),wxRank(m.xz,max(0.,lod+.45)),here.g,lod,a,b,c,e)>0.) t=mid;
+          else open=mid;
         }
+        edge=t;
+        continue;
       }
       inside*=1.45;
       edge+=width;
       // Close by, break the skin into puffs a few metres across. They are too small to fly into, so
       // the physics leaves them out.
-      float puffs=1.-smoothstep(700.,2200.,t);
-      vec3 q=(at/4740.+twist*vec3(.036,-.016,.024)).zxy*3.17+vec3(.17,.39,.58)+crown*vec3(.1,-.08,.06), r=q.zxy*9.8;
+      float puffs=1.-smoothstep(700.,2200.,t), hollow=0.;
+      vec3 q=(at/4740.+twist*vec3(.036,-.016,.024)).zxy*3.17+vec3(.17,.39,.58)+crown*vec3(.15,-.12,.1), r=q.zxy*9.8;
       if(puffs>0. && density<.4){
-        density-=.5*puffs*(1.-smoothstep(.1,.4,density))*max(0.,.72-billows(r,clamp(lod+4.9,0.,4.)));
+        hollow=puffs*max(0.,.72-billows(r,clamp(lod+4.9,.3,4.)));
+        density-=.5*(1.-smoothstep(.1,.4,density))*hollow;
         if(density<=0.) continue;
       }
       // Deep in, the light hardly changes from one step to the next.
@@ -204,8 +205,8 @@ export const cumulus = /* glsl */ `
         // What stands between here and the sun: the florets beside this one, the lobe behind them,
         // the rest of this cloud, and the clouds beyond it.
         float near=wxLobes(q+20.*beam,broad,erode,lod);
-        near+=.3*(billows((q+20.*beam).yzx*3.64+(near-broad)/erode*vec3(.1,-.06,.08),clamp(lod+3.5,.3,5.))-.54);
-        if(puffs>0.) near-=.3*puffs*max(0.,.72-billows(r+9.8*9.*beam.zxy,clamp(lod+4.9,0.,4.)));
+        near+=.3*(billows((q+20.*beam).yzx*3.64+(near-broad)/erode*vec3(.16,-.1,.13),clamp(lod+3.5,.3,5.))-.54);
+        if(puffs>0.) near-=.3*puffs*max(0.,.72-billows(r+9.8*9.*beam.zxy,clamp(lod+4.9,.3,4.)));
         float high=(at.y+85.*wxBeam.y)/depth, higher=(at.y+240.*wxBeam.y)/depth;
         float lobe=wxLobes(q+85.*beam,broad+wxBody(high,rank,here.g,tower)-body,erode,lod);
         float heart=wxBody(higher,rank,here.g,tower)+mix(.42,.54,tower)*(billows(at/4740.+wxBeam.xyz*(240./4740.),max(1.1,lod))-.5);
@@ -214,15 +215,18 @@ export const cumulus = /* glsl */ `
         float beyond=clamp(path-330.,0.,900.), over=wxRank(at.xz+wxBeam.xz*(330.+.5*beyond),1.5);
         float past=(at.y+(330.+.5*beyond)*wxBeam.y)/depth;
         float wall=wxBody(clamp(past,0.,1.),over,here.g,wxTower(over));
-        float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(4.*heart,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
+        float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(6.*heart+.2,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
         // Each scattering forgets a little more of the way the light came, and goes deeper.
-        float direct=wxBeam.w*(.62*exp(-.8*tau)+.38*exp(-.17*tau));
+        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.22*tau));
         // The open sky lights the dark side too: a lump's crown more than the hollow under it.
         float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
-        sky*=mix(.62,1.,h);
+        // Creases lie deeper in the cloud than the florets between them, and get less of it.
+        sky*=mix(.62,1.,h)*mix(.55,1.1,exp(-5.*max(0.,heavy+.04)))*(1.1-.6*hollow);
         // Thin cloud has little in it to throw light back.
         float mass=1.-.35*exp(-density*8.);
-        vec3 base=mix(vec3(.33,.335,.35)*sky+vec3(.05,.045,.03)*(1.-h)*(1.-h),wxAir*(.38+.37*sky),shade);
+        // Once the sun is low the shade has only the blue of the sky.
+        vec3 cool=mix(vec3(1.),vec3(.92,1.12,1.5),low);
+        vec3 base=mix(vec3(.33,.335,.35)*cool*sky+vec3(.05,.045,.03)*(1.-h)*(1.-h)+wxGlow*ember*sky,wxAir*(.38+.37*sky),shade);
         vec3 lit=mix(wxGlow,wxAir*1.24,shade);
         light=(base+lit*direct)*mass+wxGlow*silver*exp(-.35*tau)*(1.-shade);
       }

@@ -77,11 +77,11 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const broad = body + solid * crown * (crown > 0 ? smooth(-0.26, 0.06, body) : 1) -
     1.1 * (1 - smooth(0, 0.17, h - 0.2 * Math.max(0, twist + 0.12))) - 0.9 * smooth(blend(0.62, 0.84, tower), 1, h)
   if (broad < -0.2) return 0
-  const qx = pz * 3.17 + 0.17 + 0.1 * crown, qy = px * 3.17 + 0.39 - 0.08 * crown, qz = py * 3.17 + 0.58 + 0.06 * crown
-  const lobe = billowAt(qx, qy, qz, 0.5) - 0.54
-  let density = broad + erode * lobe * (lobe > 0 ? smooth(-0.05, 0.16, broad) : 1)
+  const qx = pz * 3.17 + 0.17 + 0.15 * crown, qy = px * 3.17 + 0.39 - 0.12 * crown, qz = py * 3.17 + 0.58 + 0.1 * crown
+  const lobe = billowAt(qx, qy, qz, 1.1) - 0.54
+  let density = broad + erode * lobe * (lobe > 0 ? smooth(0, 0.2, broad) : 1)
   if (density < -0.14) return 0
-  const floret = billowAt(qy * 3.64 + 0.1 * lobe, qz * 3.64 - 0.06 * lobe, qx * 3.64 + 0.08 * lobe, 0.3) - 0.54
+  const floret = billowAt(qy * 3.64 + 0.16 * lobe, qz * 3.64 - 0.1 * lobe, qx * 3.64 + 0.13 * lobe, 0.3) - 0.54
   density += 0.3 * floret * (floret > 0 ? smooth(-0.08, 0.04, density) : 1)
   if (density <= 0) return 0
   return Math.min(5 * density, 0.25 + density) * blend(0.3, 1, smooth(-0.08, 0.08, broad))
@@ -146,13 +146,14 @@ export const cloudField = /* glsl */ `
     return 1.5*(rank-1.+cover)+.25*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
   }
   // lod counts from the finest texels of the broad crowns, 37 m. broad is the cloud without its lobes.
-  float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float broad,out float twist,out float crown){
+  float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float broad,out float twist,out float crown,out float heavy){
     float tower=wxTower(rank);
     float body=wxBody(h,rank,cover,tower);
     float solid=mix(.42,.54,tower);
     float erode=mix(.44,.32,tower);
     twist=0.;
     crown=0.;
+    heavy=-1.;
     broad=-1.;
     // Skip each volume fetch whenever even the largest remaining noise leaves this sample empty.
     if(body<-.24) return 0.;
@@ -171,13 +172,14 @@ export const cloudField = /* glsl */ `
       -1.1*(1.-smoothstep(0.,.17,h-.2*max(0.,twist+.12)))-.9*smoothstep(mix(.62,.84,tower),1.,h);
     if(broad<-.2) return 0.;
     // Each size bends the next one round itself, or the smallest are plain balls.
-    float qx=pz*3.17+.17+.1*crown;
-    float qy=px*3.17+.39-.08*crown;
-    float qz=py*3.17+.58+.06*crown;
-    float lobe=wxBillow(qx,qy,qz,max(.5,lod+1.7))-.54;
-    float density=broad+erode*lobe*(lobe>0. ? smoothstep(-.05,.16,broad) : 1.);
+    float qx=pz*3.17+.17+.15*crown;
+    float qy=px*3.17+.39-.12*crown;
+    float qz=py*3.17+.58+.1*crown;
+    float lobe=wxBillow(qx,qy,qz,max(1.1,lod+1.7))-.54;
+    float density=broad+erode*lobe*(lobe>0. ? smoothstep(0.,.2,broad) : 1.);
+    heavy=density;
     if(density<-.14) return 0.;
-    float floret=wxBillow(qy*3.64+.1*lobe,qz*3.64-.06*lobe,qx*3.64+.08*lobe,clamp(lod+3.5,.3,5.))-.54;
+    float floret=wxBillow(qy*3.64+.16*lobe,qz*3.64-.1*lobe,qx*3.64+.13*lobe,clamp(lod+3.5,.3,5.))-.54;
     density+=.3*floret*(floret>0. ? smoothstep(-.08,.04,density) : 1.);
     if(density<=0.) return 0.;
     // The skin of a cumulus thickens within a few metres. What hangs loose stays thin.

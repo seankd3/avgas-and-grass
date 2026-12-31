@@ -625,7 +625,7 @@ float night=afterDark;
       if(s<t+.2) glow+=vec3(1.,.72,.42)*(3.4*smoothstep(.12,.08,off)+.06/(.12+off*off*6.));
       if(s<t && off<.24 && (p+v*s).y>bulb.y+.05){ tone=vec3(.1,.13,.12); }
     }
-    outgoingLight=tone*(from+night*(lampLight*5.+vec3(.62,.42,.25)))+night*glow+gleam*(night*vec3(.5,.34,.19)*.7+skyTint*day*.09*open);
+    outgoingLight=tone*(from+night*(lampLight*3.6+vec3(.2,.13,.075)))+night*glow+gleam*(night*vec3(.5,.34,.19)*.7+skyTint*day*.09*open);
   }
   if(coat==${f.roof} || coat==${f.tin}){
     // Sheet metal carries the sky, most of all along the roof, and flares when the sun lies right.

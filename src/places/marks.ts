@@ -104,7 +104,7 @@ export function groundMarks(field: T.Texture) {
       if(worn>.5){
         vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
         float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
-        depth=low-mix(.72,.56,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
+        depth=low-mix(.75,.56,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
       }
       float damp=smoothstep(-.15,-.015,depth+.05*(grit.b-.5));
       float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen);
@@ -224,7 +224,7 @@ export function lampPools(afterDark: T.IUniform<number>) {
         #if NUM_DIR_LIGHTS > 0
           sky+=.6*directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y);
         #endif
-        vec3 lamp=${bulb}*1.5*PI*lit*(.12+.88*open/3.);
+        vec3 lamp=${bulb}*3.*PI*lit*(.12+.88*open/3.);
         gl_FragColor=vec4(afterDark*lamp/sky,0.);
       }`,
   })

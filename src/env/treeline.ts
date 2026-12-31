@@ -177,10 +177,12 @@ export function treeline() {
   }
 }
 
-const across = 34
+// Dense enough that no ground shows between them. 36 squares of 2 km in reach hold 129600
+// at the most, which the pool in tiles.ts has room for.
+const across = 30
 export const groveLimit = across * across
 
-// One grove is about as many trees as the near forest grows on 30 m square,
+// One grove is about as many trees as the near forest grows on 34 m square,
 // so the share of sites that carry one is simply the cover of the wood.
 function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
   const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)

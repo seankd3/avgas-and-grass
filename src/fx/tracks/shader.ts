@@ -106,7 +106,7 @@ export const stamp = /* glsl */ `
     outside = sqrt(1.6*beyond*beyond+v*v)-reach*(.5+.5*down)+loose*reach*(.09*slab_+.07*grain_)+close*.0025*crumb;
     // The crown of the tyre goes in deepest, and crumbs roll back down onto the floor.
     hold = (.1+.9*down)*(1.-.14*(v/reach)*(v/reach)-snow*(.07*max(0.,slab_)+.14*max(0.,grain_-.1)));
-    heap = snow*smoothstep(0.,.02,outside)*(1.-smoothstep(.1*reach,.55*reach+.04,outside))*max(0.,.4*slab_+.75*grain_-.18);
+    heap = snow*smoothstep(0.,.02,outside)*(1.-smoothstep(.1*reach,.55*reach+.04,outside))*max(0.,.45*slab_+1.1*grain_-.15);
   }else if(shape<1.5){
     // A round heel, a waist under the arch, and a sole that is widest at the ball and rounds off at the toe.
     float t = u/len;
@@ -206,7 +206,7 @@ export const fragmentShader = /* glsl */ `
     float east = vGround.x, south = vGround.y;
     ${stamp}
     // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
-    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
+    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*(shape>6.5 ? smoothstep(.7,2.2,u) : 1.)*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
     mark = vec4(pressed,raised,packed,darker);
   }
 `

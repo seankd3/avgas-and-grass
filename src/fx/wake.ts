@@ -135,26 +135,26 @@ function material(scene: T.Scene, field: T.Texture) {
           white = max(.94*smoothstep(-.1,.2,thick),.5*web*smoothstep(-.3,.02,thick));
           glow *= mix(.72,1.08,smoothstep(-.05,.4,thick));
           // The finest bubbles hang under the surface and turn it to milk.
-          float milk = .5*exp(-.45*seconds)*(1.-smoothstep(.2,1.,side+.5*(big-.5)));
+          float milk = .5*exp(-.45*seconds)*(1.-smoothstep(.2,1.,side+.5*(big-.5)))*(1.-smoothstep(.7,1.,side));
           body = vec4(vec3(.16,.30,.31)*light,milk);
         }else if(kind==${arm}.){
           // One wave with its crest outside and a trough behind, breaking near the hull.
           float o = uvFx.x-.1+.5*(big-.5), crest = exp(-9.*o*o);
           body = leaning(-2.2*o*crest*exp(-.3*seconds)*out2+.1*vec2(mid-.5,fine-.5),look,light);
-          body.a *= .62*(1.-smoothstep(.5,1.,side))*smoothstep(.22,.62,.6*big+.4*mid);
+          body.a *= .75*(1.-smoothstep(.5,1.,side))*smoothstep(.22,.62,.6*big+.4*mid);
           white = crest*smoothstep(.3+.75*seconds,.62+.75*seconds,froth+.12*crest);
         }else{
           // Ripples a hand or two long run off before the blast, in ragged gusts.
-          vec2 q = on-vec2(1.1*seconds,0.);
-          vec2 a = q*vec2(.52,.17), b = q*vec2(1.31,.47)+.37;
+          float torn = texture2D(field,on*.11).r;
+          vec2 q = on-vec2(1.1*seconds,0.)+1.3*(torn-.5);
+          vec2 a = q*vec2(.41,.24), b = mat2(.82,.57,-.57,.82)*q*vec2(1.07,.63)+.37;
           float lift = texture2D(field,a+vec2(.012,0.)).r-texture2D(field,a-vec2(.012,0.)).r
             +.7*(texture2D(field,b+vec2(.012,0.)).r-texture2D(field,b-vec2(.012,0.)).r);
-          float torn = texture2D(field,on*.11).r;
           float r = length(uvFx);
           float gust = (1.-smoothstep(.25,1.,r+.9*(torn-.5)))*(1.-smoothstep(.75,1.,r));
           vec2 slope = vec2(out2.x*lift-out2.y*(torn-.5)*.12,out2.y*lift+out2.x*(torn-.5)*.12);
           body = leaning(slope,look,light);
-          body.a = .55*gust*max(body.a,.25);
+          body.a = .42*gust*max(body.a,.25);
         }
         // It breaks up into froth where it begins and where it ends.
         if(ends>0.){

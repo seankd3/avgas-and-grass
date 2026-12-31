@@ -155,7 +155,7 @@ export class Store {
         joined = true
       }
     }
-    const lands = !s.begun && s.shape !== 'gouge' && length > landing * (end.t - node.t)
+    const lands = !s.begun && s.shape === 'tyre' && length > landing * (end.t - node.t)
     s.begun = true
     if (!joined) s.mark = this.add(node.x, node.z, Math.atan2(dx, dz), length, { width, depth, ground }, lands ? 'touch' : s.shape)
     Object.assign(node, end)

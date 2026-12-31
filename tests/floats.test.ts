@@ -147,6 +147,17 @@ describe('flying off the water', () => {
     expect(t.hump).toBeLessThan(20)
     expect(p.damage.parts.floatLeft).toBe(0)
   })
+  it('stays level on both floats all the way up to flying speed on nothing but rudder', () => {
+    const p = afloat()
+    let lean = 0
+    for (let i = 0; i < 20 / step; i++) {
+      p.tick({ ...neutral, power: 1, rudder: clamp(-p.heading * 5 - p.yawRate, -1, 1) })
+      lean = Math.max(lean, Math.abs(p.bank))
+      expect(Math.min(p.wheelContacts[0].water, p.wheelContacts[1].water)).toBeGreaterThan(0)
+    }
+    expect(lean / deg).toBeLessThan(3)
+    expect(p.groundSpeed).toBeGreaterThan(24)
+  })
   it('gets off sooner when it is light', () => {
     const heavy = afloat()
     heavy.setLoad({ passenger: 80 })

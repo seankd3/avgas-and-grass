@@ -453,7 +453,7 @@ const onFoot = await walkAround({
   timber: (x, z) => treesNear(x, z, 9) > 0,
   woodWet: () => world.weather.wetness,
 })
-pipeline.setViewModel(onFoot.viewRig)
+pipeline.setViewModel(onFoot.viewRig, onFoot.figure)
 rooms.lightAll(onFoot.viewRig)
 rooms.lightAll(dog.mesh)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
@@ -1572,7 +1572,7 @@ function fly(input: Controls) {
 let rubbing = 0 // s for which another touch is the same blow going on
 // Up against a trunk or a wall, it loses only its way into it. It goes on falling, swings if the wing is free to, and
 // slides off along the side.
-function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'>, touching: () => unknown) {
+function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'>, touching: () => Damage.Struck | undefined) {
   const { x, y, z, heading, pitch, bank } = p, dx = x - was.x, dz = z - was.z
   const free = (pose: Partial<typeof was>) => {
     aircraftModel.place(Object.assign(p, pose))
@@ -1588,9 +1588,15 @@ function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'
     if (turn.heading !== heading) p.yawRate = p.pitchRate = p.rollRate = 0
     return
   }
-  // Resting on it.
+  p.vx = p.vz = p.yawRate = p.pitchRate = p.rollRate = 0
   Object.assign(p, was)
-  p.vx = p.vy = p.vz = p.yawRate = p.pitchRate = p.rollRate = 0
+  if (collision.trunk?.(aircraftModel.root.position, aircraftModel.root.quaternion, touching() || 'cabin')) {
+    // No treetop holds an airplane up. It breaks its way down through the boughs, and is let go of at the foot.
+    p.vy = Math.max(p.vy, -3)
+    p.y = Math.min(was.y, y)
+    if (p.ground) against.settle(false, () => false)
+  } else p.vy = 0 // resting on a roof
+  aircraftModel.place(p)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
@@ -2729,8 +2735,8 @@ if (!carried.scene) {
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
   await stage('Laying out the land…')
   world.weather.update(camera, aircraftModel.root)
-  aircraftModel.illuminate(camera, world.weather, true, true)
   tapePlayers.update(0, tapeFrame, false) // puts the tapes in
+  aircraftModel.illuminate(camera, world.weather, true, true) // and what has come aboard takes the cabin's light
   // The first of the land is the longest of it, so the shaders are built meanwhile.
   await pipeline.prepare(camera, (done) => {
     world.update(camera, initialFocus)

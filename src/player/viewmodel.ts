@@ -553,7 +553,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
         left.dress(a.set(long ? -0.36 : -0.31, -0.53, long ? -0.54 : -0.3)
           .sub(holder.position).applyQuaternion(intoGrip))
       } else for (const [hand, side] of [[right, 1], [left, -1]] as const) {
-        if (shown === 'shovel') a.set(0.4 * side, -0.52, 0.1)
+        // The right arm lies along the shaft, behind the handle.
+        if (shown === 'shovel') a.set(side > 0 ? 0.85 : -0.4, side > 0 ? -0.36 : -0.52, side > 0 ? 0.2 : 0.1)
         else a.set(width * side, over && shown === 'freight' ? -0.2 : -0.315, 0.018)
         a.sub(holder.position).applyQuaternion(intoGrip)
         // A forearm is only so long, and no sleeve is stretched to reach.

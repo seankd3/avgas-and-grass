@@ -819,6 +819,7 @@ export async function onFoot(d: Deps) {
       // The shop tows it to the water or back to the strip, and the pilot rides along.
       d.moved?.()
       phys.syncPlane(true)
+      phys.step(walkStep)
       stand(outsidePose(new T.Vector3()))
       say(d.plane.floats ? 'On floats, afloat off the beach' : 'Back on wheels, on the strip')
     } else if (f.kind === 'lay' || f.kind === 'fire') {
@@ -1711,6 +1712,7 @@ export async function onFoot(d: Deps) {
     step,
     frame,
     viewRig: view.rig,
+    figure: figure.root,
     finishes: { glove: mats.glove, env: mats.env },
     /** The pilot's push on the airplane for one of its physics steps, if they are leaning on it. */
     shove(dt: number) {
@@ -1784,6 +1786,9 @@ export async function onFoot(d: Deps) {
       phys.syncPlane(true)
       // The body stands or stoops at once; the eyes come after it.
       phys.resize(body.crouching)
+      d.root.updateWorldMatrix(true, false)
+      phys.place(d.root.localToWorld(new T.Vector3(...anchors.wayOut[3])).setY(0))
+      phys.step(walkStep) // everything about is where it now stands
       const at = outsidePose(new T.Vector3())
       phys.place(at)
       if (!crouched) phys.resize(body.standing)

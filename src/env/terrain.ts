@@ -53,7 +53,9 @@ export function terrain(
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
   // shadow plumbing. Both render equations are replaced with terrainLighting.
-  const material = new T.MeshLambertMaterial()
+  // At 45 km two depths less than 270 m apart are one and the same, and ten times that on foot. Land is drawn
+  // nearest first, with the skirts of a tile after its face, so on a tie what is there already must stay.
+  const material = new T.MeshLambertMaterial({ depthFunc: T.LessDepth })
   const bed = groundRelief()
   // The crowns of the canopy, the cracks of the ice, then which rock lies where.
   const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])

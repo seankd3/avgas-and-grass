@@ -792,7 +792,9 @@ export function stream(
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
-    const budget = performance.now() + (worker ? 0.8 : 1.6)
+    // In flight a few pieces are owed at a time. After a jump the whole land is, and until it comes far
+    // ranges stand as flat facets, so take in more of what the worker has ready.
+    const budget = performance.now() + (worker ? (pendingTiles > 120 ? 3 : 0.8) : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     low = closeUp(0, height)
     pendingTiles = pendingGroves = 0

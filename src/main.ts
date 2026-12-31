@@ -845,7 +845,8 @@ function standHome() {
   const damage = p.damage = career.damage
   if (!Damage.damaged(damage)) return
   p.damage = structuredClone(damage)
-  for (let i = 0; i < 360 && !p.asleep; i++) p.tick({ ...neutral, rpm: 0, empty: true })
+  const moving = () => Math.max(Math.abs(p.vy), Math.abs(p.rollRate), Math.abs(p.pitchRate)) > 0.02
+  for (let i = 0; i < 360 && (i < 30 || moving()); i++) p.tick({ ...neutral, rpm: 0, empty: true })
   p.damage = damage
   p.impacts.events.length = 0
 }

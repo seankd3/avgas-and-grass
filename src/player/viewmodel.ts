@@ -207,7 +207,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   const belt = pose([0.34, -0.254, -0.137], [-halfPi, -Math.PI, 0])
   const refill = pose([-0.21, -0.34, 0.058], [1.2, -0.174, 0.38])
   const loaderOffset = new T.Vector3(0, 0.035, -0.06).applyEuler(new T.Euler(...refill.rot))
-  const reaching = pose([0.12, -0.2, -0.36], [0.56, -0.06, 1.86])
+  const reaching = pose([0.13, -0.17, -0.46], [0.56, -0.06, 1.86])
   const rest = pose([0.22, -0.5, -0.3], [0.6, 0.4, -0.3])
 
   // Springs.

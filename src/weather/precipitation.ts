@@ -133,7 +133,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
   const splash = splashes(scene, land, incident)
   const layers = softLayers(scene)
   layers.add(particles)
-  let last = -1
+  let last = -1, airplane: T.Object3D | undefined
   const update = (camera: T.Camera) => {
     weather.shelters.update(camera.position)
     const { rain, snow } = weather.sample(camera.position)
@@ -142,7 +142,8 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
     particles.visible = amount > 0.002
     const dt = last < 0 ? 0 : weather.time - last
     last = weather.time
-    airplaneSnow.update(weather, dt)
+    airplane ??= scene.children.find(o => o.userData.aircraft)
+    if (airplane) airplaneSnow.update(weather, !!weather.shelters.at(airplane.position), dt)
     const frozen = snow / Math.max(0.001, amount)
     fallen.x += dt * (1 - frozen)
     fallen.y += dt * frozen

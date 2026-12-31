@@ -156,16 +156,16 @@ type Fallen = { lying: { x: number }; slush: number; speed: number }
 export class Load {
   readonly uniform = { value: 0 }
   private ground = NaN
-  update({ lying: { x: ground }, slush, speed }: Fallen, dt: number) {
-    const still = 1 - smooth(3, 15, speed), was = this.ground
+  update({ lying: { x: ground }, slush, speed }: Fallen, roofed: boolean, dt: number) {
+    const still = 1 - smooth(3, 15, speed), caught = roofed ? 0 : still, was = this.ground
     let load = this.uniform.value
-    // Whatever came down on the ground, over a minute or a night, came down on the airplane beside it.
-    // What thaws there thaws here.
-    if (ground > (was >= 0 ? was : 0)) load += still * (ground - (was >= 0 ? was : 0))
+    // Whatever came down on the ground, over a minute or a night, came down on the airplane beside it,
+    // unless it stood under a roof. What thaws there thaws here.
+    if (ground > (was >= 0 ? was : 0)) load += caught * (ground - (was >= 0 ? was : 0))
     else if (ground < was) load *= ground / was
     this.ground = ground
     // Snow still falling dusts it before there is any depth to measure.
-    load += Math.max(0, 0.014 * slush * still - load) * (1 - Math.exp(-dt / 6))
+    load += Math.max(0, 0.014 * slush * caught - load) * (1 - Math.exp(-dt / 6))
     this.uniform.value = load * Math.exp((-dt * (1 - still)) / 2.5)
   }
 }
@@ -189,7 +189,6 @@ const loadOnto = /* glsl */ `
       float lump=.6*textureLod(wxField,st*.61,0.).b+.4*textureLod(wxField,st*3.3,0.).b;
       // Smooth paint sheds what lies steep, however much falls.
       wxPowder=snowCap(wxUp.y,min(wxLoad,.045),.5+1.5*(lump-.5));
-      if(wxPowder>0.) wxPowder*=1.-wxRoofed(cameraPosition+wxRay);
       // Thin at its edges, where the paint shows through, and duller there than in the middle.
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.9)*(.86+.28*lump),wxPowder);
       roughnessFactor=mix(roughnessFactor,.88,wxPowder);

@@ -102,8 +102,9 @@ it('compiles every plant, log and rock with the weather, and gives them the one 
 })
 
 it('snows on the airplane while it stands, blows it clean on the roll and thaws it with the ground', () => {
+  let roofed = false
   const load = new Load(), air = { lying: { x: 0 }, slush: 0, speed: 0 }, run = (seconds: number) => {
-    for (let i = 0; i < seconds * 60; i++) load.update(air, 1 / 60)
+    for (let i = 0; i < seconds * 60; i++) load.update(air, roofed, 1 / 60)
   }
   run(1)
   expect(load.uniform.value).toBe(0)
@@ -127,6 +128,25 @@ it('snows on the airplane while it stands, blows it clean on the roll and thaws 
   air.slush = 1
   run(30)
   expect(load.uniform.value).toBeGreaterThan(0.01)
+})
+
+it('keeps the airplane bare through a storm in the hangar, and as it was when it came in', () => {
+  const load = new Load(), air = { lying: { x: 0.05 }, slush: 1, speed: 0 }
+  const run = (roofed: boolean) => { for (let i = 0; i < 600; i++) load.update(air, roofed, 1 / 60) }
+  run(true)
+  air.lying.x = 0.2
+  run(true)
+  expect(load.uniform.value).toBe(0)
+  // Out on the ramp it takes only what falls from then on.
+  air.slush = 0
+  run(false)
+  expect(load.uniform.value).toBe(0)
+  air.lying.x = 0.25
+  run(false)
+  expect(load.uniform.value).toBeCloseTo(0.05)
+  air.lying.x = 0.4
+  run(true)
+  expect(load.uniform.value).toBeCloseTo(0.05)
 })
 
 it('keeps the snow on every paint made from an outer paint', () => {

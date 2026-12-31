@@ -91,8 +91,10 @@ export type Carriage = {
   /** How far the ground under it climbs to the right and ahead, less how far the body tips with it. */
   side: number
   rise: number
+  /** How steeply the body is tipped uphill, as a slope. The legs under it still stand straight up. */
+  climb: number
 }
-export const carriage = (): Carriage => ({ low: 0, keen: 0, look: 0, side: 0, rise: 0 })
+export const carriage = (): Carriage => ({ low: 0, keen: 0, look: 0, side: 0, rise: 0, climb: 0 })
 
 export type Skeleton = ReturnType<typeof skeleton>
 export function skeleton(species: Mammal, frame: Frame) {
@@ -145,7 +147,9 @@ export function skeleton(species: Mammal, frame: Frame) {
     // The trunk rides on the hips. Standing up, the whole of it swings back over them.
     const pitch = -up * 1.24 + gallop * Math.sin(a + 0.3) * 0.1
     const roll = sway * (bear ? 0.068 : 0.045)
-    turn(H, identity, 0, ...hips, 0.03 * unit * sway, hips[0] + bob + breath * 0.004 * unit, hips[1], pitch - gallop * 0.05 * Math.sin(a + 1.2), 0.03 * sway, roll,
+    // On a hill the weight stays over the feet: the trunk moves uphill of them, and so nearer the ground.
+    const uphill = hips[0] * 0.85 * how.climb * (1 - fall), squat = hips[0] * (Math.hypot(1, 0.6 * how.climb) - 1) * (1 - fall)
+    turn(H, identity, 0, ...hips, 0.03 * unit * sway, hips[0] - squat + bob + breath * 0.004 * unit, hips[1] + uphill, pitch - gallop * 0.05 * Math.sin(a + 1.2), 0.03 * sway, roll,
       shape.trunk * (1 + 0.006 * breath), shape.trunk, 1)
     turn(C, H, 0, ...chest, 0, ...chest, gallop * 0.09 * Math.sin(a + 1.4) + dip * how.low + 0.04 * how.rise * how.low, -0.05 * sway, -1.5 * roll, 1 + 0.01 * breath)
 
@@ -153,7 +157,7 @@ export function skeleton(species: Mammal, frame: Frame) {
     const bite = how.low * live * (0.05 * Math.sin(time * 5.2 + b.nerve * 9) * (0.6 + 0.4 * Math.sin(time * 0.9 + b.nerve * 4)))
     const nod = gait * (0.045 * (1 - gallop) * Math.sin(a * 2 - 0.55) - 0.05 * gallop * Math.sin(a - 0.23)) * slow
     const sweep = how.low * live * 0.3 * Math.sin(time * 0.37 + b.nerve * 11)
-    const curve = bend * how.low + nod + 0.02 * breath * (1 - how.low) - 0.3 * how.keen + (charge ? 0.24 : 0) + up * 0.75 + (b.action === 'search' ? 0.4 : 0) + 0.35 * fall
+    const curve = bend * how.low * (1 - 0.7 * squat / hips[0]) + nod + 0.02 * breath * (1 - how.low) - 0.3 * how.keen + (charge ? 0.24 : 0) + up * 0.75 + (b.action === 'search' ? 0.4 : 0) + 0.35 * fall
     turn(N, C, 0, ...neck, 0, neck[0] - 0.8 * stretch * how.low, neck[1] + 0.6 * stretch * how.low, curve * 0.5, 0.35 * how.look + 0.5 * sweep, -0.5 * roll, shape.neck, 1, 1)
     turn(P, N, 0, ...nape, 0, ...nape, curve * 0.5, 0.3 * how.look + 0.5 * sweep, 0, shape.neck, 1, 1)
     const level = (feed.face - face - bend - dip) * how.low + 0.24 * how.keen - 0.8 * nod + bite + up * 0.3 - (charge ? 0.1 : 0) - 0.1 * fall

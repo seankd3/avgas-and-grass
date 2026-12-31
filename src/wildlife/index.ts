@@ -430,6 +430,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
       // The body follows the slope up and down hill, and the legs take up most of one across it.
       how.side = (right - Math.tan(lean * 0.3)) * (1 - fall)
       how.rise = 0
+      how.climb = clamp(ahead, -0.8, 0.8)
       angles.set(-Math.atan(ahead), yaw, lean * (0.3 + 0.7 * fall) + fall * 1.54)
       at.copy(p)
       at.y += fall * frame.girth * scale

@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { altitude, apron, localPoint, noise, outposts, random, smooth, strips } from '../land'
 import type { Season } from '../wilderness/seasons'
+import { felling } from './felling'
+import { turf } from './turf'
 import { buryShader, tipSnow, trodLib, trodUniforms } from './snowCover'
 
 /** Metres that a full channel of a tip's offset from its foot holds. */
@@ -132,12 +134,17 @@ export function shoulders(scene: T.Scene) {
         }
       }
     })
+  const sod = turf(scene), mown = strips.filter(s => !s.staked && s.surface === 'grass'), felled = felling(scene)
   const update = (p: T.Vector3) => {
     for (const plot of plots) plot(p)
+    if (buried) sod.hide()
+    else sod.update(p, mown)
+    felled(p)
   }
   const season = (s: Season) => {
     buried = s.frozenLakes
     material.color.setHex(s.foliageTint)
+    sod.material.color.setHex(s.foliageTint)
     for (const mesh of meshes) {
       if (buried) mesh.visible = false
       if (mesh.material instanceof T.MeshLambertMaterial) mesh.material.color.setHex(s.foliageTint)

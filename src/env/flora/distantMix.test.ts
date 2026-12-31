@@ -5,7 +5,7 @@ import { distantRoots } from '../treeline'
 import { distantCrown, groveSite } from './distantMix'
 
 const site: Ecology = {
-  canopy: 0.8, burn: 0, high: 0, blackSpruce: 0.5, birch: 0.1, aspen: 0.2, balsamPoplar: 0.3, willow: 0, alder: 0,
+  canopy: 0.8, burn: 0, high: 0, blackSpruce: 0.5, birch: 0.1, aspen: 0.2, balsamPoplar: 0.3, willow: 0, alder: 0, grown: 1,
 }
 
 it('preserves the chosen grove, vigour, slope and canopy lift in the existing Float32 slot', () => {

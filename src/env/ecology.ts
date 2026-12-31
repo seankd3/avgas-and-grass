@@ -1,5 +1,5 @@
 import * as land from '../land'
-import { altitude, approach, apron, bank, barren, clamp, noise, smooth } from '../land'
+import { altitude, approachGap, apron, bank, barren, clamp, noise, smooth } from '../land'
 import { townGap } from '../clearings'
 import { wayGap } from '../worldsim'
 
@@ -9,6 +9,8 @@ export type Ecology = {
   canopy: number
   /** Potential cover cut back for a flight path. Used only for ground colour. */
   clearing?: number
+  /** How tall trees stand against a grown wood, 0 to 1. They come back first at the edge of a clearing. */
+  grown: number
   burn: number
   high: number
   blackSpruce: number
@@ -21,7 +23,7 @@ export type Ecology = {
 
 // A baked watershed supplies absolute species densities. Convert tree
 // densities to conditional weights once here. White spruce takes the rest.
-type Watershed = Omit<Ecology, 'high' | 'burn'> & { whiteSpruce: number; burnAge: number }
+type Watershed = Omit<Ecology, 'high' | 'burn' | 'grown'> & { whiteSpruce: number; burnAge: number; permafrost: number }
 const { ecology: simulated } = land as typeof land & {
   ecology?: (x: number, z: number) => Watershed | undefined
 }
@@ -61,7 +63,9 @@ export function ecology(
   slope = 0,
   south = 0,
 ): Ecology {
-  const cleared = approach(x, z)
+  const gap = approachGap(x, z), cleared = gap < 0
+  // A belt of saplings, broad in some places and thin in others, steps up to the old trees.
+  const grown = gap < 70 ? 0.15 + 0.85 * smooth(-4, 16 + 48 * noise(x / 33 + 5, z / 37), gap) : 1
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
     : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))
@@ -73,15 +77,19 @@ export function ecology(
     const weight = trees > 0 ? 1 / trees : 0
     const brush = suitable / Math.max(1, sim.willow + sim.alder)
     const { canopy } = sim, high = exposure(y + 90 * (noise(x / 205 + 3, z / 173) - 0.5), z)
+    // Birch seeds itself into open soil sooner than anything else that grows here.
+    const pioneers = 0.62 * (1 - grown) * (1 - high) * (1 - sim.permafrost)
     return {
       canopy: canopy * suitable,
       clearing: cleared ? canopy * habitat : 0,
+      grown,
       high,
-      burn: 1 - smooth(4, 40, sim.burnAge),
-      blackSpruce: sim.blackSpruce * weight,
-      birch: sim.birch * weight,
-      aspen: sim.aspen * weight,
-      balsamPoplar: sim.balsamPoplar * weight,
+      // No fire has been through since the ground was cleared.
+      burn: grown * (1 - smooth(4, 40, sim.burnAge)),
+      blackSpruce: sim.blackSpruce * weight * (1 - pioneers),
+      birch: sim.birch * weight * (1 - pioneers) + pioneers,
+      aspen: sim.aspen * weight * (1 - pioneers),
+      balsamPoplar: sim.balsamPoplar * weight * (1 - pioneers),
       willow: sim.willow * brush,
       alder: sim.alder * brush,
     }
@@ -113,6 +121,7 @@ export function ecology(
   return {
     canopy: cleared ? 0 : canopy,
     clearing: cleared ? canopy : 0,
+    grown,
     high,
     burn,
     aspen,

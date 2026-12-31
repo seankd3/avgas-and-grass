@@ -49,7 +49,7 @@ export function sampleStem(
               ? species.black
               : species.white
   const mature = kind === species.white ? 25 : kind === species.black ? 16 : 20
-  const h = mature * (0.52 + 0.56 * rng()) * (1 - site.high * 0.54) * (0.68 + 0.4 * young)
+  const h = mature * (0.52 + 0.56 * rng()) * (1 - site.high * 0.54) * (0.68 + 0.4 * young) * site.grown
   const width = h * kind.width * (1.01 + rng() * 0.49)
   const w = kind === species.snag ? 0.025 * h : Math.min(width * 0.44, h * 0.15)
   // Animals went round the big trees, and wore away what tried to grow in the way.

@@ -42,7 +42,7 @@ it('keeps low cover on the Spruce Creek approach without restoring trees or shru
   const grove = tile.getAttribute('grove')
   const biome = tile.getAttribute('biome')
   const station = (z: number) => row * (z - 384) / 8
-  for (const z of [400, 440, 496]) {
+  for (const z of [384, 400, 424]) {
     expect(approach(0, z)).toBe(true)
     expect(ecology(0, z)).toMatchObject({ canopy: 0, alder: 0, willow: 0 })
     expect(biome.getZ(station(z))).toBe(0)

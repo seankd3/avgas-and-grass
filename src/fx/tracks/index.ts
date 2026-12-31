@@ -171,8 +171,8 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
       mark.depth = Math.min(deepest, mark.depth + 0.05)
       if (fresh && p.groundSpeed + Math.abs(p.vy) > 4) {
         // It digs in the way it was going.
-        const way = Math.atan2(p.vx, p.vz), long = 0.3 + clamp(p.groundSpeed / 25) * 0.6
-        store.add(x - Math.sin(way) * 0.2, z - Math.cos(way) * 0.2, way, long, { ...mark, width: 0.4 + width, depth: mark.depth + 0.05 }, 'gouge')
+        const way = Math.atan2(p.vx, p.vz), long = 0.4 + 1.2 * clamp(p.groundSpeed / 25)
+        store.add(x - Math.sin(way) * 0.2, z - Math.cos(way) * 0.2, way, long, { ...mark, width: 0.2 + width, depth: mark.depth + 0.05 }, 'gouge')
       }
       store.roll('hull ' + name, p.time, x, y, z, { ...mark, width }, 'gouge')
     }

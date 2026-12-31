@@ -13,7 +13,7 @@ import { Exposure, type Air } from './exposure'
 import { press } from '../../sim/soft'
 import { corner, maskUv, trackMask } from './mask'
 import { fragmentShader, full, rings, size, stamp, trackUniforms, trenches, vertexShader } from './shader'
-import { capacity, cellCapacity, moved, Store, type Press } from './store'
+import { capacity, cellCapacity, moved, shapes, Store, type Press } from './store'
 import { wornTrails } from './worn'
 import { pack, Trails } from '../../wildlife/trails'
 
@@ -30,7 +30,7 @@ const all = (s: Store) => [...s.cells.values()].flat()
 
 // The stamp is written in scalars so this runs the text that the GPU compiles.
 const paint = new Function('u', 'v', 'len', 'width', 'depth', 'shape', 'rim', 'snow', 'tone', 'texel', 'smoothstep', 'east', 'south',
-  `const { abs, max, min, sqrt, sin } = Math, clamp = (x, a, b) => min(b, max(a, x)), seed = 0; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
+  `const { abs, max, min, sqrt, sin, floor } = Math, clamp = (x, a, b) => min(b, max(a, x)), seed = 0; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
 /** A stand-in for the GPU: clears and blends into one array for each ring. */
 function screen() {
   const layers = rings.map(() => new Map<number, number[]>())
@@ -145,6 +145,16 @@ describe('the mask', () => {
     mask.update(eye, 2, 0)
     expect(trenches.cells.map(String).sort()).toEqual(expect.arrayContaining(cells))
     mask.dispose()
+  })
+
+  it('breaks torn ground without a seam, and over again every 64 m', () => {
+    const at = (x: number, z: number) => paint(1, 0.2, 2, 0.6, 0.2, shapes.indexOf('gouge'), 0.3, 1, 0, 1 / 128, (a: number, b: number, t: number) => smooth(a, b, t), x, z) as number[]
+    for (let k = 0; k < 400; k++) {
+      // Straight across the corners and edges of the noise's own squares.
+      const x = Math.round(k * 0.37 * 26) / 26, z = k * 0.113
+      at(x - 1e-7, z).forEach((v, c) => expect(Math.abs(v - at(x + 1e-7, z)[c])).toBeLessThan(1e-3))
+      at(x, z).forEach((v, c) => expect(at(x + 64, z - 64)[c]).toBeCloseTo(v, 6))
+    }
   })
 
   it('tears ragged ground open the same way however long the furrow grows', () => {

@@ -45,6 +45,29 @@ export const trenches = { cells: [] as readonly (readonly [x: number, z: number]
 
 const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
 
+/** Declares `name`: smooth noise from -1 to 1 with `per` lumps to the metre, over again every 64 m. Written out, as the stamp may only hold scalars. */
+const lumps = (name: string, per: number) => {
+  const n = glsl(per), wrap = glsl(64 * per)
+  // Whole numbers throughout, so squares that share a corner agree on it exactly.
+  const left = (x: string, by: string) => `${x} -= ${by}*floor((${x}+.5)/${by});`
+  const corner = (id: string, di: number, dj: number) => {
+    const at = name + id
+    return /* glsl */ `
+    float ${at}J = ${name}J+${dj}.; ${left(at + 'J', wrap)} ${left(at + 'J', '289.')}
+    float ${at} = ${name}I+${di}.; ${left(at, wrap)} ${left(at, '289.')}
+    ${at} = (34.*${at}+1.)*${at}; ${left(at, '289.')}
+    ${at} += ${at}J;
+    ${at} = (34.*${at}+1.)*${at}; ${left(at, '289.')}
+    ${at} /= 288.;`
+  }
+  return /* glsl */ `
+    float ${name}I = floor(east*${n});
+    float ${name}J = floor(south*${n});
+    float ${name}U = smoothstep(0.,1.,east*${n}-${name}I);
+    float ${name}V = smoothstep(0.,1.,south*${n}-${name}J);${corner('A', 0, 0)}${corner('B', 1, 0)}${corner('C', 0, 1)}${corner('D', 1, 1)}
+    float ${name} = 2.*((${name}A*(1.-${name}U)+${name}B*${name}U)*(1.-${name}V)+(${name}C*(1.-${name}U)+${name}D*${name}U)*${name}V)-1.;`
+}
+
 /**
  * One mark at one texel. `u` runs along it from its start and `v` across, in
  * metres. Only scalars, so the tests can run this same text. `seed` is its own for each mark, and
@@ -104,22 +127,20 @@ export const stamp = /* glsl */ `
   }else{
     // Torn open by metal and tube. The ground breaks where it is weak and not where the mark ends,
     // so a pit and the furrow that leaves it tear as one, and growing longer moves nothing.
-    float ex = east*.09817477;
-    float ez = south*.09817477;
-    float bx = ex+.009*sin(ez*83.+ex*31.);
-    float bz = ez+.009*sin(ex*71.-ez*37.);
-    float broad = .5*(sin(bx*103.+bz*38.)+sin(bz*117.-bx*45.+1.7));
-    float clod = sin(bx*283.+bz*121.)*sin(bz*311.-bx*97.)+.5*sin(bx*419.-bz*233.+4.*broad);
-    float bits = (1.-smoothstep(.03,.07,texel))*sin(bx*811.+bz*367.+2.*clod)*sin(bz*739.-bx*401.+3.*broad);
+    ${lumps('broad', 2)}
+    ${lumps('clod', 5)}
+    ${lumps('bits', 13)}
+    // Only the finer squares can show the small ones.
+    bits *= 1.-smoothstep(.03,.07,texel);
     float beyond = max(0.,max(-u,u-len));
     float from = sqrt(beyond*beyond+v*v)/reach;
-    outside = reach*(from-.8+.24*broad+.13*clod)+.018*bits;
+    outside = reach*(from-.8+.36*broad+.24*clod)+.03*bits;
     // Deepest along the middle, with clods lying where they fell back in.
-    hold = clamp(1.05-.75*from*from+.12*broad+.14*clod+.1*bits,.12,1.);
+    hold = clamp(1.05-.75*from*from+.2*broad+.26*clod+.16*bits,.12,1.);
     wall = max(.3*reach,texel*.75);
     // The rest lies about it in lumps, thickest at the edge.
     float thrown = smoothstep(0.,.05+.12*reach,outside)*(1.-smoothstep(.1*reach,.75*reach+.08,outside));
-    heap = thrown*max(0.,.16+.3*broad+.3*clod+.22*bits);
+    heap = thrown*max(0.,.16+.4*broad+.5*clod+.35*bits);
     even = 0.;
   }
   float press = hold*(1.-smoothstep(-.5*wall,.5*wall,outside));

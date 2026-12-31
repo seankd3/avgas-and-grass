@@ -9,7 +9,7 @@ import { pool } from './particles'
 
 /** Puffs alive at once. Each is large, so a whiteout is a dozen of them deep, not hundreds. */
 const count = 150
-const white = new T.Color(0.84, 0.9, 0.96)
+const white = new T.Color(0.82, 0.89, 0.97)
 
 /** How much powder the propeller can lift from the ground around it, 0 to 1. Wet snow stays put. */
 export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp))
@@ -67,7 +67,7 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         toward=vec3(dot(beam.xy,across),dot(beam.xy,along),beam.z);
         airLight(p,1.6);
         // The side towards the sun shades the rest of the cloud, and its own shadow is blue with sky.
-        vSun*=mix(.3,1.,smoothstep(-4.,3.,dot(p-heart,airDir)));
+        vSun*=mix(.25,1.,smoothstep(-4.,3.,dot(p-heart,airDir)));
         gl_Position=projectionMatrix*mvPosition;
       }`,
     fragmentShader: /* glsl */ `
@@ -87,7 +87,7 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         if(useSceneDepth>.5) a*=smoothstep(0.,.45*size,sceneZ()-vDepth);
         if(a<.004) discard;
         // Snow sends on nearly all the light it gets, so even the shaded side of the cloud is pale.
-        float sun=clamp(.6+.3*dot(xy,toward.xy)+.12*toward.z+1.6*(n-texture2D(field,from.xy+.04*toward.xy).r),.2,1.);
+        float sun=clamp(.42+.28*dot(xy,toward.xy)+.12*toward.z+1.6*(n-texture2D(field,from.xy+.04*toward.xy).r),.08,1.);
         vec3 lit=${`vec3(${white.toArray().join(',')})`}*(vSun*sun+mix(vBelow,vAbove,.62+.22*xy.y+.3*(fine-.5)));
         gl_FragColor=develop(lit*vHaze.a+vHaze.rgb,min(a,1.));
         #include <colorspace_fragment>

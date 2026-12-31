@@ -2,7 +2,6 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude } from '../land'
 import { signedInland } from '../worldsim'
-import { bank } from '../land'
 import { createFlocks, openGround, settleFlock, type Pose } from './flocks'
 
 const all: ReturnType<typeof settleFlock> = []
@@ -37,7 +36,6 @@ function stage(find: (f: (typeof all)[number]) => boolean, fps = 30) {
 
 it('finds open ground for as many flocks as before', () => {
   const count = (kind: string) => all.filter((f) => f.kind === kind && !f.passing)
-  console.log(['gull', 'goose', 'crane'].map((k) => `${k} ${count(k).length} of ${(count(k).reduce((n, f) => n + f.birds.length, 0) / count(k).length).toFixed(1)}, shore ${count(k).slice(0, 12).map((f) => bank(f.homeX, f.homeZ).toFixed(0))}`).join('\n'))
   for (const kind of ['gull', 'goose', 'crane']) expect(count(kind).length, kind).toBeGreaterThan(8)
 })
 

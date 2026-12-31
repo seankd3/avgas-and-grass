@@ -61,7 +61,7 @@ export const looks: Record<Bird, Look> = {
     body: [[-1.0, 0.02, 0.03, 0.03], [-0.75, 0.01, 0.17, 0.16], [-0.2, -0.03, 0.29, 0.31], [0.3, -0.03, 0.3, 0.32], [0.65, 0.01, 0.22, 0.23], [0.9, 0.05, 0.18, 0.18], [1.05, 0.05, 0.14, 0.135], [1.14, 0.035, 0.05, 0.05]],
     head: { z: 0.95, y: 0.05, r: 0.17 }, bill: { long: 0.24, deep: 0.05, color: 0xcfa03a, hook: 0.03 }, tips: pointed, chord: 0.78,
     tail: { long: 1.45, wide: 0.42, fork: 0 }, legs: { color: 0xc08a7c, trail: 0, long: 0.55 }, neck: 0.5, scales: 0.1, vanes: 0.22,
-    back: 0x9f9a93, wing: 0x9f9a93, quill: 0x87827b, tail_: 0xe8e8e4, belly: 0xe8e8e4, crown: 0xe8e8e4,
+    back: 0x9b9a96, wing: 0x9b9a96, quill: 0x83827f, tail_: 0xe8e8e4, belly: 0xe8e8e4, crown: 0xe8e8e4,
     mark: (p, n, c) => mix(c, 0xe8e8e4, Math.max(smooth(0.1, -0.2, n.y), smooth(0.45, 0.6, p.z), smooth(-0.65, -0.75, p.z))),
   },
   duck: mallard,
@@ -275,12 +275,14 @@ function trunk(bird: Plumage, kind: Bird, stance: Stance, fine: boolean) {
   }
   return stance === 'fly' ? { y: look.head.y, z: end[0], down: 0 } : { ...center[rows], down: Math.atan2(-bent[rows].y, bent[rows].z) }
 }
-function face(bird: Plumage, { bill: { long, deep, color, hook = 0 }, head, iris, crown }: Look, { y, z, down }: Spot & { down: number }, fine: boolean) {
+function face(bird: Plumage, { bill: { long, deep, color, hook = 0 }, head, iris, crown, body }: Look, { y, z, down }: Spot & { down: number }, fine: boolean) {
+  const end = body[body.length - 1][0]
   const sin = Math.sin(down), cos = Math.cos(down), at = (u: number, v: number, x = 0): Point => [x, y + v * cos - u * sin, z + u * cos + v * sin]
   bird.sweep([at(-0.09, -0.01), at(long * 0.45, 0), at(long * 0.85, -deep * 0.35), at(long, -deep * 0.3 - hook)], [deep * 1.25, deep, deep * (hook > 0.1 ? 0.75 : 0.5), deep * 0.08], color, 0, 0.2, undefined, fine ? 8 : 4, fine ? 9 : 3)
   if (fine) for (const d of [-1, 1]) {
     // Set into the side of the face, under a slight brow.
-    const { r } = head, out = d * r * 0.83, back = -Math.max(0.06, r * 0.55), high = r * 0.24
+    const { r } = head, back = -Math.max(0.06, r * 0.55), high = r * 0.24, after = body.findIndex(([along]) => along > end + back), [near, , narrow] = body[after], [far, , wide] = body[after - 1]
+    const out = d * 0.9 * (wide + ((narrow - wide) * (end + back - far)) / (near - far))
     if (iris) bird.oval(at(back, high, out), [r * 0.13, r * 0.155, r * 0.155], iris, down, 0, 1, [9, 6])
     bird.oval(at(back, high, out * (iris ? 1.055 : 1)), iris ? [r * 0.1, r * 0.085, r * 0.085] : [r * 0.13, r * 0.145, r * 0.145], 0x070605, down, 0, 1, [8, 5])
     bird.oval(at(back + r * 0.02, high + r * 0.17, out * 0.93), [r * 0.19, r * 0.09, r * 0.3], shaded(crown, 0.86), 0.12 + down, 0, 0, [8, 5])

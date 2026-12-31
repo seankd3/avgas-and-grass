@@ -158,7 +158,7 @@ export function settleFlock(i: number, j: number, land: Land): Flock[] {
     if (ecology(x, z).canopy > 0.22) continue
     const town = townGap(x, z)
     if (y < 4 && shore < 16 || town > 4 && town < 60) {
-      if (roll > 0.75 || ground(x, z) === undefined) continue
+      if (roll > 0.55 || ground(x, z) === undefined) continue
       // Geese and cranes come down on the same bars as the gulls, but keep away from houses.
       if (wanted > 0.45 || town < 200) add('gull', between(6, 16), x, z, 1.1, ground, 22, false, along)
       else if (wanted < 0.3) add('goose', between(9, 26), x, z, 1.9, ground, 55, false, along)

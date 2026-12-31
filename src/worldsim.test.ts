@@ -26,13 +26,17 @@ it('leaves no hump of rock for a steep stream to be drawn over', () => {
 })
 
 it('lets a river cross its beach into the sea', () => {
-  // The river by Spruce Creek, from its last reach out to the edge of the water.
-  for (let x = -210; ; x -= 5) {
-    const across = [-40, -30, -20, -10, 0, 10, 20].map(z => [x, -460 + z] as const).filter(([u, v]) => bank(u, v) > 3)
-    if (!across.length) break
-    expect(x).toBeGreaterThan(-260)
-    if (across.length === 7) expect(Math.max(...across.map(([u, v]) => inland(u, v))), `${x}`).toBeGreaterThan(0)
+  // From the last reach of the river by Spruce Creek, straight down to the edge of the sea.
+  let x = -210, z = -460, steps = 0
+  for (; bank(x, z) > 4; steps++) {
+    expect(steps).toBeLessThan(12)
+    const wet = [-8, -4, 0, 4, 8].flatMap(j => [-8, -4, 0, 4, 8].map(i => inland(x + i, z + j)))
+    expect(Math.max(...wet), `${x} ${z}`).toBeGreaterThan(0)
+    const dx = bank(x + 6, z) - bank(x - 6, z), dz = bank(x, z + 6) - bank(x, z - 6), l = Math.hypot(dx, dz)
+    x -= 4 * dx / l
+    z -= 4 * dz / l
   }
+  expect(steps).toBeGreaterThan(2)
 })
 
 it('settles streams alike whichever squares are held, so land made by two threads meets', async () => {

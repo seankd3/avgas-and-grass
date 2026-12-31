@@ -259,7 +259,7 @@ export const fragmentShader = /* glsl */ `
     float film = wet*wet*(1.-smoothstep(.0,.5,frozen));
     vec3 normal = normalize(mix(relief,vec3(0.,1.,0.),.62*film));
     float glancing = clamp(dot(normal,view),0.,1.);
-    float gloss = film*(.022+.35*pow(1.-glancing,5.));
+    float gloss = film*(.022+.13*pow(1.-glancing,5.));
     float alignment = clamp(dot(reflect(-view,normal),sun),0.,1.);
     float shine = pow(alignment,92.)*beam*smoothstep(0.,.12,sun.y)*smoothstep(0.,.2,glancing);
     vec3 light = vec3(.28,.36,.45)+shine*vec3(2.6,2.25,1.8);
@@ -601,10 +601,9 @@ export const fragmentShader = /* glsl */ `
     // exact dielectric Fresnel can taper cleanly over shallow shorelines.
     vec3 transmitted = refract(-view,n,1./1.333);
     float path = depth / max(.4,-transmitted.y);
-    // A narrow, sheltered channel cannot reflect the open sea mirror
-    // across its whole width. Leave the shallows bed-dominated.
+    // The banks of a narrow channel hide some of the sky from its shallows.
     float creek = tributary*(1.-smoothstep(.4,1.4,depth));
-    float openWater = 1.-creek*(.82-.32*smoothstep(0.,.4,depth));
+    float openWater = 1.-creek*(.45-.20*smoothstep(0.,.4,depth));
     // The waves too small to see still scatter what the water mirrors. A slick
     // or a lee keeps a third of the slope of the water the wind has reached.
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));

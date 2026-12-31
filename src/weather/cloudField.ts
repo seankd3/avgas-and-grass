@@ -15,7 +15,7 @@ const period = 10085
 let cells: Uint8Array | undefined
 export function cloudCells() {
   if (cells) return cells
-  const rng = random(4218), field = new Float32Array(size * size)
+  const rng = random(4218), field = new Float32Array(size * size), groups = new Float32Array(size * size)
   for (let n = 8; n <= size; n *= 2) {
     const grid = Float32Array.from({ length: n * n }, rng), amplitude = 0.41 * (8 / n) ** 0.72
     for (let y = 0; y < size; y++) {
@@ -26,8 +26,10 @@ export function cloudCells() {
         field[y * size + x] += (blend(blend(grid[a + i], grid[a + j], fx), blend(grid[b + i], grid[b + j], fx), fy) - 0.5) * amplitude
       }
     }
+    // Groups are whole clouds. Anything finer in a flat field would run through them as pleats.
+    if (n === 32) groups.set(field)
   }
-  const order = Uint32Array.from(field, (_, i) => i).sort((a, b) => field[a] - field[b])
+  const order = Uint32Array.from(groups, (_, i) => i).sort((a, b) => groups[a] - groups[b])
   cells = new Uint8Array(size * size * 2)
   order.forEach((at, i) => {
     cells![2 * at] = (256 * i) / order.length
@@ -67,23 +69,22 @@ export const showerShare = (rank: number) => 0.6 + 0.4 * smooth(0.3, 0.8, rank)
 function cumulus(x: number, y: number, z: number, h: number, rank: number, cover: number) {
   const tower = smooth(0.72, 0.96, rank)
   const body = 1.5 * (rank - 1 + cover) + 0.25 * smooth(-0.04, 0.24, cover) - blend(0.34, 0.6, tower) * h * h - 0.16 * (1 - tower) * h
-  const solid = blend(0.42, 0.54, tower), erode = blend(0.5, 0.26, tower)
-  if (body < -(solid + erode + 0.17) * 0.46) return 0
-  const twist = cloudGrain((x + y * 0.63) / 1350, (z - y * 0.47) / 1350) - 0.5
+  const solid = blend(0.42, 0.54, tower), erode = blend(0.44, 0.32, tower)
+  if (body < -0.24) return 0
+  const twist = cloudGrain((x + y * 0.63) / 5400, (z - y * 0.47) / 5400) - 0.5
   const px = x / 4740 + 0.036 * twist, py = y / 4740 - 0.016 * twist, pz = z / 4740 + 0.024 * twist
-  const qx = pz * 3.17 + 0.17, qy = px * 3.17 + 0.39, qz = py * 3.17 + 0.58
-  let density = body + solid * (billowAt(px, py, pz) - 0.54)
-  const lobe = billowAt(qx, qy, qz) - 0.54
-  density += erode * lobe * (lobe > 0 ? smooth(-0.06, 0.2, density) : 1)
-  if (density < -0.0782) return 0
-  const floret = billowAt(qy * 3.64, qz * 3.64, qx * 3.64) - 0.54
-  density += 0.17 * floret * (floret > 0 ? smooth(-0.07, 0.07, density) : 1)
+  const crown = billowAt(px, py, pz, 1.1) - 0.5
+  const broad = body + solid * crown * (crown > 0 ? smooth(-0.26, 0.06, body) : 1) -
+    1.1 * (1 - smooth(0, 0.17, h - 0.2 * Math.max(0, twist + 0.12))) - 0.9 * smooth(blend(0.62, 0.84, tower), 1, h)
+  if (broad < -0.2) return 0
+  const qx = pz * 3.17 + 0.17 + 0.1 * crown, qy = px * 3.17 + 0.39 - 0.08 * crown, qz = py * 3.17 + 0.58 + 0.06 * crown
+  const lobe = billowAt(qx, qy, qz, 0.5) - 0.54
+  let density = broad + erode * lobe * (lobe > 0 ? smooth(-0.05, 0.16, broad) : 1)
+  if (density < -0.14) return 0
+  const floret = billowAt(qy * 3.64 + 0.1 * lobe, qz * 3.64 - 0.06 * lobe, qx * 3.64 + 0.08 * lobe, 0.3) - 0.54
+  density += 0.3 * floret * (floret > 0 ? smooth(-0.08, 0.04, density) : 1)
   if (density <= 0) return 0
-  const shell = 1 - smooth(0.16, 0.3, density)
-  if (shell > 0)
-    density -= 0.21 * shell * Math.max(0, 0.62 - billowAt(qx * 1.83 + 0.41, qz * 1.83 + 0.13, qy * 1.83 + 0.77))
-  density = Math.min(3 * density, 0.25 + density)
-  return Math.max(0, density * smooth(0, blend(0.11, 0.045, tower), h - 0.16 * Math.max(0, twist + 0.12)) * (1 - smooth(blend(0.58, 0.8, tower), 1, h)))
+  return Math.min(5 * density, 0.25 + density) * blend(0.3, 1, smooth(-0.08, 0.08, broad))
 }
 
 function sheet(x: number, y: number, z: number, depth: number, rim: number, rank: number, cover: number) {
@@ -139,43 +140,47 @@ export const cloudField = /* glsl */ `
   // Two families. Congested towers stack towards the deck top with flat bases, and dome over
   // before they reach it. Marginal cover only lets the largest lobes through as low fragments.
   float wxTower(float rank){ return smoothstep(.72,.96,rank); }
-  float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float body,out float twist){
+  // How readily cloud stands at this height over a place, before any lumps.
+  float wxBody(float h,float rank,float cover,float tower){
+    return 1.5*(rank-1.+cover)+.25*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
+  }
+  // lod counts from the finest texels of the broad crowns, 37 m. broad is the cloud without its lobes.
+  float wxCumulus(float x,float y,float z,float h,float rank,float cover,float lod,out float broad,out float twist,out float crown){
     float tower=wxTower(rank);
-    body=1.5*(rank-1.+cover)+.25*smoothstep(-.04,.24,cover)-mix(.34,.6,tower)*h*h-.16*(1.-tower)*h;
+    float body=wxBody(h,rank,cover,tower);
     float solid=mix(.42,.54,tower);
-    float erode=mix(.50,.26,tower);
+    float erode=mix(.44,.32,tower);
     twist=0.;
-    // Exact upper bounds: a billow is at most 1, so skip each volume fetch whenever even the
-    // largest remaining noise leaves this sample empty.
-    if(body < -(solid+erode+.17)*.46) return 0.;
+    crown=0.;
+    broad=-1.;
+    // Skip each volume fetch whenever even the largest remaining noise leaves this sample empty.
+    if(body<-.24) return 0.;
     // Shear the lobe boundaries with a band-limited field in metres. Oblique slices through it
     // avoid vertical streaks at a cloud edge.
-    twist=wxGrain((x+y*.63)/1350.,(z-y*.47)/1350.,max(0.,lod+1.))-.5;
+    twist=wxGrain((x+y*.63)/5400.,(z-y*.47)/5400.,max(0.,lod-1.))-.5;
     // Only a little: the field is flat, and a strong shear combs the cloud along its slant.
     float px=x/4740.+.036*twist;
     float py=y/4740.-.016*twist;
     float pz=z/4740.+.024*twist;
-    float density=body+solid*(wxBillow(px,py,pz,max(0.,lod-1.35))-.54);
-    if(density < -(erode+.17)*.46) return 0.;
-    float qx=pz*3.17+.17;
-    float qy=px*3.17+.39;
-    float qz=py*3.17+.58;
-    // Smaller lobes swell the cloud they stand on and carve it freely. On their own in open air
-    // they would be crumbs.
-    float lobe=wxBillow(qx,qy,qz,max(0.,lod-.24))-.54;
-    density+=erode*lobe*(lobe>0. ? smoothstep(-.06,.2,density) : 1.);
-    if(density < -.0782) return 0.;
-    float floret=wxBillow(qy*3.64,qz*3.64,qx*3.64,clamp(lod+.84,0.,4.))-.54;
-    density+=.17*floret*(floret>0. ? smoothstep(-.07,.07,density) : 1.);
+    // Every size of lobe swells the cloud it stands on and carves it freely. On its own in open air
+    // it would be a ball or a crumb.
+    crown=wxBillow(px,py,pz,max(1.1,lod))-.5;
+    // Bases gather near one level, uneven by tens of metres, and the lobes below carve them ragged.
+    broad=body+solid*crown*(crown>0. ? smoothstep(-.26,.06,body) : 1.)
+      -1.1*(1.-smoothstep(0.,.17,h-.2*max(0.,twist+.12)))-.9*smoothstep(mix(.62,.84,tower),1.,h);
+    if(broad<-.2) return 0.;
+    // Each size bends the next one round itself, or the smallest are plain balls.
+    float qx=pz*3.17+.17+.1*crown;
+    float qy=px*3.17+.39-.08*crown;
+    float qz=py*3.17+.58+.06*crown;
+    float lobe=wxBillow(qx,qy,qz,max(.5,lod+1.7))-.54;
+    float density=broad+erode*lobe*(lobe>0. ? smoothstep(-.05,.16,broad) : 1.);
+    if(density<-.14) return 0.;
+    float floret=wxBillow(qy*3.64+.1*lobe,qz*3.64-.06*lobe,qx*3.64+.08*lobe,clamp(lod+3.5,.3,5.))-.54;
+    density+=.3*floret*(floret>0. ? smoothstep(-.08,.04,density) : 1.);
     if(density<=0.) return 0.;
-    // Erode with the volume itself. A flat field drags every notch down through the whole cloud
-    // and draws vertical streaks along its sides. The dense heart is opaque either way.
-    float shell=1.-smoothstep(.16,.3,density);
-    if(shell>0.) density-=.21*shell*max(0.,.62-wxBillow(qx*1.83+.41,qz*1.83+.13,qy*1.83+.77,clamp(lod+.6,0.,4.)));
-    // The skin of a cumulus thickens within a few tens of metres.
-    density=min(3.*density,.25+density);
-    // Bases are level, but hang in shreds.
-    return max(0.,density*smoothstep(0.,mix(.11,.045,tower),h-.16*max(0.,twist+.12))*(1.-smoothstep(mix(.58,.8,tower),1.,h)));
+    // The skin of a cumulus thickens within a few metres. What hangs loose stays thin.
+    return min(5.*density,.25+density)*mix(.3,1.,smoothstep(-.08,.08,broad));
   }
   float wxCumulusExtinction(float rank){ return mix(.08,.12,wxTower(rank)); }
 

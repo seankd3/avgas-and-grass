@@ -540,7 +540,7 @@ export function stream(
     const parent = t.land!, child = fine.land!
     const parentPos = parent.pool.readAttr(parent.handle, 'position')
     const childPos = child.pool.readAttr(child.handle, 'position')
-    if (!needsTransition(childPos, parentPos, childPos[3] - childPos[0])) return noopMorph
+    if (!needsTransition(childPos, parentPos, fine.size / cells)) return noopMorph
     const parentGeo = new T.BufferGeometry()
     parentGeo.setAttribute('position', new T.BufferAttribute(parentPos, 3))
     parentGeo.setAttribute('normal', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'normal'), 3))
@@ -552,7 +552,7 @@ export function stream(
     const childGeo = new T.BufferGeometry()
     childGeo.setAttribute('position', posAttr)
     childGeo.setAttribute('normal', normAttr)
-    const step = transition(parentGeo, childGeo)
+    const step = transition(parentGeo, childGeo, { size: t.size, left: fine.x > t.x ? 1 : 0, top: fine.z > t.z ? 1 : 0 })
     return (amount: number) => {
       const before = posAttr.version
       step(amount)

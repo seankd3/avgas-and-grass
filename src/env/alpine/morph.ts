@@ -29,17 +29,17 @@ export function needsTransition(childPos: Float32Array, parentPos: Float32Array,
 // Each fine vertex is either a parent sample or the midpoint of one
 // parent edge. Keep the original height and normal for exact restoration.
 // The skirt shares the same x,z and follows its corresponding rim height.
-export function transition(parent: BufferGeometry, child: BufferGeometry) {
+export function transition(parent: BufferGeometry, child: BufferGeometry, of?: { size: number; left: 0 | 1; top: 0 | 1 }) {
   const pos = child.getAttribute('position')
   const normal = child.getAttribute('normal')
   const coarse = parent.getAttribute('position')
   const face = parent.getAttribute('normal')
   const indices = parent.getIndex()!
-  // Cliff faces lean off the sample grid, so count nodes instead of measuring
-  // them. The parent is always coarse enough to sit exactly on the grid.
-  const step = (coarse.getX(1) - coarse.getX(0)) / 2
-  const left = Math.round((pos.getX(0) - coarse.getX(0)) / (step * cells)) * cells
-  const top = Math.round((pos.getZ(0) - coarse.getZ(0)) / (step * cells)) * cells
+  // Cliff faces lean off the sample grid, on small tiles those of the parent too. So whoever knows
+  // where the two lie should tell. Measured, it only holds for a parent on the grid.
+  const step = of ? of.size / cells / 2 : (coarse.getX(1) - coarse.getX(0)) / 2
+  const left = cells * (of ? of.left : Math.round((pos.getX(0) - coarse.getX(0)) / (step * cells)))
+  const top = cells * (of ? of.top : Math.round((pos.getZ(0) - coarse.getZ(0)) / (step * cells)))
   // Bound both endpoints so a moving crest cannot be culled while the
   // worker-supplied bounding sphere still reflects the fine mesh alone.
   if (!child.boundingSphere) child.computeBoundingSphere()
@@ -69,8 +69,8 @@ export function transition(parent: BufferGeometry, child: BufferGeometry) {
     target[base] = source[base] + fade * (height - skirt - source[base])
     source[base + 4] = pos.getX(k)
     source[base + 5] = pos.getZ(k)
-    target[base + 4] = source[base + 4] + fade * (coarse.getX(0) + x * step - source[base + 4])
-    target[base + 5] = source[base + 5] + fade * (coarse.getZ(0) + z * step - source[base + 5])
+    target[base + 4] = source[base + 4] + fade * ((coarse.getX(lo) + coarse.getX(hi)) / 2 - source[base + 4])
+    target[base + 5] = source[base + 5] + fade * ((coarse.getZ(lo) + coarse.getZ(hi)) / 2 - source[base + 5])
     if (fade > 0 && target[base] !== source[base]) active = true
     radius2 = Math.max(radius2,
       (pos.getX(k) - bounds.center.x) ** 2 +

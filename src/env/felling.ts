@@ -114,8 +114,8 @@ function wood(cut: boolean) {
       #include <color_fragment>
       float along = grown.x*46.+own*70.;
       float grain = fibre(vec2(along*.35,atan(grown.z,grown.y)*4.));
-      vec3 bare = mix(vec3(.150,.132,.112),vec3(.345,.318,.280),grain);
-      vec3 bark = mix(vec3(.060,.046,.036),vec3(.155,.125,.098),grain);
+      vec3 bare = mix(vec3(.088,.077,.065),vec3(.205,.185,.158),grain);
+      vec3 bark = mix(vec3(.042,.032,.025),vec3(.112,.088,.068),grain);
       diffuseColor.rgb *= mix(bare,bark,smoothstep(.42,.60,fibre(vec2(along*.09,own*40.))))*(.8+.4*own);`)
   }
   return bury(seat(material, 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', sunkSolid())

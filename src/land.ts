@@ -121,13 +121,14 @@ const yards: Record<string, number> = { base: 230, village: 125, mine: 60, lodge
 // Nobody fells more forest than they need, or in a straight line. The cut is widest at the yard, narrows
 // along the final and leaves a ragged edge, never more than 62 m out or 440 m past either end.
 function felled(s: Strip, across: number, along: number) {
-  const past = Math.abs(along) - s.length / 2, need = s.width / 2 + 14
-  const ragged = 0.6 * noise(across / 47 + along / 71 + s.x, along / 55 - across / 83) + 0.4 * noise(along / 16 + s.z, across / 19)
-  const cut = blend(s.width / 2 + 25, need + 3, smooth(0, 440, past)) + 46 * (ragged - 0.5)
+  const past = Math.abs(along) - s.length / 2, final = smooth(0, 440, past), out = Math.abs(across)
+  const ragged = 0.65 * noise(across / 47 + along / 71 + s.x, along / 55 - across / 83) + 0.35 * noise(along / 19 + s.z, across / 23)
+  const cut = blend(s.width / 2 + 25, 18, final) + 46 * (ragged - 0.5)
   const long = yards[s.type] ?? 40
   const yard = across < 0 || s.type === 'base' ? 1 - smooth(long, long + 50, Math.abs(along)) : 0
-  const side = Math.abs(across) - clamp(blend(cut, 60 + 8 * (ragged - 0.5), yard), need, 62)
-  const end = past - 440 + 90 * Math.max(0, ragged - 0.2)
+  const half = blend(clamp(cut, blend(s.width / 2 + 14, 11, final), 62), 62, yard)
+  // The edge slants, so the nearest of it can be closer than the edge straight across.
+  const side = Math.max((out - half) / 1.8, out - 62), end = past - 440
   return side > 0 && end > 0 ? Math.hypot(side, end) : Math.max(side, end)
 }
 /** Metres to the forest edge around a field, negative inside the clearing. Infinite far from any. */

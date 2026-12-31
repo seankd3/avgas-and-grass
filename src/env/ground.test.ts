@@ -299,11 +299,19 @@ describe('surveyed ground props', () => {
   
   it('protects the entire prop radius at the sides and ends of the Needle Pass approach', () => {
     const strip = strips.find(s => s.name === 'Needle Pass')!
-    for (const [across, along] of [[63, -400], [0, -strip.length / 2 - 441]]) {
+    const clear = (across: number, along: number, radius: number) => {
       const { x, z } = localPoint(strip, across, along)
-      expect(clearFootprint(x, z, 0.5)).toBe(true)
-      expect(clearFootprint(x, z, 2)).toBe(false)
+      return clearFootprint(x, z, radius)
     }
+    // The side is ragged and lies somewhere between the strip and 62 m out.
+    let edge = 0
+    for (let at = localPoint(strip, 0, -400); approach(at.x, at.z); at = localPoint(strip, edge, -400)) edge += 0.1
+    expect(edge).toBeGreaterThan(11)
+    expect(edge).toBeLessThan(62)
+    expect(clear(edge + 0.3, -400, 2)).toBe(false)
+    expect(clear(63, -400, 0.5)).toBe(true)
+    expect(clear(0, -strip.length / 2 - 441, 0.5)).toBe(true)
+    expect(clear(0, -strip.length / 2 - 441, 2)).toBe(false)
   })
 
   it('leaves room for the Loon Lake pier beyond the approach', () => {

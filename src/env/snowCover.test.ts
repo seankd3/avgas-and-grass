@@ -82,7 +82,9 @@ it('compiles every plant, log and rock with the weather, and gives them the one 
   shoulders(scene)
   for (const mesh of scene.children.filter((o): o is T.Mesh<T.BufferGeometry, T.Material> => o instanceof T.Mesh && o.renderOrder === 2).slice(0, 2))
     materials.push([mesh.material, T.ShaderLib.lambert, '#define USE_COLOR\n#define DOUBLE_SIDED\n'])
-  expect(materials).toHaveLength(5)
+  const sod = scene.getObjectByName('turf')!.children[0] as T.Mesh<T.BufferGeometry, T.Material>
+  materials.push([sod.material, T.ShaderLib.lambert, '#define USE_COLOR\n#define DOUBLE_SIDED\n'])
+  expect(materials).toHaveLength(6)
   system.update(new T.PerspectiveCamera())
   const lights = '#define NUM_DIR_LIGHTS 1\n#define NUM_SPOT_LIGHTS 0\n#define NUM_HEMI_LIGHTS 1\n#define NUM_DIR_LIGHT_SHADOWS 0\n'
   for (const [i, [m, lib, defines]] of materials.entries()) {

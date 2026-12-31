@@ -65,7 +65,7 @@ export function ecology(
 ): Ecology {
   const gap = approachGap(x, z), cleared = gap < 0
   // A belt of saplings, broad in some places and thin in others, steps up to the old trees.
-  const grown = gap < 70 ? 0.15 + 0.85 * smooth(-4, 16 + 48 * noise(x / 33 + 5, z / 37), gap) : 1
+  const grown = gap < 45 ? 0.15 + 0.85 * smooth(-3, 9 + 30 * noise(x / 33 + 5, z / 37), gap) : 1
   const habitat = apron(x, z) < 12 || barren(x, z)
     ? 0
     : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))

@@ -84,7 +84,7 @@ export function turf(scene: T.Scene) {
       attribute vec2 habit;
       uniform vec4 field;
       uniform vec2 way;
-    ` + shader.vertexShader.replace('#include <color_vertex>', '').replace('#include <beginnormal_vertex>', /* glsl */ `
+    ` + shader.vertexShader.replace('#include <beginnormal_vertex>', /* glsl */ `
       vec2 quarter = place.z<1. ? vec2(1.,0.) : place.z<2. ? vec2(0.,1.) : place.z<3. ? vec2(-1.,0.) : vec2(0.,-1.);
       vec2 spot = place.xy+vec2(quarter.x*root.x-quarter.y*root.y,quarter.y*root.x+quarter.x*root.y);
       vec2 land = spot+modelMatrix[3].xz;
@@ -118,7 +118,7 @@ export function turf(scene: T.Scene) {
       vec3 blade = mix(mix(vec3(.098,.142,.036),vec3(.178,.186,.062),own),vec3(.335,.275,.140),dry);
       blade = mix(blade,vec3(.074,.130,.040),clover);
       // Finer than a pixel, a blade has no light and dark ends of its own.
-      vColor = blade*mix(mix(.42,1.28,t),.95,smoothstep(6.,20.,range))*(.86+.28*tuft);
+      vColor.rgb = blade*mix(mix(.42,1.28,t),.95,smoothstep(6.,20.,range))*(.86+.28*tuft);
       ${tipSnow('t', 'land')}
     `)
     buryShader(shader, 'vec3(land.x,0.,land.y)')

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { compile, hasCompiler } from '../render/shaderTest'
+import { compile, hasCompiler, scalars } from '../render/shaderTest'
 import { shadowSampling } from '../weather/cloudShadow'
 import { air } from '../weather/fog'
 import { sampleFront } from '../weather/fronts'
@@ -74,4 +74,14 @@ it('rings the sun only ahead of rain or snow, in air that is still fair', () => 
     expect(Math.max(...soon.map(w => w.rain + w.snow))).toBeGreaterThan(0.05)
   }
   expect(ringed).toBeGreaterThan(20)
+})
+
+it('shows the bow on cloud only to an eye above it, in sunlight and out of falling snow', () => {
+  const { wxBowSeen } = scalars(bows.match(/float wxBowSeen[^}]+\}/)![0])
+  const seen = (over: number, snow = 0, solar = 1) => wxBowSeen(over, snow, 0.4, solar, 0, 300)
+  expect(seen(150)).toBeCloseTo(1, 6)
+  expect(seen(0)).toBe(0)
+  expect(seen(-300)).toBe(0)
+  expect(seen(150, 0.1)).toBe(0)
+  expect(seen(150, 0, 0.05)).toBe(0)
 })

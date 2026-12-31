@@ -11,7 +11,7 @@ type Drawn = { flame: Fire; state: FireState; plume: Plume; amount: number; from
 
 // Smoke leaves the wood as one ribbon and widens as it climbs. A thin ribbon needs its puffs close
 // together and a wide cloud does not, so most of them end young.
-const rate = 40, crowded = 1.3
+const rate = 40, crowded = 0.9
 const rng = random(9001)
 const lives = Float32Array.from({ length: 512 }, () => Math.min(puffLife, Math.max(0.5, (1 / Math.max(0.02, rng()) - 1) / crowded)))
 const own = Float32Array.from({ length: 512 * 3 }, () => 2 * rng() - 1)
@@ -20,7 +20,7 @@ const green = new T.Color(0.78, 0.78, 0.76), dry = new T.Color(0.42, 0.45, 0.5)
 /** Flames, smoke and hot air for the fires the pilot has built, from how each of them burns. */
 export function blaze(scene: T.Object3D, wind: Wind) {
   const drawn = new Map<number, Drawn>(), field = turbulence()
-  const smoke = particles(scene, 1536, field), hot = shimmer(scene, field, 1.3, 0.75, 512, 1.1)
+  const smoke = particles(scene, 2048, field), hot = shimmer(scene, field, 1.3, 0.75, 512, 1.1)
   const at = new T.Vector3(), here = { x: 0, z: 0 }, below = { x: 0, z: 0 }, shade = new T.Color()
   const upright = new T.Vector3(1, 1, 1), turn = new T.Quaternion(), rise = new T.Euler(0, 0, 0, 'YXZ')
   function drop(id: number, d: Drawn) {
@@ -46,7 +46,8 @@ export function blaze(scene: T.Object3D, wind: Wind) {
         v.at.y + 0.3 + climb + 0.45 * radius * y,
         v.at.z + here.z + 0.16 * z + sway * (Math.cos(1.13 * swing + 0.3 * age) + 0.6 * Math.sin(2.3 * twist)) + 0.4 * radius * z,
       )
-      const thin = (0.62 / (1 + 0.16 * climb) + 0.05) * d.amount ** 0.8
+      // Above the trees the ribbon has closed up into one pale column, which is what is seen from the air.
+      const thin = (0.62 / (1 + 0.16 * climb) + (0.22 * climb) / (climb + 14)) * d.amount ** 0.8
       smoke.add(at, now - age, (here.x - below.x) * 5, 1.65 + 2.7 * Math.exp(-1.4 * age), (here.z - below.z) * 5, life, shade,
         clamp(thin * (0.75 + 0.25 * y)), radius * (1.15 + 0.3 * z), 0, smoulder, v.at.y)
     }

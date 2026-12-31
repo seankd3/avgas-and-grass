@@ -2,6 +2,7 @@ import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
 import { contact as waterContact } from './wilderness/water'
+import { land } from './sky/below'
 import { altitude, surveyAltitude, type Strip } from './land'
 import { region, worldReady } from './worldsim'
 import { roam, roaming, settle } from './roam'
@@ -74,6 +75,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     season(name?: SeasonName, lowWater = false) {
       if (name === undefined) return current
       current = seasonModifiers(name, lowWater)
+      land.season = current
       river.season(current)
       trees.tint(current.foliageTint)
       grass.season(current)

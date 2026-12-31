@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { altitude, ecology, setCloseRelief, surveyAltitude } from '../../land'
 import { species } from '../boughs'
+import { groundBatch } from '../groundBatch'
 import { plant } from '../plant'
 import { surfaceNoise } from '../weather'
 import { fieldAt, pool } from './pools'
@@ -45,3 +46,24 @@ it('leaves bog ponds to the water: no living tree stands in one', () => {
   setCloseRelief(undefined)
   expect(after).toBe(before)
 })
+
+it('lays no bush, log or stone out on a bog pond', () => {
+  let water = 0, all = 0, afloat = 0
+  for (const x of [512, 640]) for (const z of [-1280, -1152]) {
+    for (let u = x; u < x + 128; u += 4) for (let v = z; v < z + 128; v += 4) if (pondAt(u, v) > .9) water++
+    const at = groundBatch(x, z, 128)!.getAttribute('position')
+    all += at.count
+    for (let k = 0; k < at.count; k++) {
+      const u = at.getX(k), v = at.getZ(k)
+      if ([[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].every(([a, b]) => pondAt(u + a, v + b) > .9)) afloat++
+    }
+  }
+  expect(water).toBeGreaterThan(200)
+  expect(all).toBeGreaterThan(10000)
+  // A bough may lean out from the shore, and a stone may stand on an islet.
+  expect(afloat / all).toBeLessThan(.002)
+})
+function pondAt(x: number, z: number) {
+  const e = ecology(x, z), y = altitude(x, z)
+  return e ? pool(x, z, y, Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) / 2, e) : 0
+}

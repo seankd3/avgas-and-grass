@@ -19,6 +19,7 @@ import { dressShore, lakeMargin } from './water/lakeMargin'
 import { ecology, inland, runoff } from '../worldsim'
 import { soilless } from './ecology'
 import { dryPlant } from './flora/clearance'
+import { pool } from './flora/pools'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
 import { brokenStone } from './alpine/fracture'
@@ -106,6 +107,14 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     return y
   }
   const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
+  // The ponds of a bog are painted on the ground. Whatever lay there would float.
+  const flooded = (x: number, z: number) => {
+    const soil = ecology(x, z)
+    if (!soil || soil.moisture < .4) return false
+    const y = altitude(x, z)
+    if (pool(x, z, y, 0, soil) <= .1) return false
+    return pool(x, z, y, Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) / 2, soil) > .1
+  }
   // Charge the original per-limb allowance during placement. Emit the
   // detailed shapes after scattering so they cannot starve later props.
   const wood: { shape: Timber; branch: boolean }[] = []
@@ -130,7 +139,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const radius = h * (0.48 + draw() * 0.53)
     // Keep the plot seed stable, even when a spray would overhang water.
     const shape = draw(), turn = draw()
-    if (!dryPlant(x, z) || nearSupply(x, z)) return
+    if (!dryPlant(x, z) || nearSupply(x, z) || flooded(x, z)) return
     if (vertexCount() + 8 >= 65536 || indexCount() + 12 > 96000) return
     const u = tile / 4, i = positions.length / 3
     // Mid-range forest-floor grass tussocks encode their 14..120 m fade window
@@ -229,7 +238,8 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     !inland(u, v) &&
     apron(u, v) > 7 &&
     !barren(u, v) &&
-    !pads.some((s) => stripDistance(s, u, v) < 18)
+    !pads.some((s) => stripDistance(s, u, v) < 18) &&
+    !flooded(u, v)
   // Old forest is strewn with timber, so try more often where the trees close.
   const littered = [.25, .75].some(u => [.25, .75].some(v => crowns(left + u * size, top + v * size) > .4))
   for (let k = 0; k < (littered ? 84 : 28) && vertexCount() < 54000; k++) {
@@ -547,7 +557,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const boulderRoll = rng()
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
-      if (!rocked) brokenStone(sink, stones, x, z, r)
+      if (!rocked && !flooded(x, z)) brokenStone(sink, stones, x, z, r)
       advance(8)
     }
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) return

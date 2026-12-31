@@ -13,14 +13,14 @@ function lattice() {
   for (let n = 8; n <= size; n *= 2) octaves.push({ n, amplitude: .41 * (8 / n) ** .72, grid: Float32Array.from({ length: n * n }, rng) })
   return octaves
 }
-const wrap = (i: number, n: number) => ((i % n) + n) % n
 /** The blue channel of `surfaceNoise`, counted in repeats of the texture. */
 export function fieldAt(u: number, v: number) {
   let sum = .5
+  // Asked for every bush and stone. Each grid is a power of two across, so a mask wraps it.
   for (const { n, amplitude, grid } of octaves ?? lattice()) {
-    const x = (u - .5 / size) * n, y = (v - .5 / size) * n, i = Math.floor(x), j = Math.floor(y)
-    const a = wrap(i, n), b = wrap(i + 1, n), c = wrap(j, n) * n, d = wrap(j + 1, n) * n
-    const s = smooth(0, 1, x - i), t = smooth(0, 1, y - j)
+    const x = (u - .5 / size) * n, y = (v - .5 / size) * n, i = Math.floor(x), j = Math.floor(y), last = n - 1
+    const a = i & last, b = (i + 1) & last, c = (j & last) * n, d = ((j + 1) & last) * n
+    const p = x - i, q = y - j, s = p * p * (3 - 2 * p), t = q * q * (3 - 2 * q)
     const near = grid[c + a] + (grid[c + b] - grid[c + a]) * s, far = grid[d + a] + (grid[d + b] - grid[d + a]) * s
     sum += (near + (far - near) * t - .5) * amplitude
   }

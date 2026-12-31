@@ -63,8 +63,9 @@ export function sampleStem(
   tint.multiplyScalar(0.76 + rng() * 0.47)
   const angle = rng() * 6.28
   if (worn) return
-  // Nothing alive stands out in a bog pond. A drowned trunk may.
-  const wet = kind !== species.snag && soil(x, z)
+  // Nothing alive stands out in a bog pond. A drowned trunk may. Ponds lie level
+  // and open, so most trees need not ask.
+  const wet = kind !== species.snag && site.canopy < 0.5 && slope < 0.1 && soil(x, z)
   if (wet && pool(x, z, y, slope, { ...wet, canopy: site.canopy }) > 0.02) return
   return { x, y, z, h, w, d: w, width, id, tint, angle }
 }

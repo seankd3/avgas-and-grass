@@ -22,6 +22,8 @@ export type Rock = {
   proud: number
   /** Part of a cliff still, not lying on the ground. */
   fast?: boolean
+  /** Newly fallen, without lichen. */
+  fresh?: boolean
 }
 
 const cell = 16
@@ -108,21 +110,21 @@ export function wallPieces(i: number, j: number): Rock[] {
     const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
     let size = 0.8 + 2.7 * pick ** 2.4
     if (slope > 1.1) {
-      if (stay > 0.15 + 0.8 * broken) continue
+      if (stay > 0.05 + 0.5 * broken) continue
       const face = cliffFace(x, y, z), len = Math.hypot(gx, 1, gz)
       place.set(face?.x ?? x, face?.y ?? y, face?.z ?? z)
       // Its middle lies in the face, so only corners stand clear.
-      const sunk = 0.22 * size
+      const sunk = 0.46 * size
       place.x += (gx / len) * sunk
       place.y -= (1 / len) * sunk
       place.z += (gz / len) * sunk
     } else {
       // On a level place it must be the lip of a drop.
       const edge = bearings.find(([c, s]) => altitude(x + 3 * c, z + 3 * s) < y - 3.2)
-      if (!edge || stay > 0.25 + 0.6 * broken) continue
+      if (!edge || stay > 0.1 + 0.4 * broken) continue
       // Set back into the ledge, for a block out on the very tip would look balanced there.
       size *= 0.75
-      place.set(x + 0.15 * size * edge[0], y - 0.3 * size, z + 0.15 * size * edge[1])
+      place.set(x + 0.15 * size * edge[0], y - 0.5 * size, z + 0.15 * size * edge[1])
     }
     if (barren(x, z) || ice(x, z) > 0.2 || clearOfFalls(x, z) < 1 || !clearFootprint(x, z, size)) continue
     const kind = rockKind(x, z), [length, height, depth] = builds[kind]
@@ -151,7 +153,7 @@ export function icePieces(i: number, j: number, fine: boolean): Rock[] {
     const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, 1.4 * (lean - 0.5), 1.4 * (tint - 0.5))
     if (!lie) continue
     const seat = lie.matrix.elements[13]
-    pieces.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint, proud: (seat - lie.ground) / size })
+    pieces.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint: 0.35 + 0.6 * tint, proud: (seat - lie.ground) / size, fresh: true })
   }
   return pieces
 }
@@ -282,8 +284,9 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       rockLook = rockLooks[int(instanceColor.z)];
       // Height above the ground, then tint and lichen.
       // A block that stands in a wall wears the light of the wall (terrain.ts), not that of the ground.
-      rockHeld = step(.985,fract(instanceColor.z));
-      rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.xy);
+      // So does fresh rubble on a glacier, which no lichen has reached.
+      rockHeld = max(step(.985,fract(instanceColor.z)),.75*step(instanceColor.y,-.5));
+      rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.x, max(0.,instanceColor.y));
     `)
     // instanceColor carries tint, lichen, and kind plus height, never a plain colour.
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '')
@@ -427,7 +430,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     rock.matrix.toArray(mesh.instanceMatrix.array as Float32Array, mesh.count * 16)
     const c = mesh.instanceColor!.array as Float32Array
     c[mesh.count * 3] = rock.tint
-    c[mesh.count * 3 + 1] = rock.fast ? 0 : clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
+    c[mesh.count * 3 + 1] = rock.fast ? 0 : rock.fresh ? -1 : clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
     c[mesh.count * 3 + 2] = rock.kind + clamp(rock.proud, 0.01, 0.99)
     mesh.count++
   }

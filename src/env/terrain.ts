@@ -308,7 +308,9 @@ export function terrain(
           // High ground is broken rock, not the rounded gravel of a river.
           // Turf holds on gentle benches until the last of the soil runs out.
           float scree = bareHigh*(1.-gravel)*(1.-bareStrip)
-            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),bareHigh>0. ? soilGone : 0.);
+            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),bareHigh>0. ? soilGone : 0.)
+            // Under a forest the soil holds on any slope that the trees can climb.
+            *(1.-.96*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5)));
           mineral = max(max(gravel,wayGravel),max(bareBank,bareStrip));
           float under = mineral>=.5 ? 1. : floorLayer;
           vec2 dx = (turn*pDx)*.5, dy = (turn*pDy)*.5;
@@ -837,8 +839,8 @@ export function terrain(
           glint = iceLight;
           if(kind>=2.){
             // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
-            float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
-            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,max(edge.x,edge.y)+worn);
+            float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : kind==3. ? 9.*(rough.b-.5)+6.*(grain.b-.5)+1.5 : 2.5*(grain.b-.5);
+            float runway = 1.-smoothstep(kind>=3. ? -3. : -.5,kind>=3. ? 4. : 1.65,max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
             float track = paths.x;
@@ -848,7 +850,7 @@ export function terrain(
             if(kind==4.) iceCover = max(iceCover,runway);
             grain.r += .35*rut*paths.y;
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
+            vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21)*(.84+.32*rough.b)*(.92+.16*grain.b) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);

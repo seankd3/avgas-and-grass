@@ -35,6 +35,14 @@ def lattice(x, z, reach, seed):
     return 2*(low*(1-g)+high*g)-1
 
 
+def ways(raw):
+    """Every place on or right beside a road or trail about home, from the map the game lays them by."""
+    n = 2*(HALF-1)+(HALF-1)*3+1
+    gap = np.frombuffer(raw, 'u1', n*n).reshape(n, n)
+    i, j = np.nonzero((gap != 255) & (np.abs(gap.astype('f4')-128)/2 < 16))
+    return np.stack([j*20.-HOME, i*20.-HOME], 1)
+
+
 def places(survey, towns):
     """Everything people or the survey have set at a spot."""
     out = [np.reshape(r, (-1, 2)) for r in survey['roads']]
@@ -88,21 +96,24 @@ def wander(head, water, r, c, held):
     still = (w > 0) & ~runs
     meets = still & nd.binary_dilation(runs, np.ones((3, 3)))
     if not meets.any(): meets[0, 0] = True
-    calm = ramp(40, 130, gap(np.ones(water.shape, bool), held, left, top)[core])*ramp(5, 110, nd.distance_transform_edt(~meets)*CELL)
+    calm = ramp(60, 170, gap(np.ones(water.shape, bool), held, left, top)[core])*ramp(5, 110, nd.distance_transform_edt(~meets)*CELL)
     calm *= ramp(HOME+1500, HOME, np.maximum(np.abs(x), np.abs(z)))
     # Only where the valley floor is wide and flat. Elsewhere the ground has led it.
     rough = nd.maximum_filter(y, 9)-nd.minimum_filter(y, 9)
     calm *= ramp(110, 45, nd.gaussian_filter(rough.astype('f4'), 3))
     south, east = (calm*sum(size*lattice(x, z, far, 11*k+n+40) for k, (far, size) in enumerate(SWINGS))/CELL for n in (0, 1))
-    if np.hypot(south, east)[runs].max() < .5: return False
+    # What would hardly move stays as it is, or every rounding would widen it, on a ford as well.
+    moves = np.hypot(south, east) > .6
+    south, east = south*moves, east*moves
+    if not moves[runs].any(): return False
     old, code, wet = y.copy(), w.copy(), runs | still
-    left_bed = runs & (np.hypot(south, east) > .3)
+    left_bed = runs & moves
     w[left_bed] = 0
     y[left_bed] += 4
     n, m = w.shape
     for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
         one, two = np.s_[:n-dy, max(0, -dx):m-max(0, dx)], np.s_[dy:, max(0, dx):m-max(0, -dx)]
-        p, q = np.nonzero(wet[one] & wet[two] & (runs[one] | runs[two]) & (np.abs(old[one]-old[two]) < 60))
+        p, q = np.nonzero(wet[one] & wet[two] & (runs[one] | runs[two]) & (moves[one] | moves[two]) & (np.abs(old[one]-old[two]) < 60))
         q = q+max(0, -dx)
         u, v = p+dy, q+dx
         d0, d1 = np.where(runs[p, q], code[p, q], code[u, v]).astype('f4'), np.where(runs[u, v], code[u, v], code[p, q]).astype('f4')
@@ -171,7 +182,7 @@ def shore(head, water, r, c, held):
 
 if __name__ == '__main__':
     source, to, survey = Path(sys.argv[1]), Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text())
-    held = places(survey, json.loads(gzip.decompress((source/'towns.bin').read_bytes())))
+    held = np.concatenate([places(survey, json.loads(gzip.decompress((source/'towns.bin').read_bytes()))), ways(gzip.decompress((source/'ways.bin').read_bytes()))])
     done = 0
     for name in survey['tiles']:
         r, c = map(int, name.split('_'))

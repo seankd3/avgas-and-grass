@@ -133,7 +133,12 @@ export const highCountry = /* glsl */ `
     // A photograph of a cliff gives the grain. Each block shows another part of
     // it. Before its repeat could show, a larger print takes over, shifted
     // from one great block to the next, and that one runs out in its turn.
-    vec3 rockPlanes = face*face;
+    // On the flanks of ribs the mesh turns far from the smooth slope that lights it, and a print laid by that
+    // slope would run down them in streaks. There, some 30 degrees off and more, it is
+    // laid by the way the rock is really drawn. Nothing else may ask that: colour or snow judged so comes out in triangles.
+    vec3 drawnFace = cross(drawnDx,drawnDy);
+    drawnFace /= max(1e-12,length(drawnFace));
+    vec3 rockPlanes = mix(face*face,drawnFace*drawnFace,smoothstep(.13,.36,1.-abs(dot(face,drawnFace))));
     rockPlanes = trimWeights(rockPlanes*rockPlanes*rockPlanes,.05);
     vec4 midPbr = vec4(.233,.145,.084,.669);
     vec3 midGrad = vec3(0.);
@@ -282,7 +287,9 @@ export const highCountry = /* glsl */ `
       float damp = smoothstep(.36,.62,drainage+.5*hollow+.22*(grain.b-.5)-.1*lichened);
       vec3 cloth = mix(vec3(.060,.082,.026),vec3(.176,.088,.032),smoothstep(.35,.65,rough.r+.3*(grain.b-.5)))*(.7+.6*midPbr.a);
       stone *= mix(vec3(1.),mix(vec3(1.22,1.16,1.06),vec3(.46,.49,.47),lichened),rubble);
-      stone = mix(stone,cloth,rubble*clamp(.9*damp+.75*lobe,0.,.92));
+      // Neither near the lasting snow nor on a steep place does anything green hold.
+      float grows = (1.-smoothstep(-480.,-160.,ground.y-clamp(1750.+.0065*ground.z,420.,2300.)))*smoothstep(.80,.92,slope);
+      stone = mix(stone,cloth,grows*rubble*clamp(.9*damp+.75*lobe,0.,.92));
     }
     stone = mix(stone,vec3(.194,.207,.152)*macroLum,bench*ledge*.82);
 

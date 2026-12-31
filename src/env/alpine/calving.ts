@@ -17,7 +17,7 @@ export type Piece = { x: number; y: number; z: number; size: number; shape: numb
 
 // ---- Shapes
 
-const shapes = 7, floating = 4 // the first four float, the rest stand
+const shapes = 10, floating = 4 // the first four float, the rest stand
 const dry = -1e4
 
 /**
@@ -174,29 +174,41 @@ export const firnLine = (z: number) => clamp(1750 + 0.0065 * z, 420, 2300)
 
 /** The towers of an icefall, in one plot. The same plot always returns the same ones. */
 export const plotSize = 32
-export function seracs(i: number, j: number) {
-  const pieces: Piece[] = [], x0 = i * plotSize, z0 = j * plotSize, cx = x0 + plotSize / 2, cz = z0 + plotSize / 2
-  if (ice(cx, cz) < 0.8) return pieces
+/** How broken the ice is at a place, 0 to 1, and the way the slope climbs. */
+function tornAt(cx: number, cz: number) {
   const reach = 45, h = surveyAltitude(cx, cz)
   const gx = (surveyAltitude(cx + 12, cz) - surveyAltitude(cx - 12, cz)) / 24, gz = (surveyAltitude(cx, cz + 12) - surveyAltitude(cx, cz - 12)) / 24
   const slope = Math.hypot(gx, gz)
-  if (slope < 0.25 || slope > 0.9 || [0, 1.6, 3.1, 4.7].some(a => ice(cx + 70 * Math.cos(a), cz + 70 * Math.sin(a)) < 0.95)) return pieces
+  if (slope < 0.2 || slope > 0.95 || [0, 1.6, 3.1, 4.7].some(a => ice(cx + 70 * Math.cos(a), cz + 70 * Math.sin(a)) < 0.95)) return { torn: 0, slope, ux: 0, uz: 0 }
   // Ice breaks up where it pours over a lip.
   const ux = gx / slope, uz = gz / slope
   const bulge = (2 * h - surveyAltitude(cx + ux * reach, cz + uz * reach) - surveyAltitude(cx - ux * reach, cz - uz * reach)) / reach
   // On a dome or a rib it spreads thin instead, and only cracks.
   const side = 120
   const spread = (2 * h - surveyAltitude(cx - uz * side, cz + ux * side) - surveyAltitude(cx + uz * side, cz - ux * side)) / side
-  const torn = (1 - smooth(-0.08, 0.12, spread)) * smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5))
-  if (torn < 0.05) return pieces
+  const lies = smooth(0.2, 0.3, slope) * (1 - smooth(0.85, 0.95, slope))
+  return { torn: lies * (1 - smooth(-0.08, 0.12, spread)) * smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5)), slope, ux, uz }
+}
+export function seracs(i: number, j: number) {
+  const pieces: Piece[] = [], x0 = i * plotSize, z0 = j * plotSize, cx = x0 + plotSize / 2, cz = z0 + plotSize / 2
+  if (ice(cx, cz) < 0.8) return pieces
+  const { slope, ux, uz, torn: middle } = tornAt(cx, cz)
+  if (middle < 0.02) return pieces
+  // Neighbouring plots share the corners, so a field of towers thins out and never stops at a line.
+  const corners = [tornAt(x0, z0), tornAt(x0 + plotSize, z0), tornAt(x0, z0 + plotSize), tornAt(x0 + plotSize, z0 + plotSize)].map(c => c.torn)
+  if (Math.max(...corners) < 0.05) return pieces
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ 60413), down = Math.atan2(-uz, -ux)
+  const torn = (x: number, z: number) => {
+    const u = (x - x0) / plotSize, v = (z - z0) / plotSize
+    return (corners[0] * (1 - u) + corners[1] * u) * (1 - v) + (corners[2] * (1 - u) + corners[3] * u) * v
+  }
   // They stand in ranks across the flow, a crack between each and the next.
   const rank = 5.6, file = 3.7, half = plotSize * 0.75
   for (let a = -half; a < half; a += rank) for (let b = -half; b < half; b += file) {
     const p = a + (rng() - 0.5) * 2.4 + 1.6 * Math.sin(b * 0.31 + i + 2 * j), q = b + (rng() - 0.5) * 1.8
     const x = cx + ux * p - uz * q, z = cz + uz * p + ux * q, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
-    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || stay > 1.15 * torn || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
-    const size = 1 + 2.4 * pick ** 1.7, tall = size * (0.75 + 1.25 * tint) * (0.6 + 0.4 * torn)
+    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || stay > 1.15 * torn(x, z) || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
+    const size = 1 + 2.4 * pick ** 1.7, tall = size * (0.75 + 1.25 * tint) * (0.6 + 0.4 * torn(x, z))
     // Sunk far enough that the slope shows no gap under the low side.
     const y = surveyAltitude(x, z) - size * slope * 0.8 + 0.05 * tall
     pieces.push({ x, y, z, size, shape: floating + Math.floor(cut * (shapes - floating)), line: dry, tint, blue: -1 - smooth(-150, 250, y - firnLine(z)),

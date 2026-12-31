@@ -40,13 +40,6 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
     return mix(seen, sky.rgb + sky.a * c, 1. - smoothstep(.02, .2, max(sky.a, cloud.a)));
   }
-  // Where the drawn land dissolves into the sky it takes the sky's cloud, or its edge rules a line.
-  vec3 atEdge(vec3 seen, vec3 c, vec2 skyUV, float z) {
-    float edge = smoothstep(${(0.85 * drawnGround).toFixed(1)}, ${(0.95 * drawnGround).toFixed(1)}, z);
-    if (edge <= 0.) return seen;
-    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-    return mix(seen, sky.rgb + sky.a * c, edge);
-  }
   vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
     if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
@@ -56,6 +49,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     if (z >= skyCut) {
       vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
       if (sky.a > .5) return c;
+      // The last strip of land lies too far off for its depth to tell, and draws a dark line along the
+      // horizon. No sky is darker than the haze before it, so hold the strip to that too.
+      c = mix(c, max(c, sky.rgb), 1. - smoothstep(.02, .3, sky.a));
       ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
       vec4 lit = vec4(0., 0., 0., 1.);
       for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
@@ -96,7 +92,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // On smooth terrain interiors all four bilateral weights are ~1, so one
     // hardware bilinear tap replaces four RGBA16F fetches.
     if (zMax < skyCut && dMax < .25 * tol) {
-      return atEdge(behindCloud(c, textureLod(wxSceneCloud, uv, 0.), skyUV), c, skyUV, z);
+      return behindCloud(c, textureLod(wxSceneCloud, uv, 0.), skyUV);
     }
     float invTol = 1. / tol;
     float reject = 3.5 * tol;
@@ -144,7 +140,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
-    return atEdge(behindCloud(c, sum / wSum, skyUV), c, skyUV, z);
+    return behindCloud(c, sum / wSum, skyUV);
   }
   // At an opaque snow horizon the reconstruction filter can mix sky
   // and terrain before the bilateral pass rejects all four depth taps.

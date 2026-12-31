@@ -30,7 +30,10 @@ const valley = /* glsl */ `
       float from=span.x;
       // Concentrate samples close to the observer in short visibility.
       for(int i=0;i<${curtainSteps};i++){
-        float to=span.x+len*pow(float(i+1)/${curtainSteps}.,1.8), width=to-from, t=.5*(from+to);
+        if(from>=span.y) break;
+        // The same places on every ray, wherever it ends. Steps that followed the land or the sea
+        // slid over the rain and drew it out into bands.
+        float to=min(span.y,span.x+23000.*pow(float(i+1)/${curtainSteps}.,1.8)), width=to-from, t=.5*(from+to);
         from=to;
         vec3 p=cameraPosition+t*d;
         vec4 here=wxHere(p.xz);
@@ -38,8 +41,8 @@ const valley = /* glsl */ `
         if(here.b*below<=0.) continue;
         // Rain slants downwind from the part of the deck that dropped it.
         vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
-        float shower=wxShower(wxRank(source,1.));
-        // A long step runs through many streaks, and they even out.
+        float shower=wxShower(wxRank(source,1.+log2(1.+width/300.)));
+        // A long step runs through many showers and streaks, and they even out.
         float streak=textureLod(wxField,source/850.,1.5+log2(1.+t/1500.)).b, seen=inversesqrt(1.+width/220.);
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y);
         float veil=.00064*here.b*(2.5*shower-1.5)*(.35+mix(.5,smoothstep(.32,.68,streak),seen))*ground*(1.-smoothstep(4500.,9600.,t));

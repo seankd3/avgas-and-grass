@@ -57,6 +57,8 @@ const acrylic = /* glsl */ `
       float forward = max(0.,dot(-normalize(vViewPosition),directionalLights[0].direction));
       float haze = path * min(.95,length(vViewPosition)) * (.002+.009*pow(forward,8.))
                  * cabinBeam.x * directionalLights[0].color.g;
+      // The film on the pane dims what is behind it, but nothing so bright as the sun and the sky about it.
+      diffuseColor.a *= 1. - .92*min(1.,directionalLights[0].color.g)*pow(forward,90.);
       float alpha = diffuseColor.a + haze;
       outgoingLight = (outgoingLight*diffuseColor.a + vec3(1.,.91,.74)*haze)/max(.001,alpha);
       diffuseColor.a = min(1.,alpha);

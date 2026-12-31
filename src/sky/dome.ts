@@ -47,18 +47,18 @@ export const dome = /* glsl */ `
     // Whole turns of the noise, so that it meets itself at the far side.
     float along=atan(g.y,g.x)*.1591549, broad=textureLod(wxField,vec2(3.*along,g.z*.9),3.).b-.5, fine=textureLod(wxField,vec2(9.*along,g.z*2.4+.3),1.).b-.5;
     float inner=.5+.5*g.x, wide=.13+.11*inner*inner, off=(g.z+.05*broad)/wide;
-    float river=exp(-off*off)*(.5+.75*inner)*(1.+1.5*broad+.9*fine);
+    float river=exp(-off*off)*(.5+.75*inner)*(1.+1.8*broad+1.7*fine);
     // Dust lies along the middle. From the Swan inward it splits the river in two.
-    float lane=(g.z-.018-.12*broad-.05*fine)/(.022+.05*inner);
+    float lane=(g.z-.018-.16*broad-.10*fine)/(.022+.05*inner);
     river=max(0.,river)*(1.-.8*exp(-lane*lane)*smoothstep(-.35,.25,g.x+.9*broad+.6*fine));
     vec2 p=q*(82.*sqrt(2./(1.+latitude)));
     vec3 r=fract(floor(p).xyx*vec3(.1031,.1030,.0973));
     r+=dot(r,r.yzx+33.33);
     r=fract((r.xxy+r.yzz)*r.zyx);
     float air=exp(.184-.184/(d.y+.025));
-    vec3 dust=vec3(.0090,.0084,.0072)*river*air*(1.-.92*moonlight);
+    vec3 dust=vec3(.0125,.0116,.0100)*river*air*(1.-.92*moonlight);
     // Faint stars crowd along the river and thin out away from it.
-    if(r.z>mix(.07,.5,min(1.,river))) return dust;
+    if(r.z>mix(.07,.7,min(1.,river))) return dust;
     vec2 delta=fract(p)-(.19+.62*r.xy);
     // Undo local stretching so bright stars stay round. Conserve their
     // energy as the one-pixel core widens at lower render resolutions.
@@ -66,7 +66,7 @@ export const dome = /* glsl */ `
     float k=.5*(1.+latitude);
     float dist2=dot(delta,delta)*k+radial*radial*(1./k-k);
     float sigma=clamp(pixel*56.,.037,.11);
-    float flux=min(1.8,.0018*pow(max(r.z,.0001),-1.12));
+    float flux=min(1.8,.0045*pow(max(r.z,.0001),-.9));
     float intensity=exp(-dist2/(sigma*sigma))*.0036/(sigma*sigma)*flux*air;
     float warm=fract(37.*r.x+19.*r.y);
     vec3 color=mix(vec3(.71,.84,1.),vec3(1.,.79,.58),warm);
@@ -105,10 +105,12 @@ export const dome = /* glsl */ `
   float moonFace(vec2 p){
     const vec4 seas[10]=vec4[10](vec4(-.23,.54,.36,.33),vec4(.27,.47,.21,.20),vec4(.51,.15,.26,.21),vec4(.82,.29,.09,.13),
       vec4(.77,-.14,.14,.21),vec4(.55,-.26,.10,.10),vec4(-.76,.22,.20,.44),vec4(-.27,-.35,.22,.18),vec4(-.57,-.41,.13,.12),vec4(-.42,.02,.26,.20));
-    float ragged=textureLod(wxField,p*.11+.2,2.).b-.5, sea=0.;
-    for(int i=0;i<10;i++) sea=max(sea,1.-smoothstep(.72,1.18,length((p-seas[i].xy)/seas[i].zw)+.7*ragged));
+    float ragged=.6*textureLod(wxField,p*.17+.2,1.).b+.4*textureLod(wxField,p*.53+.7,1.).b-.5, sea=0.;
+    for(int i=0;i<10;i++){ vec2 q=(p-seas[i].xy)/seas[i].zw; sea+=exp(-1.1*dot(q,q)); }
+    // Neighbouring seas run into one another through ragged straits.
+    sea=smoothstep(.22,.75,sea+1.5*ragged);
     vec2 ray=p-vec2(-.14,-.68);
-    return 1.+.35*ragged-.55*sea+.28*exp(-dot(ray,ray)*90.)+.08*exp(-dot(ray,ray)*6.);
+    return 1.+.35*ragged-.62*sea+.28*exp(-dot(ray,ray)*90.)+.08*exp(-dot(ray,ray)*6.);
   }
 
   vec3 radiance(vec3 d){
@@ -129,7 +131,7 @@ export const dome = /* glsl */ `
       sky+=stars(d,pixel,phase*smoothstep(-.02,.2,lunar.y))*(.32*starLight*(1.-.6*veil));
       if(aurora>0. && d.z<0. && d.y>.22) sky+=curtains(d)*aurora*.16;
     }
-    sky+=vec3(.004,.006,.009)*phase*clear/(1.+r2*.002)+vec3(.020,.022,.024)*phase*clear/(1.+r2*.12);
+    sky+=vec3(.004,.006,.009)*phase*clear/(1.+r2*.002)+vec3(.012,.013,.014)*phase*clear/(1.+r2*.12);
     sky+=(4.4/12.566)*disc*iceSky(d,solar,veil);
     if(disc.r<=0.) sky+=vec3(.0021,.0026,.0032)*phase*iceSky(d,lunar,veil);
     if(r2<2.5){
@@ -138,7 +140,7 @@ export const dome = /* glsl */ `
       // middle. The eye opens for the night land, never for the moon: it stays just short of white.
       float lit=2.*sunward/(sunward+facing+.02);
       vec3 across=normalize(cross(lunar,pole));
-      sky+=vec3(1.,.95,.85)*(.21*lit*moonFace(vec2(dot(delta,across),dot(delta,cross(across,lunar)))))
+      sky+=vec3(1.,.95,.85)*(.13*lit*moonFace(vec2(dot(delta,across),dot(delta,cross(across,lunar)))))
         *(1.-smoothstep(.00452-edge,.00452+edge,sqrt(r2)*.00452));
     }
     return sky*gain;

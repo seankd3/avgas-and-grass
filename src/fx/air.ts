@@ -14,7 +14,8 @@ import { fires } from './flame'
 /** Weather as the world builds it, with the layers that are drawn last. */
 export type Weather = Atmosphere & { layers?: SoftLayers; sun?: Pick<T.DirectionalLight, 'intensity'>; clock?: { readonly sun: T.Vector3 } }
 
-const uniforms = {
+/** Shared by everything the effects draw. */
+export const airLights = {
   /** What a white surface sends back for each light, linear: facing the sun, the sky and the ground. */
   airSun: { value: new T.Color() },
   airSky: { value: new T.Color() },
@@ -37,7 +38,7 @@ export const air = {
   /** Once a frame, after the sky has been lit. */
   update(root: T.Object3D, eye?: T.Vector3) {
     if (eye) air.eye.copy(eye)
-    const { outside } = rooms, { brightest } = fires, { airSun, airSky, airEarth, airDir, airFire, airPlane, airLift } = uniforms, { weather } = air
+    const { outside } = rooms, { brightest } = fires, { airSun, airSky, airEarth, airDir, airFire, airPlane, airLift } = airLights, { weather } = air
     airSun.value.copy(outside.sun).multiplyScalar(1 / Math.PI)
     // The sky's own picture lights things as well as the plain fill, by about two fifths as much.
     airSky.value.copy(outside.sky).multiplyScalar(1.4 / Math.PI)
@@ -65,7 +66,7 @@ export const airMaterial = {
   transparent: true,
   depthWrite: false,
 }
-export const airUniforms = () => ({ ...uniforms, ...depthUniforms(), sheltered: { value: 0 } })
+export const airUniforms = () => ({ ...airLights, ...depthUniforms(), sheltered: { value: 0 } })
 
 /**
  * For the vertex shader. Dust is soft, so one reading for each corner is enough. `airLight` leaves what

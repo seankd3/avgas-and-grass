@@ -66,7 +66,7 @@ function rig(season?: Season) {
 function live(g: T.InstancedBufferGeometry, kind: number) {
   const out = []
   for (let i = 0; i < g.instanceCount; i++) {
-    if (g.getAttribute('shape').getZ(i) !== kind) continue
+    if (Math.floor(g.getAttribute('shape').getZ(i)) !== kind) continue
     const [tint, shape, motion] = ['tint', 'shape', 'motion'].map((a) => g.getAttribute(a))
     out.push({
       rgb: [tint.getX(i), tint.getY(i), tint.getZ(i)],
@@ -332,7 +332,11 @@ it('matches the shared channel current sampler and tracks snow-covered ice vs li
   run.p.gearCompression = run.p.gearRest
   run.p.z -= 0.8
   run.tick()
-  expect(live(run.air(), 1).length).toBe(wakesBefore)
+  // Both ribbons of both wheels run out in a last piece, and nothing follows on dry ground.
+  expect(live(run.air(), 1).length).toBe(wakesBefore + 4)
+  run.p.z -= 0.8
+  run.tick()
+  expect(live(run.air(), 1).length).toBe(wakesBefore + 4)
   run.effects.dispose()
 })
 

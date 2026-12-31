@@ -20,14 +20,14 @@ export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fres
  * rolls out of it.
  */
 export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
-  const drift = new T.Vector3()
+  const drift = new T.Vector3(), heart = new T.Vector3()
   const material = new T.ShaderMaterial({
     ...airMaterial,
-    uniforms: { ...airUniforms(), now: { value: 0 }, field: { value: field }, drift: { value: drift } },
+    uniforms: { ...airUniforms(), now: { value: 0 }, field: { value: field }, drift: { value: drift }, /** The middle of the cloud. */ heart: { value: heart } },
     vertexShader: /* glsl */ `
       attribute vec4 birth, motion, tint, shape;
       uniform float now;
-      uniform vec3 drift;
+      uniform vec3 drift, heart;
       varying vec2 xy;
       varying vec4 from;
       varying float opacity, size, vDepth;
@@ -66,6 +66,8 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         vec3 beam=mat3(viewMatrix)*airDir;
         toward=vec3(dot(beam.xy,across),dot(beam.xy,along),beam.z);
         airLight(p,1.6);
+        // The side towards the sun shades the rest of the cloud, and its own shadow is blue with sky.
+        vSun*=mix(.3,1.,smoothstep(-4.,3.,dot(p-heart,airDir)));
         gl_Position=projectionMatrix*mvPosition;
       }`,
     fragmentShader: /* glsl */ `
@@ -85,7 +87,7 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
         if(useSceneDepth>.5) a*=smoothstep(0.,.45*size,sceneZ()-vDepth);
         if(a<.004) discard;
         // Snow sends on nearly all the light it gets, so even the shaded side of the cloud is pale.
-        float sun=clamp(.62+.22*dot(xy,toward.xy)+.12*toward.z+.9*(n-texture2D(field,from.xy+.04*toward.xy).r),.2,1.);
+        float sun=clamp(.6+.3*dot(xy,toward.xy)+.12*toward.z+1.6*(n-texture2D(field,from.xy+.04*toward.xy).r),.2,1.);
         vec3 lit=${`vec3(${white.toArray().join(',')})`}*(vSun*sun+mix(vBelow,vAbove,.62+.22*xy.y+.3*(fine-.5)));
         gl_FragColor=develop(lit*vHaze.a+vHaze.rgb,min(a,1.));
         #include <colorspace_fragment>
@@ -112,6 +114,8 @@ export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
     if (force > 0.02) {
       if (owed === 0) drift.copy(weather.wind)
       drift.lerp(weather.wind, 1 - Math.exp(-dt / 1.2))
+      // It trails back with the blast, and gathers round the nose while the airplane stands.
+      heart.copy(root.position).addScaledVector(aft, 1 + 6 * (1 - cloud.hang)).y += 0.4
       const ground = p.ground ? height : root.position.y - Math.max(0, p.agl)
       for (owed += dt * (10 + 30 * force); owed >= 1; owed--) {
         const around = rng() < 0.7 * cloud.hang, side = rng() * 2 - 1, back = rng()

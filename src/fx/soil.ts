@@ -10,7 +10,7 @@ export const silt = new T.Color(0.36, 0.32, 0.26),
   sand = new T.Color(0.46, 0.4, 0.31),
   frost = new T.Color(0.84, 0.89, 0.95),
   /** Drops over a clean bottom, and off a wet strip. */
-  water = new T.Color(0.64, 0.75, 0.82),
+  water = new T.Color(0.72, 0.77, 0.79),
   muddy = new T.Color(0.46, 0.44, 0.4),
   /** Dark wet earth in lumps. */
   mould = new T.Color(0.07, 0.048, 0.03)

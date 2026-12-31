@@ -321,7 +321,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
             drop,
             shade,
             0.9,
-            0.0011 + size * 0.0045,
+            0.0017 + size * 0.005,
             0,
             0.4 + v * 0.62,
             sign * (0.35 + v * 6 * rng() + 2.4 * kick),

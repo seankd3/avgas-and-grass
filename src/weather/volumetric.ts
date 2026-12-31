@@ -108,7 +108,7 @@ const skyRay = /* glsl */ `
     if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);
-    wxApplySnow(eye,d,low,haze,tau);
+    wxApplySnow(eye,d,low,tau);
     float lowTrans=exp(-tau);
     float trans=aerial*cloud.a*lowTrans;
     vec4 curr=vec4(wxLight*mix(haze,scatter,lowTrans),trans);
@@ -291,15 +291,14 @@ const sceneFrag = /* glsl */ `
     wxWhere.r=min(hitT,limit);
     vec2 lowFull;
     float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);
-    vec3 haze0=haze, hazeFull=haze;
-    wxApplySnow(eye,d,low0,haze0,tau0);
-    wxApplySnow(eye,d,lowFull,hazeFull,tauFull);
+    wxApplySnow(eye,d,low0,tau0);
+    wxApplySnow(eye,d,lowFull,tauFull);
     float t0=exp(-tau0);
     float tFull=exp(-tauFull);
     float t1=clamp(t0>1e-6 ? tFull/t0 : 0.,0.,1.);
     vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(deck.x,d.y)) : vec3(0.);
     float trans=cloud.a*t1;
-    vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
+    vec3 inscatter=wxLight*(cloudLit*tFull+haze*(1.-tFull-(1.-t0)*trans));
     float blend=smoothstep(4.,9.,limit);
     gl_FragColor=wxValley(vec4(inscatter*blend,mix(1.,trans,blend)),d,path,mu,cloud.a);
   }

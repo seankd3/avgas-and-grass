@@ -623,8 +623,8 @@ export function treeModels() {
  */
 function cushion(id: number) {
   const mound = new Branches(), rng = random(4177 + id), sides = 8
-  // The scan of lichen is cold and pale. In the shade it would turn blue.
-  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.7, 0.61, 0.43)
+  // The scan of lichen is cold and pale. In the shade it would turn blue. Any warmer than this and snow leaves it bare (crowns.ts).
+  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.66, 0.63, 0.55)
   // Lay the upper half of the scan over it, once for each side, so that its feathered edge
   // goes all round. `out` measures along the surface from the top, so nothing smears.
   const point = (x: number, y: number, z: number, light: number, turn: number, out: number) => {

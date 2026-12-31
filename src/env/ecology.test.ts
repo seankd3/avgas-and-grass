@@ -2,7 +2,7 @@ import { nearest } from '../../tests/spots'
 import { expect, it } from 'vitest'
 import * as T from 'three'
 import { crownColor, crownGeometry } from './crowns'
-import { altitude, approach, apron, bank, strips } from '../land'
+import { altitude, approach, apron, bank, localPoint, strips } from '../land'
 import { ecology, lastTree } from './ecology'
 import { patch, row } from './patch'
 import { plant, size } from './plant'
@@ -42,7 +42,7 @@ it('keeps low cover on the Spruce Creek approach without restoring trees or shru
   const grove = tile.getAttribute('grove')
   const biome = tile.getAttribute('biome')
   const station = (z: number) => row * (z - 384) / 8
-  for (const z of [400, 440, 496]) {
+  for (const z of [384, 400, 424]) {
     expect(approach(0, z)).toBe(true)
     expect(ecology(0, z)).toMatchObject({ canopy: 0, alder: 0, willow: 0 })
     expect(biome.getZ(station(z))).toBe(0)
@@ -102,4 +102,23 @@ it('keeps the same species and branch orientation through the impostor transitio
   cards.computeBoundingSphere()
   expect(cards.boundingSphere!.radius).toBeCloseTo(Math.SQRT1_2)
   expect(cards.groups).toHaveLength(0)
+})
+
+it('cuts a ragged clearing around a homestead and steps the wood up to its full height behind it', () => {
+  const s = strips.find(s => s.type === 'homestead')!, edges: number[] = [], far: number[] = []
+  const rises: number[] = []
+  for (let along = -s.length / 2 - 420; along <= s.length / 2 + 420; along += 10) {
+    let across = 0
+    for (let at = localPoint(s, 0, along); approach(at.x, at.z); at = localPoint(s, across, along)) across += 0.5
+    ;(Math.abs(along) < s.length / 2 ? edges : far).push(across)
+    const at = localPoint(s, across, along), deep = localPoint(s, across + 90, along)
+    rises.push(ecology(at.x, at.z).grown)
+    expect(ecology(deep.x, deep.z).grown).toBe(1)
+  }
+  expect(Math.max(...rises)).toBeLessThan(0.5)
+  // Room for a wing on either side of the strip, and never a straight line.
+  expect(Math.min(...edges)).toBeGreaterThan(s.width / 2 + 13)
+  expect(Math.max(...edges) - Math.min(...edges)).toBeGreaterThan(8)
+  const mean = (a: number[]) => a.reduce((x, y) => x + y) / a.length
+  expect(mean(far)).toBeLessThan(mean(edges))
 })

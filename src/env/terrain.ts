@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
+import { sodCut, sodFloor, sodTone, wheelPaths } from './turf'
 import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
 import { calving } from './alpine/calving'
@@ -77,6 +78,8 @@ export function terrain(
     shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
     shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
+    const tint = new T.Color()
+    shader.uniforms.foliageTint = { get value() { return tint.setHex(season().foliageTint) } }
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
     if (fields) {
@@ -167,21 +170,8 @@ export function terrain(
       ${pbrTerrainLib}
       ${slabs}
       ${strata}
-      // Where wheels have run along a field. Every landing takes its own line, so four paths
-      // wander over each other, part and fade. Most of the wear is where airplanes touch down.
-      // x: metres from the nearest path, y: the side of it, z: how worn it is.
-      vec3 wheelPaths(vec2 at, float halfLength){
-        vec3 best = vec3(9.,1.,0.);
-        float ends = smoothstep(.30,.75,abs(at.y)/halfLength);
-        for(int k=0;k<4;k++){
-          float own = float(k), sway = (.5+.75*own)*(landNoise(vec2(at.y/91.+19.*own,3.7*own))-.5)*2.6
-            +.55*(landNoise(vec2(at.y/21.+7.*own,11.+own))-.5);
-          float off = abs(at.x-sway)-1.07;
-          float worn = smoothstep(.34,.70,landNoise(vec2(at.y/63.-13.*own,own+.5))+.28*ends-.10*own+.10);
-          if(worn>.02 && abs(off)-.35*worn<best.x-.35*best.z) best = vec3(abs(off),sign(off)*sign(at.x-sway),worn);
-        }
-        return best;
-      }
+      ${wheelPaths}
+      ${sodTone}
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
@@ -285,6 +275,7 @@ export function terrain(
         float nearGround = 0., microShade = 1., screeNear = 0.;
         vec3 screeTone = vec3(1.);
         ${floorKind}
+        ${sodFloor}
         if(!submerged && dist<96.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           vec2 shiftHere;
@@ -338,6 +329,7 @@ export function terrain(
           // Sand lies smooth, with nothing in it but a shell or two.
           if(kind==3.) grit = mix(grit,vec4(.5),.78*bareStrip);
           ${turfPatch}
+          ${sodCut}
           float edgeRise = grit.b-.5;
           if(mineral>.01 && mineral<.99){
             // Sample both litter and gravel layers in the thin transition band
@@ -835,7 +827,7 @@ export function terrain(
           if(kind>=2.){
             // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
             float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
-            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,max(edge.x,edge.y)+worn);
+            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,kind==2. ? mown : max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
             float track = paths.x;
@@ -845,7 +837,7 @@ export function terrain(
             if(kind==4.) iceCover = max(iceCover,runway);
             grain.r += .35*rut*paths.y;
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21) :
+            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths,dist) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);

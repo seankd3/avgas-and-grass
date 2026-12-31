@@ -7,7 +7,7 @@ import { shoulders } from './shoulders'
 it('keeps rooted grass clear of the gravel and leaves each third vertex free for prop wash', () => {
   const scene = new T.Scene()
   const update = shoulders(scene)
-  const plots = scene.children as T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]
+  const plots = scene.children.filter(o => o.userData.shoulderGrass) as T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]
   const grown = (s: (typeof strips)[number]) => !s.staked && (s.surface === 'grass' || s.surface === 'gravel')
   const sites = strips.filter(grown)
   expect(plots).toHaveLength(sites.length + outposts.filter(grown).length)

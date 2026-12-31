@@ -209,7 +209,7 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const id = twisted ? krummholz : scrub ? 12 + Math.floor(3 * variant) :
       tree >= 8 ? Math.floor(tree) : (mixed ? 4 : 0) + Math.floor(tree) % 4
     roots.push(u, y, v)
-    trees.push(groveSite(id, tree % 1, stand, east, south), twisted || scrub ? Math.max(4.1, h * .62) : h)
+    trees.push(groveSite(id, tree % 1, stand, east, south), (twisted || scrub ? Math.max(4.1, h * .62) : h) * stand.grown)
   }
 }
 

@@ -116,17 +116,34 @@ export function stripDistance(s: Strip, x: number, z: number) {
 export function runway(x: number, z: number) {
   return stripsBy(x, z).find((s) => stripDistance(s, x, z) < 0)
 }
-export function approach(x: number, z: number, radius = 0) {
-  return stripsBy(x, z).some((s) => {
-    if (s.staked) return false
-    const dx = x - s.x,
-      dz = z - s.z
-    return (
-      Math.abs(dx * s.cos + dz * s.sin) < 62 + radius &&
-      Math.abs(dz * s.cos - dx * s.sin) < s.length / 2 + 440 + radius
-    )
-  })
+// How far along a field its buildings stand, either way from the middle. They all lie on its left.
+const yards: Record<string, number> = { base: 230, village: 125, mine: 60, lodge: 55 }
+// Nobody fells more forest than they need, or in a straight line. The cut is widest at the yard, narrows
+// along the final and leaves a ragged edge, never more than 62 m out or 440 m past either end.
+function felled(s: Strip, across: number, along: number) {
+  const past = Math.abs(along) - s.length / 2, final = smooth(0, 440, past), out = Math.abs(across)
+  const ragged = 0.65 * noise(across / 47 + along / 71 + s.x, along / 55 - across / 83) + 0.35 * noise(along / 19 + s.z, across / 23)
+  const cut = blend(s.width / 2 + 25, 18, final) + 46 * (ragged - 0.5)
+  const long = yards[s.type] ?? 40
+  const yard = across < 0 || s.type === 'base' ? 1 - smooth(long, long + 50, Math.abs(along)) : 0
+  const half = blend(clamp(cut, blend(s.width / 2 + 14, 11, final), 62), 62, yard)
+  // The edge slants, so the nearest of it can be closer than the edge straight across.
+  const side = Math.max((out - half) / 1.8, out - 62), end = past - 440
+  return side > 0 && end > 0 ? Math.hypot(side, end) : Math.max(side, end)
 }
+/** Metres to the forest edge around a field, negative inside the clearing. Infinite far from any. */
+export function approachGap(x: number, z: number) {
+  let gap = Infinity
+  for (const s of stripsBy(x, z)) {
+    if (s.staked) continue
+    const dx = x - s.x, dz = z - s.z
+    const across = dx * s.cos + dz * s.sin, along = dz * s.cos - dx * s.sin
+    if (Math.abs(across) < 142 && Math.abs(along) < s.length / 2 + 520) gap = Math.min(gap, felled(s, across, along))
+  }
+  return gap
+}
+/** Whether a place lies in the clearing around a field, or within `radius` of it. */
+export const approach = (x: number, z: number, radius = 0) => approachGap(x, z) < radius
 
 /** A stream that leaves its valley over a cliff. The land sets each one. */
 export type Fall = (typeof survey.falls)[number]

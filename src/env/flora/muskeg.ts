@@ -81,7 +81,7 @@ export const muskegFloor = /* glsl */ `
     // The shore is bare black mud for a step or two, then deep green sedge.
     float lap = brimful > 0. ? 1. - smoothstep(0., .10, -drowned) : 0.;
     mire = mix(mire, mix(vec3(.060, .074, .026), vec3(.020, .017, .012), smoothstep(.55, .95, lap)), .85 * lap);
-    mire *= clamp(1. + 1.7 * (tuft.b - .18) - .8 * (tuft.a - .43), .4, 1.6);
+    mire *= clamp(1. + 1.2 * (tuft.b - .18) - .6 * (tuft.a - .43) + .45 * (grit.a - .5), .4, 1.6);
     moss = mix(moss, mire, bog * .91);
     // Strings stand up out of the hollows, and their banks take the light.
     float swing = cos(swell);
@@ -122,12 +122,12 @@ export const muskegSky = /* glsl */ `
     float hills = .10;
     #ifdef TERRAIN_FIELDS
       float openSky = textureLod(worldRelief, reliefUV, 4.).a;
-      hills = min(.6, sqrt(max(0., 1. - openSky) / max(openSky, .2)));
+      hills = clamp(1.6 * sqrt(max(0., 1. - openSky) / max(openSky, .2)), .14, .7);
     #endif
-    hills *= .55 + .9 * textureLod(field, (p + 2600. * heading) / 9100., 0.).b;
+    hills *= .7 + .6 * textureLod(field, (p + 2600. * heading) / 9100., 0.).b;
     above = mix(above, mix(above, wxLight * vec3(.050, .072, .080), .72), 1. - smoothstep(.88 * hills, 1.06 * hills, steep));
     float skyline = .02 + .17 * smoothstep(.40, .66, textureLod(field, (p + 110. * heading) / 310., 1.).b);
-    above = mix(above, wxLight * vec3(.020, .030, .021), .86 * (1. - smoothstep(.62 * skyline, 1.15 * skyline, steep)));
+    above = mix(above, wxLight * vec3(.020, .030, .021), .8 * (1. - smoothstep(.4 * skyline, 1.3 * skyline, steep)));
     outgoingLight = mix(outgoingLight, above * lightResponse.x, flark * mirror);
   }
 `

@@ -188,8 +188,9 @@ export function bones(side: number) {
       const x = from + ((to - from) * i) / 8, next = from + ((to - from) * (i + 1)) / 8
       const mid = (x: number) => { const u = section(x, t, 1, false), l = section(x, t, -1, false); return { y: (u.y + l.y) / 2, h: u.y - l.y, z: u.z } }
       const p = mid(x), q = mid(next)
-      // An I-beam: a thin web between two caps.
-      strip([x, p.y, p.z], [next, q.y, q.z], 0.003, Math.min(p.h, q.h) - 0.02, forward)
+      // Two caps, with a web cut away to a lattice between them.
+      const lean = i % 2 ? 1 : -1
+      strip([x, p.y + lean * (p.h / 2 - 0.02), p.z], [next, q.y - lean * (q.h / 2 - 0.02), q.z], 0.003, 0.026, forward)
       for (const s of [-1, 1]) strip([x, p.y + s * (p.h / 2 - 0.011), p.z], [next, q.y + s * (q.h / 2 - 0.011), q.z], 0.024, 0.005, forward)
     }
   }

@@ -540,10 +540,12 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   // and end in the sheet or at its edge, with short arcs between them close in. A crack is a sliver
   // of air: it flashes white where it leans to the light and all but vanishes where it does not.
   const size = 1536, cracks = canvas(size), rng = random(4051)
-  cracks.lineCap = cracks.lineJoin = 'round'
+  cracks.lineCap = 'butt'
+  cracks.lineJoin = 'round'
   const stroke = (from: number[], to: number[], wide: number) => {
     const lit = Math.abs(Math.sin(Math.atan2(to[1] - from[1], to[0] - from[0]) * 1.5 + 0.7)) ** 1.6
-    for (const [off, ink, w] of [[1.6, `rgba(14,20,22,${0.3 + 0.25 * lit})`, wide * 1.3], [0, `rgba(246,250,252,${0.3 + 0.7 * lit})`, wide * (0.6 + 0.9 * lit)]] as const) {
+    // The broken face stands a few millimetres deep behind its edge.
+    for (const [off, ink, w] of [[3.2, `rgba(226,236,240,${0.05 + 0.26 * lit})`, wide * 3.4], [1.6, `rgba(14,20,22,${0.3 + 0.25 * lit})`, wide * 1.3], [0, `rgba(246,250,252,${0.3 + 0.7 * lit})`, wide * (0.6 + 0.9 * lit)]] as const) {
       cracks.strokeStyle = ink
       cracks.lineWidth = w
       cracks.beginPath()
@@ -559,7 +561,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       turn = turn * 0.8 + (rng() - 0.5) * 0.09
       angle += turn * 0.5 + bend * step
       const next = [x + Math.cos(angle) * step, y + Math.sin(angle) * step]
-      stroke([x, y], next, 1 + wide * left)
+      stroke([x, y], next, 1.6 + wide * left)
       ;[x, y] = next
       gone += step
       path.push(next)
@@ -569,15 +571,15 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   }
   const star = (cx: number, cy: number, n: number, reach: number) => {
     const turn = rng() * 6
-    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.5 * rng()) / n) * 2 * Math.PI, reach * (0.35 + 1.1 * rng() ** 1.4), 2.6, 2))
+    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.5 * rng()) / n) * 2 * Math.PI, reach * (0.35 + 1.1 * rng() ** 1.4), 4, 2))
     // Short arcs join neighbouring runs, and the plastic is crazed and chalky under the blow itself.
     for (const at of [3, 6, 10, 16])
       for (let i = 0; i < n; i++) {
         const a = runs[i][at + Math.floor(rng() * 3)], b = runs[(i + 1) % n][at + Math.floor(rng() * 3)]
         if (!a || !b || rng() < 0.12 * at ** 0.6) continue
         const m = [(a[0] + b[0]) / 2 + 0.12 * ((a[0] + b[0]) / 2 - cx), (a[1] + b[1]) / 2 + 0.12 * ((a[1] + b[1]) / 2 - cy)]
-        stroke(a, m, 1.7)
-        stroke(m, b, 1.7)
+        stroke(a, m, 2.6)
+        stroke(m, b, 2.6)
       }
     for (let i = 0; i < 90; i++) {
       const a = rng() * 7, r = 46 * rng() ** 1.8, l = 2 + 7 * rng()
@@ -588,14 +590,14 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
     return runs
   }
-  const main = star(900, 990, 11, 640)
-  star(430, 640, 6, 330)
+  const main = star(860, 900, 14, 760)
+  star(400, 600, 8, 420)
   // Two pieces have gone from between the runs. The broken edge is thick, green inside and bright along the lip.
   for (const [i, near, far] of [[1, 5, 22], [6, 4, 17]]) {
     const one = main[i], two = main[i + 1], end = Math.min(far, one.length - 1, two.length - 1)
     if (end <= near + 3) continue
     const rim = [...one.slice(near, end), [(one[end][0] + two[end][0]) / 2 + 9, (one[end][1] + two[end][1]) / 2 - 14], ...two.slice(near, end).reverse()]
-    for (const [w, ink] of [[9, 'rgba(120,146,138,0.5)'], [5, 'rgba(34,46,44,0.55)'], [1.6, 'rgba(246,250,252,0.95)']] as const) {
+    for (const [w, ink] of [[15, 'rgba(150,178,168,0.5)'], [8, 'rgba(30,42,40,0.6)'], [3, 'rgba(246,250,252,0.95)']] as const) {
       cracks.lineWidth = w
       cracks.strokeStyle = ink
       cracks.beginPath()
@@ -606,6 +608,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   }
   const glassCrack = new T.MeshStandardMaterial({
     map: texture(cracks),
+    color: new T.Color(1.5, 1.5, 1.5),
     transparent: true,
     depthWrite: false,
     roughness: 0.3,

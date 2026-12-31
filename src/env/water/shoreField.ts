@@ -110,7 +110,7 @@ const weedMat = /* glsl */ `
 /** The rock of the hills, wearing the marks of the tide. */
 function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = rockMaterial(pbr), before = material.onBeforeCompile, key = material.customProgramCacheKey
-  const sky = 'reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));'
+  const sky = 'reflectedLight.indirectDiffuse *= mix(vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.)),vec3(.86,.93,1.03),rockHeld);'
   const foot = 'diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));'
   material.onBeforeCompile = function (shader, renderer) {
     before.call(this, shader, renderer)

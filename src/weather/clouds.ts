@@ -221,7 +221,7 @@ export const cumulus = /* glsl */ `
         // The open sky lights the dark side too: a lump's crown more than the hollow under it.
         float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
         // Creases lie deeper in the cloud than the florets between them, and get less of it.
-        sky*=mix(.62,1.,h)*mix(.55,1.1,exp(-5.*max(0.,heavy+.04)))*(1.1-.6*hollow);
+        sky*=mix(.62,1.,h)*mix(.68,1.06,exp(-5.*max(0.,heavy+.04)))*(1.1-.6*hollow);
         // Thin cloud has little in it to throw light back.
         float mass=1.-.35*exp(-density*8.);
         // Once the sun is low the shade has only the blue of the sky.

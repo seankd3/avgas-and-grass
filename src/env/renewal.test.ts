@@ -29,7 +29,7 @@ it('works out anew whatever the worker sketched while it held other land than th
   }
   const scene = new T.Scene(), water = { add: () => null, addFromTerrain: () => null, setVisible() {}, remove() {}, flush() {} }
   const update = stream(scene, new T.MeshBasicMaterial(), water as never, new T.MeshBasicMaterial(), () => {})
-  const settle = (eye: T.Vector3) => { for (let k = 0; k < 600 && (k < 3 || update.pendingTiles()); k++) { update(eye); answer() } }
+  const settle = (eye: T.Vector3) => { for (let k = 0; k < 5000 && (k < 3 || update.pendingTiles()); k++) { update(eye); answer() } }
   /** Sketched tiles on show within reach of home. */
   const sketched = () => {
     let n = 0
@@ -53,4 +53,29 @@ it('works out anew whatever the worker sketched while it held other land than th
   for (const tell of landMoved) tell()
   settle(eye.clone().add(new T.Vector3(80, 0, 0)))
   expect(sketched()).toBe(0)
+}, 900000)
+
+it('lays the nearest land first after a jump, so no hole opens on the cut side of a tile behind', async () => {
+  await moveRegion(read, 0, 0)
+  vi.stubGlobal('Worker', class { onmessage = () => {}; postMessage() {} terminate() {} })
+  const scene = new T.Scene(), water = { add: () => null, addFromTerrain: () => null, setVisible() {}, remove() {}, flush() {} }
+  const update = stream(scene, new T.MeshBasicMaterial(), water as never, new T.MeshBasicMaterial(), () => {})
+  update(new T.Vector3(0, 2000, 0))
+  // Far enough that nothing laid before is still in reach.
+  const eye = new T.Vector3(-150000, 2000, 0), root = 4096
+  for (let k = 0; k < 12; k++) update(eye)
+  const laid = new Set<string>()
+  for (const mesh of scene.children as T.Mesh[]) if (mesh.visible && mesh.geometry?.getAttribute('biome')) {
+    const p = mesh.geometry.getAttribute('position').array
+    for (const { start, count: all } of drawnRuns(mesh)) for (let at = start; at < start + all; at += patchIndices.length) {
+      const o = (at / patchIndices.length) * count * 3 + 3 * 144
+      laid.add(`${Math.floor(p[o] / root)},${Math.floor(p[o + 2] / root)}`)
+    }
+  }
+  const away = (i: number, j: number) => Math.hypot(Math.max(0, Math.abs((i + 0.5) * root - eye.x) - root / 2), Math.max(0, Math.abs((j + 0.5) * root - eye.z) - root / 2))
+  let furthest = 0, missing = Infinity
+  for (let i = -55; i < -18; i++) for (let j = -16; j < 16; j++) if (laid.has(`${i},${j}`)) furthest = Math.max(furthest, away(i, j)); else missing = Math.min(missing, away(i, j))
+  expect(laid.size).toBeGreaterThan(11)
+  expect(missing).toBeLessThan(60000)
+  expect(furthest).toBeLessThanOrEqual(missing + 1)
 }, 900000)

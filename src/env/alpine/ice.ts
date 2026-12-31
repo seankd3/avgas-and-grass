@@ -257,7 +257,8 @@ export const iceGround = /* glsl */ `
       // It runs down the ice. Where the line would close into a ring there is no stream.
       float turned = abs(dot(around,stream4.yz))/max(rise,.00001);
       float away = abs(wander)/max(rise,.0004);
-      stream = strand(away,.35+.9*below,foot)*smoothstep(.0002,.0007,rise)*(1.-smoothstep(.4,.8,turned))*(1.-neve)*iceVis*smoothstep(.08,.25,below);
+      // Its bank is a slope of wet ice, a few hands wide, and no two reaches are as broad.
+      stream = strand(away,(.35+.9*below)*(.55+.9*grain.b),max(foot,.3+.5*below))*smoothstep(.0002,.0007,rise)*(1.-smoothstep(.4,.8,turned))*(1.-neve)*iceVis*smoothstep(.08,.25,below);
     }
     #endif
 
@@ -387,7 +388,8 @@ export const iceGround = /* glsl */ `
     iceRoughness = mix(iceRoughness,max(.07,.5*smoothstep(.02,.4,foot)),max(smoothstep(.3,.6,stream),.8*pit));
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
     vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
-    facets = mix(facets*(1.-stream),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);
+    // Water over uneven ice shivers where it runs, and its banks lean in.
+    facets = mix(facets*(1.-.6*stream)+stream*(.30*(rough.rg-.5)+.42*(grain.rg-.5)),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);
     // Lips roll over into the cut, and its walls face each other.
     vec2 turnIn = across*cut.z;
     // Sun only reaches the top of a wall. Below that the light is what comes down between the two, the same on both.

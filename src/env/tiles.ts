@@ -910,22 +910,23 @@ export function stream(
         }
       renew()
       pendingTiles += renewed.size
-      let rootsCommitted = 0
       const a = Math.floor(p.x / root),
-        b = Math.floor(p.z / root)
+        b = Math.floor(p.z / root), bare: { id: number; t: Tile; d: number }[] = []
       for (let i = a - reachRoots; i <= a + reachRoots; i++)
         for (let j = b - reachRoots; j <= b + reachRoots; j++) {
           const id = rootId(i, j)
           if (roots.has(id)) continue
-          const t: Tile = { x: i * root, z: j * root, size: root }
-          if (distance(t, p) > horizon) continue
-          if (!initial && rootsCommitted && performance.now() > budget) {
-            pendingTiles++
-            continue
-          }
-          rootsCommitted++
-          plantRoot(id, t)
+          const t: Tile = { x: i * root, z: j * root, size: root }, d = distance(t, p)
+          if (d <= horizon) bare.push({ id, t, d })
         }
+      // Where one is missing the cut side of the next stands open to view. In flight a few come in at a
+      // time on the horizon. After a jump the whole land does, so lay it quickly, the nearest first.
+      bare.sort((a, b) => a.d - b.d)
+      const laid = performance.now() + (bare.length > 40 ? 6 : 0)
+      bare.forEach(({ id, t }, k) => {
+        if (!initial && k && performance.now() > Math.max(budget, laid)) pendingTiles++
+        else plantRoot(id, t)
+      })
       roots.forEach((t) => visit(t))
       // Always make progress even if traversal consumed this frame's budget.
       let committed = 0

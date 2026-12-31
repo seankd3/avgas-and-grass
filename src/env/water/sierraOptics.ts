@@ -234,7 +234,8 @@ export const sierraOptics = /* glsl */ `
   // is left here: far out the flashes are rare and stand alone. The mean is one.
   float sparkle(vec2 p, float size, float share){
     float level = log2(max(.02,size)), part = fract(level), sum = 0.;
-    float steep = mix(.84,.62,share);
+    // The wider the pixel, the more of them it holds and the steadier it shines.
+    float steep = mix(.84,.62,share)*(1.-.3*smoothstep(1.,6.,size));
     for(int k=0;k<2;k++){
       float octave = floor(level)+float(k);
       vec3 h = dropHash(floor(mat2(.766,.643,-.643,.766)*p*exp2(-octave)+7.*octave),octave);

@@ -53,6 +53,61 @@ export const lastSoil = 1500
  */
 export const soilless = (y: number, scree: number | undefined, guess: number) => scree === undefined ? y > guess : y > lastSoil || scree > 0.62
 
+// A smooth field whose values fall evenly between 0 and 1, so a share of `s` covers the part below `s`.
+// Turned off the grid of the map, or its edges would line up with the compass.
+function patches(x: number, z: number, size: number) {
+  const u = (0.8 * x + 0.6 * z) / size, v = (0.8 * z - 0.6 * x) / size
+  return smooth(0.2, 0.8, 0.62 * noise(u, v) + 0.38 * noise(2.7 * u + 9, 2.7 * v - 31))
+}
+/** How far a place lies inside patches that cover `share` of the land, 0 to 1, with an edge `soft` wide. */
+const within = (share: number, at: number, soft: number) => smooth(-soft, soft, share * (1 + 2 * soft) - soft - at)
+
+// The simulation knows what share of a hillside is hardwood, not where each kind stands. Birch
+// follows a fire and aspen spreads from its roots, so both hold whole patches, more on the sunny
+// side, and leave the spruce between them nearly pure.
+function stands<S extends Watershed>(sim: S | undefined, x: number, z: number, south: number): S | undefined {
+  if (!sim) return
+  const leaf = sim.birch + sim.aspen + sim.balsamPoplar, spruce = sim.blackSpruce + sim.whiteSpruce
+  if (leaf <= 0 || spruce <= 0) return sim
+  const share = leaf / (leaf + spruce)
+  // A fifth more, for what the edges lose.
+  const patch = within(1.2 * share, patches(x, z, 230) - 0.22 * clamp(south, -0.6, 0.6) * smooth(0, 0.1, share), 0.09)
+  const here = 0.003 * Math.min(1, 12 * share) + 0.94 * patch
+  const more = here / share, less = (1 - here) / (1 - share)
+  return {
+    ...sim, birch: sim.birch * more, aspen: sim.aspen * more, balsamPoplar: sim.balsamPoplar * more,
+    blackSpruce: sim.blackSpruce * less, whiteSpruce: sim.whiteSpruce * less,
+  }
+}
+
+/** How far the leaves of a stand have turned, 0 still green to 1 deep gold. Trees from one root turn together. */
+export const turning = (x: number, z: number) => patches(x - 777, z + 550, 95)
+
+/**
+ * The chance that a tree stands where there is room for one. Open woods are clumps with glades
+ * between them, not trees spread evenly, and the glades are where stones, bare rock and late snow lie.
+ */
+export function stocking(x: number, z: number, y: number, slope: number, canopy: number) {
+  if (canopy <= 0) return 0
+  const stones = simulated?.(x, z)?.scree ?? 0, open = 1 - smooth(0.25, 0.6, canopy)
+  const held = canopy * (1 - smooth(0.1, 0.4, stones)) * (1 - open * smooth(0.5, 0.85, slope)) *
+    (1 - 0.45 * open * smooth(0.8, 1, y / timberline(z)))
+  return within(held, patches(x + 311, z - 97, 62), 0.16)
+}
+
+const island = 24
+/**
+ * Where a tree stands that has room at a point. The last ones below the summits root from each
+ * other's boughs, so they draw together into low islands. No island crosses a multiple of 192 m.
+ */
+export function huddle(x: number, z: number, y: number) {
+  const pull = 0.8 * smooth(0.35, 0.8, exposure(y, z))
+  if (!pull) return [x, z] as const
+  const i = Math.floor(x / island), j = Math.floor(z / island)
+  const u = (i + 0.2 + 0.6 * noise(i * 7 + 3, j * 5)) * island, v = (j + 0.2 + 0.6 * noise(i * 5, j * 7 + 3)) * island
+  return [x + (u - x) * pull, z + (v - z) * pull] as const
+}
+
 export function ecology(
   x: number,
   z: number,
@@ -67,7 +122,7 @@ export function ecology(
     : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))
   // Trees and brush are cut back a little from a road or a yard.
   const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
-  const sim = simulated?.(x, z)
+  const sim = stands(simulated?.(x, z), x, z, south)
   if (sim) {
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar
     const weight = trees > 0 ? 1 / trees : 0

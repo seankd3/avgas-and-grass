@@ -11,7 +11,8 @@ import { rig } from './rig'
 import type { Mesh } from './sculpt'
 
 // Every mammal in sight, drawn a whole kind at a time. Each one's pose is a row of a texture that its
-// skin looks its bones up in, so a herd costs one draw for each distance it is seen from.
+// skin looks its bones up in, so a herd costs one draw for each distance it is seen from. An animal
+// holds its row for as long as it is in sight, and one far off is posed again only now and then.
 
 const most = 256
 /** Three texels to a bone, then one for what sets this animal apart: form, warmth, brightness, wet. */
@@ -190,11 +191,27 @@ export function crowd(parent: T.Object3D) {
       return { mesh, who }
     }
     const dim = footing(herd, species), feet = instanced(new T.PlaneGeometry(2, 3.6).rotateX(-Math.PI / 2).translate(0, 0.009, 0), dim)
-    let rows = 0
+    // Whose each row is, where that animal stood when it was posed, and the last pass that drew it.
+    const rows = new Map<Animal, number>(), free = Array.from({ length: most }, (_, i) => most - 1 - i)
+    const stands = Array.from({ length: most }, () => new T.Matrix4()), drawn = new Uint32Array(most), moved = new T.Matrix4()
+    // Rows that the card has yet to see.
+    const stale = new Set<number>()
+    texture.onUpdate = () => stale.clear()
+    let pass = 0
     const place = ({ mesh, who }: Level, pose: T.Matrix4, row: number, hair: number) => {
       const i = mesh.count++
       mesh.setMatrixAt(i, pose)
       who.setXY(i, row, hair)
+    }
+    function stand(a: Animal, row: number, matrix: T.Matrix4, wanted: number, hair: number) {
+      // Whatever has come in so far, the nearest to what is wanted.
+      let level = wanted
+      while (level < skins.length && !levels[level]) level++
+      while (level >= 0 && !levels[level]) level--
+      if (level < 0) return
+      drawn[row] = pass
+      place(levels[level]!, matrix, row, hair)
+      if (wanted < 2 && a.brain.hp) place(feet, matrix, row, 0)
     }
     return {
       add(level: number, { position, normal, color, surface, joints, weights, index, skin }: Mesh) {
@@ -215,28 +232,44 @@ export function crowd(parent: T.Object3D) {
         mesh.onBeforeRender = () => g.setDrawRange(0, Infinity)
       },
       begin() {
-        rows = 0
+        pass++
         for (const level of [...levels, feet]) if (level) level.mesh.count = 0
       },
       /** `hair` is the share of its hairs that show. */
       draw(a: Animal, how: Carriage, matrix: T.Matrix4, time: number, wanted: number, hair: number, wet: number) {
-        // Whatever has come in so far, the nearest to what is wanted.
-        let level = wanted
-        while (level < skins.length && !levels[level]) level++
-        while (level >= 0 && !levels[level]) level--
-        if (level < 0 || rows >= most) return
-        const row = rows++, form = forms[a.form], at = row * width * 4
+        let row = rows.get(a)
+        if (row === undefined) {
+          if (!free.length) return
+          rows.set(a, (row = free.pop()!))
+        }
+        const form = forms[a.form], at = row * width * 4
         rig(species).pose(a.brain, time, a.scale, how, form.shape, bones, at)
         const { nerve } = a.brain, tint = (nerve * 7.13) % 1
         bones.set([1 << a.form, tint * 2 - 1, 0.8 + 0.36 * nerve, wet], at + boneCount * 12)
-        place(levels[level]!, matrix, row, hair)
-        if (wanted < 2 && a.brain.hp) place(feet, matrix, row, 0)
+        stale.add(row)
+        stand(a, row, stands[row].copy(matrix), wanted, hair)
+      },
+      /** Draws one as it was last posed, moved on by so much. False when it has not been in sight. */
+      keep(a: Animal, x: number, y: number, z: number, wanted: number, hair: number) {
+        const row = rows.get(a)
+        if (row === undefined) return false
+        const { elements: e } = moved.copy(stands[row])
+        e[12] += x
+        e[13] += y
+        e[14] += z
+        stand(a, row, moved, wanted, hair)
+        return true
       },
       finish() {
-        if (rows) {
+        for (const [a, row] of rows)
+          if (drawn[row] !== pass) {
+            rows.delete(a)
+            free.push(row)
+          }
+        if (stale.size) {
           texture.clearUpdateRanges()
           // One range uploads one row at most.
-          for (let row = 0; row < rows; row++) texture.addUpdateRange(row * width * 4, width * 4)
+          for (const row of stale) texture.addUpdateRange(row * width * 4, width * 4)
           texture.needsUpdate = true
         }
         for (const level of [...levels, feet]) if (level) {
@@ -267,6 +300,7 @@ export function crowd(parent: T.Object3D) {
     },
     begin() { for (const k of kinds.values()) k.begin() },
     draw(a: Animal, ...rest: [how: Carriage, matrix: T.Matrix4, time: number, level: number, hair: number, wet: number]) { kinds.get(a.brain.species as Mammal)?.draw(a, ...rest) },
+    keep(a: Animal, ...rest: [x: number, y: number, z: number, level: number, hair: number]) { return kinds.get(a.brain.species as Mammal)?.keep(a, ...rest) ?? false },
     finish() { for (const k of kinds.values()) k.finish() },
     dispose() {
       for (const k of kinds.values()) k.dispose()

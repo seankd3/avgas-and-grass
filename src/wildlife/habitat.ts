@@ -55,6 +55,8 @@ export type Animal = {
   form: number
   brain: Behavior
   elapsed: number
+  /** The way it is turning to, round something it walked up to, and how long it then keeps to it, s. */
+  round?: { way: number; left: number }
   /** The cell it was grown in and its place there: who it is, for as long as the world lasts. */
   id: { i: number; j: number; k: number }
   /** Everyone it runs with, itself included. */

@@ -7,7 +7,7 @@ import type { Feathered, Grown } from './coat.worker'
 import { crowd, detail } from './crowd'
 import { designs } from './designs'
 import { batch } from './distance'
-import { createFlocks } from './flocks'
+import { birdsight, createFlocks } from './flocks'
 import { cellSize, formOf, populate, type Animal, type Habitat } from './habitat'
 import { gathering, run, shoulder } from './herd'
 import { blow, touching, tumble, weight } from './impact'
@@ -49,6 +49,18 @@ const radius = 5,
 // Lines of sight checked per update, and how often each animal needs its own.
 const glances = 4,
   glanceEvery = 0.25
+// How far an animal gets between two updates, as a share of its distance: less than a pixel. And how
+// many of those beyond `near` metres are updated in one frame. The rest glide on until their turn.
+const unseen = 0.0008,
+  near = 40,
+  turns = 16
+/** Seconds that one can go without anybody seeing that it was not updated. */
+function patience(a: Animal, distance: number) {
+  const { brain: b, loose } = a
+  if (loose && !loose.still) return 0
+  // Whoever has just taken fright, reared or gone down is quicker than its pace.
+  return Math.min(0.2, (unseen * distance) / Math.max(b.speed, b.age < 1 ? 3 : 0.6)) * (0.8 + 0.4 * b.nerve)
+}
 
 export function createWildlife(scene: T.Scene, options: Options) {
   const root = new T.Group()
@@ -315,6 +327,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
         a.course = Math.atan2(x, z)
       }
     }
+    const calm = b.action === 'graze' || b.action === 'walk'
+    if (!calm) a.round = undefined
     let target = trail ?? a.course + 0.27 * Math.sin(time * 0.34 + b.nerve * 2)
     // A bear standing off a dog watches the dog.
     if (b.alert && dog && surroundings.dog && (b.action === 'stand' || b.action === 'warn'))
@@ -330,7 +344,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
       const reach = Math.max(0, b.age - 3) * 0.9,
         at = b.age * 0.9 + b.nerve * 6
       target = Math.atan2(a.seen.x + Math.sin(at) * reach - p.x, a.seen.z + Math.cos(at) * reach - p.z)
-    } else if (b.action === 'flee') {
+    } else if (a.round && calm) target = a.round.way
+    else if (b.action === 'flee') {
       if (engine || b.age < 0.4) {
         // The band leaves as one, from wherever its middle is. A loner picks its own line.
         const all = flight ? undefined : gathering(a),
@@ -343,6 +358,11 @@ export function createWildlife(scene: T.Scene, options: Options) {
       // Big wings wheel away from an aircraft through a banked arc, not a snap turn.
       rate = b.species === 'eagle' ? 0.8 : flight ? 1.7 : b.action === 'listen' ? 0.9 : b.action === 'walk' && !a.travel ? 1.6 : 4.8
     a.yaw += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -dt * rate, dt * rate)
+    if (a.round) {
+      // It stops until it faces the open way.
+      if (Math.abs(Math.atan2(Math.sin(target - a.yaw), Math.cos(target - a.yaw))) > 0.2) b.speed = 0
+      else if ((a.round.left -= dt) <= 0) a.round = undefined
+    }
     if (!b.speed || (b.action === 'charge' && distance < 1.22)) return
     const x = p.x + Math.sin(a.yaw) * b.speed * dt,
       z = p.z + Math.cos(a.yaw) * b.speed * dt
@@ -371,19 +391,19 @@ export function createWildlife(scene: T.Scene, options: Options) {
         !(Math.abs(x - p.x) > 0.001 && valid(x, p.z))
       ) {
         if (a.travel) a.travel.skirt = 1
-        // Whatever is after someone or running for its life casts round at once. The rest stop, look for
-        // the nearest open way and turn to it.
-        if (b.speed > 3) {
+        // Whatever is after someone or running for its life casts round at once. The rest stop, look once
+        // for the nearest open way and turn to it.
+        if (!calm) {
           a.course = a.yaw + 1.8
           a.yaw += dt * 5
           return
         }
         b.speed = 0
         for (let k = 1; k <= 8; k++) {
-          const way = a.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.7
-          a.course = way
-          if (valid(p.x + Math.sin(way) * 1.5, p.z + Math.cos(way) * 1.5)) break
+          a.course = a.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.7
+          if (valid(p.x + Math.sin(a.course) * 1.5, p.z + Math.cos(a.course) * 1.5)) break
         }
+        a.round = { way: a.course, left: 1.5 }
         return
       }
     }
@@ -413,12 +433,18 @@ export function createWildlife(scene: T.Scene, options: Options) {
     return how
   }
   const matrix = new T.Matrix4(), turnedBy = new T.Quaternion(), angles = new T.Euler(0, 0, 0, 'YXZ'), size = new T.Vector3(), at = new T.Vector3()
-  function show(a: Animal, dt: number, distance: number, spare: boolean) {
+  /** Draws one, posed anew when it is `fresh`, `dt` seconds after it last was. */
+  function show(a: Animal, dt: number, distance: number, spare: boolean, fresh: boolean) {
     const { brain: b, p, scale, yaw } = a,
       s = b.species
     if (!bird(s)) {
-      const { frame } = designs[s], gap = Math.max(0.12, frame.hips[0] * scale * 0.5)
-      if (!a.lie || Math.hypot(p.x - a.lie.x, p.z - a.lie.z) > 0.15 * gap || Math.abs(yaw - a.lie.yaw) > 0.1) {
+      const { frame } = designs[s], gap = Math.max(0.12, frame.hips[0] * scale * 0.5), { hair, level: fine } = detail(distance, frame.hips[0] * scale)
+      const level = fine || spare ? fine : 1
+      if (!fresh) {
+        const on = b.speed * a.elapsed
+        if (herd.keep(a, Math.sin(yaw) * on, (a.lie?.ahead ?? 0) * on, Math.cos(yaw) * on, level, hair)) return
+      }
+      if (!a.lie || Math.hypot(p.x - a.lie.x, p.z - a.lie.z) > Math.max(0.15 * gap, 0.002 * distance) || Math.abs(yaw - a.lie.yaw) > 0.1) {
         const dx = Math.sin(yaw) * gap, dz = Math.cos(yaw) * gap
         a.lie = {
           x: p.x, z: p.z, yaw,
@@ -435,9 +461,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
       at.copy(p)
       at.y += fall * frame.girth * scale
       matrix.compose(at, turnedBy.setFromEuler(angles), size.setScalar(scale))
-      const { level, hair } = detail(distance, frame.hips[0] * scale)
       const wet = s === 'bear' && level < 2 ? smooth(15, 3, bank(p.x, p.z)) : 0
-      herd.draw(a, how, matrix, time, level || spare ? level : 1, hair, wet)
+      herd.draw(a, how, matrix, time, level, hair, wet)
       return
     }
     const raven = s === 'raven'
@@ -452,7 +477,8 @@ export function createWildlife(scene: T.Scene, options: Options) {
     const group = birds.get(s + (distance < 110 * stature[s] ? 'near' : 'far')) ?? birds.get(s + 'far')
     group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0, p, a.bank, a.pitch)
   }
-  const close: Animal[] = []
+  type Seen = { a: Animal; distance: number; late: number; visible: boolean; passed: number; fresh: boolean }
+  const about: Seen[] = [], close: Seen[] = []
   function update(dt: number, camera: T.Camera, aircraft: Plane, onFoot: boolean, hour = 17, env: Env = {}) {
     dt = dt > 0 ? Math.min(dt, 1) : 0
     threat = 0
@@ -483,7 +509,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     else voices.update(ear)
     herd.begin()
     for (const batch of birds.values()) batch.mesh.count = 0
-    close.length = 0
+    about.length = close.length = 0
     carcasses.length = 0
     for (const animals of plots.values())
       for (const a of animals) if (!a.brain.hp && !a.flight) carcasses.push(a.p)
@@ -494,22 +520,35 @@ export function createWildlife(scene: T.Scene, options: Options) {
         if (d2 < 180 ** 2 && species !== 'eagle' && species !== 'raven') prepare(species)
         a.elapsed += dt
         const visible = d2 <= 610 ** 2 && frustum.intersectsSphere(bounds.set(a.p, 3.4))
-        if (dt && (visible || d2 < 85 ** 2 || a.elapsed > 0.105 + a.brain.nerve * 0.11)) {
+        if (visible || d2 < 85 ** 2) {
+          const distance = Math.sqrt(d2)
+          about.push({ a, distance, visible, passed: dt && a.elapsed, fresh: !dt, late: a.elapsed / Math.max(1e-4, patience(a, distance / zoom)) })
+        } else if (dt && a.elapsed > 0.105 + a.brain.nerve * 0.11) {
           animate(a, a.elapsed, player, onFoot, noiseRange)
           a.elapsed = 0
         }
-        if (!visible) continue
-        if (d2 < 900 && !a.flight) close.push(a)
-        else show(a, dt, Math.sqrt(d2) / zoom, false)
       }
-    close.sort((a, b) => a.p.distanceToSquared(player) - b.p.distanceToSquared(player))
-    close.forEach((a, i) => show(a, dt, a.p.distanceTo(player) / zoom, i < nearLimit))
+    // Those that have waited longest for how plainly they are seen go first.
+    about.sort((a, b) => b.late - a.late)
+    let left = turns
+    for (const seen of about) {
+      const { a, distance, late, visible } = seen
+      if (dt && late >= 1 && (distance < near || a.flight || left-- > 0)) {
+        seen.fresh = true
+        animate(a, a.elapsed, player, onFoot, noiseRange)
+        a.elapsed = 0
+      }
+      if (!visible) continue
+      if (distance < 30 && !a.flight) close.push(seen)
+      else show(a, seen.passed, distance / zoom, false, seen.fresh)
+    }
+    close.sort((a, b) => a.distance - b.distance)
+    close.forEach(({ a, distance, passed, fresh }, i) => show(a, passed, distance / zoom, i < nearLimit, fresh))
     herd.finish()
-    flocks.update(dt, time, player, onFoot, plane, noiseRange)
-    flocks.show(time, (bird, p, yaw, scale, flap, bend, bank, pitch) => {
-      const distance = p.distanceTo(player) / zoom
-      if (distance > 1100 || !frustum.intersectsSphere(bounds.set(p, 2))) return
-      const grounded = typeof flap === 'string', near = distance < 130 * wingUnit[bird]
+    const range = Math.min(birdsight, 1100 * zoom)
+    flocks.update(dt, time, player, onFoot, plane, noiseRange, range)
+    flocks.show(time, player, range, (p) => frustum.intersectsSphere(bounds.set(p, 2)), (bird, p, yaw, scale, flap, bend, bank, pitch) => {
+      const grounded = typeof flap === 'string', near = p.distanceTo(player) < 130 * wingUnit[bird] * zoom
       const group = grounded ? birds.get(bird + flap) : (birds.get(bird + (near ? 'near' : 'far')) ?? birds.get(bird + 'far'))
       if (group && group.mesh.count < 128) group.add(p, yaw, scale, grounded ? 0 : flap, false, bend, p, bank, pitch)
     })

@@ -40,10 +40,19 @@ type Flock = {
   afloat: boolean
   age: number
   calm: number
+  /** Seconds since it last flew on, and whether any of it was in view when last drawn. */
+  wait: number
+  seen: boolean
+  /** The height of the ground beneath, and how long ago that was looked up, s. */
+  floor: number
+  looked: number
 }
 type Land = { altitude: (x: number, z: number) => number; season?: () => Season }
 
 const cell = 640, reach = 2, pace: Record<Kind, number> = { gull: 9.5, duck: 19, goose: 16, swan: 18, crane: 14.5 }
+/** How far off a bird can be made out through binoculars, and how far one strays from its leader, m. */
+export const birdsight = 2200
+const stray = 300
 /** Wingbeats a second. Bigger birds beat slower. */
 const beats: Record<Kind, number> = { gull: 2.7, duck: 6.5, goose: 4.2, swan: 3.2, crane: 2.4 }
 const legs: Record<Kind, number> = { gull: 0.55, duck: 0.3, goose: 0.6, swan: 0.5, crane: 2.1 }
@@ -63,7 +72,7 @@ export function settleFlock(i: number, j: number, land: Land): Flock[] {
         scale: 0.9 + 0.16 * rng(),
       })
     }
-    if (birds.length) flocks.push({ kind, birds, x, z, y: 0, course, high, homeX: x, homeZ: z, state: passing ? 'up' : 'down', passing, afloat, age: 0, calm: 0 })
+    if (birds.length) flocks.push({ kind, birds, x, z, y: 0, course, high, homeX: x, homeZ: z, state: passing ? 'up' : 'down', passing, afloat, age: 0, calm: 0, wait: 0, seen: false, floor: 0, looked: Infinity })
   }
   const water = (x: number, z: number) => {
     if (signedInland(x, z) < 0.22 || freshwaterKind(x, z) !== 'lake') return
@@ -121,8 +130,10 @@ export function createFlocks(land: Partial<Land>) {
       waiting.length = 0
       for (let u = i - reach; u <= i + reach; u++) for (let v = j - reach; v <= j + reach; v++) if (!cells.has(`${u},${v}`)) waiting.push([u, v])
       waiting.sort((a, b) => Math.hypot(b[0] - i, b[1] - j) - Math.hypot(a[0] - i, a[1] - j))
-      for (const key of cells.keys()) {
+      for (const [key, flocks] of cells) {
         const [u, v] = key.split(',').map(Number)
+        // Those in the air are let go once they are out of sight, wherever they came from.
+        if (flocks.some((f) => f.state !== 'down' && Math.hypot(f.x - x, f.z - z) < birdsight + stray)) continue
         if (Math.max(Math.abs(u - i), Math.abs(v - j)) > reach + 1) cells.delete(key)
       }
     }
@@ -168,7 +179,11 @@ export function createFlocks(land: Partial<Land>) {
       f.x += Math.sin(f.course) * go * dt
       f.z += Math.cos(f.course) * go * dt
     }
-    const floor = Math.max(0, site.altitude(f.x, f.z)), want = floor + (f.state === 'landing' ? clamp(away * 0.2, 4, f.high) : f.high)
+    if ((f.looked += dt) > 0.2) {
+      f.looked = 0
+      f.floor = Math.max(0, site.altitude(f.x, f.z))
+    }
+    const want = f.floor + (f.state === 'landing' ? clamp(away * 0.2, 4, f.high) : f.high)
     f.y = f.y ? f.y + clamp((want - f.y) * 0.3, -3, 4) * dt : want
     if (f.state === 'up' && !f.passing && f.calm > 25 && f.age > 40) {
       f.state = 'landing'
@@ -228,7 +243,8 @@ export function createFlocks(land: Partial<Land>) {
 
   return {
     cells,
-    update(dt: number, time: number, player: T.Vector3, onFoot: boolean, plane: T.Vector3, noise: number) {
+    /** `sight` is how far off a bird is drawn just now. */
+    update(dt: number, time: number, player: T.Vector3, onFoot: boolean, plane: T.Vector3, noise: number, sight = birdsight) {
       stream(player.x, player.z)
       if (!dt) return
       turn++
@@ -245,17 +261,25 @@ export function createFlocks(land: Partial<Land>) {
           const b = f.birds[turn % f.birds.length]
           b.home.y = site.altitude(b.home.x, b.home.z)
         }
-        if (f.state !== 'down' && range < 2200) fly(f, dt, time, plane, noise)
+        f.wait += dt
+        // Out of view it need not be flown every frame.
+        if (f.state === 'down' || (!f.seen && range > 200 && f.wait < (range > sight + stray ? 0.25 : 0.1))) continue
+        fly(f, Math.min(f.wait, 0.5), time, plane, noise)
+        f.wait = 0
       }
     },
     startle(x: number, z: number) {
       for (const flocks of cells.values()) for (const f of flocks) if (!f.passing && Math.hypot(f.x - x, f.z - z) < 260) lift(f, { x, z })
     },
-    /** Calls back for each bird. `flap` is how it stands, or its wing's angle in flight. */
-    show(time: number, draw: (kind: Fowl, p: T.Vector3, yaw: number, scale: number, flap: number | 'up' | 'down', bend: number, bank: number, pitch: number) => void) {
+    /** Calls back for each bird within `sight` that `sees` lets through. `flap` is how it stands, or its wing's angle in flight. */
+    show(time: number, eye: T.Vector3, sight: number, sees: (p: T.Vector3) => boolean, draw: (kind: Fowl, p: T.Vector3, yaw: number, scale: number, flap: number | 'up' | 'down', bend: number, bank: number, pitch: number) => void) {
       for (const flocks of cells.values()) for (const f of flocks) {
         const { kind, afloat } = f, hz = beats[kind] * 2 * Math.PI
+        f.seen = false
+        if (Math.hypot(f.x - eye.x, f.z - eye.z) > sight + stray) continue
         for (const b of f.birds) {
+          if (b.p.distanceToSquared(eye) > sight * sight || !sees(b.p)) continue
+          f.seen = true
           const who = kind === 'duck' && b.nerve < 0.55 ? 'hen' : kind
           if (!b.up) {
             const feeding = Math.sin(time * 0.21 + b.nerve * 37) > (kind === 'gull' ? 0.75 : 0.05)

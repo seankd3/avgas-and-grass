@@ -67,3 +67,19 @@ it('a passing skein keeps to the air and out of the way of an airplane', () => {
   expect(least).toBeGreaterThan(2.4)
   expect(flock.birds.every((b) => b.up && b.p.y > altitude(b.p.x, b.p.z) + 30)).toBe(true)
 })
+
+it('keeps a passing skein in the air until its birds are out of sight, however far it is from home', () => {
+  const { flock, flocks, player, run } = stage((f) => f.passing), at = () => player.set(flock.x + 900, player.y, flock.z)
+  const cells = () => [...flocks.cells.values()].flat()
+  // In the end well over three cells from where it began, and still close to the pilot.
+  for (let k = 0; k < 6; k++) {
+    flock.x += 500
+    for (const b of flock.birds) b.p.x += 500
+    at()
+    run(0.5)
+    expect(cells()).toContain(flock)
+  }
+  player.x += 6000
+  run(0.5)
+  expect(cells()).not.toContain(flock)
+})

@@ -13,6 +13,26 @@ vi.stubGlobal('Worker', class {
 const { nursery } = await import('./nursery')
 const { landPlots } = await import('./plots')
 
+it('asks once more for a plot the worker failed at, and then stops waiting for it', () => {
+  const beds = nursery<{ n: number }>('grass', () => ({ n: 1 }), () => ({ n: 0 }), { pitch: () => 10, reach: () => 30, lost() {} })
+  const plot = beds.lay(0, 0, 0)
+  beds.send({ x: 5, z: 5 })
+  expect(sent).toHaveLength(1)
+  page.onmessage!({ data: { id: sent[0].id, failed: true } })
+  expect(sent).toHaveLength(2)
+  expect(beds.busy).toBe(true)
+  page.onmessage!({ data: { id: sent[1].id, failed: true } })
+  expect(sent).toHaveLength(2)
+  expect(beds.busy).toBe(false)
+  const other = beds.lay(1, 0, 0)
+  beds.send({ x: 5, z: 5 })
+  page.onmessage!({ data: { id: sent[2].id, failed: true } })
+  page.onmessage!({ data: { id: sent[3].id, n: 6 } })
+  expect([plot.n, other.n, beds.busy]).toEqual([0, 6, false])
+  beds.close()
+  sent.length = 0
+})
+
 it('asks for the nearest plots first, and again for one that was left behind before it was laid out', () => {
   let lost = 0
   const beds = nursery<{ n: number }>('grass', i => ({ n: 100 + i }), () => ({ n: 0 }), { pitch: () => 10, reach: () => 30, lost: () => { lost++ } })

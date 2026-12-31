@@ -17,16 +17,15 @@ import { bury, tipSnow, trodLib, trodUniforms } from '../snowCover'
 function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], indices: number[] = []
   const sections: number[] = [], blade: number[] = [], habit: number[] = []
-  // Underfoot the bent leaves of the sparse layer need one more joint, and get it from a low one.
+  // Underfoot the bent leaves of the sparse layer need more joints, and get them from a low one.
   const bent = coarse && !tall && !inner, shoots = bent ? 5 : coarse ? 6 : 12
   const rng = random(82409)
-  // Spend the extra joint on the recurved leaf. All twelve shoots fit
-  // the original vertex budget, including a continuous taper into the ear.
+  // Enough joints that none shows as an elbow to somebody kneeling, and most on the recurved leaf.
   const arcs = [
-    { segments: 3, sweep: .82, length: 1.5 },
-    { segments: 3, sweep: 1.05, length: 1.32 },
-    { segments: 4, sweep: 1.56, length: 1.34 },
-    { segments: 2, sweep: .65, length: 1.02 },
+    { segments: 5, sweep: .82, length: 1.5 },
+    { segments: 5, sweep: 1.05, length: 1.32 },
+    { segments: 6, sweep: 1.56, length: 1.34 },
+    { segments: 3, sweep: .65, length: 1.02 },
   ]
   for (let i = 0; i < shoots; i++) {
     // Tall leaves are combed one way by the wind, short ones fan out all round.
@@ -63,7 +62,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
       if (i < 2) {
         // An even arc from the foot to the tip, so that no joint shows as an elbow.
-        const n = bent ? 3 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
+        const n = bent ? 4 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
         for (let j = 0; j <= n; j++) {
           const t = j / n, pitch = start + (end - start) * t
           const out = offset * (Math.cos(start) - Math.cos(pitch)) / (Math.cos(start) - Math.cos(end))
@@ -123,7 +122,7 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
 
 // From above, grass gives way to its colour on the ground a layer at a time. Past
 // `level` metres up, every metre more counts as this many metres further off.
-const level = 9, climb = 1.3
+const level = 9, climb = 2.4
 
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
@@ -310,7 +309,16 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
         beds.fresh.delete(id)
         const cx = (l.i + .5) * every, cz = (l.j + .5) * every, buffer = instances.array
         let n = 0
-        l.whole = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), ({ data }) => {
+        l.whole = plots(Math.floor(cx / pitch), Math.floor(cz / pitch), ({ data }, i, j) => {
+          if (!data.length) return
+          const west = i * pitch - cx, north = j * pitch - cz, east = west + pitch, south = north + pitch
+          if (Math.max(west, -east, 0) ** 2 + Math.max(north, -south, 0) ** 2 > visible2) return
+          // Most plots lie wholly in sight.
+          if (Math.max(east, -west) ** 2 + Math.max(south, -north) ** 2 < visible2) {
+            buffer.set(data, n)
+            n += data.length
+            return
+          }
           for (let k = 0; k < data.length; k += stride) {
             const dx = data[k] - cx, dz = data[k + 2] - cz
             if (dx * dx + dz * dz > visible2) continue
@@ -333,7 +341,7 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     return l
   }
   const layers = grassLayers.map(layer), [fine, ...others] = layers, low = layers.slice(0, 3), high = layers.slice(3)
-  let turn = 0
+  const turns = [0, 0]
   fine.mesh.add(...others.map(l => l.mesh))
   fine.mesh.visible = false
   scene.add(fine.mesh)
@@ -357,13 +365,13 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
     if (land !== region) for (const l of layers) l.i = NaN
     land = region
     for (const l of layers) if (range > l.reach) l.clear()
-    for (const l of low) if (range <= l.reach && l.due(eye)) l.gather(eye)
-    // One layer of the tall grass a frame. A walk would stumble over all of them at once.
-    for (let k = 0; k < high.length; k++) {
-      const l = high[(turn + k) % high.length]
+    // One layer of the short grass and one of the tall a frame. A walk would stumble over all of them at once.
+    for (const [q, some] of [low, high].entries()) for (let k = 0; k < some.length; k++) {
+      const l = some[(turns[q] + k) % some.length]
       if (range > l.reach || !l.due(eye)) continue
       l.gather(eye)
-      turn = (turn + k + 1) % high.length
+      if (!q && !beds.remote) continue
+      turns[q] = (turns[q] + k + 1) % some.length
       break
     }
     beds.send(eye)

@@ -136,7 +136,7 @@ export function shoulders(scene: T.Scene) {
         }
       }
     })
-  const sod = turf(scene), mown = strips.filter(s => !s.staked && s.surface === 'grass'), felled = felling(scene)
+  const sod = turf(scene), mown = [...strips, ...outposts].filter(s => !s.staked && s.surface === 'grass'), felled = felling(scene)
   const update = (p: T.Vector3) => {
     for (const plot of plots) plot(p)
     if (buried) sod.hide()

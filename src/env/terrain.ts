@@ -76,6 +76,8 @@ export function terrain(
     shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
     shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
+    const tint = new T.Color()
+    shader.uniforms.foliageTint = { get value() { return tint.setHex(season().foliageTint) } }
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
     if (fields) {

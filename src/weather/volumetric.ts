@@ -212,22 +212,24 @@ const rebuildFrag = /* glsl */ `
     ivec2 px=ivec2(gl_FragCoord.xy), block=px/2, size=textureSize(wxSparse,0);
     vec4 fresh=texelFetch(wxSparse,min(block,size-1),0);
     bool marched=px==2*block+ivec2(wxTurn);
-    vec4 around=textureLod(wxSparse,(.5*(vec2(px)-wxTurn)+.5)/vec2(size),0.);
+    vec2 middle=.5*(vec2(px)-wxTurn)+.5;
+    vec4 around=textureLod(wxSparse,middle/vec2(size),0.);
     vec3 d=normalize(wxCamRight*(vUv.x*wxFrustum.x+wxFrustum.z)+wxCamUp*(vUv.y*wxFrustum.y+wxFrustum.w)+wxCamFwd);
     float far=texelFetch(wxSparseAt,min(block,size-1),0).r;
     vec3 last=wxLastSeen(d,far);
+    // Sky new to the view, or a jump in the light, has nothing to carry forward. Bare rays would
+    // stay on as square crumbs.
+    if(wxHistoryValid<.5 || last.z<.5){
+      gl_FragColor=vec4(0.);
+      for(int i=0;i<4;i++) gl_FragColor+=.25*textureLod(wxSparse,(middle+.6*vec2(ivec2(i&1,i>>1)*2-1))/vec2(size),0.);
+      return;
+    }
     vec4 lo=fresh, hi=fresh, soft=vec4(0.);
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
       vec4 near=texelFetch(wxSparse,clamp(block+ivec2(x,y),ivec2(0),size-1),0);
       lo=min(lo,near);
       hi=max(hi,near);
       soft+=near/float(4<<(x*x+y*y));
-    }
-    // Sky new to the view, or a jump in the light, has nothing to carry forward. Bare rays would
-    // stay on as square crumbs.
-    if(wxHistoryValid<.5 || last.z<.5){
-      gl_FragColor=soft;
-      return;
     }
     float movePx=length((last.xy-vUv)/wxSkyTexel);
     float moving=wxMoving(movePx,far);

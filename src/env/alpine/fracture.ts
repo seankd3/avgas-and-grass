@@ -168,6 +168,46 @@ function cutStone(kind: Rock, shape: number, detail: number) {
   return geometry
 }
 
+/** Shapes of block that still hold in a wall. One set serves every kind, stretched to its joints. */
+export const heldShapes = 4
+/**
+ * A corner of a wall that has begun to come apart: a few blocks still stacked as they grew,
+ * each parted from the next along a joint and slid a little, with the corners knocked off.
+ * Unlike fallen rock nothing has rounded it, so the faces are flat and the edges sharp.
+ */
+export function heldBlock(shape: number) {
+  const rng = random(7109 + shape * 1187), points: number[] = []
+  const v = new T.Vector3(), chips: Cut[] = []
+  // Each course of blocks is set back from the one under it, or juts past it.
+  let foot = -0.62
+  for (let k = 0; k < 3; k++) {
+    const size = new T.Vector3(0.75 + 0.5 * rng(), k === 1 ? 0.55 : 0.3 + 0.2 * rng(), 0.7 + 0.5 * rng())
+    const middle = new T.Vector3((rng() - 0.5) * 0.5, foot + size.y / 2, (rng() - 0.5) * 0.5)
+    foot += size.y - 0.01
+    const yaw = (rng() - 0.5) * 0.12
+    chips.length = 0
+    for (let c = 0; c < 4; c++) {
+      const n = new T.Vector3(rng() < 0.5 ? -1 : 1, (rng() - 0.3) * 1.2, rng() < 0.5 ? -1 : 1)
+      n.x *= 0.4 + rng()
+      n.normalize()
+      const corner = (Math.abs(n.x) * size.x + Math.abs(n.y) * size.y + Math.abs(n.z) * size.z) / 2
+      chips.push({ n, d: corner * (0.66 + 0.24 * rng()) })
+    }
+    const box = new T.BoxGeometry(size.x, size.y, size.z, 3, 2, 3).toNonIndexed(), p = box.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i)
+      for (const { n, d } of chips) v.addScaledVector(n, -Math.max(0, v.dot(n) - d))
+      v.applyAxisAngle(up, yaw).add(middle)
+      points.push(v.x, v.y, v.z)
+    }
+    box.dispose()
+  }
+  const geometry = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 // The same shapes baked into a plot's shared batch, for boulders and broken
 // pieces that belong to one plot and need no instance of their own.
 const templates = new Map<string, T.BufferGeometry>()

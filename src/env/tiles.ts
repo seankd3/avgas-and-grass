@@ -14,7 +14,7 @@ import { groundBatch } from './groundBatch'
 import { seat } from './close/seat'
 import { bury } from './snowCover'
 import { brushDrop } from './understory'
-import { cells, count as patchVerts, patchIndices, row } from './patch'
+import { cells, count as patchVerts, edgeNodes, patchIndices, row } from './patch'
 import { cliffTile } from './alpine/cliff'
 import {
   applyRaisedStitch,
@@ -29,6 +29,7 @@ import { bindGroveViewport, grovePrefetchRange, groveVisibleRange, tileGroves, t
 import { lanes } from './lanes'
 import { trenches } from '../fx/tracks/shader'
 import type { FinishedTile, Packed } from './tiles.worker'
+import { type Beside, pin, sides } from './alpine/pins'
 export { terrainPatch as patch } from './perimeter'
 
 const patchIndicesCount = (cells * cells + cells * 4) * 6
@@ -93,6 +94,12 @@ type Tile = {
   // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
+  /** On show now, over land or water. */
+  shown?: boolean
+  /** Its mesh as made and blended, kept while its edges lie on those of the tiles beside it. */
+  plain?: { position: Float32Array; normal: Float32Array }
+  /** Metres its edges may have dropped, as far as the ridge test knows. */
+  drop?: number
   /** The same for what grows and lies on it. */
   dress?: (amount: number) => void
 }
@@ -391,10 +398,113 @@ export function stream(
     const next = t.morph ? 'blending' : 'own'
     if (t.ridge === next) return
     t.ridge = next
+    t.drop = 0
     const positions = t.morph && t.parent && heights(t.parent)
     ridges.show(t.x, t.z, t.size, heights(t), positions ? { x: t.parent!.x, z: t.parent!.z, size: t.parent!.size, positions } : undefined)
   }
+  // Tiles that came into sight or changed shape since the edges were last matched.
+  const stirred = new Set<Tile>()
+  /** Puts back the mesh as it was made, before anything takes its measure. */
+  function unpin(t: Tile) {
+    if (!t.plain || !t.land) return
+    const { pool, handle, bucketKey } = t.land
+    pool.writeAttr(handle, 'position', t.plain.position)
+    pool.writeAttr(handle, 'normal', t.plain.normal)
+    dirtyTerrainBuckets.add(bucketKey)
+    t.plain = undefined
+  }
+  const whole = (t: Tile) => !t.children || !t.children.every(c => c.built)
+  /** The tile on show across a side: as fine as this one or coarser. Finer ones lay their own edges on this. */
+  function across(t: Tile, [ax, az]: readonly [number, number]) {
+    const n = visibleLeaf(t.x + t.size / 2 + ax * (t.size / 2 + 1), t.z + t.size / 2 + az * (t.size / 2 + 1))
+    return n && n.size >= t.size && n.land ? n : undefined
+  }
+  /** Every tile on show along the sides that is no coarser than this one. */
+  function along(t: Tile, visit: (n: Tile) => void) {
+    for (const [ax, az] of sides) {
+      const px = t.x + t.size / 2 + ax * (t.size / 2 + 1), pz = t.z + t.size / 2 + az * (t.size / 2 + 1)
+      let n = roots.get(rootId(Math.floor(px / root), Math.floor(pz / root)))
+      while (n && n.size > t.size && !whole(n)) n = n.children![(px >= n.x + n.size / 2 ? 1 : 0) + (pz >= n.z + n.size / 2 ? 2 : 0)]
+      if (!n || n.size > t.size) continue
+      const down = (n: Tile) => {
+        if (whole(n)) return visit(n)
+        // Only the two that touch the side.
+        for (const c of n.children!) if (ax ? (c.x > n.x) === ax < 0 : (c.z > n.z) === az < 0) down(c)
+      }
+      down(n)
+    }
+  }
+  const pinned = { position: new Float32Array(3 * patchVerts), normal: new Float32Array(3 * patchVerts), drop: 0 }
+  const sagging = new Float32Array(3 * patchVerts)
+  /** Tiles whose edges are still to be matched, by size. */
+  const unmatched = new Map<number, Set<Tile>>()
+  for (let size = root; size >= 1; size /= 2) unmatched.set(size, new Set())
+  const want = (t: Tile) => { if (t.land && t.shown) unmatched.get(t.size)!.add(t) }
+  let matching = false
+  /**
+   * Matches the edges of whatever has stirred, coarse tiles first, for the finer ones lie on them.
+   * What does not fit in the time goes on in the next frame.
+   */
+  function pinEdges(eye: T.Vector3, until: number) {
+    for (const t of stirred) if (t.shown) {
+      want(t)
+      along(t, want)
+    }
+    stirred.clear()
+    matching = true
+    for (const level of unmatched.values()) for (const t of level) {
+      if (performance.now() > until) return
+      level.delete(t)
+      if (!t.land || !t.shown) continue
+      const { pool, handle, bucketKey } = t.land!
+      const now = { position: pool.readAttr(handle, 'position'), normal: pool.readAttr(handle, 'normal') }
+      const beside: (Beside | undefined)[] = sides.map(side => {
+        const n = across(t, side)
+        if (!n) return
+        const { pool: from, handle: other } = n.land!, equal = n.size === t.size && !(from.readAttr(other, 'airfield')[2] > 0)
+        // Four of one parent blend as one, all but a runway, so between them nothing parts.
+        if (equal && n.parent && n.parent === t.parent) return
+        return {
+          x: n.x, z: n.z, size: n.size, equal,
+          position: equal && n.plain ? n.plain.position : from.readAttr(other, 'position'),
+          normal: equal && n.plain ? n.plain.normal : from.readAttr(other, 'normal'),
+        }
+      })
+      // A runway keeps its level to the edge, and whatever lies beside comes to it.
+      const field = pool.readAttr(handle, 'airfield')[2] > 0
+      const most = field ? 0 : pin(t, t.plain ?? now, beside, pinned)
+      // Less than a sixth of a pixel is left to the skirt, for the eye may yet come closer.
+      const least = Math.max(0.01, 0.00015 * Math.max(distance(t, eye), Math.abs(eye.y - now.position[1])))
+      if (most < least) {
+        if (!t.plain) continue
+        unpin(t)
+      } else {
+        let same = !!t.plain
+        for (let k = 0; same && k < pinned.position.length; k++) same = Math.abs(pinned.position[k] - now.position[k]) < least / 2
+        if (same) continue
+        t.plain ??= { position: now.position.slice(), normal: now.normal.slice() }
+        pool.writeAttr(handle, 'position', pinned.position)
+        pool.writeAttr(handle, 'normal', pinned.normal)
+        dirtyTerrainBuckets.add(bucketKey)
+      }
+      // A dropped edge may uncover what lies behind. Allow for more than this once, not for each step anew.
+      if (t.plain && pinned.drop > (t.drop ?? 0)) {
+        const drop = t.drop = 1.5 * pinned.drop + 1
+        sagging.set(t.plain.position)
+        for (const node of edgeNodes) sagging[3 * node + 1] -= drop
+        const parent = t.morph && t.parent && heights(t.parent)
+        ridges.show(t.x, t.z, t.size, sagging, parent ? { x: t.parent!.x, z: t.parent!.z, size: t.parent!.size, positions: parent } : undefined)
+      }
+      along(t, n => { if (n.size < t.size) want(n) })
+    }
+    matching = false
+  }
   function setTileVisible(t: Tile, visible: boolean) {
+    if (!!t.shown !== visible) {
+      t.shown = visible
+      if (visible) stirred.add(t)
+      else unpin(t)
+    }
     shade(t, visible)
     if (t.land) {
       t.land.pool.setVisible(t.land.handle, visible)
@@ -408,7 +518,11 @@ export function stream(
       }
     }
   }
-  function createMorph(parent: TerrainEntry, child: TerrainEntry) {
+  function createMorph(t: Tile, fine: Tile) {
+    unpin(t)
+    if (fine.plain) stirred.add(fine)
+    unpin(fine)
+    const parent = t.land!, child = fine.land!
     const parentPos = parent.pool.readAttr(parent.handle, 'position')
     const childPos = child.pool.readAttr(child.handle, 'position')
     if (!needsTransition(childPos, parentPos, childPos[3] - childPos[0])) return noopMorph
@@ -431,6 +545,8 @@ export function stream(
         child.pool.writeAttr(child.handle, 'position', posBuf)
         child.pool.writeAttr(child.handle, 'normal', normBuf)
         dirtyTerrainBuckets.add(child.bucketKey)
+        fine.plain = undefined
+        stirred.add(fine)
       }
     }
   }
@@ -578,6 +694,10 @@ export function stream(
       dirtyTerrainBuckets.add(bucketKey)
       t.land = null
     }
+    t.shown = false
+    t.plain = undefined
+    stirred.delete(t)
+    unmatched.get(t.size)!.delete(t)
     t.morph = undefined
     t.dress = undefined
     t.ridge = undefined
@@ -634,9 +754,28 @@ export function stream(
   // Count outstanding demand, including work beyond the worker limit and
   // finished results not yet attached. Cached off-camera crowns need no work.
   let pendingTiles = 0, pendingGroves = 0, low = false, cut = -1
+  function flushLand() {
+    for (const key of dirtyTerrainBuckets) {
+      const bucket = terrainBuckets.get(key)
+      if (!bucket) continue
+      if (bucket.pool.resident === 0) {
+        bucket.pool.dispose()
+        terrainBuckets.delete(key)
+      } else {
+        bucket.pool.flush()
+      }
+    }
+    dirtyTerrainBuckets.clear()
+  }
   function update(p: T.Vector3) {
     // The finest rings are only a few metres wide.
-    if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) return
+    if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) {
+      if (matching) {
+        pinEdges(p, performance.now() + 0.7)
+        flushLand()
+      }
+      return
+    }
     if (cut !== trenches.version) tread()
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
@@ -739,7 +878,7 @@ export function stream(
           child.land &&
           !child.land.pool.readAttr(child.land.handle, 'airfield')[2]
         ) {
-          child.morph ??= createMorph(t.land, child.land)
+          child.morph ??= createMorph(t, child)
         }
         child.morph?.(amount)
         if (amount === 0) child.morph = undefined
@@ -808,22 +947,11 @@ export function stream(
         if (t.children!.every((child) => child.built)) visit(t, t.above)
       }
     } finally {
+      pinEdges(p, worker && !initial ? performance.now() + 0.7 : Infinity)
       // Count in-flight crown work once, including jobs that just moved
       // outside the prefetch range. Completion still needs a traversal.
       if (worker) pendingGroves += crownJobs!.size
-      if (dirtyTerrainBuckets.size) {
-        for (const key of dirtyTerrainBuckets) {
-          const bucket = terrainBuckets.get(key)
-          if (!bucket) continue
-          if (bucket.pool.resident === 0) {
-            bucket.pool.dispose()
-            terrainBuckets.delete(key)
-          } else {
-            bucket.pool.flush()
-          }
-        }
-        dirtyTerrainBuckets.clear()
-      }
+      flushLand()
       // All world-space terrain pools share identity matrices (z=0 in Three's opaque sort).
       // Order them by the distance to their nearest side, so near valleys write depth before far ridges.
       for (const { pool, cx, cz, half } of terrainBuckets.values()) {

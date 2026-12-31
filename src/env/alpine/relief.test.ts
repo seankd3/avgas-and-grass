@@ -148,3 +148,18 @@ it('grows the plants and snow of a fine tile out of its parent, meets its neighb
   const back = west(0)!
   for (const n of ['biome', 'grove', 'lie'] as const) expect(Array.from(back[n])).toEqual(Array.from(own[n]))
 })
+
+it('tells snow to keep back from a wall at every point that touches one, and nowhere else', () => {
+  const g = patch(-3704, -9216, 64), p = g.getAttribute('position'), grove = g.getAttribute('grove')
+  let kept = 0
+  for (let j = 1; j < row - 1; j++) for (let i = 1; i < row - 1; i++) {
+    const k = j * row + i
+    let steepest = 0
+    for (const to of [k - 1, k + 1, k - row, k + row, k - row - 1, k - row + 1, k + row - 1, k + row + 1])
+      steepest = Math.max(steepest, Math.abs(p.getY(to) - p.getY(k)) / Math.max(.01, Math.hypot(p.getX(to) - p.getX(k), p.getZ(to) - p.getZ(k))))
+    if (grove.getY(k) > 0) continue
+    if (steepest > 2.25) expect(grove.getY(k)).toBeLessThan(-.95), kept++
+    if (steepest < 1.35) expect(grove.getY(k)).toBeCloseTo(0, 5)
+  }
+  expect(kept).toBeGreaterThan(20)
+})

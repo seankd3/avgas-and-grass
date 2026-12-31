@@ -56,6 +56,9 @@ export function pave(u: number, v: number, s: Strip, field: Float32Array, at: nu
   field[at + 3] = s.length / 2 + 1000 * kinds[s.surface]
 }
 
+// The eight points about one, going round: this one across, and the one two on along.
+const around = [1, 1, 0, -1, -1, -1, 0, 1]
+
 export function patch(x: number, z: number, size: number) {
   const spacing = size / cells
   const position = new Float32Array(3 * count),
@@ -132,6 +135,22 @@ export function patch(x: number, z: number, size: number) {
       }
       n.toArray(normal, index * 3)
       dress(u, v, y, nx, ny, nz, biome, trees, 4 * index)
+      // Nothing burns on a wall. Under zero the burn tells how sheer the steepest side of this point is, for snow
+      // to keep back from. By its own slope a point on a narrow ledge is level, and white would run up the wall in spikes.
+      if (!trees[4 * index + 1]) {
+        let sheer = 0
+        for (let turn = 0; turn < 8; turn++) {
+          const di = around[turn], dj = around[(turn + 2) % 8], to = k + di + dj * pad
+          let dx = di * spacing, dy = heights[to] - y, dz = dj * spacing
+          if (faces) {
+            dx += faces[3 * to] - faces[3 * k]
+            dy += faces[3 * to + 1] - faces[3 * k + 1]
+            dz += faces[3 * to + 2] - faces[3 * k + 2]
+          }
+          sheer = Math.max(sheer, Math.abs(dy) / Math.max(0.01, Math.hypot(dx, dz)))
+        }
+        trees[4 * index + 1] = 0 - smooth(1.4, 2.2, sheer)
+      }
       // Signed concavity in rise/run units. The one-sample halo also
       // supplies the neighbours for vertices shared by adjacent patches.
       trees[index * 4 + 2] =

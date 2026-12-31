@@ -86,7 +86,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       const { rim, tone } = looks[m.ground]
       stroke(m.x, m.z, Math.sin(m.heading), Math.cos(m.heading), m.length, m.width, depth,
         shapes.indexOf(m.shape), rim, m.ground === 'snow' ? 1 : 0, tone,
-        m.shape === 'strip' && m.ground !== 'snow' && m.width > 0.12 ? 1 : 0)
+        m.shape === 'tyre' || (m.shape === 'strip' && m.ground !== 'snow' && m.width > 0.12) ? 1 : 0)
     }
   }
   function send() {

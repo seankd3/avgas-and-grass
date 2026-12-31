@@ -89,9 +89,24 @@ export const stamp = /* glsl */ `
   float cv = v+.03*sin(u*37.-v*11.+seed*2.)+.012*sin(u*71.+v*59.+seed*4.);
   float crumb = sin(cu*61.+seed*9.)*sin(cv*73.+seed*5.)+.6*sin(cu*143.+cv*97.+seed*7.)+.4*sin(cu*37.-cv*211.+seed*3.);
   float lump = sin(u*9.1+seed*6.)*sin(v*11.3+seed*4.)+.5*sin(u*21.+v*17.+seed*8.);
-  if(shape<.5){
-    // Runs overlap their neighbours, so a bend leaves no gap.
-    outside = max(abs(v)-reach,max(-.06-u,u-len-.06))+close*.0025*crumb;
+  if(shape<.5||shape>5.5){
+    // Where a wheel comes down fast it only brushes the ground at first, and takes a metre or so to sink in.
+    float down = shape>6.5 ? smoothstep(-.15,1.3,u) : 1.;
+    float slab_ = 0.;
+    float grain_ = 0.;
+    if(texel<.07){
+      ${lumps('slab', 6)}
+      ${lumps('grain', 17)}
+      slab_ = slab*(1.-smoothstep(.04,.07,texel));
+      grain_ = grain*(1.-smoothstep(.02,.05,texel));
+    }
+    // Rounded like the foot of the tyre, so a bend leaves no gap where runs meet. Snow breaks off in lumps.
+    float loose = (.35+.65*snow)*(1.6-.6*down);
+    float beyond = max(0.,max(-u,u-len));
+    outside = sqrt(1.6*beyond*beyond+v*v)-reach*(.5+.5*down)+loose*reach*(.09*slab_+.07*grain_)+close*.0025*crumb;
+    // The crown of the tyre goes in deepest, and crumbs roll back down onto the floor.
+    hold = (.1+.9*down)*(1.-.14*(v/reach)*(v/reach)-snow*(.07*max(0.,slab_)+.14*max(0.,grain_-.1)));
+    heap = snow*smoothstep(0.,.02,outside)*(1.-smoothstep(.1*reach,.55*reach+.04,outside))*max(0.,.4*slab_+.75*grain_-.18);
   }else if(shape<1.5){
     // A round heel, a waist under the arch, and a sole that is widest at the ball and rounds off at the toe.
     float t = u/len;

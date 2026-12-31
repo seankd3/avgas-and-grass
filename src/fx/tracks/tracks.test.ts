@@ -242,12 +242,12 @@ describe('the mask', () => {
     mask.dispose()
   })
 
-  it('presses the full depth with a raised rim beside it and no gap where runs join', () => {
+  it('presses a floor under its crumbs with a raised rim beside it and no gap where runs join', () => {
     const store = make(), gpu = screen(), mask = trackMask(gpu.renderer, store)
     for (let k = 0; k <= 100; k++) store.roll('left', k / 20, 4 * Math.sin(k / 16), 0, 4 * Math.cos(k / 16), rut)
     expect(all(store).length).toBeGreaterThan(10)
     mask.update({ x: 0, z: 0 }, 2)
-    for (let a = 0.1; a < 6; a += 0.02) expect(gpu.depth(0, 4 * Math.sin(a), 4 * Math.cos(a))).toBeGreaterThan(0.045)
+    for (let a = 0.1; a < 6; a += 0.02) expect(gpu.depth(0, 4 * Math.sin(a), 4 * Math.cos(a))).toBeGreaterThan(0.04)
     const rims = [...gpu.layers[0].values()].map(t => t[1])
     expect(Math.max(...rims) * full).toBeGreaterThan(0.008)
     mask.dispose()

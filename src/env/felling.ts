@@ -95,12 +95,24 @@ function wood(cut: boolean) {
         f *= f*(3.-2.*f);
         return mix(mix(speck(i),speck(i+vec2(1.,0.)),f.x),mix(speck(i+vec2(0.,1.)),speck(i+1.),f.x),f.y);
       }
-    ` + shader.fragmentShader.replace('#include <color_fragment>', cut ? `
+      // Tilts a normal by a height in metres.
+      vec3 carved(vec3 n, float h){
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), a = cross(dy,n), b = cross(n,dx);
+        float det = dot(dx,a);
+        return normalize(abs(det)*n-sign(det)*(dFdx(h)*a+dFdy(h)*b));
+      }
+      float carving = 0.;
+    ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+      #include <normal_fragment_maps>
+      normal = carved(normal,carving);`).replace('#include <color_fragment>', cut ? `
       #include <color_fragment>
       float around = atan(grown.z,grown.x), r = length(grown.xz);
       float seenAs = 1.-smoothstep(.02,.12,fwidth(r)*3.);
-      float furrow = fibre(vec2(around*9.+17.*own+1.3*fibre(vec2(around*4.,grown.y*6.)),grown.y*3.5));
-      vec3 bark = mix(vec3(.047,.037,.029),vec3(.185,.158,.132),smoothstep(.25,.8,furrow));
+      // Spruce sheds its bark in small thick scales, a hand's breadth of them to a furrow.
+      float turnAt = around*7.+17.*own+.9*fibre(vec2(around*5.,grown.y*7.));
+      float scale = fibre(vec2(turnAt,grown.y*7.)), flake = fibre(vec2(around*31.+own*40.,grown.y*34.));
+      float plates = .55*smoothstep(.2,.65,scale)+.45*flake;
+      vec3 bark = mix(vec3(.030,.023,.018),vec3(.150,.119,.094),plates);
       bark = mix(bark,vec3(.070,.095,.030),smoothstep(.52,.85,fibre(vec2(around*2.+9.*own,grown.y*5.)))*(1.-.7*grown.y));
       // The saw left it pale. Years of rain have greyed it, checked it from the heart out and let moss in at the rim.
       float ring = fibre(vec2(r*74.+2.*fibre(vec2(around*3.,own*9.)),own*50.));
@@ -108,12 +120,15 @@ function wood(cut: boolean) {
       vec3 face = mix(vec3(.300,.262,.210),vec3(.175,.142,.108),.75*ring*seenAs);
       face *= 1.-.72*check*smoothstep(.04,.2,r)*seenAs;
       face = mix(face,vec3(.085,.105,.036),smoothstep(.50,.78,fibre(grown.xz*5.+own*31.)+.8*(r-.32)));
+      carving = .016*plates;
       float sawn = smoothstep(.925,.95,grown.y-.05*cos(around+.4)*smoothstep(0.,.4,r));
+      carving = mix(carving,.0016*ring*seenAs-.006*check*seenAs,sawn);
       diffuseColor.rgb *= mix(bark,face,sawn)*(.8+.4*own);
       diffuseColor.rgb *= mix(.45,1.,smoothstep(-.02,.22,grown.y));` : `
       #include <color_fragment>
       float along = grown.x*46.+own*70.;
       float grain = fibre(vec2(along*.35,atan(grown.z,grown.y)*4.));
+      carving = .004*grain;
       vec3 bare = mix(vec3(.088,.077,.065),vec3(.205,.185,.158),grain);
       vec3 bark = mix(vec3(.042,.032,.025),vec3(.112,.088,.068),grain);
       diffuseColor.rgb *= mix(bare,bark,smoothstep(.42,.60,fibre(vec2(along*.09,own*40.))))*(.8+.4*own);`)
@@ -127,17 +142,17 @@ export function felling(scene: T.Scene) {
   const plots = [...strips, ...outposts].filter(s => !s.staked && s.surface !== 'ice').map(strip => {
     const centre = new T.Vector3(strip.x, strip.y, strip.z), radius = strip.length / 2 + 360, rng = random(strip.x * 31 + strip.z)
     let meshes: T.InstancedMesh[] | undefined, tried = 0
-    function ready(x: number, z: number) {
+    function ready(x: number, z: number, across: number, along: number) {
       const gap = approachGap(x, z)
-      // Nearer the field they were grubbed out.
-      return gap < 3 && gap > -20 && stripDistance(strip, x, z) > 13 && bank(x, z) > 8 && !freshwaterKind(x, z) &&
+      // Nearer the field they were grubbed out, and all through the yard.
+      return gap < 3 && gap > (across < 0 && Math.abs(along) < (strip.type === 'base' ? 260 : 130) ? -2 : -9) && stripDistance(strip, x, z) > 13 && bank(x, z) > 8 && !freshwaterKind(x, z) &&
         wayGap(x, z) > 2 && townGap(x, z) > 4 && !nearSupply(x, z, 2.5)
     }
     function stump(mesh: T.InstancedMesh, x: number, z: number) {
-      const wide = 0.24 + 0.3 * rng() ** 1.6
+      const wide = 0.32 + 0.32 * rng() ** 1.6
       spare.position.set(x, surveyAltitude(x, z) - 0.03, z)
       spare.rotation.set(0.12 * (rng() - 0.5), 6.28 * rng(), 0.12 * (rng() - 0.5))
-      spare.scale.set(wide, 0.24 + 0.34 * rng(), wide)
+      spare.scale.set(wide, 0.2 + 0.24 * rng(), wide)
       spare.updateMatrix()
       mesh.setMatrixAt(mesh.count++, spare.matrix)
     }
@@ -173,8 +188,9 @@ export function felling(scene: T.Scene) {
       const [butts, tops] = meshes, had = butts.count + tops.count
       for (const end = Math.min(tries, tried + budget); tried < end; tried++) {
         const side = rng() < 0.5 ? -1 : 1
-        const { x, z } = localPoint(strip, side * (strip.width / 2 + 13 + rng() * 36), 2 * (rng() - 0.5) * (radius - 20)), pick = rng()
-        if (altitude(x, z) < 1.5 || !ready(x, z)) continue
+        const across = side * (strip.width / 2 + 13 + rng() * 36), along = 2 * (rng() - 0.5) * (radius - 20)
+        const { x, z } = localPoint(strip, across, along), pick = rng()
+        if (altitude(x, z) < 1.5 || !ready(x, z, across, along)) continue
         const { clearing = 0, canopy } = ecology(x, z)
         // They stand where the wood stood, a few together.
         if (pick > smooth(0.15, 0.6, clearing + canopy) * smooth(0.3, 0.62, noise(x / 21, z / 19 + 40))) continue
@@ -185,6 +201,6 @@ export function felling(scene: T.Scene) {
     }
   })
   return (eye: T.Vector3) => {
-    for (const plot of plots) plot(eye, 6)
+    for (const plot of plots) plot(eye, 16)
   }
 }

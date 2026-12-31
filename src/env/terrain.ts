@@ -9,7 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
-import { sodFloor, sodTone, wheelPaths } from './turf'
+import { sodCut, sodFloor, sodTone, wheelPaths } from './turf'
 import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
 import { calving } from './alpine/calving'
@@ -323,6 +323,7 @@ export function terrain(
           // Sand lies smooth, with nothing in it but a shell or two.
           if(kind==3.) grit = mix(grit,vec4(.5),.78*bareStrip);
           ${turfPatch}
+          ${sodCut}
           float edgeRise = grit.b-.5;
           if(mineral>.01 && mineral<.99){
             // Sample both litter and gravel layers in the thin transition band
@@ -818,7 +819,7 @@ export function terrain(
             if(kind==4.) iceCover = max(iceCover,runway);
             grain.r += .35*rut*paths.y;
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths) : kind==3. ? vec3(.39,.319,.21) :
+            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths,dist) : kind==3. ? vec3(.39,.319,.21) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);

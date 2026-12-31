@@ -29,22 +29,29 @@ export const wheelPaths = /* glsl */ `
 
 /** Under mown grass lies nothing but its own thatch. */
 export const sodFloor = /* glsl */ `
-  if(kind==2. && max(edge.x,edge.y)+2.5*(grain.b-.5)<.6){ floorLayer = ${beds.sedge}.; floorShare = 0.; }
+  bool sod = kind==2. && max(edge.x,edge.y)+2.5*(grain.b-.5)<.6;
+  if(sod){ floorLayer = ${beds.sedge}.; floorShare = 0.; }
+`
+/** The mower leaves no tussocks standing. */
+export const sodCut = /* glsl */ `
+  if(sod) grit = mix(grit,vec4(.5),vec4(.55,.55,.45,.4));
 `
 /** Living grass, dead thatch, and the earth that wheels have worn it down to. */
 export const sodTone = /* glsl */ `
-  vec3 sodTone(vec4 rough, vec4 grain, vec4 grit, vec3 paths){
+  vec3 sodTone(vec4 rough, vec4 grain, vec4 grit, vec3 paths, float dist){
     float dry = smoothstep(.12,.88,.5+.8*(rough.b-.5)+1.1*(grain.b-.5)+1.3*(grit.a-.5));
     vec3 sod = mix(vec3(.128,.150,.046),vec3(.275,.226,.108),dry);
     float bare = paths.z*(1.-smoothstep(.06,.40,paths.x+.35*(grain.a-.5)))*smoothstep(.22,.62,.5+.9*(grain.b-.5)+.8*(.5-grit.b));
+    // Little light gets down between the blades where they are drawn.
+    sod *= mix(.55,1.,smoothstep(2.,13.,dist));
     return mix(sod,mix(vec3(.118,.083,.054),vec3(.205,.158,.108),grit.b),.82*bare);
   }
 `
 
 /** Metres to a tile, the blades in it, and how far off each ring of tiles starts. */
-const span = 1, thick = 1500, rings = [0, 5, 13], reach = 27
+const span = 1, thick = 2200, rings = [0, 4, 12], reach = 27
 /** Within this many metres every blade is drawn. Further off fewer stand, each a little wider. */
-const whole = 2.4, thin = 1.6
+const whole = 2.2, thin = 1.6
 const sectors = 8
 
 /** One tile, its blades in the order in which they stay as it recedes, so that a far ring draws the first of the same. */
@@ -112,13 +119,13 @@ export function turf(scene: T.Scene) {
       vec3 rise = vec3(ahead.x*lie*tall*t*t,up*(t*(1.6-.6*t)),ahead.y*lie*tall*t*t);
       float half_ = mix(.0016+.0011*own,.0052,clover)*pow(max(keep,.02),-.5);
       half_ *= mix(1.-t*t,1.3*t*(1.7-t)+.1,clover)*abs(position.x);
-      vec3 objectNormal = normalize(vec3(ahead.x*-.45*lie,1.,ahead.y*-.45*lie));
+      vec3 objectNormal = normalize(vec3(ahead.x*-.12*lie,1.,ahead.y*-.12*lie));
     `).replace('#include <begin_vertex>', /* glsl */ `
       vec3 transformed = vec3(spot.x+side.x*half_*position.x,-.004,spot.y+side.y*half_*position.x)+rise;
-      vec3 blade = mix(mix(vec3(.098,.142,.036),vec3(.178,.186,.062),own),vec3(.335,.275,.140),dry);
-      blade = mix(blade,vec3(.074,.130,.040),clover);
+      vec3 blade = mix(mix(vec3(.128,.178,.046),vec3(.232,.236,.082),own),vec3(.335,.275,.140),dry);
+      blade = mix(blade,vec3(.112,.178,.054),clover);
       // Finer than a pixel, a blade has no light and dark ends of its own.
-      vColor.rgb = blade*mix(mix(.42,1.28,t),.95,smoothstep(6.,20.,range))*(.86+.28*tuft);
+      vColor.rgb = blade*mix(mix(.34,1.36,t),1.,smoothstep(6.,20.,range))*(.86+.28*tuft);
       ${tipSnow('t', 'land')}
     `)
     buryShader(shader, 'vec3(land.x,0.,land.y)')

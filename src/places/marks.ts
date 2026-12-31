@@ -79,15 +79,19 @@ export function groundMarks(field: T.Texture) {
       // Crushed stone in packed fines, the same as a runway's. Its edge is wherever stones still lie
       // close: each one stands whole, and they thin out into the grass over a few metres.
       // Mud fills up between them instead.
-      vec4 grit=textureGrad(bed,vec3(dirtUV*.5,1.),dirtDx*.5,dirtDy*.5);
       vec4 dirt=texture2D(wear,dirtUV*.137+.31);
       vec4 fleck=texture2D(wear,vec2(.81*dirtUV.x-.59*dirtUV.y,.59*dirtUV.x+.81*dirtUV.y)*.61);
       float worn=diffuseColor.a, seen=1.-smoothstep(.02,.12,foot);
+      // Far off no stone is larger than a pixel, and none is looked up.
+      vec4 grit=vec4(.5), small=vec4(.5);
+      if(seen>0.){
+        grit=mix(grit,textureGrad(bed,vec3(dirtUV*.5,1.),dirtDx*.5,dirtDy*.5),seen);
+        if(foot<.04) small=mix(small,textureGrad(bed,vec3(vec2(dirtUV.x*.83-dirtUV.y*.56,dirtUV.x*.56+dirtUV.y*.83)*1.27,1.),dirtDx*1.27,dirtDy*1.27),1.-smoothstep(.015,.04,foot));
+      }
       float patchy=.45*(dirt.r-.5)+.3*(dirt.a-.5)+.3*(fleck.r-.5);
       diffuseColor.a=smoothstep(.36-.1*(1.-seen),.52+.1*(1.-seen),worn+patchy*(1.3-.7*worn)+seen*1.1*(diffuseColor.r<.1 ? .5-grit.b : grit.b-.5)*(1.-.6*worn))*smoothstep(0.,.12,worn);
       vec3 tone=diffuseColor.rgb*(1.+.42*(dirt.r-.5)+.3*(fleck.a-.5)+.22*(fleck.b-.5));
       // Wheels and boots press the stones into the fines, so they stand proud only here and there.
-      vec4 small=textureGrad(bed,vec3(vec2(dirtUV.x*.83-dirtUV.y*.56,dirtUV.x*.56+dirtUV.y*.83)*1.27,1.),dirtDx*1.27,dirtDy*1.27);
       float loose=smoothstep(.38,.66,.5+.9*(dirt.b-.5)*.5+.7*(fleck.r-.5)+.6*(dirt.r-.5)+.35*(.75-worn));
       float rise=mix(.34,.85,loose)*(grit.b-.5)+.55*(small.b-.5);
       tone*=1.+.16*(grit.a-.5)+1.15*rise;
@@ -101,7 +105,7 @@ export function groundMarks(field: T.Texture) {
         frozen=step(1e-4,wxLain.w);
       #endif
       float depth=-1.;
-      if(worn>.5){
+      if(worn>.55 && diffuseColor.a>0.){
         vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
         float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
         depth=low-mix(.75,.56,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));

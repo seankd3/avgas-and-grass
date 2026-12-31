@@ -140,7 +140,7 @@ export const cumulus = /* glsl */ `
     // Light that has bent little on its way through. It lines thin edges beside the sun with silver.
     float silver=wxBeam.w*(.16*pow(max(0.,forward),6.)+.9*pow(max(0.,forward),40.));
     // The glowing foot of the sky round a sun that has just gone lights every underside.
-    float low=(1.-smoothstep(-.02,.3,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.13*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
+    float low=(1.-smoothstep(-.02,.3,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.09*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
     float climb=max(.05,abs(wxBeam.y));
     // Every ray looks at other depths, so no depth shows as a stripe.
     float edge=start+g*min(reachOut*growth,marchEnd-start), open=start, inside=0.;
@@ -166,7 +166,7 @@ export const cumulus = /* glsl */ `
       if(density<=0.){
         open=t;
         // Look harder beside a cloud.
-        pace=broad>-.2 ? clamp(-4.*broad,.25,.8) : 1.;
+        pace=broad>-.2 ? clamp(-4.*broad,.35,.9) : 1.;
         edge=t+(edge-start+reachOut)*growth*pace;
         inside=0.;
         continue;
@@ -174,7 +174,7 @@ export const cumulus = /* glsl */ `
       if(inside<=0.){
         // This step has met cloud. Go back to where it begins, so that every ray finds the same
         // face, and go on in short steps from there.
-        inside=max(7.,.003*t);
+        inside=max(8.,.004*t);
         for(int k=0;k<4;k++){
           float mid=.5*(open+t), a, b, c, e;
           vec3 m=eye+mid*d;
@@ -185,11 +185,11 @@ export const cumulus = /* glsl */ `
         edge=t;
         continue;
       }
-      inside*=1.45;
+      inside*=1.6;
       edge+=width;
       // Close by, break the skin into puffs a few metres across. They are too small to fly into, so
       // the physics leaves them out.
-      float puffs=1.-smoothstep(700.,2200.,t), hollow=0.;
+      float puffs=1.-smoothstep(500.,1300.,t), hollow=0.;
       vec3 q=(at/4740.+twist*vec3(.036,-.016,.024)).zxy*3.17+vec3(.17,.39,.58)+crown*vec3(.15,-.12,.1), r=q.zxy*9.8;
       if(puffs>0. && density<.4){
         hollow=puffs*max(0.,.72-billows(r,clamp(lod+4.9,.3,4.)));
@@ -197,7 +197,7 @@ export const cumulus = /* glsl */ `
         if(density<=0.) continue;
       }
       // Deep in, the light hardly changes from one step to the next.
-      if(trans>.3 || seen>1.){
+      if(seen-trans>.16){
         seen=trans;
         float tower=wxTower(rank), erode=mix(.44,.32,tower);
         vec3 beam=wxBeam.zxy*(3.17/4740.);
@@ -215,9 +215,9 @@ export const cumulus = /* glsl */ `
         float beyond=clamp(path-330.,0.,900.), over=wxRank(at.xz+wxBeam.xz*(330.+.5*beyond),1.5);
         float past=(at.y+(330.+.5*beyond)*wxBeam.y)/depth;
         float wall=wxBody(clamp(past,0.,1.),over,here.g,wxTower(over));
-        float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(6.*heart+.2,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
+        float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(5.*heart+.1,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
         // Each scattering forgets a little more of the way the light came, and goes deeper.
-        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.36*tau));
+        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.28*tau));
         // The open sky lights the dark side too: a lump's crown more than the hollow under it.
         float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
         // Creases lie deeper in the cloud than the florets between them, and get less of it.

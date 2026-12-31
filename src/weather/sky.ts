@@ -433,7 +433,7 @@ export function skyDome(
     if (sunUp <= 0) return void c.setRGB(1.42, 1.22, 1.01)
     sunlight(3, clock.sun.y, c)
     gain *= 1 + 0.9 * setting
-    const pale = blend(0.3, 0.2, setting), grey = pale * (0.3 * c.r + 0.6 * c.g + 0.1 * c.b)
+    const pale = blend(0.3, 0.13, setting), grey = pale * (0.3 * c.r + 0.6 * c.g + 0.1 * c.b)
     c.setRGB(((1 - pale) * c.r + grey) * 1.55 * gain / light.r, ((1 - pale) * c.g + grey) * 1.72 * gain / light.g, ((1 - pale) * c.b + grey) * 2 * gain / light.b)
   }
   function update(camera: T.Camera) {

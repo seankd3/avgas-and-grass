@@ -345,7 +345,7 @@ export const air = /* glsl */ `
         }
       }
       // Deep in, the light hardly changes from one step to the next.
-      if(trans>.35 || seen>1.){
+      if(seen-trans>.16){
         seen=trans;
         float h=(p.y-.9*rim*cell)/thickness;
         float top=smoothstep(.3,.9,h);

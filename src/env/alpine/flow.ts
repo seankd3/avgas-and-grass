@@ -87,7 +87,10 @@ export function flowBytes(land: Pick<Region, 'head' | 'glacier' | 'left' | 'top'
     let k = Math.imul(cellX + x, 374761393) + Math.imul(cellZ + z, 668265263)
     k = Math.imul(k ^ (k >>> 13), 1274126177)
     load[i] = ((k ^ (k >>> 16)) >>> 0) / 4294967295
-    trail[i] = frozen[i - 1] && frozen[i + 1] && frozen[i - side] && frozen[i + side] ? 0 : 1
+    // Strongest at the wall and gone 100 m from it, so its edge follows the ice and not the cells.
+    let gap = 3
+    for (let q = -2; q <= 2; q++) for (let p = -2; p <= 2; p++) if (!frozen[i + q * side + p]) gap = Math.min(gap, Math.hypot(p, q))
+    trail[i] = 1 - smooth(0.6, 2.8, gap)
   }
   const read = (map: Float32Array, x: number, z: number) => {
     const a = Math.min(side - 2, x | 0), b = Math.min(side - 2, z | 0), f = x - a, g = z - b, k = b * side + a
@@ -177,5 +180,5 @@ export function moraine(x: number, z: number, y: number) {
   const carried = ((bytes[k] * (1 - f) + bytes[k + 1] * f) * (1 - g) + (bytes[k + side] * (1 - f) + bytes[k + side + 1] * f) * g) / 255
   const below = clamp((clamp(1750 + 0.0065 * z, 420, 2300) - y) / 800), margin = 1 - smooth(0.52, 0.97, frozen)
   const need = 0.655 - 0.045 * below - 0.09 * margin - 0.07 * smooth(0.75, 1, below) * margin
-  return smooth(need - 0.012, need + 0.034, carried + 0.06 * (noise(x / 61, z / 61) - 0.5)) * smooth(0.02, 0.12, below)
+  return smooth(need - 0.03, need + 0.055, carried + 0.06 * (noise(x / 61, z / 61) - 0.5)) * smooth(0.02, 0.12, below)
 }

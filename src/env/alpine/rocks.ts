@@ -22,6 +22,8 @@ export type Rock = {
   proud: number
   /** Part of a cliff still, not lying on the ground. */
   fast?: boolean
+  /** Newly fallen, without lichen. */
+  fresh?: boolean
 }
 
 const cell = 16
@@ -108,27 +110,27 @@ export function wallPieces(i: number, j: number): Rock[] {
     const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
     let size = 0.8 + 2.7 * pick ** 2.4
     if (slope > 1.1) {
-      if (stay > 0.15 + 0.8 * broken) continue
+      if (stay > 0.05 + 0.5 * broken) continue
       const face = cliffFace(x, y, z), len = Math.hypot(gx, 1, gz)
       place.set(face?.x ?? x, face?.y ?? y, face?.z ?? z)
       // Its middle lies in the face, so only corners stand clear.
-      const sunk = 0.22 * size
+      const sunk = 0.46 * size
       place.x += (gx / len) * sunk
       place.y -= (1 / len) * sunk
       place.z += (gz / len) * sunk
     } else {
       // On a level place it must be the lip of a drop.
       const edge = bearings.find(([c, s]) => altitude(x + 3 * c, z + 3 * s) < y - 3.2)
-      if (!edge || stay > 0.25 + 0.6 * broken) continue
+      if (!edge || stay > 0.1 + 0.4 * broken) continue
       // Set back into the ledge, for a block out on the very tip would look balanced there.
       size *= 0.75
-      place.set(x + 0.15 * size * edge[0], y - 0.3 * size, z + 0.15 * size * edge[1])
+      place.set(x + 0.15 * size * edge[0], y - 0.5 * size, z + 0.15 * size * edge[1])
     }
     if (barren(x, z) || ice(x, z) > 0.2 || clearOfFalls(x, z) < 1 || !clearFootprint(x, z, size)) continue
     const kind = rockKind(x, z), [length, height, depth] = builds[kind]
     setting.setFromEuler(upright.set(0.1 * lean, -fabrics[kind].joint + 0.2 * turn + Math.floor(cut * 4) * Math.PI / 2, 0.08 * turn, 'YXZ')).premultiply(dips[kind])
     pieces.push({
-      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.05 + 0.25 * tint, proud: 0.99, fast: true,
+      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.2 + 0.35 * tint, proud: 0.99, fast: true,
       matrix: new T.Matrix4().compose(place, setting, stretch.set(length * size, height * size, depth * size)),
     })
   }
@@ -151,7 +153,7 @@ export function icePieces(i: number, j: number, fine: boolean): Rock[] {
     const lie = rest(kind, shape, fine ? 1 : size > large ? 7 : 2, x, z, size, 0.8 + 0.4 * lean, yaw, 1.4 * (lean - 0.5), 1.4 * (tint - 0.5))
     if (!lie) continue
     const seat = lie.matrix.elements[13]
-    pieces.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint, proud: (seat - lie.ground) / size })
+    pieces.push({ x, y: seat, z, size, kind, shape, matrix: lie.matrix, tint: 0.35 + 0.6 * tint, proud: (seat - lie.ground) / size, fresh: true })
   }
   return pieces
 }
@@ -179,7 +181,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     sheds ??= [shedOn(left, top), shedOn(left + span, top), shedOn(left, top + span), shedOn(left + span, top + span)]
     return (sheds[0] * (1 - u) + sheds[1] * u) * (1 - v) + (sheds[2] * (1 - u) + sheds[3] * u) * v
   }
-  const count = fine ? 85 : 30
+  // Below a wall its waste lies thick, whatever the survey says of the soil.
+  const count = (fine ? 85 : 30) * (walled ? 2 : 1)
   for (let k = 0; k < count; k++) {
     const x = left + rng() * span, z = top + rng() * span
     const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
@@ -195,7 +198,7 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const broken = smooth(0.12, 0.7, scree)
     // Stones lie in drifts, but where frost has shattered everything they lie all over.
     const shattered = smooth(0.6, 0.95, scree)
-    if (roll > 2.06 * broken * Math.max(shattered, smooth(0.36, 0.62, drift + 0.25)) || barren(x, z)) continue
+    if (roll > Math.max(2.06 * broken * Math.max(shattered, smooth(0.36, 0.62, drift + 0.25)), smooth(0.25, 0.7, shed)) || barren(x, z)) continue
     const dx = (altitude(x + 3, z) - altitude(x - 3, z)) / 6, dz = (altitude(x, z + 3) - altitude(x, z - 3)) / 6
     const slope = Math.hypot(dx, dz)
     // Rock gathers in chutes and at the foot of walls, clings to broken
@@ -206,7 +209,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const holds = smooth(0.1, 0.42, slope) * (1 - smooth(0.95, 1.5, slope))
     // Frost heaves a whole sheet of stones out of level ground.
     const frost = 0.45 * shattered * (1 - smooth(0.2, 0.5, slope))
-    const cover = clamp(frost + (0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
+    const apron = 0.75 * smooth(0.25, 0.7, shed) * smooth(0.12, 0.45, slope) * (1 - smooth(1, 1.5, slope)) * (0.45 + 0.55 * smooth(0.3, 0.55, drift))
+    const cover = clamp(frost + apron + (0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
     if (roll > cover) continue
     const kind = rockKind(x, z)
     const size = fine ? 0.05 + 0.105 * pick * pick
@@ -263,7 +267,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.rockLooks = { value: Object.values(looks).map(({ tone, streaks }) => new T.Vector4(...tone, streaks)) }
-    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook; varying float rockPrint;\n'
+    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook; varying float rockPrint, rockHeld;\n'
     shader.vertexShader = `uniform vec4 rockLooks[${kinds}];\n` + vars + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       mat3 turn = mat3(instanceMatrix);
@@ -281,7 +285,10 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       rockPrint = 1.7*max(1.,span);
       rockLook = rockLooks[int(instanceColor.z)];
       // Height above the ground, then tint and lichen.
-      rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.xy);
+      // A block that stands in a wall wears the light of the wall (terrain.ts), not that of the ground.
+      // So does fresh rubble on a glacier, which no lichen has reached.
+      rockHeld = max(step(.985,fract(instanceColor.z)),.75*step(instanceColor.y,-.5));
+      rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.x, max(0.,instanceColor.y));
     `)
     // instanceColor carries tint, lichen, and kind plus height, never a plain colour.
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '')
@@ -310,7 +317,9 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           // Keep the scan's lichen on sheltered old rock. Fresh fall is bare.
           vec3 bare = luma*mix(vec3(1.06,1.03,.99),vec3(1.22,1.02,.82),rockSeat.y);
           diffuseColor.rgb = mix(bare,scan.rgb,rockSeat.z*(.35+.65*clamp(rn.y,0.,1.)))*(.80+.62*rockSeat.y);
-          diffuseColor.rgb *= rockLook.rgb;
+          // The rubble of a glacier is fresh, dusted with its own flour, and as pale as the gravel it lies in.
+          bool floured = rockHeld>.5 && rockHeld<.9;
+          diffuseColor.rgb *= floured ? mix(rockLook.rgb,vec3(dot(rockLook.rgb,vec3(.33))),.5)*1.9 : rockLook.rgb;
           if(rockLook.w>0.){
             // Beds lie flat in the piece. Old rock is streaked along its cleavage.
             float grain = (rockLook.w>9. ? dot(rockAt,vec3(${cleavage.toArray().map(n => n.toFixed(3))})) : rockAt.y)*rockLook.w
@@ -321,11 +330,12 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           diffuseColor.rgb *= .58+.62*scan.a;
           // Soil and shade gather where the rock enters the ground.
           diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));
+          if(floured) diffuseColor.rgb *= mix(1.84,1.,smoothstep(-.05,.36,rockSeat.x));
         `)
         // The ground beside them takes a cool, dimmer light from the sky (terrain.ts).
         .replace('#include <lights_fragment_end>', `
           #include <lights_fragment_end>
-          reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));
+          reflectedLight.indirectDiffuse *= mix(vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.)),vec3(.86,.93,1.03),rockHeld);
         `)
         .replace('#include <normal_fragment_maps>', `
           // Carry the bump through the instance rotation held by the normal.
@@ -425,7 +435,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     rock.matrix.toArray(mesh.instanceMatrix.array as Float32Array, mesh.count * 16)
     const c = mesh.instanceColor!.array as Float32Array
     c[mesh.count * 3] = rock.tint
-    c[mesh.count * 3 + 1] = rock.fast ? 0 : clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
+    c[mesh.count * 3 + 1] = rock.fast ? 0 : rock.fresh ? -1 : clamp(1.5 * noise(rock.x / 19, rock.z / 23) - 0.25)
     c[mesh.count * 3 + 2] = rock.kind + clamp(rock.proud, 0.01, 0.99)
     mesh.count++
   }

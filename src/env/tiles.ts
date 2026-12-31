@@ -96,6 +96,8 @@ type Tile = {
   // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
+  /** Where the eye was when this and all under it were last looked through, if nothing was owed. */
+  rested?: T.Vector3
   /** On show now, over land or water. */
   shown?: boolean
   /** Its mesh as made and blended, kept while its edges lie on those of the tiles beside it. */
@@ -117,6 +119,8 @@ const rootId = (i: number, j: number) => i * 1024 + j
 // ground stays at the base density, and cost goes to ribs and gullies.
 const reliefAngle = 0.0031
 const baseRange = 1.28, ruggedRange = 5
+// Beyond this, in metres, neither brush, groves nor close ground hang on a tile, so it may rest between visits.
+const restful = (size: number) => size > 1024 ? 6000 : 600
 // Far ranges make the skyline, where straight edges show against the sky, so their large tiles split sooner.
 const skylineAngle = 0.0023, skylineRange = 6.5
 function lostRelief(grove: Float32Array, step: number) {
@@ -517,7 +521,7 @@ export function stream(
       else unpin(t)
     }
     shade(t, visible)
-    if (t.land) {
+    if (t.land && t.land.handle.visible !== visible) {
       t.land.pool.setVisible(t.land.handle, visible)
       dirtyTerrainBuckets.add(t.land.bucketKey)
     }
@@ -536,7 +540,7 @@ export function stream(
     const parent = t.land!, child = fine.land!
     const parentPos = parent.pool.readAttr(parent.handle, 'position')
     const childPos = child.pool.readAttr(child.handle, 'position')
-    if (!needsTransition(childPos, parentPos, childPos[3] - childPos[0])) return noopMorph
+    if (!needsTransition(childPos, parentPos, fine.size / cells)) return noopMorph
     const parentGeo = new T.BufferGeometry()
     parentGeo.setAttribute('position', new T.BufferAttribute(parentPos, 3))
     parentGeo.setAttribute('normal', new T.BufferAttribute(parent.pool.readAttr(parent.handle, 'normal'), 3))
@@ -548,7 +552,7 @@ export function stream(
     const childGeo = new T.BufferGeometry()
     childGeo.setAttribute('position', posAttr)
     childGeo.setAttribute('normal', normAttr)
-    const step = transition(parentGeo, childGeo)
+    const step = transition(parentGeo, childGeo, { size: t.size, left: fine.x > t.x ? 1 : 0, top: fine.z > t.z ? 1 : 0 })
     return (amount: number) => {
       const before = posAttr.version
       step(amount)
@@ -803,6 +807,14 @@ export function stream(
     let unsorted = false
     function visit(t: Tile, parentRange = Infinity) {
       const d = distance(t, p)
+      // Far off a few steps change nothing. Look again once they might show.
+      if (t.rested && d > restful(t.size) && t.above === parentRange && t.rested.distanceToSquared(p) < (0.003 * d) ** 2) return
+      const owed = pendingTiles + pendingGroves, waiting = queue.length
+      look(t, d, parentRange)
+      if (pendingTiles + pendingGroves > owed || queue.length > waiting) t.rested = undefined
+      else t.rested = (t.rested ?? new T.Vector3()).copy(p)
+    }
+    function look(t: Tile, d: number, parentRange: number) {
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
         // A tile that was made far off comes without its brush. The worker sends that on.
         const ready = brushResults.get(t)
@@ -884,8 +896,10 @@ export function stream(
       // nest.
       const reach = Math.max(own, t.shoreline ? shoreRange * t.size : 0, t.alpine ? alpineRange * t.size : 0)
       const morphSize = reach / baseRange
-      const blend = t.size >= 64 ? transitionWeight(d, height, morphSize) : 0
-      const amount = t.size >= 256 ? blend : 0
+      // Where the coarse mesh misses much, even a small tile grows out of it, or a cliff would change its ledges at a stroke.
+      const least = (t.coarse ?? 0) > 0.012 * t.size ? 32 : 256
+      const blend = t.size >= Math.min(least, 64) ? transitionWeight(d, height, morphSize) : 0
+      const amount = t.size >= least ? blend : 0
       for (const child of t.children) {
         if (
           amount > 0 &&

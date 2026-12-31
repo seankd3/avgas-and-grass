@@ -268,7 +268,7 @@ export function terrain(
         // Judged by single triangles it would cut the snow into a chequerboard.
         // Each point also tells whether it touches a wall (patch.ts), so a ledge keeps its snow back from the edge.
         float sheerFace = max(1.-smoothstep(.34,.52,slope+.16*(grain.b-.5)+.10*(rough.b-.5)),
-          smoothstep(.13,.55,-species.y+.35*(grain.b-.5)+.2*(rough.b-.5)))*(1.-smoothstep(500.,1300.,dist));
+          smoothstep(.13,.55,-species.y+.35*(grain.b-.5)+.2*(rough.b-.5)+.34*(landNoise(ground.xz*1.9+ground.y)-.5)*(1.-smoothstep(40.,130.,dist))))*(1.-smoothstep(500.,1300.,dist));
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
         float mineral = 0.;
         vec2 shiftNear = vec2(0.);
@@ -299,7 +299,9 @@ export function terrain(
           // High ground is broken rock, not the rounded gravel of a river.
           // Turf holds on gentle benches until the last of the soil runs out.
           float scree = bareHigh*(1.-gravel)*(1.-bareStrip)
-            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),bareHigh>0. ? soilGone : 0.);
+            *max(1.-smoothstep(.87,.97,slope+.16*(rough.b-.5)),bareHigh>0. ? soilGone : 0.)
+            // Under a forest the soil holds on any slope that the trees can climb.
+            *(1.-.96*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5)));
           mineral = max(max(gravel,wayGravel),max(bareBank,bareStrip));
           float under = mineral>=.5 ? 1. : floorLayer;
           vec2 dx = (turn*pDx)*.5, dy = (turn*pDy)*.5;
@@ -352,7 +354,8 @@ export function terrain(
             // Loose rock slides off a wall, where the granite scan takes over.
             float holds = smoothstep(.66,.84,slope);
             // On simulated ground it gathers on ledges and leaves faces bare.
-            holds *= mix(1.,smoothstep(.2,.7,closeAt.z),closeSeen);
+            // Where one could walk there is always some of it.
+            holds *= mix(1.,max(smoothstep(.2,.7,closeAt.z),.85*smoothstep(.74,.86,slope+.10*(grain.b-.5))),closeSeen);
             vec4 fall = vec4(.5);
             if(holds>.01){
               vec2 loose;
@@ -414,6 +417,10 @@ export function terrain(
             vec2 regionUV = (off+22010.)/44020.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)));
             vec4 water = textureGrad(cover,vec3(regionUV,0.),pDx/44020.,pDy/44020.);
+            // Where water runs and gathers was worked out from cell to cell, in ruled lines. Read it a little to one side
+            // and the other, so that no bog ends along them. The gravel lies by the real river and stays.
+            vec2 aside = (52.*vec2(rough.b-.5,rough.a-.5)+13.*vec2(grain.b-.5,grain.a-.5))/44020.;
+            water.rg = textureGrad(cover,vec3(regionUV+aside,0.),pDx/44020.,pDy/44020.).rg;
             vec4 coverMap = textureGrad(cover,vec3(regionUV,1.),pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
             // Bars and outwash the rivers left lie as bare as a beach.
@@ -592,7 +599,7 @@ export function terrain(
                 vec4 clump = textureGrad(patterns,vec3(standUV/577.,0.),(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
                 // Break coarse vertex-interpolated forest edges into real stand
                 // clumps and shed canopy crisply off steep rocky ribs.
-                float rockRib = smoothstep(.52,.66,slope+.14*(clump.a-.43));
+                float rockRib = smoothstep(.45,.71,slope+.30*(clump.a-.43)+.16*(rough.b-.5)+.10*(grain.b-.5));
                 cover = smoothstep(.08,.68,land.z+.28*(clump.a-.43)+.18*(rough.b-.5))*rockRib;
                 moss *= 1.-cover*(.34+.42*clump.a);
                 // Real trees stand out to two kilometres, the small ones to one. Paint the
@@ -701,6 +708,8 @@ export function terrain(
                 bar = heightSplat(bar,grit.b-.5,nearGround);
               }
               float cut = smoothstep(2.,6.,toe)*(1.-smoothstep(7.,14.,toe))*smoothstep(.4,.64,broad.b);
+              // Silt dries pale where it lies thick, in broad drifts and never in streaks.
+              bar = mix(bar,.5,.45*(1.-coast));
               vec3 silt = mix(vec3(.168,.122,.078),vec3(.435,.348,.235),bar);
               #ifdef TERRAIN_FIELDS
                 silt *= 1.+.42*region*(water.a-.5);
@@ -725,13 +734,14 @@ export function terrain(
                 // Modulate riverbank cobbles with Layer 1 photogrammetry so the
                 // dry/damp bank matches the warm pebbles below y = 0.48 m.
                 float cobbleVis = 1.-smoothstep(140.,320.,dist);
-                vec2 cUv = p/6.2;
-                vec4 cPhoto = textureGrad(pbrAlbedo,vec3(cUv,1.),pDx/6.2,pDy/6.2);
-                vec4 cNormS = textureGrad(pbrNormal,vec3(cUv,1.),pDx/6.2,pDy/6.2);
-                float cLum = clamp(dot(cPhoto.rgb,vec3(.3,.58,.12))/.096,.55,1.55);
-                vec3 cTint = mix(vec3(1.),clamp(cPhoto.rgb/vec3(.112,.094,.076),vec3(.65),vec3(1.45))*(.72+.52*cPhoto.a),.62*cobbleVis);
+                // The same stones as underfoot, laid larger and turned, so the two never line up.
+                const mat2 lay = mat2(.8,.6,-.6,.8);
+                vec2 cUv = lay*p/7.7, cDx = lay*pDx/7.7, cDy = lay*pDy/7.7;
+                vec4 cPhoto = textureGrad(pbrAlbedo,vec3(cUv,5.),cDx,cDy);
+                float cLum = clamp(dot(cPhoto.rgb,vec3(.3,.58,.12))/.237,.55,1.55);
+                vec3 cTint = mix(vec3(1.),clamp(cPhoto.rgb/vec3(.270,.231,.181),vec3(.65),vec3(1.45))*(.72+.52*cPhoto.a),.62*cobbleVis);
                 strand *= mix(vec3(1.),cTint*mix(1.,.84+.32*cLum,.35*cobbleVis),1.-underfoot);
-                vec2 cNorm = vec2(cNormS.r-.5097,.4994-cNormS.g)*2.2;
+                vec2 cNorm = photoNormal(textureGrad(pbrNormal,vec3(cUv,5.),cDx,cDy).rg,5.)*lay;
                 groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75*(1.-underfoot));
               }
               soil = mix(moss,strand,shore);
@@ -748,6 +758,7 @@ export function terrain(
                 float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
                 // The bank stays dark where waves and floods wet it.
                 soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);
+                float gully = 0.;
                 if(open>0.){
                   // Only a lake fills a quarter of a kilometre. It is deep and clear.
                   // A river carries silt, and thins to its bed along the banks.
@@ -758,13 +769,15 @@ export function terrain(
                   // A river that falls with its valley breaks white over the steps. The
                   // broad slope is read, since the two banks of a channel cancel out.
                   vec2 fall = textureLod(worldRelief,reliefUV,3.).rg*2.-1.;
+                  // Down a gully the stream leans with the slope and mirrors the walls beside it, not the open sky.
+                  gully = (1.-lake)*smoothstep(.06,.22,length(fall));
                   float broken = (1.-lake)*(1.-frozenWater)*smoothstep(.05,.16,length(fall))
                     *smoothstep(.52,.80,.7*grain.b+.3*rough.b+.3*(grain.a-.5));
-                  body = mix(body,vec3(.36,.43,.45),.75*broken);
+                  body = mix(body,vec3(.36,.43,.45),.75*broken*(1.-.35*gully));
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
-                  pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken));
+                  pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken)*(1.-.92*gully));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.
                   rough = mix(rough,vec4(.5),.8*open);
@@ -774,7 +787,7 @@ export function terrain(
                   closeAt *= 1.-open;
                   closeHollow *= 1.-open;
                 }
-                axis = normalize(mix(axis,vec3(0.,1.,0.),open));
+                axis = normalize(mix(axis,vec3(0.,1.,0.),open*(1.-.9*gully)));
                 crownWeight *= 1.-open;
                 rock *= 1.-open;
               }
@@ -826,8 +839,8 @@ export function terrain(
           glint = iceLight;
           if(kind>=2.){
             // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
-            float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : 2.5*(grain.b-.5);
-            float runway = 1.-smoothstep(kind==4. ? -3. : -.5,kind==4. ? 4. : 1.65,kind==2. ? mown : max(edge.x,edge.y)+worn);
+            float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : kind==3. ? 9.*(rough.b-.5)+6.*(grain.b-.5)+1.5 : 2.5*(grain.b-.5);
+            float runway = 1.-smoothstep(kind>=3. ? -3. : -.5,kind>=3. ? 4. : 1.65,kind==2. ? mown : max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
             float track = paths.x;
@@ -836,8 +849,10 @@ export function terrain(
             rutDepth = rut;
             if(kind==4.) iceCover = max(iceCover,runway);
             grain.r += .35*rut*paths.y;
+            // Sand lies smooth. Relief meant for turf and stones would shade it in blue veins.
+            if(kind==3.){ grain.rg = mix(grain.rg,vec2(.5),.8*runway); rough.rg = mix(rough.rg,vec2(.5),.8*runway); groundPbrNorm *= 1.-runway; }
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths,dist) : kind==3. ? vec3(.39,.319,.21) :
+            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths,dist) : kind==3. ? vec3(.39,.319,.21)*(.84+.32*rough.b)*(.92+.16*grain.b) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);

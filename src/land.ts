@@ -284,9 +284,14 @@ export function clearOfFalls(x: number, z: number) {
 function fallRock(x: number, z: number, y: number) {
   for (const f of falls) {
     const dx = x - f.lip.x, dz = z - f.lip.z
-    if (Math.abs(dx) + Math.abs(dz) > 130) continue
+    if (Math.abs(dx) + Math.abs(dz) > 420) continue
     const c = Math.cos(f.heading), s = Math.sin(f.heading), along = dx * c + dz * s, out = dz * c - dx * s
-    const side = Math.abs(along), half = f.width / 2, back = Math.max(0, -out), lip = f.y + f.rise - 0.6
+    const side = Math.abs(along)
+    // Below the fall its spray has brought down whatever overhung the pool, and the walls lie back.
+    const off = Math.max(0, side - f.width / 2 - 9), below = out - f.reach - 6
+    if (below > 0) y = Math.min(y, f.y + off * (1.7 + 0.9 * noise(x / 37, z / 33)) + smooth(3, 16, off) * (11 * noise(x / 23 + 7, z / 21) + 4 * noise(x / 7, z / 8 - 3)) + 0.02 * off * off + 14 * smooth(12, 0, below) * off + 0.03 * Math.max(0, below - 80) ** 2)
+    if (Math.abs(dx) + Math.abs(dz) > 130) continue
+    const half = f.width / 2, back = Math.max(0, -out), lip = f.y + f.rise - 0.6
     // The front breaks off unevenly, except under the water, which leaves from one line.
     const ragged = smooth(half + 1, half + 7, side)
     const ahead = out + ragged * (9 * (noise(x / 14 + 3, z / 14) - 0.5) + 4 * (noise(x / 5, z / 5 - 8) - 0.5))

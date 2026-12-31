@@ -51,12 +51,13 @@ export const iceLib = /* glsl */ `
   // the edge of their cell. x: metres inside the nearest cut, negative outside.
   // y: half its width. z: which side of its middle this is. across: over the cut.
   // Cells much smaller than the bends of the ice share the flow at p, others read their own.
-  vec3 iceSplit(vec2 p, float size, float turned, float more, vec4 flow, bool together, out vec2 across){
+  vec3 iceSplit(vec2 p, float size, float turned, float more, vec4 flow, bool together, out vec2 across, out float reached){
     vec2 cell[3];
     vec3 share;
     iceCells(p/size,cell,share);
     vec3 best = vec3(-1e3,0.,1.);
     across = vec2(1.,0.);
+    reached = 0.;
     for(int k=0;k<3;k++){
       if(share[k]<.16) continue;
       vec2 c = iceCentre(cell[k])*size;
@@ -82,6 +83,8 @@ export const iceLib = /* glsl */ `
       if(wide-abs(off)>best.x){
         best = vec3(wide-abs(off),wide,off<0. ? -1. : 1.);
         across = way;
+        // Counted from the middle of the cell. From the origin of the world the least turn would shift it by metres.
+        reached = side+61.*h.x;
       }
     }
     return best;
@@ -182,7 +185,7 @@ export const iceGround = /* glsl */ `
     // below the snow line. More gathers along the walls and at the snout.
     float load = carried+.10*(flutes.b-.5)+.07*(rough.b-.5)+.045*(grain.b-.5);
     float need = .655-.045*below-.09*margin-.07*smoothstep(.75,1.,below)*margin;
-    float debris = smoothstep(need-.012-.5*min(.06,foot*.001),need+.034+.5*min(.06,foot*.001),load);
+    float debris = smoothstep(need-.030-.5*min(.06,foot*.001),need+.055+.5*min(.06,foot*.001),load);
     debris *= smoothstep(.02,.12,below)*(1.-.9*apron)*(1.-.8*steep);
     // Beside each stripe the ice is grey with its dust.
     float dust = smoothstep(need-.13,need+.02,load)*smoothstep(0.,.2,below)*(1.-.6*apron);
@@ -191,27 +194,30 @@ export const iceGround = /* glsl */ `
     float pull = stream4.w;
     // Cuts of three sizes. The smaller ones only where they can be seen.
     vec2 across = vec2(1.,0.), across2;
+    float cutRun = 0., cutRun2;
+    // Ice is thin and frozen fast on a crest and on a steep face, and does not crack there as a glacier does.
+    float fast = -.16*steep-.22*smoothstep(.08,.5,-worldCurv);
     vec3 cut = vec3(-1e3,0.,1.);
     vec2 cutAt = p+vec2(2.,-1.6)*(rough.b-.5)+vec2(.5,.7)*(grain.b-.5)*(1.-smoothstep(300.,900.,dist));
     float blockIce = 0.;
     // Ice that is not pulled anywhere near here has none, so do not look for them.
     float torn = iceFlow(p,3.).w;
-    if(iceVis>.02 && dist<14000. && max(pull,torn)+.10*steep>.42){
-      cut = iceSplit(cutAt,210.,0.,.10*steep,stream4,false,across);
+    if(iceVis>.02 && dist<14000. && max(pull,torn)>.42){
+      cut = iceSplit(cutAt,210.,0.,fast,stream4,false,across,cutRun);
       if(dist<5200. && pull>.52){
         // Where it is torn hardest the slabs split again the other way, into seracs.
-        vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14,stream4,false,across2);
+        vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14+fast,stream4,false,across2,cutRun2);
         blockIce = smoothstep(.55,.75,pull);
-        if(cross2.x>cut.x){ cut = cross2; across = across2; }
+        if(cross2.x>cut.x){ cut = cross2; across = across2; cutRun = cutRun2; }
       }
       if(dist<700. && max(pull,torn)>.46){
-        vec3 fine = iceSplit(cutAt+40.,34.,.25,.02,iceFlow(p,2.),true,across2);
+        vec3 fine = iceSplit(cutAt+40.,34.,.25,.02+fast,iceFlow(p,2.),true,across2,cutRun2);
         fine.xy *= 1.-smoothstep(420.,700.,dist);
-        if(fine.x>cut.x && fine.y>.05){ cut = fine; across = across2; }
+        if(fine.x>cut.x && fine.y>.05){ cut = fine; across = across2; cutRun = cutRun2; }
       }
     }
     // Above the snow line drifts still bridge the narrow ones here and there.
-    cut.x -= neve*1.5*cut.y*smoothstep(.50,.66,rough.b+.4*(grain.b-.5))*(1.-smoothstep(.8,3.,cut.y));
+    cut.x -= neve*1.6*cut.y*smoothstep(.34,.52,rough.b+.4*(grain.b-.5))*(1.-smoothstep(1.6,4.,cut.y));
     // On walls they would be drawn out into bands of paint, so they pinch shut. There the ice breaks in slabs, below.
     float upClose = 1.-smoothstep(120.,500.,dist);
     cut.x -= 1.05*cut.y*(1.-smoothstep(mix(.62,.70,upClose),mix(.80,.81,upClose),slope));
@@ -336,7 +342,7 @@ export const iceGround = /* glsl */ `
     }
     // A lip lets the light through before it lets go.
     ice = mix(ice,vec3(.66,.82,.87),.34*lip);
-    vec3 wallTone = mix(iceWall(down,cut.y,dot(p,vec2(-across.y,across.x)),foot,foot/max(abs(run),.06)),vec3(.006,.030,.055),floorOf);
+    vec3 wallTone = mix(iceWall(down,cut.y,cutRun,foot,foot/max(abs(run),.06)),vec3(.006,.030,.055),floorOf);
     // Snow still bridges the narrow ones above the snow line.
     ice = mix(ice,wallTone,crack);
     // Clear water in a trough it has melted for itself: pale blue where it is thin, deep blue over the middle.

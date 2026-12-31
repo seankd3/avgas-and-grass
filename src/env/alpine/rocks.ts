@@ -181,7 +181,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     sheds ??= [shedOn(left, top), shedOn(left + span, top), shedOn(left, top + span), shedOn(left + span, top + span)]
     return (sheds[0] * (1 - u) + sheds[1] * u) * (1 - v) + (sheds[2] * (1 - u) + sheds[3] * u) * v
   }
-  const count = fine ? 85 : 30
+  // Below a wall its waste lies thick, whatever the survey says of the soil.
+  const count = (fine ? 85 : 30) * (walled ? 2 : 1)
   for (let k = 0; k < count; k++) {
     const x = left + rng() * span, z = top + rng() * span
     const roll = rng(), pick = rng(), yaw = rng() * 6.2832, lean = rng(), tint = rng(), cut = rng()
@@ -197,7 +198,7 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const broken = smooth(0.12, 0.7, scree)
     // Stones lie in drifts, but where frost has shattered everything they lie all over.
     const shattered = smooth(0.6, 0.95, scree)
-    if (roll > 2.06 * broken * Math.max(shattered, smooth(0.36, 0.62, drift + 0.25)) || barren(x, z)) continue
+    if (roll > Math.max(2.06 * broken * Math.max(shattered, smooth(0.36, 0.62, drift + 0.25)), smooth(0.25, 0.7, shed)) || barren(x, z)) continue
     const dx = (altitude(x + 3, z) - altitude(x - 3, z)) / 6, dz = (altitude(x, z + 3) - altitude(x, z - 3)) / 6
     const slope = Math.hypot(dx, dz)
     // Rock gathers in chutes and at the foot of walls, clings to broken
@@ -208,7 +209,8 @@ export function rockPlot(i: number, j: number, fine: boolean, boulders = false):
     const holds = smooth(0.1, 0.42, slope) * (1 - smooth(0.95, 1.5, slope))
     // Frost heaves a whole sheet of stones out of level ground.
     const frost = 0.45 * shattered * (1 - smooth(0.2, 0.5, slope))
-    const cover = clamp(frost + (0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
+    const apron = 0.75 * smooth(0.25, 0.7, shed) * smooth(0.12, 0.45, slope) * (1 - smooth(1, 1.5, slope)) * (0.45 + 0.55 * smooth(0.3, 0.55, drift))
+    const cover = clamp(frost + apron + (0.16 + holds + 0.9 * hollow) * broken * smooth(0.36, 0.62, drift + 0.25 * hollow))
     if (roll > cover) continue
     const kind = rockKind(x, z)
     const size = fine ? 0.05 + 0.105 * pick * pick

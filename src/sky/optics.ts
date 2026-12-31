@@ -207,7 +207,7 @@ export const bows = /* glsl */ `
     vec3 rings=${read('glory')}, bow=${read('mist')};
     // The bow fades out below eye level, or it would end in a level line there.
     above*=smoothstep(0.,.12,-d.y);
-    return 1.+above*(.11*(rings-.16)*(1.-smoothstep(4.,9.,x))+.05*bow*smoothstep(20.,34.,x));
+    return 1.+above*(.18*(rings-.16)*(1.-smoothstep(4.,9.,x))+.05*bow*smoothstep(20.,34.,x));
   }
 `
 

@@ -2568,7 +2568,8 @@ function saveField() {
 // session goes straight back to it; otherwise the title offers it.
 const reloadKey = 'gg-reload'
 let comeBack = !!live // whether the next page goes straight back to the flight
-on('pagehide', () => {
+/** Save, and name the save for the next page. Every save has a new name, so whichever is last must be the one named. */
+function leave() {
   if (mode === 'home') return
   saveField()
   try {
@@ -2576,7 +2577,8 @@ on('pagehide', () => {
   } catch {
     /* The title still offers to carry on. */
   }
-})
+}
+on('pagehide', leave)
 // The graphics card can drop all it holds: short of memory, after its driver restarts, when a laptop
 // wakes. Much of that was drawn once, while loading. So load again, and wait on the pause page.
 const lostKey = 'gg-lost'
@@ -2608,7 +2610,7 @@ function reloaded() {
   }
 }
 // Leaving the tab saves too, so another one opens on the latest progress.
-const hide = () => document.hidden && saveField()
+const hide = () => document.hidden && leave()
 document.addEventListener('visibilitychange', hide)
 off.push(() => document.removeEventListener('visibilitychange', hide))
 on('storage', (e) => {

@@ -75,7 +75,7 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const px = x / 4740 + 0.036 * twist, py = y / 4740 - 0.016 * twist, pz = z / 4740 + 0.024 * twist
   const crown = billowAt(px, py, pz, 1.1) - 0.5
   const broad = body + solid * crown * (crown > 0 ? smooth(-0.26, 0.06, body) : 1) -
-    1.1 * (1 - smooth(0, 0.17, h - 0.2 * Math.max(0, twist + 0.12))) - 0.9 * smooth(blend(0.62, 0.84, tower), 1, h)
+    1.1 * (1 - smooth(0, 0.17, h - 0.4 * Math.max(0, twist + 0.12))) - 0.9 * smooth(blend(0.62, 0.84, tower), 1, h)
   if (broad < -0.2) return 0
   const qx = pz * 3.17 + 0.17 + 0.15 * crown, qy = px * 3.17 + 0.39 - 0.12 * crown, qz = py * 3.17 + 0.58 + 0.1 * crown
   const lobe = billowAt(qx, qy, qz, 1.1) - 0.54
@@ -169,7 +169,7 @@ export const cloudField = /* glsl */ `
     crown=wxBillow(px,py,pz,max(1.1,lod))-.5;
     // Bases gather near one level, uneven by tens of metres, and the lobes below carve them ragged.
     broad=body+solid*crown*(crown>0. ? smoothstep(-.26,.06,body) : 1.)
-      -1.1*(1.-smoothstep(0.,.17,h-.2*max(0.,twist+.12)))-.9*smoothstep(mix(.62,.84,tower),1.,h);
+      -1.1*(1.-smoothstep(0.,.17,h-.4*max(0.,twist+.12)))-.9*smoothstep(mix(.62,.84,tower),1.,h);
     if(broad<-.2) return 0.;
     // Each size bends the next one round itself, or the smallest are plain balls.
     float qx=pz*3.17+.17+.15*crown;

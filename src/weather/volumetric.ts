@@ -109,7 +109,7 @@ const skyRay = /* glsl */ `
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
-    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(max(deck.x,hitT),d.y));
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);
     wxApplySnow(eye,d,low,tau);
@@ -300,7 +300,7 @@ const sceneFrag = /* glsl */ `
     float t0=exp(-tau0);
     float tFull=exp(-tauFull);
     float t1=clamp(t0>1e-6 ? tFull/t0 : 0.,0.,1.);
-    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(deck.x,d.y)) : vec3(0.);
+    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(max(deck.x,hitT),d.y)) : vec3(0.);
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+haze*(1.-tFull-(1.-t0)*trans));
     float blend=smoothstep(4.,9.,limit);

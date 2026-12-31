@@ -346,7 +346,7 @@ export const air = /* glsl */ `
       float ahead=1.-wxDeck.w;
       color*=1.-.5*clamp(here.b-wxFall.z,0.,1.)*(1.-.6*top);
       color=mix(color,horizon,.6*ahead*wxFarCloud(t));
-      float fade=1.-smoothstep(.6*wxReach,.97*wxReach,t);
+      float fade=1.-smoothstep(.4*wxReach,.97*wxReach,t);
       float opacity=1.-exp(-density*extinction*closed*fade*stride);
       float w=trans*opacity;
       scatter+=w*color;
@@ -405,7 +405,7 @@ export const air = /* glsl */ `
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
-    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(max(deck.x,hitT),d.y));
     #ifndef WX_SKY
       // The only non-sky caller of the full march is transmission debug.
       aerial*=wxDrawnLand(limit)*dot(wxClearAir(limit,d.y),vec3(1./3.));

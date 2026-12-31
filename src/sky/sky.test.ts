@@ -89,6 +89,23 @@ it('holds narrow peach light on the solar horizon without a magenta shelf', () =
   sky.map.dispose()
 })
 
+it('stands a pink band over the blue shadow of the Earth opposite the set sun', () => {
+  const sky = skyRadiance()
+  const data = sky.map.image.data as Uint16Array
+  const away = (j: number) => [0, 1, 2].map((c) => T.DataUtils.fromHalfFloat(data[4 * (32 * j + 31) + c]))
+  sky.update(-0.013)
+  const shadow = away(0), pink = away(7)
+  expect(shadow[2]).toBeGreaterThan(shadow[0] * 1.2)
+  expect(pink[0]).toBeGreaterThan(pink[1] * 1.2)
+  // Pink, never orange.
+  for (let j = 0; j < 32; j++) expect(away(j)[2]).toBeGreaterThan(away(j)[0] * 0.8)
+  expect(pink[1]).toBeGreaterThan(shadow[1] * 2)
+  // The sunward side is orange still.
+  const sunward = T.DataUtils.fromHalfFloat(data[4 * 32 * 7]), blue = T.DataUtils.fromHalfFloat(data[4 * 32 * 7 + 2])
+  expect(sunward).toBeGreaterThan(3 * blue)
+  sky.map.dispose()
+})
+
 it('keeps the celestial direction in sync across clock jumps without resetting weather or materials', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const previous = new T.CubeTexture()

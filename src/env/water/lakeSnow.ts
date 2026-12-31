@@ -4,6 +4,17 @@ import { iceSnowLib } from '../../sim/ice'
 import { snowfieldLib } from '../../sim/soft'
 
 /**
+ * Over a half where winter closes the water. Only a reach that mostly runs stays
+ * open. It goes by the share of running water, which varies smoothly, because the
+ * kind of water changes from node to node and would cut the ice into teeth.
+ */
+export const iceShare = /* glsl */ `
+  float iceShare(float lane, float bank){
+    return bank>=0. && lane>=999.5 ? clamp(1.5-1.25*(lane-1000.),0.,1.) : 0.;
+  }
+`
+
+/**
  * The snow and slush on frozen lakes. The water draws its own bare ice (shader.ts), and this lies
  * over it in frozen seasons only, on the same mesh. It is a separate material because the water
  * already reads every texture that a graphics card promises.
@@ -16,12 +27,13 @@ export function lakeSnow(water: T.ShaderMaterial) {
     vertexShader: /* glsl */ `
       attribute vec4 flow;
       // The second number tells how far inside its bank the water lies.
-      attribute vec2 response;
+      attribute vec2 response, lane;
+      ${iceShare}
       varying vec3 world;
       varying float frozen, inlet, depth, inside;
       void main(){
         inside = response.y;
-        frozen = response.x<0. && flow.w>=0. ? 1. : 0.;
+        frozen = iceShare(lane.x,flow.w);
         inlet = max(0.,-1.-response.x);
         depth = flow.z;
         world = position;

@@ -86,15 +86,25 @@ export const sierraOptics = /* glsl */ `
   // The long and short fields share the FFT clock, but have distinct periods.
   // Always anchor phase in world metres. Wind reversals blend seed populations
   // instead of rotating the texture around the origin of the 44 km map.
-  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float dist, float force, float gust, float open, vec2 swell, out vec2 longSlope){
+  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float side, float dist, float force, float gust, float open, vec2 swell, out vec2 longSlope){
     longSlope = swell;
     if(force <= .001) return longSlope;
     float nearWater = 1.-smoothstep(20.,68.,dist);
     float scale = float(textureSize(windMap,0).x)/wavelength.x;
     float lod = .5*log2(max(1.,scale*scale*max(dot(dx,dx),dot(dy,dy))));
     vec2 macro = textureLod(windMap,p/wavelength.x,max(.55*nearWater,lod)).rg-.5;
+    // From afar one print of the waves would show in rows. Lay a longer one
+    // across it, and let both go as they shrink to a few pixels.
+    float woven = smoothstep(.10,.45,side);
+    if(woven>0.){
+      const mat2 across = mat2(.0154,.0056,-.0056,.0154);
+      macro = mix(macro,.75*(macro+textureLod(windMap,across*p,max(0.,lod-1.2)).rg-.5),woven);
+      macro *= 1.-smoothstep(.35,1.2,side);
+    }
     vec2 q = p + .16*macro;
-    vec2 micro = textureGrad(windMap,q/wavelength.y,dx/wavelength.y,dy/wavelength.y).ba-.5;
+    float shortWaves = 1.-smoothstep(.4,1.2,side);
+    vec2 micro = vec2(0.);
+    if(shortWaves>0.) micro = shortWaves*(textureGrad(windMap,q/wavelength.y,dx/wavelength.y,dy/wavelength.y).ba-.5);
     vec2 fine = vec2(0.);
     if(dist < 160.){
       const mat2 rotation = mat2(.891,.454,-.454,.891)/.962;
@@ -103,7 +113,8 @@ export const sierraOptics = /* glsl */ `
     }
     const mat2 chop = mat2(.2079,.9781,-.9781,.2079);
     const mat2 chart = chop*mat2(2.3,0.,1.32,1.24)/${periods[0]};
-    vec4 crossing = textureGrad(windMap,chart*(q+.124*micro+.016*fine),chart*dx,chart*dy)-.5;
+    vec4 crossing = vec4(0.);
+    if(shortWaves>0.) crossing = shortWaves*(textureGrad(windMap,chart*(q+.124*micro+.016*fine),chart*dx,chart*dy)-.5);
     // Exposed shoulders catch short ripples. The lee stays reflective.
     float facing = (1.-2.*headSea)*dot(macro,vec2(.46,.89));
     // On open water the shoulders are those of the drawn waves.

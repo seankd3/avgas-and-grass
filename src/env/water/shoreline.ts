@@ -10,11 +10,28 @@ const coarsest = 256
 /** Spacings of coarser neighbours that can still carry water. */
 export const wetSteps = (spacing: number) => coarsest / spacing
 
+/**
+ * The fresh water of a place, or on dry ground the one a triangle from there can
+ * reach, so that ice and level carry through to the shore. The same for tiles of
+ * every size, which share their corners.
+ */
+export function waterBeside(x: number, z: number) {
+  const here = freshwaterKind(x, z)
+  if (here || !hasFreshwater(x - 16, z - 16, 32)) return here
+  let found: ReturnType<typeof freshwaterKind>
+  for (const r of [8, 16]) for (let j = -r; j <= r; j += r) for (let i = -r; i <= r; i += r) {
+    const kind = freshwaterKind(x + i, z + j)
+    if (kind === 'stream') return
+    found ??= kind
+  }
+  return found
+}
+
 export function raisedFreshwaterDepth(x: number, z: number, spacing: number) {
   let depth = signedInland(x, z)
   // Beside a shallow lake a dry corner would pull the sheet under the bed long
   // before the shore. Hold it at the ground. The shader cuts the sheet there.
-  if (depth < 0 && landAt(x, z) && freshwaterKind(x, z) === 'lake') depth = Math.max(depth, -0.002)
+  if (depth < 0 && landAt(x, z) && waterBeside(x, z) === 'lake') depth = Math.max(depth, -0.002)
   if (spacing <= 8) return depth
   // The shore still shows in cells of 16 m, and the shader cuts the sheet along it.
   if (spacing <= 16 && landAt(x, z)) return freshwaterKind(x, z) === 'stream' ? Math.min(depth, -0.05) : depth

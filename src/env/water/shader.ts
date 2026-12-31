@@ -6,6 +6,7 @@ import { sierraOptics } from './sierraOptics'
 import { seaFragment, seaVertex } from './seaWaves'
 import { reflectionUV } from '../../render/reflection'
 import { sunkenSolids } from './sunken'
+import { iceShare } from './lakeSnow'
 import { closeLib, closeLift } from '../close/seat'
 
 export const vertexShader = /* glsl */ `
@@ -32,14 +33,15 @@ export const vertexShader = /* glsl */ `
   ${seaVertex}
   ${closeLib}
   ${closeLift}
+  ${iceShare}
   void main(){
     wind = windAt(position.xz);
     world = position;
-    frozen = freeze && response.x < 0. ? 1. : 0.;
     inside = response.y;
     // Raised water encodes tributary shading weight in lane.x [1000, 1001]
     // so applyRaisedStitch can interpolate it cleanly across LOD boundaries.
     tributary = lane.x >= 999.5 ? clamp(lane.x - 1000., 0., 1.) : 0.;
+    frozen = freeze ? iceShare(lane.x,flow.w) : 0.;
     stage = max(0.,response.x) * stageM;
     if(flow.w>=0.) world.y += stage;
     float still = world.y;
@@ -185,9 +187,9 @@ export const fragmentShader = /* glsl */ `
     return clamp(log2(max(.001,span)/.05)/8.5,0.,1.);
   }
   // Mean square slope along one axis of water under a wind in m/s (Cox and
-  // Munk, 1954, for both axes together).
+  // Munk, 1954, for both axes together). Without wind it is glass.
   float windSlope(float speed){
-    return .0004+.0021*max(0.,speed);
+    return .00003+.0021*max(0.,speed);
   }
 
   vec3 dropHash(vec2 cell, float beat){
@@ -437,19 +439,32 @@ export const fragmentShader = /* glsl */ `
     float wake = max(0.,stream4.w-.35)*(1.-influence);
     float shallow = 1.-smoothstep(.75,2.85,depth);
     float knots = length(wind)*1.94384;
-    vec4 swell = textureGrad(field,(p-windDrift*.17)*.024,pDx*.024,pDy*.024);
+    // Salt water lies at sea level, and an old swell from elsewhere always
+    // ruffles it a little. A lake without wind lies still.
+    float salt = (1.-lake)*(1.-river)*(1.-influence)*(1.-smoothstep(.1,.6,abs(world.y-heave-stage)));
+    float stirred = max(knots*.514,.9*salt), ruffled = mix(smoothstep(0.,3.,stirred),1.,river);
+    // The length of a pixel on the water and its width. Noise that repeats every
+    // few dozen metres would line up into rows from afar, so it fades out there.
+    float span = sqrt(max(dot(pDx,pDx),dot(pDy,pDy)));
+    float side = abs(pDx.x*pDy.y-pDx.y*pDy.x)/max(.000001,span);
+    float fine = 1.-smoothstep(.2,.8,side);
+    vec4 swell = vec4(.5), shoal = vec4(.5);
+    if(fine>0.){
+      swell = mix(swell,textureGrad(field,(p-windDrift*.17)*.024,pDx*.024,pDy*.024),fine);
+      shoal = mix(shoal,textureGrad(field,p/61.,pDx/61.,pDy/61.),fine);
+    }
     // Long low-contrast wind lanes ride the current of air. A passing
     // gust roughens dark patches of the otherwise specular surface.
     vec2 q = p-windDrift*.074;
     vec2 stretch = vec2(.034,.0036);
-    float lanes = sector<.01 ? textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b-.5
+    float lanes = fine<=0. ? 0. : fine*(sector<.01 ? textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b-.5
                 : sector>.99 ? textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b-.5
                 : mix(textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b,
-                      textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b,sector)-.5;
+                      textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b,sector)-.5);
     // Gusts that cross a whole bay, for whoever looks down on it.
     vec2 squallStretch = vec2(.00071,.00023);
     float squall = textureGrad(field,along(p-windDrift*.4,axes.xy)*squallStretch,along(pDx,axes.xy)*squallStretch,along(pDy,axes.xy)*squallStretch).b-.5;
-    float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5)+1.3*squall;
+    float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5)*(1.-smoothstep(.8,3.,side))+1.3*squall;
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
     float energy = smoothstep(.02,.85,depth)*(1.-.34*river);
@@ -469,7 +484,6 @@ export const fragmentShader = /* glsl */ `
     float white = blown*(1.-open);
     vec4 train = ((.28*breeze+.37*gale)*sheltered>.001 || white>0.) ? breakersGrad(p,pDx,pDy) : vec4(0.);
 
-    vec4 shoal = textureGrad(field,p/61.,pDx/61.,pDy/61.);
     // A standing train needs a bed obstruction. The falling sheet
     // instead sends moving waves across the deep, unobstructed pool.
     float riffle = river*rapidEnergy(speed,depth,fall,wake)*(1.-influence);
@@ -523,16 +537,14 @@ export const fragmentShader = /* glsl */ `
     }
     // Wind-only detail is invisible in a fully flowing channel.
     float catspaw = 0.;
-    vec2 fetchSlope = vec2(0.);
     if(river<1. && windScale>0.){
       vec2 sc = vec2(.0021,.0036);
       vec2 catspawUv = (p-vec2(time*.9,-time*.45))*sc+(swell.rg-.5)*.16;
-      vec3 puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).rgb;
-      fetchSlope = (puff.rg-.5)*(1.-river);
-      catspaw = min(1.,windScale)*(1.-river)*smoothstep(.35,1.8,depth)
-              * smoothstep(.42,.64,.5+.95*(puff.b-.5)+.42*(swell.b-.5)+.38*lanes);
+      float puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).b;
+      catspaw = min(1.,windScale)*ruffled*(1.-river)*smoothstep(.35,1.8,depth)
+              * smoothstep(.42,.64,.5+.95*(puff-.5)+.42*(swell.b-.5)+.38*lanes);
     }
-    float force = min(1.65,.32*windScale+.55*catspaw+.82*breeze+.41*gale)
+    float force = min(1.65,.32*windScale*mix(.4,1.,ruffled)+.55*catspaw+.82*breeze+.41*gale)
                 * (.55+.45*energy)*(1.-.32*river);
     // The long reach and the shorter shoal field bend the periodic wave
     // chart together. Reuse them at every scale instead of rotating the
@@ -540,7 +552,7 @@ export const fragmentShader = /* glsl */ `
     vec2 fetchOffset = mat2(5.6,-2.8,1.7,3.4)*(vec2(reach.b,shoal.b)-.5);
     float slick = currentSlick(river,speed,riffle,stream+.23*(reach.b-.5));
     vec2 longSlope;
-    vec2 tilt = surfaceWind(p+fetchOffset,pDx,pDy,dist,force,gust,open,swellTilt,longSlope);
+    vec2 tilt = surfaceWind(p+fetchOffset,pDx,pDy,side,dist,force,gust,open,swellTilt,longSlope);
     // Retain the advected eddies and stationary riffles in flowing channels.
     tilt += (wave.rg*.235 + chop.rg*rot*.21)*clamp(.36*speed+.82*riffle+.72*stream,0.,2.3);
     // Stretch small travelling facets downstream. The cross-current
@@ -550,11 +562,7 @@ export const fragmentShader = /* glsl */ `
     tilt = tilt*(1.-.28*slick) + threadSlope*(.04+.078*smoothstep(.3,2.4,speed));
     tilt += standing.xy*riffle*.17;
     tilt += train.rg * (.28*breeze+.37*gale)*sheltered;
-    float span = sqrt(max(dot(pDx,pDx),dot(pDy,pDy)));
     float variance = unresolvedWaves(span);
-    // The wave spectrum mips to a flat normal when oblique pixels span
-    // several metres. Retain the broad slope of the same passing gust.
-    tilt += .15*fetchSlope*variance*min(1.,force);
     // Drag at the bed damps capillary waves before they hit dry gravel.
     if(influence>0.){
       // Outgoing wave packets from the falling sheet break up in the
@@ -584,8 +592,9 @@ export const fragmentShader = /* glsl */ `
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
     // The octaves just above a pixel are seen, but turn from one to the next, so
     // they count in part.
-    float scattered = variance*((windSlope(knots*.514)+.0034*force*force)*mix(.34,1.,open)*mix(.34,1.25,patch2)*(.25+.75*energy)*(1.-.4*river)*(1.-.5*slick)
-      + .011*riffle) + .45*smoothstep(.003,.03,span)*(.3*windSlope(knots*.514)+.0034*force*force)*(.25+.75*energy) + .004*rain*smoothstep(6.,40.,dist);
+    float ruffle = windSlope(stirred)*(.25+.75*energy);
+    float scattered = variance*(ruffle*mix(.34,1.,max(open,salt))*mix(.34,1.25,patch2)*(1.-.4*river)*(1.-.5*slick) + .011*riffle)
+      + .14*smoothstep(.003,.03,span)*ruffle + .004*rain*smoothstep(6.,40.,dist);
     // Seen low, the facets that lean towards the eye hide those that lean away.
     vec2 toEye = view.xz/max(.0001,length(view.xz));
     float lean = scattered/(max(.0,view.y)+.8*sqrt(scattered)+.0001);
@@ -604,7 +613,6 @@ export const fragmentShader = /* glsl */ `
     float escape = smoothstep(-.067,.072,reflected.y);
     vec3 sky = rawSky * (.56 + .44*escape);
 
-    float salt = (1.-lake)*(1.-river)*(1.-influence)*(1.-smoothstep(.1,.6,abs(world.y-heave-stage)));
     // Two-leg spectral Beer-Lambert optics (adapted from Sierra Water, MIT):
     // clear alpine lakes preferentially absorb red light, revealing
     // sunlit cobbles in emerald shallows before deepening into cobalt basins,
@@ -631,9 +639,20 @@ export const fragmentShader = /* glsl */ `
     // Dissolved organics absorb blue in lowland lakes. Keep high tarns
     // clear and use the same two legs as the rest of the water column.
     float tannin = lake*(1.-smoothstep(80.,320.,world.y));
-    vec3 tau = columnLoss(path,downPath,depth,load,tannin,flourLoss);
+    // Water by the sea and by the ice is not blue. Rock flour from the glaciers
+    // hangs in it in long fronts, thickest off the beaches and the river mouths.
+    vec2 frontScale = vec2(.00044,.00036);
+    // Only its broad shapes, gently bent. Its finest texels, or a hard bend, would
+    // tear dark scraps out of the silt.
+    float fronts = textureLod(field,p*frontScale+.006*(reach.rg-.5),max(4.,log2(max(1.,sqrt(span*side)*frontScale.x*float(textureSize(field,0).x))))).b;
+    float milk = (1.-river)*(1.-influence)*(salt>0. ? smoothstep(.34,.70,fronts+.12*(shoal.b-.5)+.20*(1.-smoothstep(2.,14.,depth)))
+      : .55*smoothstep(.52,.70,fronts)*(1.-.8*tannin));
+    // It hides the bed a few metres down, and the rocks and weed that stand on it.
+    // The wash over the stones of a beach is thinner.
+    vec3 murk = vec3(1.02,.90,.96)*milk*salt*smoothstep(.3,3.,depth);
+    vec3 tau = columnLoss(path,downPath,depth,load,tannin,flourLoss)+murk*(path+downPath);
     vec3 transmission = exp(-tau);
-    vec3 veil = 1.-exp(-mix(lakeExtinction/climate.z,flourLoss,load)*path);
+    vec3 veil = 1.-exp(-(mix(lakeExtinction/climate.z,flourLoss,load)+murk)*path);
     vec3 emerald = vec3(.0032,.0195,.0175) + vec3(.009,.026,.019)*exp(-.85*depth);
     float openLake = (1.-load)*smoothstep(.35,1.9,depth);
     float sunward = clamp(.66 + 1.65*dot(n.xz, sun.xz), .22, 1.24);
@@ -642,12 +661,6 @@ export const fragmentShader = /* glsl */ `
                + vec3(.0075,.026,.056) * aperture * (.35 + .65*clearSun);
     vec3 pool = emerald * mix(vec3(.22,.32,.40), vec3(1.,1.05,.98), clearSun) + basin * openLake * (1.-.59*climate.x)*(1.-.64*climate.y);
     pool *= mix(vec3(1.),vec3(.94,.79,.46),tannin);
-    // Water by the sea and by the ice is not blue. Rock flour from the glaciers
-    // hangs in it in long fronts, thickest off the beaches and the river mouths.
-    vec2 frontScale = vec2(.00044,.00036);
-    float fronts = textureGrad(field,p*frontScale+.05*(reach.rg-.5),pDx*frontScale,pDy*frontScale).b;
-    float milk = (1.-river)*(1.-influence)*(salt>0. ? smoothstep(.34,.70,fronts+.12*(shoal.b-.5)+.20*(1.-smoothstep(2.,14.,depth)))
-      : .55*smoothstep(.52,.70,fronts)*(1.-.8*tannin));
     float daylight = .30+.70*clearSun;
     vec3 deepSea = vec3(.0045,.0200,.0230)*daylight*(.45+.55*aperture);
     vec3 milky = mix(vec3(.020,.052,.050),vec3(.058,.094,.082),milk)*daylight;
@@ -725,8 +738,8 @@ export const fragmentShader = /* glsl */ `
         float drop = solid.a, back = drop/max(.4,-transmitted.y);
         float down = min(back*1.95,drop*mix(1.193,invCosSun,clearSun));
         solidColor = solid.rgb;
-        solidLight = leaving*exp(-columnLoss(back,down,drop,load,tannin,flourLoss));
-        vec3 between = mix(pool,riverBody,load)*(1.-exp(-mix(lakeExtinction/climate.z,flourLoss,load)*back));
+        solidLight = leaving*exp(-columnLoss(back,down,drop,load,tannin,flourLoss)-murk*(back+down));
+        vec3 between = mix(pool,riverBody,load)*(1.-exp(-(mix(lakeExtinction/climate.z,flourLoss,load)+murk)*back));
         vec3 lit = solidColor;
         #ifdef WX_CLOUD_LIGHT
           lit /= max(wxLight,vec3(.001)); // already lit, and the water is not yet
@@ -749,13 +762,14 @@ export const fragmentShader = /* glsl */ `
     // Riffle foam clumps behind individual boulders and bars, elongated along flow.
     float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
-    float bubbles = 0., netting = .5, foamNear = 0.;
+    float bubbles = 0., netting = .5, suds = 0., foamNear = 0.;
     if(dist<320. && (river>0. || blown>0. || caps>0. || bank>0. || (salt>0. && depth<1.2))){
       vec2 driftUV = (velocity+.05*wind)*(.87/.31);
       vec3 grain = drift(frothMap,p*.87+.06*tilt,pDx*.87,pDy*.87,driftUV,time*.31+reach.b*.48).rgb;
       foamNear = 1.-smoothstep(150.,320.,dist);
       bubbles = dot(grain,vec3(.42,.27,.16))*foamNear;
       netting = .5+grain.r+.22*grain.g;
+      suds = grain.g;
     }
     float crest = smoothstep(.43-far,.84+far,standing.z+.72*broken+bubbles);
     float line = 1.-smoothstep(.006,.048+far,abs(stream+.16*bubbles-.11));
@@ -773,16 +787,17 @@ export const fragmentShader = /* glsl */ `
       vec2 run = surfBeat(reach.b,shoal.b);
       vec2 at = mix(vec2(.36),vec2(.015),run)+.10*(swell.b-.5);
       vec2 crestline = 1.-smoothstep(vec2(.0),vec2(.028+.5*depthPixel)+.035*run,abs(depth-at));
-      crestline *= smoothstep(vec2(0.),vec2(.25),run)*(1.-smoothstep(vec2(.82),vec2(1.),run))*min(1.,.05/max(.05,.5*depthPixel));
-      // The sheet they push up the stones carries its foam at its lip, and
+      crestline *= smoothstep(vec2(.35),vec2(.8),run)*(1.-smoothstep(vec2(.82),vec2(1.),run))*min(1.,.05/max(.05,.5*depthPixel));
+      // The sheet they push up the stones carries a line of foam at its lip, and
       // drops it as it drains.
       vec2 fresh = smoothstep(vec2(0.),vec2(.05),run)*(1.-smoothstep(vec2(.2),vec2(.95),run));
-      float lip = 1.-smoothstep(.006,.030+.5*depthPixel,depth);
-      float left = max(fresh.x,fresh.y)*(.9*lip+.5*(1.-smoothstep(.0,.16+.5*depthPixel,depth)));
+      float left = max(fresh.x,fresh.y);
+      float lip = left*(1.-smoothstep(.006,.034+.5*depthPixel,depth+.02*broken));
       float ragged = smoothstep(-.10-far,.24+far,broken+1.1*bubbles+.6*(shoal.r-.5));
       // It breaks on the points and dies away in the coves between them.
       float reachIn = smoothstep(.40,.62,.6*reach.b+.4*shoal.g)*mix(1.,.45,smoothstep(80.,500.,dist));
-      air += salt*(.32+.68*open)*reachIn*ragged*(1.25*(crestline.x+crestline.y)+left);
+      air += salt*(.32+.68*open)*(reachIn*ragged*(.9*(crestline.x+crestline.y)+.5*left*(1.-smoothstep(.0,.13+.5*depthPixel,depth)))
+        + lip*(.22+.5*reachIn)*(.45+.55*ragged));
     }
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving
@@ -822,14 +837,13 @@ export const fragmentShader = /* glsl */ `
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;
     float foamCover = foamCoverage(air,bubbles,frozen);
-    // Foam is a net around its bubbles. Little of it leaves only the strands,
-    // more of it closes the holes, and either way it covers its share. The
-    // plunge under a fall is solid, and far away the net is finer than a pixel.
-    // A strand is a film: clear at its rim, white only where bubbles pile up.
-    float strands = 1.-foamCover, frayed = .10+.18*smoothstep(0.,.4,foamCover);
-    foamCover = mix(foamCover,.35*foamCover+.65*smoothstep(strands-.3*frayed,strands+1.7*frayed,netting),foamNear*(1.-influence)*smoothstep(0.,.06,foamCover));
+    // Foam is a net of bubbles over a thin film of them. The holes let the water
+    // through, but no edge is hard. The plunge under a fall is solid, and far
+    // away the net is finer than a pixel.
+    float lacing = .5+.75*smoothstep(.15,1.15,netting)+.6*suds;
+    foamCover *= mix(1.,mix(lacing,1.,.6*foamCover),foamNear*(1.-influence));
     foamCover = min(mix(.86,1.,min(1.,influence)),foamCover);
-    water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.60+.5*netting,foamNear),foamCover);
+    water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.78+.26*netting,foamNear),foamCover);
     water = mix(water,vec3(.52,.57,.59)*(.6+.4*clearSun),.5*min(1.,rings.z));
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.
@@ -869,7 +883,7 @@ export const fragmentShader = /* glsl */ `
   }
   vec4 iceSheet(vec3 view, float dist, float depth, vec4 reach, vec2 dx, vec2 dy){
     vec2 p = world.xz;
-    vec4 floes = textureGrad(field,p/41.+.3*(reach.rg-.5),dx/41.,dy/41.);
+    vec4 floes = textureGrad(field,p/41.+.08*(reach.rg-.5),dx/41.,dy/41.);
     // Turned and longer again, so that no print of it lines up from the air.
     const mat2 slew = mat2(.0079,.0052,-.0052,.0079), wide2 = mat2(.0011,-.0015,.0015,.0011);
     float broad2 = .5*(textureGrad(field,slew*p,slew*dx,slew*dy).b+textureGrad(field,wide2*p,wide2*dx,wide2*dy).b);

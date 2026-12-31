@@ -20,6 +20,8 @@ from bend import SIDE, HALF, CELL, SQUARE, HOME, COUNT, FEW, ramp, unwring, wrin
 
 # A fan of gravel was left standing with sheer straight sides, 75 m over the river that flows by.
 FANS = [(-8050, 3000, 800)]  # east, south and reach in metres
+# Harbours are dredged and built where the water was deep before (src/places/harbors.json).
+HARBOURS = [(-19506, 9000), (14202, -5010)]
 COASTS = [(1100, 130), (420, 85), (170, 34), (70, 12)]
 SWINGS = [(270, 48), (115, 18)]
 BANDS = [(330, 82), (140, 40), (57, 14)]  # reach and size in metres
@@ -61,6 +63,8 @@ def places(survey, towns):
             for w in v.values(): yield from points(w)
         elif isinstance(v, list):
             for w in v: yield from points(w)
+    ring = [(r*np.cos(t), r*np.sin(t)) for r in range(0, 440, 60) for t in np.linspace(0, 6.2832, 1+r//8)]
+    out.append(np.array([(x+u, z+v) for x, z in HARBOURS for u, v in ring], float))
     out.append(np.array([*points(towns), *points(survey.get('sites', {})), *points(survey.get('falls', [])), (0., 0.)], float))
     return np.concatenate(out)
 

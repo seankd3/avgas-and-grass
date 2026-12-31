@@ -186,7 +186,7 @@ export function heat(scene: T.Object3D, field: T.Texture) {
   return {
     update(root: T.Object3D, time: number, rpm: number, seated: boolean) {
       hot.place.multiplyMatrices(root.matrixWorld, local)
-      hot.update(time, seated ? 0 : smooth(300, 1500, rpm))
+      hot.update(time, seated ? 0 : smooth(250, 900, rpm))
     },
     dispose: hot.dispose,
   }

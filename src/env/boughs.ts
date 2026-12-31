@@ -679,7 +679,7 @@ function fallenLog() {
     const a = 2 * Math.PI * k / sides + 0.5 * x
     let r = thick(x) * (0.965 + 0.05 * Math.sin(3 * a + 1.3) + 0.03 * Math.sin(5 * a - 9 * x))
     for (const knot of knots) r *= 1 + knot.rise * Math.exp(-(((x - knot.x) / 0.03) ** 2)) * Math.max(0, Math.cos(a - knot.a)) ** 3
-    // The top of the butt end tore out further back than the rest.
+    // It is never quite straight.
     return new V(x, r * Math.sin(a) + 0.0015 * Math.sin(5 * x + 1), r * Math.cos(a) + 0.004 * Math.sin(4.2 * x + 0.4))
   }
   const ends = Array.from({ length: sides }, () => [0.042 * rng() ** 1.6, 0.03 * rng() ** 1.4])
@@ -718,11 +718,11 @@ function fallenLog() {
       else facet(core, p, q, tint, 0.5)
     }
   }
-  const spike = (root: T.Vector3, tip: T.Vector3, wide: number, tint: T.Color, three = 3) => {
+  const spike = (root: T.Vector3, tip: T.Vector3, wide: number, tint: T.Color) => {
     const axis = tip.clone().sub(root).normalize(), side = new V().crossVectors(axis, new V(0.3, 1, 0.2)).normalize(), up = new V().crossVectors(axis, side)
-    const foot = Array.from({ length: three }, (_, j) => root.clone()
-      .addScaledVector(side, wide * Math.cos(2 * Math.PI * j / three)).addScaledVector(up, wide * Math.sin(2 * Math.PI * j / three)))
-    for (let j = 0; j < three; j++) facet(foot[j], foot[(j + 1) % three], tip, tint)
+    const foot = [0, 1, 2].map((j) => root.clone()
+      .addScaledVector(side, wide * Math.cos(2 * Math.PI * j / 3)).addScaledVector(up, wide * Math.sin(2 * Math.PI * j / 3)))
+    for (let j = 0; j < 3; j++) facet(foot[j], foot[(j + 1) % 3], tip, tint)
   }
   for (let k = 0; k < 13; k++) {
     const a = k * 2.4, d = 0.021 * Math.sqrt((k + 0.7) / 13), root = middle(0).add(new V(0.012, d * Math.sin(a), d * Math.cos(a)))

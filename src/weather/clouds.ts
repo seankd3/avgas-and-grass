@@ -140,7 +140,7 @@ export const cumulus = /* glsl */ `
     // Light that has bent little on its way through. It lines thin edges beside the sun with silver.
     float silver=wxBeam.w*(.16*pow(max(0.,forward),6.)+.9*pow(max(0.,forward),40.));
     // The glowing foot of the sky round a sun that has just gone lights every underside.
-    float low=(1.-smoothstep(-.02,.3,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.09*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
+    float low=(1.-smoothstep(-.02,.45,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.07*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
     float climb=max(.05,abs(wxBeam.y));
     // Every ray looks at other depths, so no depth shows as a stripe.
     float edge=start+g*min(reachOut*growth,marchEnd-start), open=start, inside=0.;
@@ -191,45 +191,11 @@ export const cumulus = /* glsl */ `
       // Close by, break the skin into puffs a few metres across. They are too small to fly into, so
       // the physics leaves them out.
       float puffs=1.-smoothstep(500.,1300.,t), hollow=0.;
-      vec3 q=(at/4740.+twist*vec3(.036,-.016,.024)).zxy*3.17+vec3(.17,.39,.58)+crown*vec3(.15,-.12,.1), r=q.zxy*9.8;
+      vec3 q=(at/4740.+twist*vec3(.036,-.016,.024)).zxy*3.17+vec3(.17,.39,.58)+crown*vec3(.1,-.08,.07), r=q.zxy*9.8;
       if(puffs>0. && density<.4){
         hollow=puffs*max(0.,.72-billows(r,clamp(lod+4.9,.3,4.)));
         density-=.5*(1.-smoothstep(.1,.4,density))*hollow;
         if(density<=0.) continue;
-      }
-      // Deep in, the light hardly changes from one step to the next.
-      if(seen-trans>.16){
-        seen=trans;
-        float tower=wxTower(rank), erode=mix(.44,.32,tower);
-        vec3 beam=wxBeam.zxy*(3.17/4740.);
-        float body=wxBody(h,rank,here.g,tower);
-        // What stands between here and the sun: the florets beside this one, the lobe behind them,
-        // the rest of this cloud, and the clouds beyond it.
-        float near=wxLobes(q+20.*beam,broad,erode,lod);
-        near+=.3*(billows((q+20.*beam).yzx*3.64+(near-broad)/erode*vec3(.16,-.1,.13),clamp(lod+3.5,.3,5.))-.54);
-        if(puffs>0.) near-=.3*puffs*max(0.,.72-billows(r+9.8*9.*beam.zxy,clamp(lod+4.9,.3,4.)));
-        float high=(at.y+85.*wxBeam.y)/depth, higher=(at.y+240.*wxBeam.y)/depth;
-        float lobe=wxLobes(q+85.*beam,broad+wxBody(high,rank,here.g,tower)-body,erode,lod);
-        float heart=wxBody(higher,rank,here.g,tower)+mix(.42,.54,tower)*(billows(at/4740.+wxBeam.xyz*(240./4740.),max(1.1,lod))-.5);
-        float in1=step(0.,high)*step(high,1.), in2=step(0.,higher)*step(higher,1.);
-        float path=(wxBeam.y>0. ? 1.-h : h)*depth/climb;
-        float beyond=clamp(path-330.,0.,900.), over=wxRank(at.xz+wxBeam.xz*(330.+.5*beyond),1.5);
-        float past=(at.y+(330.+.5*beyond)*wxBeam.y)/depth;
-        float wall=wxBody(clamp(past,0.,1.),over,here.g,wxTower(over));
-        float tau=.045*(40.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(5.*heart+.1,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
-        // Each scattering forgets a little more of the way the light came, and goes deeper.
-        float direct=wxBeam.w*(.66*exp(-.8*tau)+.34*exp(-.28*tau));
-        // The open sky lights the dark side too: a lump's crown more than the hollow under it.
-        float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
-        // Creases lie deeper in the cloud than the florets between them, and get less of it.
-        sky*=mix(.62,1.,h)*mix(.68,1.06,exp(-5.*max(0.,heavy+.04)))*(1.12-.72*hollow);
-        // Thin cloud has little in it to throw light back.
-        float mass=1.-.35*exp(-density*8.);
-        // Once the sun is low the shade has only the blue of the sky.
-        vec3 cool=mix(vec3(1.),vec3(1.12,1.3,1.7),low);
-        vec3 base=mix(vec3(.37,.375,.39)*cool*sky+vec3(.05,.045,.03)*(1.-h)*(1.-h)+wxGlow*ember*sky,wxAir*(.38+.37*sky),shade);
-        vec3 lit=mix(wxGlow,wxAir*1.24,shade);
-        light=(base+lit*direct)*mass+wxGlow*silver*exp(-.35*tau)*(1.-shade);
       }
       // Fragments stay thin enough to show the light through their ends.
       // The last partial ray used to draw a flat line at the march
@@ -237,6 +203,45 @@ export const cumulus = /* glsl */ `
       float horizonFade=1.-smoothstep(.45*wxReach,.97*wxReach,t);
       float opacity=1.-exp(-density*width*wxCumulusExtinction(rank)*loose*horizonFade);
       float w=trans*opacity;
+      // Whatever shows takes its own light. Borrowed from the step before, it would draw a line
+      // wherever the next ray stops borrowing.
+      if(seen>1. || w>.06 || seen-trans>.12){
+        seen=trans;
+        float tower=wxTower(rank), erode=mix(.44,.32,tower);
+        vec3 beam=wxBeam.zxy*(3.17/4740.);
+        float body=wxBody(h,rank,here.g,tower);
+        // What stands between here and the sun: the florets beside this one, the lobe behind them,
+        // the rest of this cloud, and the clouds beyond it.
+        float near=wxLobes(q+20.*beam,broad,erode,lod);
+        near+=.3*(billows((q+20.*beam).yzx*3.64+(near-broad)/erode*vec3(.12,-.08,.1),clamp(lod+3.5,.3,5.))-.54);
+        if(puffs>0.) near-=.3*puffs*max(0.,.72-billows(r+9.8*9.*beam.zxy,clamp(lod+4.9,.3,4.)));
+        float high=(at.y+85.*wxBeam.y)/depth, higher=(at.y+240.*wxBeam.y)/depth;
+        // The cloud ends sideways too. Under a low sun that is where its light comes in.
+        float side=wxRank(at.xz+240.*wxBeam.xz,max(0.,lod+.45));
+        float lobe=wxLobes(q+85.*beam,broad+wxBody(high,mix(rank,side,.35),here.g,tower)-body,erode,lod);
+        float heart=wxBody(higher,side,here.g,tower)+mix(.42,.54,tower)*(billows(at/4740.+wxBeam.xyz*(240./4740.),max(1.1,lod))-.5);
+        float in1=step(0.,high)*step(high,1.), in2=step(0.,higher)*step(higher,1.);
+        float path=(wxBeam.y>0. ? 1.-h : h)*depth/climb;
+        float beyond=clamp(path-330.,0.,900.), over=wxRank(at.xz+wxBeam.xz*(330.+.5*beyond),1.5);
+        float past=(at.y+(330.+.5*beyond)*wxBeam.y)/depth;
+        float wall=wxBody(clamp(past,0.,1.),over,here.g,wxTower(over));
+        float tau=.045*(60.*clamp(4.*near,0.,1.)+min(path,110.)*clamp(4.*lobe,0.,1.)*in1+min(path,190.)*clamp(5.*heart,0.,1.)*in2+beyond*clamp(2.*wall,0.,1.));
+        // Each scattering forgets a little more of the way the light came, and goes deeper.
+        float direct=wxBeam.w*(.6*exp(-.8*tau)+.32*exp(-.22*tau)+.08*exp(-.05*tau));
+        // The open sky lights the dark side too: a lump's crown more than the hollow under it.
+        float sky=.45+.55*exp(-3.*max(0.,wxLobes(q+vec3(0.,0.,50.*3.17/4740.),broad,erode,lod)));
+        // Creases lie deeper in the cloud than the florets between them, and get less of it.
+        float crease=mix(.68,1.06,exp(-5.*max(0.,heavy+.04)))*(1.12-.72*hollow);
+        sky*=mix(.5,1.,smoothstep(0.,.45,h))*crease;
+        direct*=.45+.45*crease;
+        // Thin cloud has little in it to throw light back.
+        float mass=1.-.35*exp(-density*8.);
+        // Once the sun is low the shade has only the blue of the sky.
+        vec3 cool=mix(vec3(1.),vec3(.95,1.28,1.9),low);
+        vec3 base=mix(vec3(.37,.375,.39)*cool*sky+(vec3(.05,.045,.03)*(1.-low)+wxGlow*ember)*(1.-h)*(1.-h),wxAir*(.38+.37*sky),shade);
+        vec3 lit=mix(wxGlow,wxAir*1.24,shade);
+        light=(base+lit*direct)*mass+wxGlow*silver*exp(-.35*tau)*(1.-shade);
+      }
       scatter+=w*mix(light,mix(horizon,wxAir,shade),wxFarCloud(t));
       tAccum+=w*t;
       tWeight+=w;

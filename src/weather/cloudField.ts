@@ -77,12 +77,13 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const broad = body + solid * crown * (crown > 0 ? smooth(-0.26, 0.06, body) : 1) -
     1.1 * (1 - smooth(0, 0.17, h - 0.4 * Math.max(0, twist + 0.12))) - 0.9 * smooth(blend(0.62, 0.84, tower), 1, h)
   if (broad < -0.2) return 0
-  const qx = pz * 3.17 + 0.17 + 0.15 * crown, qy = px * 3.17 + 0.39 - 0.12 * crown, qz = py * 3.17 + 0.58 + 0.1 * crown
+  const ragged = 1 - 0.85 * smooth(0, 0.18, body) * (1 - smooth(0.1, 0.32, h))
+  const qx = pz * 3.17 + 0.17 + 0.1 * crown, qy = px * 3.17 + 0.39 - 0.08 * crown, qz = py * 3.17 + 0.58 + 0.07 * crown
   const lobe = billowAt(qx, qy, qz, 1.1) - 0.54
-  let density = broad + erode * lobe * (lobe > 0 ? smooth(0, 0.2, broad) : 1)
+  let density = broad + erode * ragged * lobe * (lobe > 0 ? smooth(0, 0.2, broad) : 1)
   if (density < -0.14) return 0
-  const floret = billowAt(qy * 3.64 + 0.16 * lobe, qz * 3.64 - 0.1 * lobe, qx * 3.64 + 0.13 * lobe, 0.3) - 0.54
-  density += 0.3 * floret * (floret > 0 ? smooth(-0.08, 0.04, density) : 1)
+  const floret = billowAt(qy * 3.64 + 0.12 * lobe, qz * 3.64 - 0.08 * lobe, qx * 3.64 + 0.1 * lobe, 0.3) - 0.54
+  density += 0.3 * ragged * floret * (floret > 0 ? smooth(-0.08, 0.04, density) : 1)
   if (density <= 0) return 0
   return Math.min(5 * density, 0.25 + density) * blend(0.3, 1, smooth(-0.08, 0.08, broad))
 }
@@ -93,7 +94,7 @@ function sheet(x: number, y: number, z: number, depth: number, rim: number, rank
   const h = y - 0.9 * rim * cell
   const edge = Math.min(h, depth - h) / rim
   if (edge <= -1) return 0
-  const u = x / 1480 + 0.05 * roll, v = y / 1480, w = z / 1480
+  const u = x / 1480 + 0.05 * roll + 0.3 * Math.sin(z / 2100), v = y / 1480, w = z / 1480 + 0.3 * Math.sin(x / 2700)
   const puff = billowAt(u, v, w, 0.5) - 0.54
   const lump = billowAt(w * 3.4 + 0.21 + 0.12 * puff, u * 3.4 + 0.47 - 0.1 * puff, v * 3.4 + 0.13, 0.4) - 0.54
   const shred = billowAt(v * 11 + 0.33, w * 11 + 0.71 + 0.12 * lump, u * 11 + 0.05 - 0.12 * lump, 0.3) - 0.54
@@ -171,16 +172,19 @@ export const cloudField = /* glsl */ `
     broad=body+solid*crown*(crown>0. ? smoothstep(-.26,.06,body) : 1.)
       -1.1*(1.-smoothstep(0.,.17,h-.4*max(0.,twist+.12)))-.9*smoothstep(mix(.62,.84,tower),1.,h);
     if(broad<-.2) return 0.;
+    // Under the thick of a cloud its base is one smooth sheet. It frays only towards the edge.
+    float ragged=1.-.85*smoothstep(0.,.18,body)*(1.-smoothstep(.1,.32,h));
+    erode*=ragged;
     // Each size bends the next one round itself, or the smallest are plain balls.
-    float qx=pz*3.17+.17+.15*crown;
-    float qy=px*3.17+.39-.12*crown;
-    float qz=py*3.17+.58+.1*crown;
+    float qx=pz*3.17+.17+.1*crown;
+    float qy=px*3.17+.39-.08*crown;
+    float qz=py*3.17+.58+.07*crown;
     float lobe=wxBillow(qx,qy,qz,max(1.1,lod+1.7))-.54;
     float density=broad+erode*lobe*(lobe>0. ? smoothstep(0.,.2,broad) : 1.);
     heavy=density;
     if(density<-.14) return 0.;
-    float floret=wxBillow(qy*3.64+.16*lobe,qz*3.64-.1*lobe,qx*3.64+.13*lobe,clamp(lod+3.5,.3,5.))-.54;
-    density+=.3*floret*(floret>0. ? smoothstep(-.08,.04,density) : 1.);
+    float floret=wxBillow(qy*3.64+.12*lobe,qz*3.64-.08*lobe,qx*3.64+.1*lobe,clamp(lod+3.5,.3,5.))-.54;
+    density+=.3*ragged*floret*(floret>0. ? smoothstep(-.08,.04,density) : 1.);
     if(density<=0.) return 0.;
     // The skin of a cumulus thickens within a few metres. What hangs loose stays thin.
     return min(5.*density,.25+density)*mix(.3,1.,smoothstep(-.08,.08,broad));
@@ -197,7 +201,8 @@ export const cloudField = /* glsl */ `
     float edge=min(h,depth-h)/rim;
     // The most the noise can add is .6. Skip each read that can no longer bring this place into cloud.
     if(edge<=-.64) return 0.;
-    float u=x/1480.+.05*roll, v=y/1480., w=z/1480.;
+    // Sway, or the repeats of the volume line up in straight rows towards the horizon.
+    float u=x/1480.+.05*roll+.3*sin(z/2100.), v=y/1480., w=z/1480.+.3*sin(x/2700.);
     float puff=wxBillow(u,v,w,max(.5,lod))-.54;
     if(edge+.66*puff<=-.34) return 0.;
     float lump=wxBillow(w*3.4+.21+.12*puff,u*3.4+.47-.1*puff,v*3.4+.13,clamp(lod+1.8,.4,5.))-.54;

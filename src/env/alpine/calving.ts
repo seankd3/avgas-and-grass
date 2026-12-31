@@ -24,7 +24,7 @@ const dry = -1e4
  * A tower of an icefall: a slab that split off along two sets of cracks, and split again higher up.
  * It has just let go, so its faces are flat and its edges sharp. Only the foot is ever hidden.
  */
-function tower(shape: number) {
+function tower(shape: number, detail: number) {
   const rng = random(9127 + shape * 2069), points: number[] = [], v = new T.Vector3()
   for (let k = 0; k < 3; k++) {
     // The tallest in the middle, with others leaning on it.
@@ -38,7 +38,7 @@ function tower(shape: number) {
       n.normalize()
       return { n, d: (Math.abs(n.x) * w + Math.abs(n.z) * d) / 2 + n.y * top * (0.55 + 0.3 * rng()) }
     })
-    const box = new T.BoxGeometry(w, top + 0.95, d, 3, 5, 3).toNonIndexed(), p = box.getAttribute('position')
+    const fine = detail > 2, box = new T.BoxGeometry(w, top + 0.95, d, fine ? 9 : 3, fine ? 20 : 5, fine ? 9 : 3).toNonIndexed(), p = box.getAttribute('position')
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i)
       v.y += (top - 0.95) / 2
@@ -50,25 +50,28 @@ function tower(shape: number) {
       for (const { n, d } of chips) v.addScaledVector(n, -Math.max(0, v.dot(n) - d))
       v.x += lean * up
       v.applyAxisAngle(axis.set(0, 1, 0), turn)
-      // It broke rough. Points that touch move alike, or the faces would part.
-      const a = Math.round(p.getX(i) * 40), b = Math.round(p.getY(i) * 40), c = Math.round(p.getZ(i) * 40)
-      const rough = 0.13 * (0.4 + 0.6 * Math.min(1, up + 0.3))
-      v.x += rough * (noise(a * 0.37 + 5 * k, b * 0.29 + c * 0.41) - 0.5)
-      v.y += 0.8 * rough * (noise(c * 0.33 - 9, a * 0.43 + 7 * k) - 0.5)
-      v.z += rough * (noise(b * 0.31 + 3 * shape, c * 0.39 - a * 0.27) - 0.5)
+      // It broke in slabs and shells, each along a plane of its own, with a crack between. Told by the way round
+      // and the height, so points that touch move alike and no two faces part.
+      const px = p.getX(i) / w, py = p.getY(i), pz = p.getZ(i) / d, round = Math.atan2(pz, px), about = Math.hypot(px, pz) * 2
+      const seam = smooth(0, 0.5, Math.PI - Math.abs(round)), at = shape * 7.3 + k * 3.1
+      const shell = blocks(round * 1.15 + at, py * 2.1 + at), chunk = blocks(round * 2.9 - at, py * 5.3 + at)
+      const off = seam * Math.min(1, about) * (0.15 * (shell.id - 0.5) + 0.2 * shell.tilt - 0.05 * shell.crack + (fine ? 0.036 * (chunk.id - 0.5) + 0.07 * chunk.tilt - 0.022 * chunk.crack : 0))
+      v.x += Math.cos(round) * off
+      v.z += Math.sin(round) * off
+      v.y += 0.1 * up * (noise(px * 3.1 + at, pz * 2.7 - at) - 0.5) + (fine ? 0.045 * up * (noise(px * 9.3 - at, pz * 8.7 + at) - 0.5) : 0)
       points.push(v.x + x, v.y, v.z + z)
     }
     box.dispose()
   }
   // Each face it broke along is one rough plane. Only the edges between them are sharp.
-  const g = toCreasedNormals(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3)), 0.6)
+  const g = toCreasedNormals(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3)), detail > 2 ? 0.75 : 0.6)
   g.computeBoundingSphere()
   return g
 }
 
 /** A block bounded by the planes it broke along, worn by sun and water. */
 export function iceBlock(shape: number, detail: number) {
-  if (shape >= floating) return tower(shape)
+  if (shape >= floating) return tower(shape, detail)
   const rng = random(6151 + shape * 1733), stands = false
   const cuts: { n: T.Vector3; d: number }[] = []
   const cut = (x: number, y: number, z: number, d: number) => cuts.push({ n: new T.Vector3(x, y, z).normalize(), d })

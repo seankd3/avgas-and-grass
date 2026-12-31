@@ -1,4 +1,4 @@
-"""Gives the lakes about home a shore of bays and points, and lets its streams wander.
+"""Gives the lakes and the sea about home a shore of bays and points, and lets its streams wander.
 
     python lakeshores.py FROM TO SURVEY
 
@@ -6,7 +6,8 @@ The lakes were laid out from cell to cell, so their edges run along the rows of
 the survey with square corners. Beyond home bend.py has bent all that. Here the
 land stays where it is and only the waterline moves, by up to some 100 m: over
 low banks into bays, and back from shoals that become points. Streams that ran in
-ruled lines over flat ground swing to either side by up to some 60 m. Nothing
+ruled lines over flat ground swing to either side by up to some 60 m. The sea cuts
+bays into the land and lays low points before it, by up to some 200 m. Nothing
 changes by a house, a road or a strip, nor where a stream meets a lake. Run it
 once, after bend.py and before rims.py, and with TO another folder than FROM,
 for each square reads its neighbours.
@@ -17,6 +18,9 @@ import numpy as np
 import scipy.ndimage as nd
 from bend import SIDE, HALF, CELL, SQUARE, HOME, COUNT, FEW, ramp, unwring, wring
 
+# A fan of gravel was left standing with sheer straight sides, 75 m over the river that flows by.
+FANS = [(-8050, 3000, 800)]  # east, south and reach in metres
+COASTS = [(1100, 130), (420, 85), (170, 34), (70, 12)]
 SWINGS = [(270, 48), (115, 18)]
 BANDS = [(330, 82), (140, 40), (57, 14)]  # reach and size in metres
 
@@ -134,6 +138,83 @@ def wander(head, water, r, c, held):
     return True
 
 
+def lay_back(head, water, r, c):
+    """Lets the sides of FANS slump to slopes that gravel can hold, in place."""
+    left, top, done = (c-1)*SQUARE-HOME, (r-1)*SQUARE-HOME, False
+    for east, south, reach in FANS:
+        i, j, n = int((south-top)//CELL), int((east-left)//CELL), int(reach//CELL)+40
+        a, b, e, f = max(1, i-n), max(1, j-n), min(head.shape[0]-1, i+n), min(head.shape[1]-1, j+n)
+        if a >= e or b >= f: continue
+        part = np.s_[a:e, b:f]
+        z, x = np.meshgrid(top+CELL*np.arange(a, e), left+CELL*np.arange(b, f), indexing='ij')
+        gone = np.hypot(x-east, z-south)
+        # Decimetres a node may rise over the next: gravel here, firmer beds there. Past the fan the rock holds.
+        rise = 100*(.42+.22*lattice(x, z, 160, 3)+.10*lattice(x, z, 47, 4))+400*ramp(reach*.75, reach, gone)
+        h = head[part].astype('f4')
+        # In rings, eight ways, or the slopes would come out ribbed.
+        for _ in range(170):
+            low = h.copy()
+            for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                low = np.minimum(low, np.roll(h, (dy, dx), (0, 1))+np.hypot(dy, dx)*rise)
+            low[0], low[-1], low[:, 0], low[:, -1] = h[0], h[-1], h[:, 0], h[:, -1]
+            if np.abs(low-h).max() < .5: break
+            h = low
+        slid = nd.gaussian_filter((h < head[part]-3).astype('f4'), 3)
+        gullies = 26*(nd.gaussian_filter(np.random.default_rng(east+south & 0xffff).standard_normal(h.shape), (2.2, 2.2))*4)
+        h = h+(nd.gaussian_filter(h, 2.2)-h+gullies*np.clip(slid*(1-slid)*4, 0, 1))*np.clip(2*slid, 0, 1)*(water[part] == 0)
+        h = np.maximum(h, 1)
+        new = np.where(water[part] == 255, head[part], np.rint(h).astype('i4'))
+        done |= bool((new != head[part]).any())
+        head[part] = new
+    return done
+
+
+def coast(head, water, r, c, held):
+    """Moves the edge of the sea, in place. Tells how far each node lay from it and lies now, in metres, or None."""
+    left, top = (c-1)*SQUARE-HOME, (r-1)*SQUARE-HOME
+    sea = water == 255
+    if not sea.any() or sea.all(): return None
+    z, x = np.meshgrid(top+CELL*np.arange(head.shape[0]), left+CELL*np.arange(head.shape[1]), indexing='ij')
+    # The edge lies halfway between two nodes.
+    far = lambda m: np.where(m, .5-nd.distance_transform_edt(m), nd.distance_transform_edt(~m)-.5)*CELL
+    old = far(sea)
+    near = np.abs(old) < 420
+    calm = ramp(120, 420, gap(np.ones(sea.shape, bool), held, left, top))
+    # A river still finds its mouth, and a lake keeps its bar.
+    fresh = (water > 0) & ~sea
+    calm *= ramp(60, 260, nd.distance_transform_edt(~fresh)*CELL) if fresh.any() else 1
+    calm *= ramp(HOME+1500, HOME, np.maximum(np.abs(x), np.abs(z)))
+    # It eats into low and middling ground. A high wall stands.
+    calm *= ramp(900, 350, nd.maximum_filter(np.where(near, head, 0), 9).astype('f4'))
+    sway = np.zeros(sea.shape)
+    sway[near] = calm[near]*sum(size*lattice(x[near], z[near], reach, 13*k+70) for k, (reach, size) in enumerate(COASTS))
+    # A narrow sound stays open and a spit is not cut off.
+    room = nd.maximum_filter(np.where(near, np.abs(old), 0), 25)
+    sway = np.clip(sway, -.45*room, .45*room)
+    d = old+sway
+    drown, rise = ~sea & ~fresh & (d < 0) & near, sea & (d > 0) & near
+    if not (drown.any() or rise.any()): return None
+    head[drown], water[drown] = 0, 255
+    # New ground leans on the old, or the cliff that stood there would run on behind it as a ruled step.
+    _, by = nd.distance_transform_edt(~(near & ~sea & ~fresh), return_indices=True)
+    behind = head[tuple(by)]
+    lean = np.zeros(sea.shape)
+    lean[rise] = ramp(1, 0, (-old[rise])/(70+90*(1+lattice(x[rise], z[rise], 90, 5))/2))
+    head[rise], water[rise] = np.clip(np.maximum(np.minimum(2.1*d, 34+.5*d), lean**1.4*behind*np.clip(d/40, 0, 1)), 2, 900)[rise].astype('i4'), 0
+    now = far(water == 255)
+    # Waves have cut back what overhung the new edge: a foreshore of ledges, then the cliff.
+    cut = (water == 0) & (now < 110) & nd.binary_dilation(drown, iterations=11)
+    steep = .45+.3*(1+lattice(x[cut], z[cut], 120, 9))/2
+    head[cut] = np.minimum(head[cut], np.maximum(2, 10*(steep*now[cut]+.02*np.maximum(0, now[cut]-22)**2))).astype('i4')
+    # Where the old edge has become dry land its beach would lie as a groove along a ruled line.
+    dry = (water == 0) & (now > 25)
+    seam = np.where(dry, ramp(70, 20, np.abs(old))*ramp(60, 25, nd.distance_transform_edt(~rise)*CELL), 0)
+    weight = nd.gaussian_filter(dry.astype('f4'), 3)
+    even = nd.gaussian_filter(np.where(dry, head, 0).astype('f4'), 3)/np.maximum(weight, .05)
+    head[:] = np.where(seam > 0, np.rint(head+(even-head)*seam), head).astype('i4')
+    return old, now
+
+
 def shore(head, water, r, c, held):
     """The new water and heights of the middle square, in place."""
     left, top = (c-1)*SQUARE-HOME, (r-1)*SQUARE-HOME
@@ -180,6 +261,33 @@ def shore(head, water, r, c, held):
     return True
 
 
+def beach(folder, r, c, further, water):
+    """The distance to the sea in the middle square, in decimetres up to 300 m, for its new edge."""
+    n = 3*(HALF-1)+1
+    stored = np.full((n, n), -3000, 'f4')
+    for i in range(3):
+        for j in range(3):
+            path = folder/f'{r-1+i}_{c-1+j}.bin'
+            if path.exists():
+                stored[i*(HALF-1):i*(HALF-1)+HALF, j*(HALF-1):j*(HALF-1)+HALF] = unwring(gzip.decompress(path.read_bytes())[3*COUNT:], (HALF, HALF)).view('i2')
+    was, now = (np.clip(10*q[::2, ::2], -3000, 3000) for q in further)
+    # Where the edge stayed, so does what was known of it.
+    d = now+(stored-was)*np.exp(-np.abs(now-was)/60)*(np.abs(now-was) < 400)
+    wet = water[::2, ::2] == 255
+    d = np.where(wet, np.minimum(d, -1), np.maximum(d, 1)).astype('f4')
+    # No step is steeper than the way itself. Land and sea are held apart, all sides at once.
+    size = np.abs(d)
+    for _ in range(16):
+        low = size.copy()
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            beside, same = np.roll(size, (dy, dx), (0, 1)), np.roll(wet, (dy, dx), (0, 1)) == wet
+            low = np.minimum(low, np.where(same, beside+200, np.maximum(1, 200-beside)))
+        size = low
+    # Away from any change the plane stays to the decimetre, for a square with none is not written at all.
+    changed = nd.maximum_filter(np.abs(now-was) > 1, 9)
+    return np.where(changed, np.where(wet, -size, size), stored)[HALF-1:2*HALF-1, HALF-1:2*HALF-1]
+
+
 if __name__ == '__main__':
     source, to, survey = Path(sys.argv[1]), Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text())
     held = np.concatenate([places(survey, json.loads(gzip.decompress((source/'towns.bin').read_bytes()))), ways(gzip.decompress((source/'ways.bin').read_bytes()))])
@@ -188,14 +296,20 @@ if __name__ == '__main__':
         r, c = map(int, name.split('_'))
         if not (-1 <= r <= 5 and -1 <= c <= 5): continue
         head, water = window(source, r, c)
-        moved = wander(head, water, r, c, held)
-        if not shore(head, water, r, c, held) and not moved: continue
+        laid = lay_back(head, water, r, c)
+        further = coast(head, water, r, c, held)
+        moved = laid | wander(head, water, r, c, held)
+        if not shore(head, water, r, c, held) and not moved and further is None: continue
         mine = np.s_[SIDE-1:2*SIDE-1, SIDE-1:2*SIDE-1]
         raw = gzip.decompress((source/f'{name}.bin').read_bytes())
         old = np.frombuffer(raw, 'u1', COUNT, 2*COUNT).reshape(SIDE, SIDE)
         code = water[mine]
-        if (code == old).all(): continue
-        blob = wring(head[mine].astype('<u2'))+code.astype('u1').tobytes()+raw[3*COUNT:]
+        if (code == old).all() and (head[mine] == unwring(raw, (SIDE, SIDE))).all(): continue
+        rest = raw[3*COUNT:]
+        if further is not None:
+            d = beach(source, r, c, further, water)
+            rest = wring(np.clip(np.rint(d), -3000, 3000).astype('i2'))+rest[2*FEW:]
+        blob = wring(head[mine].astype('<u2'))+code.astype('u1').tobytes()+rest
         assert len(blob) == len(raw)
         (to/f'{name}.bin').write_bytes(gzip.compress(blob, 9, mtime=0))
         done += 1

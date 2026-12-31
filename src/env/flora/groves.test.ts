@@ -95,8 +95,9 @@ it('plants groves as densely as the wood stands, and none on burns, walls, summi
   // A closed forest leaves only stony sites bare, or it would show gaps the near trees never had.
   expect(count()).toBeGreaterThan(groveLimit * .9)
   ecology.mockReturnValue({ ...site, canopy: .3 })
-  expect(count() / groveLimit).toBeGreaterThan(.24)
-  expect(count() / groveLimit).toBeLessThan(.36)
+  // An open one stands in clumps, so one square may hold a little more or less.
+  expect(count() / groveLimit).toBeGreaterThan(.2)
+  expect(count() / groveLimit).toBeLessThan(.4)
   ecology.mockReturnValue({ ...site, burn: 1 })
   expect(count()).toBe(0)
   ecology.mockReturnValue(site)

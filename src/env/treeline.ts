@@ -151,11 +151,11 @@ export function treelineMaterial() {
         #ifdef WX_CLOUD_LIGHT
           direct*=wxSolar*wxDirect(cameraPosition+wxRay);
         #endif
-        // Interlocked lower boughs see blue skylight. Exposed leaders
+        // Interlocked lower boughs see only skylight. Exposed leaders
         // and the crowns facing the sun retain the warm direct beam.
         // Kept low, for no hill casts its shadow on them.
-        vec3 ambient=mix(vec3(.25,.31,.34),vec3(.50,.55,.53),shape.w);
-        vec3 light=ambient+direct*vec3(1.72,1.44,.92)*(.42+.78*shape.z);
+        vec3 ambient=mix(vec3(.27,.30,.29),vec3(.52,.52,.42),shape.w);
+        vec3 light=ambient+direct*vec3(1.72,1.38,.80)*(.42+.78*shape.z);
         diffuseColor.rgb*=tone*shape.w*light;
       `)
   }

@@ -91,8 +91,9 @@ export function stocking(x: number, z: number, y: number, slope: number, canopy:
   if (canopy <= 0) return 0
   const stones = simulated?.(x, z)?.scree ?? 0, open = 1 - smooth(0.25, 0.6, canopy)
   const held = canopy * (1 - smooth(0.1, 0.4, stones)) * (1 - open * smooth(0.5, 0.85, slope)) *
-    (1 - 0.45 * open * smooth(0.8, 1, y / timberline(z)))
-  return within(held, patches(x + 311, z - 97, 62), 0.16)
+    (1 - 0.65 * open * smooth(0.8, 1, y / timberline(z)))
+  // A thin scatter in the survey is a rare clump on the ground, never lone trees.
+  return within(held * smooth(0.03, 0.15, held), patches(x + 311, z - 97, 62), 0.16)
 }
 
 const island = 24

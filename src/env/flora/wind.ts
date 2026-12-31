@@ -5,7 +5,7 @@ import { species } from '../boughs'
 
 // One wind for everything that grows. A pose depends only on where a plant
 // stands, the clock and how far the air has drifted, never on the frame.
-type Air = Pick<Atmosphere, 'time' | 'slush'> & Partial<Pick<Atmosphere, 'advectionX' | 'advectionZ'>> & {
+type Air = Pick<Atmosphere, 'time' | 'slush'> & Partial<Pick<Atmosphere, 'advectionX' | 'advectionZ' | 'lying'>> & {
   conditions: Pick<Atmosphere['conditions'], 'wx' | 'wz' | 'gust' | 'snow' | 'temp'>
 }
 // The least that ever stirs over the trees, in metres a second: a leaf
@@ -56,7 +56,8 @@ export const lattice = /* glsl */ `
 export const plantMotion = /* glsl */ `
   // Columns: the wind over the ground, its gusts and how freely plants move;
   // its bearing, the clock and the propeller's blast; how far the air has
-  // drifted and which way the blast blows; where it blows from.
+  // drifted and which way the blast blows; where it blows from, and the snow
+  // that lies on what grows.
   uniform mat4 plantAir, plantAirBefore;
   // Height of the view in pixels.
   uniform float plantLines;
@@ -191,13 +192,14 @@ export class PlantWind {
     const speed = Math.max(1, Math.hypot(wx, wz))
     // Snow weighs a plant down and frozen sap stiffens it.
     const give = this.motion * (1 - .55 * clamp(Math.max(slush, .7 * snow))) * (.65 + .35 * smooth(-12, -1, temp))
+    const load = Math.max(snow, .85 * smooth(0, .12, this.air.lying?.x ?? 0))
     const { plantAir: now, plantAirBefore: before } = this.uniforms
     before.value.copy(now.value)
     now.value.set(
       wx, wx / speed, this.drift.x, this.hub.x,
       wz, wz / speed, this.drift.y, this.hub.y,
       gust, time % wrap, this.aft.x, this.hub.z,
-      give, this.wash, this.aft.z, 0,
+      give, this.wash, this.aft.z, load,
     )
     if (Number.isNaN(passed)) before.value.copy(now.value)
   }

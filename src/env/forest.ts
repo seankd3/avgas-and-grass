@@ -420,11 +420,21 @@ const sprigRelief = /* glsl */ `
   }
 `
 
+// Snow lies in a cushion along the back of a twig, and the twig hangs under it.
+const snowedShoot = /* glsl */ `
+  vec3 snowedShoot(float load) {
+    if(load<=0.) return vec3(0.);
+    if(flex<0.) return vec3(0.,.02*load*clamp(.3*normal.y,0.,1.),0.);
+    vec2 arm=(mat3(instanceMatrix)*(position-joint)).xz;
+    return vec3(0.,load*(.025*(1.-abs(2.*uv.y-1.))-.35*length(arm)),0.);
+  }
+`
 // The mesh, its shadow and its place in the previous frame all move alike.
-const treePose = /* glsl */ `
+const treePose = (shoots = false) => /* glsl */ `
   attribute vec4 limb;
+  ${shoots ? snowedShoot : ''}
   vec3 plantPose(mat4 air, float near) {
-    return treeMotion(air,vec4(limb.xyz,max(0.,limb.w)),instanceMatrix[3].xyz,instanceMatrix[1].y,length(instanceMatrix[0].xyz),position,near);
+    return treeMotion(air,vec4(limb.xyz,max(0.,limb.w)),instanceMatrix[3].xyz,instanceMatrix[1].y,length(instanceMatrix[0].xyz),position,near)${shoots ? '+snowedShoot(air[3].w)' : ''};
   }
   vec3 plantedBefore() {
     float d=distance(cameraPosition,instanceMatrix[3].xyz);
@@ -456,9 +466,9 @@ const wholeSamples = 'floor(4.*diffuseColor.a+.5)*.25'
 // Snow on a leafy surface: it lies in pillows along what faces the sky,
 // bridges the gaps between shoots and leaves the needles at the rim bare.
 // Boughs droop, so their backs and the thickness of the snow show from below
-// too, until the eye is well under them.
+// too, until the eye is well under them. Single shoots hide it much sooner.
 // `mass` is the coverage of the shoots over about a hand's breadth.
-const boughSnow = /* glsl */ `
+const boughSnow = (shoots: boolean) => /* glsl */ `
   float snowClump(vec2 p) {
     vec2 i=floor(p), f=fract(p);
     f*=f*(3.-2.*f);
@@ -471,8 +481,8 @@ const boughSnow = /* glsl */ `
     // Small clumps are gone before they are finer than a pixel.
     float fine=1.-smoothstep(.15,.6,length(fwidth(p))*2.7);
     float clump=.7*snowClump(p*.45)+.3*mix(.5,snowClump(p*2.7+7.),fine);
-    return load*smoothstep(.1,.6,abs(plane.y))*smoothstep(-.62,.02,above)*open
-      *smoothstep(.2,.78,mass-.6*clump+.2);
+    return load*smoothstep(.1,.6,abs(plane.y))*smoothstep(${shoots ? '-.3,.15' : '-.62,.02'},above)*open
+      *smoothstep(.2,.78,mass-${shoots ? '.95*clump+.3' : '.6*clump+.2'});
   }
 `
 
@@ -482,7 +492,7 @@ export function branchShadow(wind: PlantWind) {
   const mat = new T.MeshDepthMaterial()
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, wind.uniforms)
-    shader.vertexShader = plantMotion + treePose + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = plantMotion + treePose() + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir,1.);
     `)
@@ -518,7 +528,7 @@ export function branchMaterial(
     else if (stand) shader.uniforms.treeShade = stand
     const vars = 'varying float fade, leaf;\n' + (ground ? '' : 'varying float barkHeight, held, hem, lodge;\n')
     shader.vertexShader =
-      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + (shoots ? 'attribute vec3 joint;\n' : '') + plantMotion + (ground ? trodLib + brushPose : treePose + crownHue + crownShelter + standLight) +
+      vars + 'uniform sampler2D treeShade; attribute float flex;\n' + (shoots ? 'attribute vec3 joint;\n' : '') + plantMotion + (ground ? trodLib + brushPose : treePose(shoots) + crownHue + crownShelter + standLight) +
       shader.vertexShader.replace(
         '#include <beginnormal_vertex>',
         ground ? '#include <beginnormal_vertex>' : `
@@ -584,8 +594,8 @@ export function branchMaterial(
       hem = max(0.,-limb.w);
       // Snow comes down on the outer boughs. The inner ones lie under a roof.
       lodge = max(smoothstep(.72,.98,crownShelter(position,limb.x<7.5)),smoothstep(.5,.75,position.y));
-      // Needles clothe the upper bole of a spruce, and hold snow as the boughs do.
-      if(flex<0.) lodge = limb.x<7.5 && reach<.03 ? smoothstep(.3,.55,position.y) : 0.;
+${shoots ? '' : `      // Needles clothe the upper bole of a spruce, and hold snow as the boughs do.
+      if(flex<0.) lodge = limb.x<7.5 && reach<.03 ? smoothstep(.3,.55,position.y) : 0.;`}
       held = ${shoots ? '1.' : `flex==0. ? smoothstep(${span(boughsIn)},distance(cameraPosition,root+offset)) : 1.`};
       ${shoots ? `
         // An old tree carries wide fans of shoots, a young one single sprays.
@@ -598,7 +608,7 @@ export function branchMaterial(
       transformed += inverse(mat3(instanceMatrix))*plantPose(plantAir,1.-fade);
       // Loose flaps of bark keep their own strip of the sheet.
       barkHeight = flex<-1.5 ? -1. : offset.y;
-      if(flex<0.) vColor.rgb = color.rgb;
+      if(flex<0.) vColor.rgb = ${shoots ? 'color.rgb' : 'mix(color.rgb,vec3(1.),lodge)'};
       if(flex>0.) vColor.rgb *= vec3(.91,1.09,1.14);
       if(flex==0.) vColor.rgb *= 1.22*mix(vec3(.84,.86,.88),vec3(1.),smoothstep(.08,.36,reach));
       if(flex>=0.) {
@@ -614,7 +624,7 @@ export function branchMaterial(
     `,
       )
     shader.fragmentShader =
-      vars + transmission + sprigRelief + (ground ? '' : boughSnow) +
+      vars + transmission + sprigRelief + (ground ? '' : boughSnow(shoots)) +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -675,6 +685,13 @@ export function branchMaterial(
             vec2 uv=vec2(.006,.506)+.238*abs(fract(.5*grain)*2.-1.);
             vec3 scales=textureGrad(map,uv,.238*gx,.238*gy).rgb;
             sprig.rgb=mix(sprig.rgb,scales,.73)*vec3(1.05,1.14,1.22);
+            if(lodge>0.) {
+              // The needles of the first cell, laid along the bole.
+              const vec2 span=.25*vec2(.75,.4);
+              vec2 needles=vec2(barkHeight,vMapUv.x*5.+.13*sin(barkHeight*2.3));
+              vec4 clad=textureGrad(map,vec2(.025,.825)+span*abs(fract(.5*needles)*2.-1.),span*dFdx(needles),span*dFdy(needles));
+              sprig.rgb=mix(sprig.rgb,mix(.4*sprig.rgb,1.1*clad.rgb,clad.a),lodge);
+            }
           }
           // Birch paper wraps the bole once and repeats up it in metres.
           if(leaf<.01 && vMapUv.x>.25 && barkHeight>=0.) {
@@ -693,8 +710,12 @@ export function branchMaterial(
               vec3 sky=(vec4(plane*inversesqrt(max(1.e-24,dot(plane,plane))),0.)*viewMatrix).xyz;
               snowSeat=boughSnow(load,sky,-wxRay*inversesqrt(range2),mass,vMapUv*${shoots ? 'vec2(28.,14.)' : '110.'},lodge);
               diffuseColor.a=max(diffuseColor.a,smoothstep(.35,.8,snowSeat)*mix(1.,spray,.5));
-            } else if(load>0.) snowSeat=load*max(.8*smoothstep(.5,.85,(vec4(normalize(vNormal),0.)*viewMatrix).y),
-              lodge*.8*smoothstep(.2,.6,snowClump(vec2(vMapUv.x*40.,barkHeight*4.))));
+            } else if(load>0.) {
+              float upward=(vec4(normalize(vNormal),0.)*viewMatrix).y;
+              // A limb carries it in lengths along its back.
+              snowSeat=load*${shoots ? `lodge*smoothstep(.05,.4,upward)*smoothstep(.2,.5,snowClump(vec2(vMapUv.x*7.,barkHeight*2.)))`
+                : `max(.8*smoothstep(.5,.85,upward),lodge*.8*smoothstep(.2,.6,snowClump(vec2(vMapUv.x*40.,barkHeight*4.))))`};
+            }
           #endif
         `,
         )
@@ -821,6 +842,22 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   let brokenAt = -1
   // Allow for displaced plots around the edge of the near ring.
   const near = models.map((g) => batch(g, close, 512))
+  // Send all of this to the card now, or the first tree in reach stalls a frame.
+  if (renderer) {
+    for (const sheet of [detail.relief, twigs.map, twigs.relief]) renderer.initTexture(sheet)
+    const bench = new T.Scene(), plain = new T.MeshBasicMaterial(), target = new T.WebGLRenderTarget(1, 1), before = renderer.getRenderTarget()
+    for (const g of shoots.filter(Boolean)) {
+      g.setDrawRange(0, 3)
+      const mesh = new T.Mesh(g, plain)
+      mesh.frustumCulled = false
+      bench.add(mesh)
+    }
+    renderer.setRenderTarget(target)
+    renderer.render(bench, new T.Camera())
+    renderer.setRenderTarget(before)
+    target.dispose()
+    plain.dispose()
+  }
   // The boughs cast the shadow of the shoots that stand in for them.
   const shooting = shoots.map((g) => batch(g, closest, 48))
   const surrounding = streamStands(scene, obstacles, cards, far, near)

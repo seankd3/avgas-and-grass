@@ -1,6 +1,10 @@
 import * as T from 'three'
 import { clipCurve, clipRange, firearms, type Clip, type FirearmSound } from '../audio/firearms'
 import { sends } from '../audio/space'
+import { air } from '../fx/air'
+import { chip, drop, particles as puffs, rollDust, turbulence, washDust } from '../fx/particles'
+import { frost, mould, thrown } from '../fx/soil'
+import { scars } from '../fx/tracks/scars'
 import { altitude } from '../land'
 import type { Surface } from './body'
 
@@ -234,53 +238,23 @@ export function particles(scene: T.Scene) {
   flash.visible = true
   group.add(flash)
   scene.add(group)
-  const smoke = (() => {
-    const c = document.createElement('canvas')
-    c.width = c.height = 64
-    const ctx = c.getContext('2d')!
-    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
-    g.addColorStop(0, 'rgba(255,255,255,0.9)')
-    g.addColorStop(0.5, 'rgba(255,255,255,0.35)')
-    g.addColorStop(1, 'rgba(255,255,255,0)')
-    ctx.fillStyle = g
-    ctx.fillRect(0, 0, 64, 64)
-    return new T.CanvasTexture(c)
-  })()
-  type Puff = { sprite: T.Sprite; life: number; age: number; vel: T.Vector3; grow: number }
-  const puffs: Puff[] = []
-  for (let i = 0; i < 48; i++) {
-    const sprite = new T.Sprite(new T.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0 }))
-    sprite.visible = false
-    group.add(sprite)
-    puffs.push({ sprite, life: 1, age: 1, vel: new T.Vector3(), grow: 1 })
-  }
-  let next = 0
-  const tints: Record<Surface | 'muzzle', number> = {
-    terrain: 0x8a7a62,
-    obstacle: 0x6e5a42,
-    plane: 0xe0b040,
-    item: 0x9a9a9a,
-    muzzle: 0xcfcac0,
-  }
-  function puff(at: T.Vector3, vel: T.Vector3, size: number, life: number, color: number, opacity = 0.7) {
-    const p = puffs[next++ % puffs.length]
-    p.sprite.position.copy(at)
-    p.sprite.scale.setScalar(size)
-    p.sprite.material.color.setHex(color)
-    p.sprite.material.opacity = opacity
-    p.sprite.material.rotation = Math.random() * 6.28
-    p.sprite.visible = true
-    p.vel.copy(vel)
-    p.age = 0
-    p.life = life
-    p.grow = size * 1.8
-    p.sprite.userData.opacity = opacity
+  const field = turbulence(), drift = new T.Vector3(), pool = puffs(scene, 1024, field, drift)
+  const rng = Math.random, spread = () => 2 * rng() - 1
+  const wood = new T.Color(0.3, 0.2, 0.11), fabric = new T.Color(0.75, 0.4, 0.03), tin = new T.Color(0.4, 0.4, 0.4), powder = new T.Color(0.55, 0.55, 0.55)
+  let time = 0
+  /** Bits of something, off along `way` at up to `speed`, falling back to `floor`. */
+  function scatter(n: number, at: T.Vector3, way: T.Vector3, speed: number, shade: T.Color, small: number, large: number, floor: number) {
+    for (; n > 0; n--) {
+      const v = speed * (0.25 + 0.75 * rng())
+      pool.add(at, time, way.x * v + spread() * 0.45 * v, Math.max(0.3, way.y * v + spread() * 0.3 * v), way.z * v + spread() * 0.45 * v,
+        1.1 + 0.7 * rng(), shade, 1, small + (large - small) * rng() ** 3, 0, chip, floor)
+    }
   }
   // Spent shotgun hulls and revolver cases: simple ballistic bodies that bounce once and rest.
   type Case = { mesh: T.Object3D; vel: T.Vector3; spin: T.Vector3; age: number }
   const cases: Case[] = []
   let flashTime = 0
-  const temp = new T.Vector3()
+  const temp = new T.Vector3(), spot = new T.Vector3()
   return {
     setArmed(armed: boolean) {
       if (!armed) {
@@ -289,30 +263,55 @@ export function particles(scene: T.Scene) {
       }
     },
     impact(point: T.Vector3, normal: T.Vector3, what: Surface) {
-      const color = tints[what]
-      for (let i = 0; i < 3; i++) {
-        temp.copy(normal).multiplyScalar(0.5 + Math.random() * 0.8)
-        temp.x += (Math.random() - 0.5) * 0.6
-        temp.z += (Math.random() - 0.5) * 0.6
-        temp.y += 0.25
-        puff(point.clone().addScaledVector(normal, 0.05), temp.clone(), 0.18 + Math.random() * 0.2, 0.8 + Math.random() * 0.8, color)
+      spot.copy(point).addScaledVector(normal, 0.03)
+      if (what !== 'terrain') {
+        const shade = what === 'plane' ? fabric : what === 'item' ? tin : wood
+        scatter(9, spot, normal, 3.2, shade, 0.002, 0.012, altitude(point.x, point.z))
+        pool.add(spot, time, normal.x * 0.8, 0.3, normal.z * 0.8, 0.9 + 0.5 * rng(), shade, 0.3, 0.04, 0.3, washDust, point.y - 9)
+        return
       }
+      const hit = thrown(point.x, point.z, scars.season?.()), up = temp.copy(normal)
+      up.y += 0.6
+      up.normalize()
+      if (hit.wet) {
+        for (let i = 0; i < 60; i++) {
+          const v = 1.2 + 4.2 * rng()
+          pool.add(spot, time, spread() * 0.9, v, spread() * 0.9, 1.2, hit.puff, 0.8, 0.001 + 0.004 * rng() ** 2, 0, drop, hit.y)
+        }
+        return
+      }
+      // One narrow spurt of fines, and the stones it knocked loose.
+      for (let i = 0; i < 6; i++) {
+        const v = (0.5 + 2.2 * rng()) * (0.4 + 0.6 * hit.dust)
+        pool.add(spot, time - 0.02 * rng(), up.x * v + spread() * 0.3, up.y * v, up.z * v + spread() * 0.3, 0.7 + 1.5 * rng(), hit.puff,
+          (0.2 + 0.4 * rng()) * (0.25 + 0.75 * hit.dust), 0.03 + 0.03 * rng(), 0.22 + 0.36 * rng(), rollDust, hit.y)
+      }
+      scatter(hit.snowy ? 8 : 14, spot, up, 4.6, hit.grit, 0.0015, hit.snowy ? 0.008 : 0.012, hit.y)
+      scars.press?.(point.x, point.z)
     },
     muzzle(at: T.Vector3, dir: T.Vector3) {
       flash.visible = true
       flash.position.copy(at)
       flash.intensity = 60
       flashTime = 0.06
-      puff(at.clone().addScaledVector(dir, 0.15), dir.clone().multiplyScalar(0.9).add(temp.set(0, 0.25, 0)), 0.12, 1.4, tints.muzzle, 0.35)
-    },
-    // What a shovel throws aside.
-    spade(what: 'snow' | 'mud', x: number, z: number, side: T.Vector3) {
-      const at = new T.Vector3(x, altitude(x, z) + 0.35, z)
-      for (let i = 0; i < 5; i++) {
-        temp.copy(side).multiplyScalar(1.4 + Math.random() * 1.2)
-        temp.y = 0.8 + Math.random() * 0.8
-        puff(at, temp, what === 'snow' ? 0.22 : 0.1, 0.5 + Math.random() * 0.3, what === 'snow' ? 0xe8eef4 : 0x3a2c1e, what === 'snow' ? 0.6 : 0.8)
+      for (let i = 0; i < 7; i++) {
+        const v = 0.6 + 3 * rng()
+        pool.add(spot.copy(at).addScaledVector(dir, 0.08 + 0.05 * i), time, dir.x * v + spread() * 0.2, dir.y * v + 0.25 * rng(), dir.z * v + spread() * 0.2,
+          0.6 + 1.1 * rng(), powder, 0.2 - 0.02 * i, 0.03, 0.3 + 0.3 * rng(), washDust, at.y - 9)
       }
+    },
+    // What a shovel throws aside. The heap it makes is in the ground's own marks (src/fx/tracks).
+    spade(what: 'snow' | 'mud', x: number, z: number, side: T.Vector3) {
+      const snow = what === 'snow', floor = altitude(x, z)
+      for (let i = 0; i < 46; i++) {
+        const v = 1.1 + 1.5 * rng()
+        spot.set(x + 0.2 * spread(), floor + 0.25 + 0.2 * rng(), z + 0.2 * spread())
+        pool.add(spot, time + 0.12 * rng(), side.x * v + 0.4 * spread(), 0.7 + 1.1 * rng(), side.z * v + 0.4 * spread(), 1,
+          snow ? frost : mould, 1, 0.004 + 0.022 * rng() ** 2, 0, chip, floor + 0.02)
+      }
+      if (snow) for (let i = 0; i < 9; i++)
+        pool.add(spot, time, side.x * (0.6 + rng()) + 0.3 * spread(), 0.4 + 0.6 * rng(), side.z * (0.6 + rng()) + 0.3 * spread(), 0.7 + 0.7 * rng(),
+          frost, 0.24, 0.08, 0.4 * rng() + 0.2, rollDust, floor)
     },
     eject(mesh: T.Object3D, at: T.Vector3, vel: T.Vector3) {
       mesh.position.copy(at)
@@ -327,20 +326,9 @@ export function particles(scene: T.Scene) {
     update(dt: number) {
       flashTime -= dt
       if (flashTime <= 0) flash.intensity = 0
-      for (const p of puffs) {
-        if (!p.sprite.visible) continue
-        p.age += dt
-        const t = p.age / p.life
-        if (t >= 1) {
-          p.sprite.visible = false
-          continue
-        }
-        p.vel.multiplyScalar(Math.exp(-dt * 2.2))
-        p.vel.y += dt * 0.15
-        p.sprite.position.addScaledVector(p.vel, dt)
-        p.sprite.scale.setScalar(p.sprite.scale.x + p.grow * dt)
-        p.sprite.material.opacity = p.sprite.userData.opacity * (1 - t) * (1 - t)
-      }
+      time += dt
+      if (air.weather) drift.copy(air.weather.wind)
+      pool.update(time)
       for (const c of cases) {
         c.age += dt
         if (c.vel.lengthSq() === 0) continue
@@ -368,8 +356,8 @@ export function particles(scene: T.Scene) {
       scene.remove(group)
       for (const c of cases) c.mesh.traverse(o => (o as T.Mesh).geometry?.dispose())
       cases.length = 0
-      smoke.dispose()
-      for (const p of puffs) p.sprite.material.dispose()
+      pool.dispose()
+      field.dispose()
     },
   }
 }

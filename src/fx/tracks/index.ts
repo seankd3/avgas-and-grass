@@ -1,6 +1,7 @@
-import type { Material, Vector3, Quaternion, Scene, WebGLRenderer } from 'three'
+import { Vector3, type Material, type Quaternion, type Scene, type WebGLRenderer } from 'three'
 import { altitude, clamp, smooth } from '../../land'
 import type { Plane } from '../../flight'
+import { points, type Point } from '../../sim/damage'
 import { gear } from '../../sim/gear'
 import { sampleSurface } from '../../surface'
 import { contact } from '../../wilderness/water'
@@ -15,6 +16,7 @@ import { foot, type Walker } from './ground'
 import { trackMask } from './mask'
 import { createMounds } from './mounds'
 import { laySnow } from '../../env/snowCover'
+import { scars } from './scars'
 import { Store, type Press } from './store'
 import { wornTrails } from './worn'
 import type { Trails } from '../../wildlife/trails'
@@ -78,7 +80,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     let depth = 0
     for (const m of store.near(x, z)) {
       // A spadeful is square. A ski going sideways is as wide, but never as short.
-      if (m.shape !== 'strip' || m.width < 0.9 * spade || Math.abs(m.length - spade) > 0.03 || snowy !== inSnow(m.ground)) continue
+      if ((m.shape !== 'spade' && m.shape !== 'strip') || m.width < 0.9 * spade || Math.abs(m.length - spade) > 0.03 || snowy !== inSnow(m.ground)) continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       if (u >= 0 && u <= m.length && Math.abs(dx * cos - dz * sin) <= m.width / 2) depth = Math.max(depth, store.remaining(m))
     }
@@ -147,6 +149,43 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     return mark && { ...mark, width: patch.width * Math.sqrt(1 - slide * slide) + ('length' in patch ? patch.length : patch.radius * 0.7) * slide }
   }
 
+  /** What the airplane's own structure ploughs up where it touches the ground: a pit where it struck and a furrow as it slides. */
+  const gouging = new Set<string>(), hit = new Vector3()
+  function gouge(p: Plane, at: { position: Vector3; quaternion: Quaternion }) {
+    for (const name of gouging) if (!p.impacts.touching.has(name)) {
+      store.roll('hull ' + name, p.time, 0, 0, 0)
+      gouging.delete(name)
+    }
+    for (const name of p.impacts.touching) {
+      const point = points[name as Point]
+      if (!point) continue
+      const crush = p.damage.crush[name as Point], [f, u, r] = point.at.map((v, k) => v + point.inward[k] * crush)
+      const { x, z } = hit.set(r, u, -f).applyQuaternion(at.quaternion).add(at.position)
+      const y = altitude(x, z), water = contact(x, z, season(), y), fresh = !gouging.has(name)
+      if (water.top > water.bed || y <= 0) continue
+      gouging.add(name)
+      const width = Math.min(0.55, 0.6 * point.width)
+      const mark = press(26000, { width, length: 0.4 }, sampleSurface(x, z, wet, y, 0, water.ice), snow(x, z, y, lies(x, z), true, water))
+      if (!mark) continue
+      // Metal and tube go in edge first, far deeper than a tyre.
+      mark.depth = Math.min(deepest, mark.depth + 0.05)
+      if (fresh && p.groundSpeed + Math.abs(p.vy) > 4) {
+        // It digs in the way it was going.
+        const way = Math.atan2(p.vx, p.vz), long = 0.4 + 1.2 * clamp(p.groundSpeed / 25)
+        store.add(x - Math.sin(way) * 0.2, z - Math.cos(way) * 0.2, way, long, { ...mark, width: 0.2 + width, depth: mark.depth + 0.05 }, 'gouge')
+      }
+      store.roll('hull ' + name, p.time, x, y, z, { ...mark, width }, 'gouge')
+    }
+  }
+  scars.season = season
+  scars.press = (x, z) => {
+    const y = altitude(x, z), water = contact(x, z, season(), y)
+    if (water.top > water.bed || y <= 0) return
+    const mark = press(90, { width: 0.03, length: 0.03 }, sampleSurface(x, z, wet, y, 0, water.ice), snow(x, z, y, lies(x, z), true, water))
+    const heading = (x * 97 + z * 57) % 6.283
+    if (mark) store.add(x - Math.sin(heading) * 0.02, z - Math.cos(heading) * 0.02, heading, 0.04, { width: 0.03, depth: Math.max(0.012, mark.depth), ground: mark.ground }, 'pad')
+  }
+
   /** One foot coming down at a point, facing (dx, dz). `load` is newtons, half the walker's weight unless given. */
   function print(who: Walker, x: number, z: number, dx: number, dz: number, load = foot(who).kg * g / 2) {
     const { length, width, boot } = foot(who), y = altitude(x, z)
@@ -173,6 +212,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     /** Once each physics step, after the airplane has been placed. */
     wheels(p: Plane, at: { position: Vector3; quaternion: Quaternion }) {
       pace = p.groundSpeed
+      if (gouging.size || p.impacts?.touching.size) gouge(p, at)
       if (!p.ground) {
         felt.fill(NaN)
         rested.fill(NaN)
@@ -241,7 +281,11 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     dig(x: number, z: number, dx: number, dz: number) {
       const cut = spadeful(x, z), n = Math.hypot(dx, dz) || 1
       if (!cut) return
-      store.add(x - dx / n * spade / 2, z - dz / n * spade / 2, Math.atan2(dx, dz), spade, cut, 'strip')
+      store.add(x - dx / n * spade / 2, z - dz / n * spade / 2, Math.atan2(dx, dz), spade, cut, 'spade')
+      // It lands to the left of the pilot, looser than it lay.
+      const lx = dz / n, lz = -dx / n, away = 0.74 + 0.1 * Math.sin(x * 31 + z * 17), long = 0.68
+      store.add(x + lx * away - (dx / n) * long / 2, z + lz * away - (dz / n) * long / 2, Math.atan2(dx, dz), long,
+        { width: 0.6, depth: Math.min(0.3, 0.03 + 1.3 * cut.depth), ground: cut.ground }, 'spoil')
       felt.fill(NaN)
       return cut.ground === 'snow' ? 'snow' as const : 'mud' as const
     },
@@ -294,6 +338,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     serialize: () => store.serialize(),
     restore: (saved: unknown) => store.restore(saved),
     dispose() {
+      scars.press = scars.season = undefined
       mask?.dispose()
       mounds?.dispose()
     },

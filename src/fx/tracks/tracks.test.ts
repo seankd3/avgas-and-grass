@@ -13,7 +13,7 @@ import { Exposure, type Air } from './exposure'
 import { press } from '../../sim/soft'
 import { corner, maskUv, trackMask } from './mask'
 import { fragmentShader, full, rings, size, stamp, trackUniforms, trenches, vertexShader } from './shader'
-import { capacity, cellCapacity, moved, Store, type Press } from './store'
+import { capacity, cellCapacity, moved, shapes, Store, type Press } from './store'
 import { wornTrails } from './worn'
 import { pack, Trails } from '../../wildlife/trails'
 
@@ -29,8 +29,8 @@ function make(air: Air = still) {
 const all = (s: Store) => [...s.cells.values()].flat()
 
 // The stamp is written in scalars so this runs the text that the GPU compiles.
-const paint = new Function('u', 'v', 'len', 'width', 'depth', 'shape', 'rim', 'snow', 'tone', 'texel', 'smoothstep',
-  `const { abs, max, min, sqrt } = Math; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
+const paint = new Function('u', 'v', 'len', 'width', 'depth', 'shape', 'rim', 'snow', 'tone', 'texel', 'smoothstep', 'east', 'south',
+  `const { abs, max, min, sqrt, sin, floor } = Math, clamp = (x, a, b) => min(b, max(a, x)), seed = 0; ${stamp.replace(/\bfloat /g, 'let ')} return [pressed, raised, packed, darker]`)
 /** A stand-in for the GPU: clears and blends into one array for each ring. */
 function screen() {
   const layers = rings.map(() => new Map<number, number[]>())
@@ -48,6 +48,7 @@ function screen() {
       draws++
       const [place, form, look] = ['place', 'form', 'look'].map(k => mesh.geometry.getAttribute(k))
       const ring = mesh.material.uniforms.ring.value as T.Vector4, texel = ring.w
+      const anchor = mesh.material.uniforms.anchor.value as T.Vector2
       for (let n = 0; n < mesh.geometry.instanceCount; n++) {
         const x = place.getX(n) - ring.x, z = place.getY(n) - ring.y, sin = place.getZ(n), cos = place.getW(n)
         const reach = form.getX(n) + form.getY(n) + 4 * texel + 0.3
@@ -55,7 +56,7 @@ function screen() {
           for (let i = Math.max(0, Math.floor((x - reach) / texel)); i < Math.min(size, (x + reach) / texel); i++) {
             const dx = (i + 0.5) * texel - x, dz = (j + 0.5) * texel - z
             const out = paint(dx * sin + dz * cos, dx * cos - dz * sin, form.getX(n), form.getY(n), form.getZ(n),
-              form.getW(n), look.getX(n), look.getY(n), look.getZ(n), texel, (a: number, b: number, t: number) => smooth(a, b, t)) as number[]
+              form.getW(n), look.getX(n), look.getY(n), look.getZ(n), texel, (a: number, b: number, t: number) => smooth(a, b, t), (i + 0.5) * texel + ring.x + anchor.x, (j + 0.5) * texel + ring.y + anchor.y) as number[]
             if (!out.some(Boolean)) continue
             const at = j * size + i, old = layers[layer].get(at) ?? [0, 0, 0, 0]
             layers[layer].set(at, out.map((c, k) => Math.max(c, old[k])))
@@ -146,6 +147,43 @@ describe('the mask', () => {
     mask.dispose()
   })
 
+  it('breaks torn ground without a seam, and over again every 64 m', () => {
+    const at = (x: number, z: number) => paint(1, 0.2, 2, 0.6, 0.2, shapes.indexOf('gouge'), 0.3, 1, 0, 1 / 128, (a: number, b: number, t: number) => smooth(a, b, t), x, z) as number[]
+    for (let k = 0; k < 400; k++) {
+      // Straight across the corners and edges of the noise's own squares.
+      const x = Math.round(k * 0.37 * 26) / 26, z = k * 0.113
+      at(x - 1e-7, z).forEach((v, c) => expect(Math.abs(v - at(x + 1e-7, z)[c])).toBeLessThan(1e-3))
+      at(x, z).forEach((v, c) => expect(at(x + 64, z - 64)[c]).toBeCloseTo(v, 6))
+    }
+  })
+
+  it('tears ragged ground open the same way however long the furrow grows', () => {
+    const torn = (lengths: number[]) => {
+      const store = make(), gpu = screen(), mask = trackMask(gpu.renderer, store)
+      const m = store.add(2, 1, 0, lengths[0], { width: 0.5, depth: 0.2, ground: 'snow' }, 'gouge')
+      mask.update({ x: 0.5, z: 0.5 }, 2)
+      for (const length of lengths.slice(1)) {
+        m.length = length
+        store.fresh.add(m)
+        mask.update({ x: 0.5, z: 0.5 }, 2)
+      }
+      mask.dispose()
+      return gpu
+    }
+    const whole = torn([3]), grown = torn([0.4, 1.3, 3]), widths: number[] = []
+    for (let z = 1.5; z < 3.5; z += 1 / 32) {
+      let wide = 0
+      for (let x = 1.4; x < 2.6; x += 1 / 32) {
+        const deep = whole.depth(0, x, z)
+        // The rounded end of a shorter run can only have been shallower.
+        expect(Math.abs(deep - grown.depth(0, x, z))).toBeLessThan(1e-6)
+        if (deep > 0.03) wide += 1 / 32
+      }
+      widths.push(wide)
+    }
+    expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(0.09)
+  })
+
   it('stays exact 22 km from the origin', () => {
     for (const { texel } of rings) {
       const at = corner(-21987.3, texel) * texel
@@ -172,8 +210,8 @@ describe('the mask', () => {
     store.add(1, 1, 0, 2, rut, 'strip')
     mask.update({ x: 0, z: 0 }, 2)
     // The widest square is for worn ground alone.
-    expect(gpu.layers.map(l => l.size > 0)).toEqual([true, true, true, false])
-    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([1, 1, 1, 0])
+    expect(gpu.layers.map(l => l.size > 0)).toEqual([true, true, true, false, true])
+    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([1, 1, 1, 0, 1])
     store.clear()
     mask.update({ x: 0, z: 0 }, 2)
     expect(gpu.layers.every(l => l.size === 0)).toBe(true)
@@ -187,16 +225,16 @@ describe('the mask', () => {
     expect(gpu.draws).toBe(0)
     store.add(1, 1, 0, 2, rut, 'strip')
     mask.update({ x: 0.1, z: 0 }, 2)
-    expect([gpu.draws, gpu.clears]).toEqual([3, 0])
+    expect([gpu.draws, gpu.clears]).toEqual([4, 0])
     mask.update({ x: 0.3, z: 0 }, 2)
-    expect(gpu.draws).toBe(3)
+    expect(gpu.draws).toBe(4)
     const deep = gpu.depth(0, 1, 2)
     store.exposure.advance(10060, () => snowing)
     mask.update({ x: 0.3, z: 0 }, 2)
-    expect([gpu.draws, gpu.clears]).toEqual([6, 3])
+    expect([gpu.draws, gpu.clears]).toEqual([8, 4])
     expect(gpu.depth(0, 1, 2)).toBeCloseTo(deep - 0.03, 3)
     mask.update({ x: 900, z: 0 }, 1000)
-    expect(gpu.draws).toBe(6)
+    expect(gpu.draws).toBe(8)
     expect(trackUniforms.trackRing.value.every(r => r.w === 0)).toBe(true)
     // Coming back down, the marks are where they were.
     mask.update({ x: 0.3, z: 0 }, 2)
@@ -227,7 +265,7 @@ describe('the mask', () => {
     expect(deepest).toBeGreaterThan(0.055)
     // High over it only the widest square is left, and the line still darkens it.
     mask.update({ x: x[k] + 40, z: z[k] }, 600)
-    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([0, 0, 0, 1])
+    expect(trackUniforms.trackRing.value.map(r => r.w)).toEqual([0, 0, 0, 1, 0])
     expect(Math.max(...[...gpu.layers[3].values()].map(t => t[3]))).toBeGreaterThan(0.1)
     store.exposure.advance(10000 + 300, () => snowing)
     mask.update(eye, 2)

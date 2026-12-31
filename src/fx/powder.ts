@@ -3,13 +3,13 @@ import type { Plane } from '../flight'
 import { clamp, random, smooth } from '../land'
 import type { Atmosphere } from '../weather/atmosphere'
 import { loosened } from '../weather/blowing'
-import { weatherBlend } from '../weather/glass'
-import { depthUniforms, sceneZ } from '../weather/soft'
+import { sceneZ } from '../weather/soft'
+import { air, airLib, airMaterial, airUniforms, developed } from './air'
 import { pool } from './particles'
 
 /** Puffs alive at once. Each is large, so a whiteout is a dozen of them deep, not hundreds. */
 const count = 150
-const white = new T.Color(0.95, 0.975, 1)
+const white = new T.Color(0.82, 0.89, 0.97)
 
 /** How much powder the propeller can lift from the ground around it, 0 to 1. Wet snow stays put. */
 export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fresh) * (1 - smooth(-4, 1, temp))
@@ -19,20 +19,23 @@ export const powdery = (fresh: number, temp: number) => smooth(0.008, 0.06, fres
  * power it also climbs forward round the nose until nothing can be seen, and clears as the airplane
  * rolls out of it.
  */
-export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Color }, field: T.Texture) {
-  const drift = new T.Vector3()
+export function powder(scene: T.Scene, weather: Atmosphere, field: T.Texture) {
+  const drift = new T.Vector3(), heart = new T.Vector3()
   const material = new T.ShaderMaterial({
-    ...weatherBlend,
-    uniforms: { ...depthUniforms(), now: { value: 0 }, field: { value: field }, drift: { value: drift }, light: { value: weather.incident ?? new T.Color(1, 1, 1) } },
+    ...airMaterial,
+    uniforms: { ...airUniforms(), now: { value: 0 }, field: { value: field }, drift: { value: drift }, /** The middle of the cloud. */ heart: { value: heart } },
     vertexShader: /* glsl */ `
       attribute vec4 birth, motion, tint, shape;
       uniform float now;
-      uniform vec3 drift, light;
-      varying vec2 xy, from;
-      varying float opacity, size, vDepth;
-      varying vec3 shade;
+      uniform vec3 drift, heart;
+      varying vec2 xy;
+      varying vec4 from;
+      varying float opacity, size, vDepth, vHigh;
+      varying vec3 toward;
+      ${airLib}
       void main(){
         float t=max(0.,now-birth.w), age=t/motion.w;
+        vec4 mvPosition=vec4(0.,0.,1.,1.);
         gl_Position=vec4(2.,2.,2.,1.);
         opacity=0.;
         if(age>=1.) return;
@@ -46,37 +49,57 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
         float turn=6.283*seed+2.6*travel;
         p.y+=.22*size*sin(turn);
         p.y=max(p.y,shape.w+.34*size);
-        vec4 eye=viewMatrix*vec4(p,1.);
+        mvPosition=viewMatrix*vec4(p,1.);
         xy=position.xy;
         float a=6.283*seed+(seed-.5)*2.4*t;
-        from=vec2(seed,seed*7.)+.17*mat2(cos(a),sin(a),-sin(a),cos(a))*xy;
-        eye.xy+=xy*size;
-        vDepth=-eye.z;
+        vec2 at=mat2(cos(a),sin(a),-sin(a),cos(a))*xy;
+        from=vec4(vec2(seed,seed*7.)+.17*at,vec2(seed*5.,seed)+.47*at+vec2(.07,.12)*t);
+        // Fast powder is drawn out along the blast.
+        vec2 v=(mat3(viewMatrix)*motion.xyz).xy*exp(-1.15*t);
+        float pace=length(v);
+        vec2 along=pace>.2 ? v/pace : vec2(0.,1.), across=vec2(along.y,-along.x);
+        vec2 out_=(across*xy.x+along*xy.y*(1.+min(1.2,.1*pace)))*size;
+        mvPosition.xy+=out_;
+        // How far above the ground this corner stands.
+        vHigh=p.y-shape.w+dot(viewMatrix[1].xy,out_);
+        vDepth=-mvPosition.z;
         // One that would cover the whole view hands over to the ones behind it.
         opacity=tint.a*smoothstep(0.,.12,age)*(1.-smoothstep(.45,1.,age))*smoothstep(.25,1.,vDepth/size);
-        shade=tint.rgb*sqrt(clamp(light,vec3(0.),vec3(1.)));
-        if(opacity>.004) gl_Position=projectionMatrix*eye;
+        if(opacity<=.004) return;
+        vec3 beam=mat3(viewMatrix)*airDir;
+        toward=vec3(dot(beam.xy,across),dot(beam.xy,along),beam.z);
+        airLight(p,1.6);
+        // The side towards the sun shades the rest of the cloud, and its own shadow is blue with sky.
+        vSun*=mix(.25,1.,smoothstep(-4.,3.,dot(p-heart,airDir)));
+        gl_Position=projectionMatrix*mvPosition;
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D field;
-      varying vec2 xy, from;
-      varying float opacity, size, vDepth;
-      varying vec3 shade;
+      varying vec2 xy;
+      varying vec4 from, vHaze;
+      varying float opacity, size, vDepth, vHigh;
+      varying vec3 toward, vSun, vAbove, vBelow;
       ${sceneZ}
+      ${developed}
       void main(){
         float d=dot(xy,xy);
         if(d>1.) discard;
-        float n=texture2D(field,from).r;
-        float a=opacity*(1.-smoothstep(.08,.6+.4*n,d))*(.35+1.1*n);
-        // Thin where it meets the ground and the airplane, and lit from above.
+        float n=texture2D(field,from.xy).r, fine=texture2D(field,from.zw).r;
+        float a=opacity*smoothstep(0.,.8,1.1*(1.-d)+1.1*(n-.5)+.5*(fine-.5)-.1)*(1.-smoothstep(.6,1.,d))*(.5+.8*n);
+        // Thin where it meets the ground and the airplane.
         if(useSceneDepth>.5) a*=smoothstep(0.,.45*size,sceneZ()-vDepth);
+        // Seen along flat ground that is a hard line, so it thins with its height as well.
+        a*=smoothstep(0.,.34*size,vHigh);
         if(a<.004) discard;
-        gl_FragColor=vec4(shade*(.9+.1*xy.y+.12*(n-.5)),min(a,1.));
+        // Snow sends on nearly all the light it gets, so even the shaded side of the cloud is pale.
+        float sun=clamp(.42+.28*dot(xy,toward.xy)+.12*toward.z+1.6*(n-texture2D(field,from.xy+.04*toward.xy).r),.08,1.);
+        vec3 lit=${`vec3(${white.toArray().join(',')})`}*(vSun*sun+mix(vBelow,vAbove,.62+.22*xy.y+.3*(fine-.5)));
+        gl_FragColor=develop(lit*vHaze.a+vHaze.rgb,min(a,1.));
+        #include <colorspace_fragment>
       }`,
   })
   const puffs = pool(scene, count, material)
-  puffs.mesh.renderOrder = 6
-  const release = weather.layers?.add(puffs.mesh as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
+  const release = air.join(puffs.mesh)
   const rng = random(6217), at = new T.Vector3()
   const cloud = { /** How far the cloud has climbed round a standing airplane, 0 to 1. */ hang: 0 }
   let owed = 0
@@ -96,6 +119,8 @@ export function powder(scene: T.Scene, weather: Atmosphere & { incident?: T.Colo
     if (force > 0.02) {
       if (owed === 0) drift.copy(weather.wind)
       drift.lerp(weather.wind, 1 - Math.exp(-dt / 1.2))
+      // It trails back with the blast, and gathers round the nose while the airplane stands.
+      heart.copy(root.position).addScaledVector(aft, 1 + 6 * (1 - cloud.hang)).y += 0.4
       const ground = p.ground ? height : root.position.y - Math.max(0, p.agl)
       for (owed += dt * (10 + 30 * force); owed >= 1; owed--) {
         const around = rng() < 0.7 * cloud.hang, side = rng() * 2 - 1, back = rng()

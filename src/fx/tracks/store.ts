@@ -4,7 +4,7 @@ import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../..
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
-export const shapes = ['strip', 'boot', 'pad'] as const
+export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil', 'gouge'] as const
 export type Shape = (typeof shapes)[number]
 export type Mark = {
   /** Where it begins. It runs `length` along `heading`, atan2(x, z). Metres. */
@@ -40,7 +40,7 @@ type Node = { t: number; x: number; y: number; z: number }
 export const moved = (from: Node, to: Node) =>
   to.t - from.t > 1 / 30 && Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > 0.2
 
-type Stroke = { node: Node; end: Node; mark?: Mark | undefined; ground: Ground; width: number; depth: number; samples: number }
+type Stroke = { node: Node; end: Node; shape: Shape; mark?: Mark | undefined; ground: Ground; width: number; depth: number; samples: number }
 
 /** Every mark on the ground, by the patch of ground it is on. */
 export class Store {
@@ -104,8 +104,8 @@ export class Store {
     this.stale = true
   }
 
-  /** A wheel or a ski at a point, pressing or lifted. Call it at every physics step. */
-  roll(id: string, t: number, x: number, y: number, z: number, on?: Press) {
+  /** A wheel, a ski or a bare hull at a point, pressing or lifted. Call it at every physics step. */
+  roll(id: string, t: number, x: number, y: number, z: number, on?: Press, shape: Shape = 'strip') {
     let live = this.strokes.get(id)
     // A step this long is the airplane being put somewhere else.
     if (live && (!on || Math.hypot(x - live.end.x, z - live.end.z) > 8 || t < live.end.t)) {
@@ -123,7 +123,7 @@ export class Store {
     }
     if (!live) {
       const node = { t, x, y, z }
-      this.strokes.set(id, { node, end: { ...node }, ground: on.ground, width: on.width, depth: on.depth, samples: 1 })
+      this.strokes.set(id, { node, end: { ...node }, shape, ground: on.ground, width: on.width, depth: on.depth, samples: 1 })
       return
     }
     Object.assign(live.end, { t, x, y, z })
@@ -148,7 +148,7 @@ export class Store {
         joined = true
       }
     }
-    if (!joined) s.mark = this.add(node.x, node.z, Math.atan2(dx, dz), length, { width, depth, ground }, 'strip')
+    if (!joined) s.mark = this.add(node.x, node.z, Math.atan2(dx, dz), length, { width, depth, ground }, s.shape)
     Object.assign(node, end)
     s.width = s.depth = s.samples = 0
   }
@@ -189,6 +189,8 @@ export class Store {
   under(x: number, z: number, out = { packed: 0, rut: 0, wallX: 0, wallZ: 0 }, slack = 0.05) {
     out.packed = out.rut = out.wallX = out.wallZ = 0
     for (const m of this.near(x, z)) {
+      // Thrown aside, it lies loose on top.
+      if (m.shape === 'spoil') continue
       const dx = x - m.x, dz = z - m.z, sin = Math.sin(m.heading), cos = Math.cos(m.heading), u = dx * sin + dz * cos
       // A wheel a little off its old track still finds most of it.
       const v = dx * cos - dz * sin, half = m.width / 2 + slack

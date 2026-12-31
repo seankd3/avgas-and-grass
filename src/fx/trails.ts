@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { airLights } from './air'
 import { attributes, pool } from './particles'
 import { clamp, localPoint, random, smooth, type Strip } from '../land'
 import { canopyAt } from '../worldsim'
@@ -9,9 +10,10 @@ const track = 0,
   vortex = 2,
   ripple = 4,
   skate = 5
+// What each sends back of the light on it, linear.
 const packed = new T.Color(0x75899b),
   scratch = new T.Color(0xdce9ef)
-const foam = new T.Color(0xd0edf0),
+const foam = new T.Color(0xdce6e8),
   cloud = new T.Color(0xf2f6fa)
 /** What a tyre marks on lake ice. Ground keeps its own marks (./tracks). */
 export type Tread = 'snow' | 'ice'
@@ -29,21 +31,26 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: foam } },
+      uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: foam }, ...airLights },
       vertexShader:
         attributes +
         /* glsl */ `
       uniform vec3 foam;
       varying vec2 groundUV;
-      varying float sheen;
+      varying vec3 where;
+      varying float sheen, way;
+      flat varying float ends;
       void main() {
         float t = max(0.,now-birth.w);
         float f = t/motion.w;
         if (f >= 1.) { gl_Position=vec4(2.,2.,2.,1.); return; }
         vec3 axis = motion.xyz;
-        kind = shape.z;
+        // A part mark in the kind says which end of a ribbon this piece is.
+        kind = floor(shape.z);
+        ends = shape.z-kind;
         float along = position.y*.5+.5;
         color = tint;
+        way = along;
         sheen = 0.;
         // Water marks share one foam colour. Their tint carries the surface
         // current (m/s, world x/z) and, for ripples, the agitated sheen.
@@ -61,6 +68,7 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
           p = birth.xyz + vec3(position.x,0.,position.y)*radius;
           p.xz += tint.rg*t;
           groundUV = p.xz;
+          where = p;
           uvFx = position.xy;
           gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
           return;
@@ -84,6 +92,7 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         }
         p += side * position.x * width;
         groundUV = p.xz;
+        where = p;
         uvFx = position.xy;
         vec4 mvPosition = modelViewMatrix * vec4(p,1.);
         gl_Position = projectionMatrix * mvPosition;
@@ -91,9 +100,11 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
       fragmentShader: /* glsl */ `
       varying vec4 color;
       varying vec2 uvFx, groundUV;
-      varying float sheen;
-      flat varying float kind;
+      varying vec3 where;
+      varying float sheen, way;
+      flat varying float kind, ends;
       uniform sampler2D field;
+      uniform vec3 airSun, airSky, airDir;
       void main() {
         float grit = texture2D(field,groundUV*.93).r;
         float lateral = abs(uvFx.x);
@@ -106,6 +117,8 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
           float crest = 1.-smoothstep(.04,.31,abs(ridge-.37));
           float froth = smoothstep(.33,.72,bubbles*.63+grit*.53);
           a = (1.-smoothstep(.52,1.,lateral))*(.14+.86*froth)*(.58+.42*crest);
+          // It breaks up into froth where the tyre met the water and where it left.
+          if (ends > 0.) a *= smoothstep(0.,.55,(ends < .4 ? way : 1.-way)*1.35-.35*bubbles-.2*lateral);
         } else if (kind == 2.) {
           a = (1.-smoothstep(.0,1.,lateral))*(.64+.65*grit);
         } else if (kind == 4.) {
@@ -118,7 +131,11 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
           // Polished centre with chipped white edges.
           a *= (.45+.55*smoothstep(.28,.74,lateral))*(.78+.36*grit);
         }
-        gl_FragColor = vec4(color.rgb,color.a*a);
+        float sun = kind == 2. ? .7 : max(0.,airDir.y);
+        #ifdef WX_CLOUD_LIGHT
+          sun *= wxDirect(where);
+        #endif
+        gl_FragColor = vec4(color.rgb*(airSun*sun+airSky),color.a*a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -132,7 +149,11 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
 export function trails(scene: T.Scene, field: T.Texture) {
   const tires = ribbons(scene, field, 1536),
     air = ribbons(scene, field, 1024)
-  const last = Array.from({ length: 6 }, () => ({ pt: new T.Vector3(), kind: -1, time: 0 }))
+  const last = Array.from({ length: 6 }, () => ({
+    pt: new T.Vector3(), kind: -1, time: 0,
+    /** The last piece of water laid, to run it out from when the ribbon ends. */
+    way: new T.Vector3(), took: 0, shade: new T.Color(), life: 0, alpha: 0, width: 0, lateral: 0,
+  }))
   const delta = new T.Vector3()
   const carry = new T.Color()
   function segment(
@@ -166,29 +187,40 @@ export function trails(scene: T.Scene, field: T.Texture) {
         alpha,
         width,
         lateral,
-        mode,
+        mode === wake && !prev.took ? mode + 0.25 : mode,
         time - prev.time,
       )
-    }
+      if (mode === wake) {
+        prev.way.copy(delta)
+        prev.shade.copy(shade)
+        Object.assign(prev, { took: time - prev.time, life, alpha, width, lateral })
+      }
+    } else prev.took = 0
     prev.kind = mode
     prev.pt.copy(point)
     prev.time = time
   }
   // A tyre that leaves the water ends both of its wake ribbons.
   function breakTrail(i: number) {
-    last[i].kind = -1
-    if (i < 2) last[i + 4].kind = -1
+    finish(last[i])
+    if (i < 2) finish(last[i + 4])
+  }
+  function finish(end: (typeof last)[number]) {
+    const { pt, way, took, life, alpha, width, lateral, shade } = end
+    if (end.kind === wake && took) air.add(pt, end.time + took, way.x, way.y, way.z, life, shade, alpha, width, lateral, wake + 0.5, took)
+    end.kind = -1
+    end.took = 0
   }
   function reset() {
+    last.forEach((_, i) => breakTrail(i))
     tires.reset()
     air.reset()
-    last.forEach((_, i) => breakTrail(i))
   }
   return {
     breakTrail,
     reset,
     tire(i: number, point: T.Vector3, time: number, width: number, skid: number, tread: Tread) {
-      last[i + 4].kind = -1
+      finish(last[i + 4])
       if (tread === 'ice') segment(i, skate, point, time, width * 0.55, 0.36 + 0.42 * skid, scratch, 86)
       else segment(i, track, point, time, width, 0.28 + 0.47 * skid, packed, 86)
     },

@@ -8,6 +8,9 @@ import { lake as lakeSpot, nearest, sea, stream } from '../../tests/spots'
 import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
 import { sampleSurface } from '../surface'
+import { contact } from '../wilderness/water'
+import { particles as shotDust } from '../player/effects'
+import { scars } from './tracks/scars'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { rotation } from './engine'
@@ -49,7 +52,7 @@ function rig(season?: Season) {
       )
       .map((o) => o.geometry)
   }
-  // Pools by role: the 1024-quad spray, and the ribbon pools by capacity.
+  // Pools by role: the 6144-quad spray, and the ribbon pools by capacity.
   function pool(capacity: number, ribbon: boolean) {
     return scene.children.find(
       (o): o is T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial> =>
@@ -59,14 +62,14 @@ function rig(season?: Season) {
         'foam' in o.material.uniforms === ribbon,
     )!.geometry
   }
-  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
+  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(6144, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
 }
 
 // Live instances of one kind, with their attributes unpacked.
 function live(g: T.InstancedBufferGeometry, kind: number) {
   const out = []
   for (let i = 0; i < g.instanceCount; i++) {
-    if (g.getAttribute('shape').getZ(i) !== kind) continue
+    if (Math.floor(g.getAttribute('shape').getZ(i)) !== kind) continue
     const [tint, shape, motion] = ['tint', 'shape', 'motion'].map((a) => g.getAttribute(a))
     out.push({
       rgb: [tint.getX(i), tint.getY(i), tint.getZ(i)],
@@ -176,7 +179,7 @@ it('widens and brightens the wake with speed and narrows it to a wedge over shal
   for (const v of [NaN, -1, Infinity]) expect(Number.isFinite(wakeAngle(v, v))).toBe(true)
 })
 
-it('throws a rooster tail and sunlit mist that grow with speed and water depth', () => {
+it('throws a rooster tail and mist that grow with speed and water depth', () => {
   function throw_(speed: number, depth: number) {
     const { p, tick, effects, spray, scene } = rig()
     p.x = gulf.x
@@ -198,17 +201,16 @@ it('throws a rooster tail and sunlit mist that grow with speed and water depth',
     }
     const g = spray()
     const drops = live(g, drop).length
-    const mist = live(g, sprayMist)
-    const sunlit = mist.filter((m) => m.rgb[0] > m.rgb[2]).length
+    const mist = live(g, sprayMist).length
     expect(finite(scene)).toBe(true)
     effects.dispose()
-    return { drops, sunlit }
+    return { drops, mist }
   }
   const taxi = throw_(5, 0.3),
     run = throw_(18, 0.3),
     film = throw_(18, 0.015)
   expect(run.drops).toBeGreaterThan(taxi.drops * 1.5)
-  expect(run.sunlit).toBeGreaterThan(taxi.sunlit)
+  expect(run.mist).toBeGreaterThan(taxi.mist)
   expect(run.drops).toBeGreaterThan(film.drops * 1.3)
 })
 
@@ -333,7 +335,11 @@ it('matches the shared channel current sampler and tracks snow-covered ice vs li
   run.p.gearCompression = run.p.gearRest
   run.p.z -= 0.8
   run.tick()
-  expect(live(run.air(), 1).length).toBe(wakesBefore)
+  // Both ribbons of both wheels run out in a last piece, and nothing follows on dry ground.
+  expect(live(run.air(), 1).length).toBe(wakesBefore + 4)
+  run.p.z -= 0.8
+  run.tick()
+  expect(live(run.air(), 1).length).toBe(wakesBefore + 4)
   run.effects.dispose()
 })
 
@@ -493,13 +499,13 @@ it('keeps the blade pass moving at aliased rpm and gives the disc back on hot re
   const prop = rotation(root)!
   for (const fps of [30, 60]) {
     const phase = () => ((disc as T.Mesh).material as T.ShaderMaterial).uniforms.phase.value
-    prop.update(1 / fps, 1800, false, false, 0)
+    prop.update(1 / fps, 1800, false, false)
     const a = phase()
-    prop.update(1 / fps, 1800, false, false, 0)
+    prop.update(1 / fps, 1800, false, false)
     expect(Math.abs(Math.sin(phase() - a))).toBeGreaterThan(0.1)
     expect(blades.visible).toBe(false)
   }
-  prop.update(1 / 60, 0, false, false, 0)
+  prop.update(1 / 60, 0, false, false)
   expect(blades.visible).toBe(true)
   expect(disc.visible).toBe(false)
   prop.dispose()
@@ -590,7 +596,7 @@ it('anchors a sinking landing to the runway and briefly fans material from only 
       for (let i = start; i < g.instanceCount; i++) {
         const kind = g.getAttribute('shape').getZ(i)
         if (kind !== (wet ? drop : rollDust)) continue
-        expect(birth.getY(i)).toBeCloseTo(strips[0].y + (wet ? 0.014 : 0.072), 4)
+        expect(birth.getY(i)).toBeCloseTo(strips[0].y + (wet ? 0.014 : 0.05), 4)
         jets[Number(birth.getX(i) > 0)].push(motion.getY(i))
       }
       expect(jets.every(j => j.length > 0)).toBe(true)
@@ -642,7 +648,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   )
   // Snow the propeller lifts and clods of mud have pools of their own.
   expect(pools).toHaveLength(6)
-  const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
+  const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 6144)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))
   p.throttle = 1
@@ -670,7 +676,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
     tick(2450)
   }
   expect(kinds()).toEqual(new Set([drop, sprayMist, exhaust]))
-  expect(geometry.instanceCount).toBe(1024)
+  expect(geometry.instanceCount).toBe(6144)
   expect(pools.filter(o => o.visible)).toHaveLength(2)
   for (const { geometry: g } of pools) {
     const data = (g.getAttribute('birth') as T.InterleavedBufferAttribute).data
@@ -710,4 +716,24 @@ it('keeps births across skipped uploads and reuses the split upload ranges after
   emit(1)
   expect(data.updateRanges).toEqual([{ start: 32, count: 16 }])
   spray.dispose()
+})
+
+it('throws crystals, not water, off a frozen lake that is shot at', () => {
+  const scene = new T.Scene(), shots = shotDust(scene)
+  const pool = scene.children.find((o) => o instanceof T.Mesh) as T.Mesh<T.InstancedBufferGeometry>
+  const at = new T.Vector3(tarn.x, contact(tarn.x, tarn.z, winter).top, tarn.z), up = new T.Vector3(0, 1, 0)
+  const kindsThrown = () => {
+    shots.update(0.02)
+    const kind = pool.geometry.getAttribute('shape')
+    return Array.from({ length: pool.geometry.instanceCount }, (_, i) => kind.getZ(i))
+  }
+  scars.season = () => winter
+  shots.impact(at, up, 'terrain')
+  const frozen = kindsThrown()
+  scars.season = undefined
+  shots.impact(at, up, 'terrain')
+  expect(frozen.length).toBeGreaterThan(5)
+  expect(frozen).not.toContain(drop)
+  expect(kindsThrown()).toContain(drop)
+  shots.dispose()
 })

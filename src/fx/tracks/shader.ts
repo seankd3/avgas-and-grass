@@ -107,7 +107,8 @@ export const stamp = /* glsl */ `
   float pressed = sqrt(press*cover*depth/${glsl(full)});
   // The rim stands in lumps too.
   float raised = sqrt(max(lip*cover*rim*(1.+close*.45*crumb),heap)*depth/${glsl(full)});
-  float packed = seen*snow;
+  // A heap of snow is loose, but it is snow, not the ground it lies on.
+  float packed = max(seen,smoothstep(0.,.1,heap))*snow;
   float darker = max(seen,.75*smoothstep(0.,.25,heap))*tone;
 `
 
@@ -222,17 +223,17 @@ export const trackGround = /* glsl */ `
     trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);
     trackRead(3.,trackRing[3],trackPart.w,p,pDx,pDy,track,trackShape);
     if(track!=vec4(0.)){
-      float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z);
+      float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z), pressed = clamp(track.b,0.,1.)*(1.-smoothstep(0.,.02,trackShape.z));
       axis = normalize(vec3(axis.x-bare*trackShape.x*axis.y,axis.y,axis.z-bare*trackShape.y*axis.y));
       // Packed snow is bluer than loose, packed soil darker, and a deep mark sees less sky.
-      diffuseColor.rgb *= mix(vec3(1.),vec3(.80,.86,.93)*(1.-.3*smoothstep(0.,.07,sunk)),bare*clamp(track.b,0.,1.))
+      diffuseColor.rgb *= mix(vec3(1.),vec3(.80,.86,.93)*(1.-.3*smoothstep(0.,.07,sunk)),bare*pressed)
         * (1.-bare*(track.a+.18*(1.-track.b)*smoothstep(0.,.07,sunk)));
       // Plants do not live under feet and wheels. What is left is their soil.
       float earth = dot(diffuseColor.rgb,vec3(.3,.58,.12));
       diffuseColor.rgb = mix(diffuseColor.rgb,earth*vec3(1.42,1.,.58),bare*(1.-clamp(track.b,0.,1.))*.75*smoothstep(.04,.26,track.a));
       float flattened = bare*smoothstep(0.,.012,sunk);
       grit.rg = mix(grit.rg,vec2(.5),.65*flattened);
-      surfaceRoughness = mix(surfaceRoughness,min(surfaceRoughness,.7),.5*track.b);
+      surfaceRoughness = mix(surfaceRoughness,min(surfaceRoughness,.7),.5*pressed);
       // Rain stands in a rut before it stands beside it.
       rutDepth = max(rutDepth,smoothstep(0.,.03,sunk));
       if(trackFine+trackPart.x>0. && dist<24. && sunDir.y>.02){

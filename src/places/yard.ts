@@ -180,7 +180,7 @@ export class Yard {
     const color = new T.BufferAttribute(new Float32Array(uv.count * 4), 4)
     for (let i = 0; i < uv.count; i++) {
       const r = Math.hypot(2 * uv.getX(i) - 1, 2 * uv.getY(i) - 1)
-      color.setXYZW(i, 0.081, 0.049, 0.026, Math.min(roof ? 0.5 : 0.94, Math.max(0, (1 - r) * 2.7)))
+      color.setXYZW(i, 0.078, 0.054, 0.034, Math.min(roof ? 0.5 : 0.94, Math.max(0, (1 - r) * 2.7)))
     }
     patch.setAttribute('color', color)
     this.footprints.push(patch)
@@ -199,7 +199,8 @@ export class Yard {
       line.getPointAt(Math.max(0, (j - 0.5) / steps), a)
       line.getPointAt(Math.min(1, (j + 0.5) / steps), b)
       const dx = b.x - a.x, dz = b.y - a.y, d = Math.hypot(dx, dz) || 1, at = line.getPointAt(j / steps)
-      const fade = Math.min(1, j * length / steps / 1.2 + 0.25, (steps - j) * length / steps / 1.2 + 0.25)
+      // A lane runs on into what it leads to. A whole yard thins out at its ends as at its sides.
+      const out = Math.min(j, steps - j) * length / steps, fade = Math.min(1, width > 20 ? out / edge : out / 1.2 + 0.25)
       for (let i = 0; i <= across; i++) {
         const k = j * (across + 1) + i, t = i / across - 0.5
         position.setXYZ(k, at.x + dz / d * t * width, 0.018, at.y - dx / d * t * width)
@@ -442,5 +443,10 @@ export function layMarks(parent: T.Group, { ground, pools }: Laid, materials: Ma
     mesh.receiveShadow = true
     parent.add(mesh)
   }
-  if (pools) parent.add(new T.Mesh(pools, materials.pools))
+  if (pools) {
+    // It lights the marks too, so it is drawn after them.
+    const mesh = new T.Mesh(pools, materials.pools)
+    mesh.renderOrder = 1
+    parent.add(mesh)
+  }
 }

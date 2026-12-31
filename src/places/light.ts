@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { random, smooth, strips } from '../land'
 import { hangarBay, pendants } from './hangar'
-import { clearPanes, groundMarks, lampPools, type Marks } from './marks'
+import { bulb, clearPanes, groundMarks, lampPools, type Marks } from './marks'
 import { finish as f } from './materials'
 import { mirrorLib } from './mirror'
 import { lampSpan } from './yard'
@@ -258,7 +258,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   }
   if(coat==${f.net}){
     // Diamond web a hand across. Under the top layer it is all shade, and at the thin rim one sees through it.
-    vec2 st=laidAt.xz*15.+vec2(laidAt.y*13.,laidAt.y*-9.)+1.3*(texture2D(wear,laidAt.xz*.31).ra-.5)*4.;
+    vec2 st=laidAt.xz*21.+vec2(laidAt.y*18.,laidAt.y*-13.)+1.3*(texture2D(wear,laidAt.xz*.31).ra-.5)*4.;
     vec2 cell=abs(fract(vec2(st.x+st.y,st.x-st.y)*.5)-.5), wide=fwidth(st)*.7;
     float blurred=smoothstep(.25,.75,max(wide.x,wide.y));
     float cord=smoothstep(.10+wide.x,.03,min(cell.x,cell.y)), knot=smoothstep(.2,.1,max(cell.x,cell.y));
@@ -608,24 +608,24 @@ float night=afterDark;
     }
     // Day comes in at the door and thins out over the floor. After dark the lamps carry the whole room.
     float open=1./(1.+.16*h.z*h.z+.12*h.x*h.x);
-    vec3 from=skyTint*day*(.75*open*(h.y<.02 ? 1. : .62)+.05);
+    vec3 from=skyTint*day*(.42*open*(h.y<.02 ? 1. : .62)+.05);
     #if NUM_DIR_LIGHTS > 0
       vec3 beam=(vec4(directionalLights[0].direction,0.)*viewMatrix).xyz;
       vec3 way=vec3(dot(beam.xz,vec2(face.z,-face.x)),beam.y,dot(beam.xz,face.xz));
       if(way.z>.05){
         vec3 gate=h+way*(h.z/way.z);
-        from+=directionalLights[0].color*.32*smoothstep(1.68,1.6,abs(gate.x))*smoothstep(3.52,3.42,gate.y)*max(.15,h.y<.02 ? way.y : way.z);
+        from+=directionalLights[0].color*.2*smoothstep(1.68,1.6,abs(gate.x))*smoothstep(3.52,3.42,gate.y)*max(.15,h.y<.02 ? way.y : way.z);
       }
     #endif
     vec3 lampLight=vec3(0.), glow=vec3(0.);
     for(int i=0;i<3;i++){
       vec3 bulb=vec3(.4,3.35,2.1+3.6*float(i)), to=bulb-h;
-      lampLight+=vec3(1.3,.92,.56)/(1.2+dot(to,to));
+      lampLight+=vec3(1.35,.86,.46)/(.9+dot(to,to));
       float s=dot(bulb-p,v), off=length(p+v*s-bulb);
       if(s<t+.2) glow+=vec3(1.,.72,.42)*(3.4*smoothstep(.12,.08,off)+.06/(.12+off*off*6.));
       if(s<t && off<.24 && (p+v*s).y>bulb.y+.05){ tone=vec3(.1,.13,.12); }
     }
-    outgoingLight=tone*(from+night*lampLight*1.5+night*.12)+night*glow+gleam*(night*vec3(.5,.36,.22)*.25+skyTint*day*.18*open);
+    outgoingLight=tone*(from+night*(lampLight*5.+vec3(.62,.42,.25)))+night*glow+gleam*(night*vec3(.5,.34,.19)*.7+skyTint*day*.09*open);
   }
   if(coat==${f.roof} || coat==${f.tin}){
     // Sheet metal carries the sky, most of all along the roof, and flares when the sun lies right.
@@ -664,7 +664,7 @@ float night=afterDark;
     // A shaded porch bulb. Its reflector keeps the light off everything above it.
     vec3 way=lampAt.xyz*${lampSpan}.;
     float gap=dot(way,way), far=sqrt(gap), power=lampAt.w*${lampSpan}.;
-    outgoingLight+=night*power*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
+    outgoingLight+=night*power*${bulb}*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
       *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(2.,5.,far/sqrt(power)))/(.16+gap);
   }
   if(coat==${f.diffuser}) outgoingLight=skyTint*1.6*day*(1.-night)+night*vec3(.045,.028,.013);

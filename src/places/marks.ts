@@ -5,6 +5,9 @@ import { surfaces } from '../render/post/surface'
 import { mudLib } from '../weather/groundResponse'
 import { mirrorLib, standing, standingLib } from './mirror'
 
+/** The colour of a bare bulb of power 1. */
+export const bulb = 'vec3(1.2,.73,.35)'
+
 /** Everything a yard lays on the ground is drawn with these: what lies there, and what lamps light after dark. */
 export type Marks = { ground: T.Material; pools: T.Material }
 
@@ -75,12 +78,13 @@ export function groundMarks(field: T.Texture) {
     }else if(diffuseColor.r>0.){
       // Crushed stone in packed fines, the same as a runway's. Its edge is wherever stones still lie
       // close: each one stands whole, and they thin out into the grass over a few metres.
+      // Mud fills up between them instead.
       vec4 grit=textureGrad(bed,vec3(dirtUV*.5,1.),dirtDx*.5,dirtDy*.5);
       vec4 dirt=texture2D(wear,dirtUV*.137+.31);
       vec4 fleck=texture2D(wear,vec2(.81*dirtUV.x-.59*dirtUV.y,.59*dirtUV.x+.81*dirtUV.y)*.61);
       float worn=diffuseColor.a, seen=1.-smoothstep(.02,.12,foot);
       float patchy=.45*(dirt.r-.5)+.3*(dirt.a-.5)+.3*(fleck.r-.5);
-      diffuseColor.a=smoothstep(.36-.1*(1.-seen),.52+.1*(1.-seen),worn+patchy*(1.3-.7*worn)+seen*1.1*(grit.b-.5)*(1.-.6*worn))*smoothstep(0.,.12,worn);
+      diffuseColor.a=smoothstep(.36-.1*(1.-seen),.52+.1*(1.-seen),worn+patchy*(1.3-.7*worn)+seen*1.1*(diffuseColor.r<.1 ? .5-grit.b : grit.b-.5)*(1.-.6*worn))*smoothstep(0.,.12,worn);
       vec3 tone=diffuseColor.rgb*(1.+.42*(dirt.r-.5)+.3*(fleck.a-.5)+.22*(fleck.b-.5));
       // Wheels and boots press the stones into the fines, so they stand proud only here and there.
       vec4 small=textureGrad(bed,vec3(vec2(dirtUV.x*.83-dirtUV.y*.56,dirtUV.x*.56+dirtUV.y*.83)*1.27,1.),dirtDx*1.27,dirtDy*1.27);
@@ -98,10 +102,10 @@ export function groundMarks(field: T.Texture) {
       #endif
       vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
       float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
-      float depth=low-mix(.72,.58,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
+      float depth=low-mix(.72,.56,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
       float damp=smoothstep(-.15,-.015,depth+.05*(grit.b-.5));
       float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen);
-      tone*=mix(1.,.5,damp);
+      tone*=mix(1.,mix(.68,.5,smoothstep(0.,.5,rained)),damp);
       lean*=1.-.45*damp;
       if(puddle>0.){
         // Stones show through the shallows, and silt hides them further out.
@@ -217,7 +221,7 @@ export function lampPools(afterDark: T.IUniform<number>) {
         #if NUM_DIR_LIGHTS > 0
           sky+=.6*directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y);
         #endif
-        vec3 lamp=vec3(1.25,.68,.27)*4.*PI*lit*(.12+.88*open/3.);
+        vec3 lamp=${bulb}*1.5*PI*lit*(.12+.88*open/3.);
         gl_FragColor=vec4(afterDark*lamp/sky,0.);
       }`,
   })

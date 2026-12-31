@@ -104,16 +104,20 @@ function moss(rng: () => number, dust: Float32Array) {
       bed.value[k] = 0.07 + 0.14 * h + 0.1 * dust[k]
       bed.tint[k] = 0.35 + 0.3 * hue(x, y)
     }
-  // Small feathers that lie over one another.
-  for (let i = 0; i < 8000; i++) {
-    const p = spot(rng), h = cushion(p.x, p.y)
-    sprig(bed, rng, p.x, p.y, p.angle, 8 + 9 * rng(), { length: 2.7, width: 0.85, value: 0.34 + 0.6 * h * (0.6 + 0.6 * rng()), tint: clamp(0.25 + 0.75 * hue(p.x, p.y) + 0.24 * (rng() - 0.5)), rise: 1 }, 1.05)
+  // Feathers that lie over one another, long enough to make out from standing height. They catch
+  // the light on the cushions and leave dark gaps between them.
+  for (let i = 0; i < 7000; i++) {
+    const p = spot(rng), h = cushion(p.x, p.y), tone = 0.25 + 0.75 * rng()
+    sprig(bed, rng, p.x, p.y, p.angle, 15 + 13 * rng(), { length: 4.3, width: 1.15, value: 0.12 + 1.35 * h * tone, tint: clamp(0.25 + 0.75 * hue(p.x, p.y) + 0.24 * (rng() - 0.5)), rise: 1.3 }, 1.05)
   }
-  for (let i = 0; i < 260; i++) {
+  // Cowberry creeps over it in loose patches.
+  for (let i = 0; i < 1500; i++) {
     const p = spot(rng)
-    if (mid(p.x, p.y) < 0.5) continue
-    sprig(bed, rng, p.x, p.y, p.angle, 9 + 7 * rng(), { length: 3.1, width: 1.7, value: 0.5 + 0.25 * rng(), tint: rng() < 0.2 ? 0.12 : 0.95, rise: 1.4 }, 1.1)
+    if (mid(p.x, p.y) + 0.3 * (rng() - 0.5) < 0.58) continue
+    sprig(bed, rng, p.x, p.y, p.angle, 14 + 12 * rng(), { length: 4.6, width: 2.4, value: 0.35 + 0.8 * rng(), tint: rng() < 0.15 ? 0.1 : 0.95, rise: 2 }, 1.1)
   }
+  // Old blades of sedge have blown in among it.
+  for (let i = 0; i < 260; i++) lay(bed, { ...spot(rng), length: 10 + 18 * rng(), width: 0.9 + 0.4 * rng(), value: 0.7 + 0.5 * rng(), tint: 0.3 + 0.25 * rng(), rise: 1.6 })
   for (let i = 0; i < 45; i++) lay(bed, { ...spot(rng), length: 5 + 5 * rng(), width: 2.6 + 1.6 * rng(), value: 0.42 + 0.25 * rng(), tint: 0.16 + 0.2 * rng(), rise: 1.2 })
   return bed
 }

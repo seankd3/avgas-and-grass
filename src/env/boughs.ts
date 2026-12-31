@@ -30,7 +30,7 @@ const pick = (p: T.Vector3): [number, number] => [p.x, p.z]
 const shootLength = { white: 0.07, black: 0.115 }
 // Black spruce has short boughs, so its shoots crowd together along them and
 // stand out past the fan they grow from.
-const shootStep = { white: 0.82, black: 0.4 }, shootReach = { white: 1, black: 1.25 }
+const shootStep = { white: 0.84, black: 0.4 }, shootReach = { white: 1, black: 1.25 }
 class Shoots {
   positions: number[] = []
   normals: number[] = []

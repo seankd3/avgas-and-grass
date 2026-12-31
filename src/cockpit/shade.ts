@@ -8,24 +8,27 @@ import { type ShadeJob } from './shadeBake'
 /** The cabin with its lining, back to the wall of the package tray, in the airframe's own frame, m. */
 const cabin = new T.Box3(new T.Vector3(-0.45, -0.37, -0.95), new T.Vector3(0.45, 1.08, 1.3))
 
-/** What a fixed mesh gives the bake: opaque triangles in the cabin, and where its vertices start in the job. */
-export function shadeJob(fixed: T.Object3D) {
+/** What the fixed meshes of these groups give the bake, the first of them in the airframe's own frame: opaque
+ * triangles in the cabin, and where each mesh's vertices start in the job. */
+export function shadeJob(...fixed: T.Object3D[]) {
   const targets: { mesh: T.Mesh; start: number; triangles: Uint32Array }[] = []
   const at: number[] = [], facing: number[] = [], box = new T.Box3(), v = new T.Vector3()
-  for (const mesh of fixed.children) {
+  const within = fixed[0].matrixWorld.clone().invert(), place = new T.Matrix4(), turn = new T.Matrix3(), n = new T.Vector3()
+  for (const mesh of fixed.flatMap((o) => o.children)) {
     if (!(mesh instanceof T.Mesh) || !(mesh.material instanceof T.MeshStandardMaterial)) continue
     // Glass and netting let the light by.
     if (mesh.material.transparent || mesh.material.alphaTest || mesh.geometry.index) continue
     const { position, normal } = mesh.geometry.attributes
+    turn.getNormalMatrix(place.multiplyMatrices(within, mesh.matrixWorld))
     const inside: number[] = []
     for (let i = 0; i < position.count; i += 3) {
       box.makeEmpty()
-      for (let k = 0; k < 3; k++) box.expandByPoint(v.fromBufferAttribute(position, i + k))
+      for (let k = 0; k < 3; k++) box.expandByPoint(v.fromBufferAttribute(position, i + k).applyMatrix4(place))
       if (!box.intersectsBox(cabin)) continue
       inside.push(i)
       for (let k = i; k < i + 3; k++) {
-        at.push(position.getX(k), position.getY(k), position.getZ(k))
-        facing.push(normal.getX(k), normal.getY(k), normal.getZ(k))
+        at.push(...v.fromBufferAttribute(position, k).applyMatrix4(place))
+        facing.push(...n.fromBufferAttribute(normal, k).applyMatrix3(turn))
       }
     }
     if (inside.length) targets.push({ mesh, start: at.length / 3 - 3 * inside.length, triangles: Uint32Array.from(inside) })
@@ -46,7 +49,9 @@ export function cabinShade(root: T.Object3D, fixed: T.Object3D, done: (mesh: T.M
     o.geometry.setAttribute('shade', new T.BufferAttribute(new Uint8Array(o.geometry.attributes.position.count), 1, true))
   })
   if (typeof Worker === 'undefined') return
-  const { job, targets } = shadeJob(fixed)
+  root.updateWorldMatrix(true, true)
+  const board = root.getObjectByName('Panel board')
+  const { job, targets } = board ? shadeJob(fixed, board) : shadeJob(fixed)
   const worker = new Worker(new URL('./shade.worker.ts', import.meta.url), { type: 'module' })
   worker.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
     worker.terminate()

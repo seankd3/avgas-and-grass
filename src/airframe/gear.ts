@@ -119,10 +119,21 @@ function casing(set: Wheels, m: Finishes) {
       ctx.fill()
     }
   }
+  // Splashes of mud have dried on the walls, thickest toward the tread.
+  for (let i = 0; i < 900; i++) {
+    const x = rng() * round, y = (rng() > 0.5 ? 1 : -1) * (0.36 + 0.56 * rng() ** 1.4) * half, a = 0.0008 + 0.0034 * rng() ** 2.5
+    c.fillStyle = ['#8a6a45', '#6f543a', '#94805f'][i % 3] + (i % 2 ? 'b0' : '70')
+    deep.fillStyle = level(0.0006, 0.6)
+    for (const ctx of [c, deep]) {
+      ctx.beginPath()
+      ctx.ellipse(x, y, a, a * (0.5 + 0.5 * rng()), rng() * 3, 0, 2 * Math.PI)
+      ctx.fill()
+    }
+  }
   // Moulded lines round the bead and the rim guard, and the maker's lettering, all standing a little
   // proud of the wall with silt caught along their feet.
   for (const side of [-1, 1]) {
-    for (const [f, wide, high] of [[0.945, 0.004, 0.0018], [0.86, 0.0022, 0.0009], [0.585, 0.0022, 0.0009]]) {
+    for (const [f, wide, high] of [[0.945, 0.004, 0.0018], [0.86, 0.0022, 0.0009], [0.5, 0.0022, 0.0009]]) {
       c.fillStyle = '#17151370'
       c.fillRect(0, side * f * half - wide * 0.95, round, wide * 1.9)
       c.fillStyle = '#6a635a80'
@@ -136,17 +147,17 @@ function casing(set: Wheels, m: Finishes) {
     lines.forEach((text, k) => {
       for (const ctx of [c, deep]) {
         ctx.save()
-        ctx.translate((0.25 + k * 0.5) * round, side * 0.725 * half)
+        ctx.translate((0.25 + k * 0.5) * round, side * 0.62 * half)
         // Read from outside, with the letters' feet toward the rim.
         ctx.scale(side * 0.001, side * 0.001)
-        ctx.font = `bold ${set === 'Tundra' ? 27 : 17}px sans-serif`
+        ctx.font = `bold ${set === 'Tundra' ? 36 : 24}px sans-serif`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         if (ctx === c) {
           ctx.strokeStyle = '#14121180'
           ctx.lineWidth = 3
           ctx.strokeText(text, 0, 0)
-          ctx.fillStyle = '#6d665d90'
+          ctx.fillStyle = '#8f8778'
         } else ctx.fillStyle = level(0.0011)
         ctx.fillText(text, 0, 0)
         ctx.restore()

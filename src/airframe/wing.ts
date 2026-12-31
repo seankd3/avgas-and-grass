@@ -250,7 +250,8 @@ export function sealedBeam() {
 
 // Where the wing root meets the cabin. One formed sheet runs from the curb of the skylight, over
 // the end rib and on to the first bay. Behind the trailing edge it draws down on to the turtledeck.
-// Between the skylight and the deck the same surface carries on across the roof.
+// Between the skylight and the deck the same surface carries on across the roof. It is taped and doped
+// over like the deck and the tank lids, so the light runs across the join.
 const edge = { curb: 0.3045, outer: 0.445 }
 const roofEnd = 1.16, trailing = section(edge.outer, 1, 1), smoothstep = T.MathUtils.smoothstep, lerp = T.MathUtils.lerp
 const acrossAt = (x: number, z: number) => {
@@ -276,13 +277,15 @@ function bed(sheet: T.Mesh, light: ReturnType<typeof turtledeckLight>, share: (v
     normal.setXYZ(i, ownLight.x, ownLight.y, ownLight.z)
   }
 }
+// A clean part of the tank lid's picture, away from its neck and edges.
+const plain = (x: number, z: number): [number, number] => [0.82 + 0.06 * Math.abs(x), 0.62 + 0.03 * z]
 function roofAt(x: number, z: number) {
   const flat = 1.0655
   if (z < 0.83) return flat
   const t = (z - 0.83) / (roofEnd - 0.83)
   return lerp(flat, deckAt(Math.min(Math.abs(x), 0.36), z) + 0.0012, t * t * (3 - 2 * t))
 }
-function rootFairing(body: T.Group, paint: T.Material, s: number, light: ReturnType<typeof turtledeckLight>) {
+function rootFairing(body: T.Group, m: Finishes, lid: T.Material, s: number, light: ReturnType<typeof turtledeckLight>) {
   // Down the chord, then the run-out behind the trailing edge.
   const chord = Array.from({ length: 29 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 28))
   const tail = Array.from({ length: 10 }, (_, i) => (i + 1) / 10)
@@ -304,30 +307,32 @@ function rootFairing(body: T.Group, paint: T.Material, s: number, light: ReturnT
     return [s * x, lerp(roof - front, over, w), z - 0.007 * (1 - w) * (row === 0 ? 1 : 0)]
   }
   const rows = chord.length + tail.length
-  const upper = loft(body, paint, rows, across.length + 1, (i, j) => {
+  const upper = loft(body, lid, rows, across.length + 1, (i, j) => {
     const [x, y, z] = top(i, across[Math.max(0, j - 1)])
     // First a turned-down edge on the glass of the skylight.
-    return [x, j ? y : y - 0.024, z, z * 1.3, Math.abs(x) * 2]
+    return [x, j ? y : y - 0.024, z, ...plain(x, z)]
   }, s < 0)
   bed(upper, light, (_, __, z) => smoothstep(z, lerp(trailing.z, roofEnd, 0.25), roofEnd - 0.01))
-  // The lower half laps the bottom of the rib and the door's header tube.
-  loft(body, paint, chord.length, 6, (i, j) => {
-    const x = [0.384, 0.392, 0.401, 0.411, 0.428, 0.445][j], down = [-0.012, 0.001, 0.008, 0.009, 0.006, 0.001][j]
+  // The lower half laps the bottom of the rib as far in as the door's header tube, and from there
+  // lines the roof over the pilot's head to the skylight's tube. Aft of the cabin it stays under the
+  // upper half as that comes down.
+  loft(body, m.yellow, chord.length, 6, (i, j) => {
+    const x = [0.3165, 0.385, 0.392, 0.406, 0.428, 0.445][j]
     const { y, z } = section(Math.max(x, 0.397), chord[i], -1)
-    return [s * x, y - down, z, z * 1.3, x * 2]
+    return [s * x, j < 2 ? Math.min(1.0155, roofAt(x, z) - 0.02) : y - [0.001, 0.009, 0.006, 0.001][j - 2], z, z * 1.3, x * 2]
   }, s > 0)
   // Behind the rear bulkhead it closes against the side of the turtledeck: a web that follows the
   // deck and stands off it only as far as the edge above does, so it runs out to nothing with it.
   const bay = [0, 0.35, 0.7, 1].map((f) => [lerp(0.836, trailing.z, f), 0])
   const back = [...bay, ...tail.map((past) => [lerp(trailing.z, roofEnd, past), past])]
-  const web = loft(body, paint, back.length, 9, (i, j) => {
+  const web = loft(body, lid, back.length, 9, (i, j) => {
     const [z, past] = back[i], [ex, ey] = past ? top(chord.length + i - bay.length, 1) : [s * edge.outer, section(edge.outer, (z - leadingZ) / (trailing.z - leadingZ), -1).y - (i < bay.length - 1 ? 0.001 : -0.001)]
     // Where the deck stands under that edge, and how far down its side the web is let in.
     let under = 1
     while (under > 0.5 && turtledeck(z, under)[0] > Math.abs(ex) + 0.001) under -= 0.01
     const f = j / 8, [x, y] = turtledeck(z, lerp(under, Math.max(0.95, under), f)), [ax, ay] = turtledeck(z, under)
     const hang = (1 - f) ** 2, proud = 0.0014 * (1 - f)
-    return [s * (x + (Math.abs(ex) - ax) * hang + proud), y + (ey - ay) * (1 - f) + proud, z, z * 1.3, f * 0.2]
+    return [s * (x + (Math.abs(ex) - ax) * hang + proud), y + (ey - ay) * (1 - f) + proud, z, ...plain(x, z)]
   }, s < 0)
   bed(web, light, (i, _, z) => Math.max(smoothstep((i % 9) / 8, 0.35, 1), smoothstep(z, lerp(trailing.z, roofEnd, 0.6), roofEnd - 0.01)))
 }
@@ -335,7 +340,7 @@ function rearRoof(body: T.Group, paint: T.Material, light: ReturnType<typeof tur
   const rows = [0.664, 0.665, 0.72, 0.785, 0.83, 0.87, 0.905, 0.94, 0.975, 1.01, 1.045, 1.08, 1.12, roofEnd]
   const roof = loft(body, paint, rows.length, 13, (i, j) => {
     const x = edge.curb * (1 - j / 6), z = rows[i]
-    return [x, roofAt(x, z) - (i ? 0 : 0.026), z, z * 1.3, x * 2]
+    return [x, roofAt(x, z) - (i ? 0 : 0.026), z, ...plain(x, z)]
   }, true)
   bed(roof, light, (_, __, z) => smoothstep(z, 0.92, roofEnd - 0.01))
   for (const x of [-0.27, -0.16, -0.05, 0.05, 0.16, 0.27])
@@ -346,7 +351,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
   const light = turtledeckLight()
-  rearRoof(body, m.yellow, light)
+  rearRoof(body, lid, light)
   for (const s of [-1, 1]) {
     const stations: number[] = []
     for (let i = 0; i < 14; i++)
@@ -381,7 +386,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
       })
     }
-    rootFairing(body, m.yellow, s, light)
+    rootFairing(body, m, lid, s, light)
     // The tank panel rests on the ribs, with its screws following the local camber. The outer
     // flange of the root fairing is screwed to the first rib, clear of the lid.
     for (let i = 0; i < 11; i++) {

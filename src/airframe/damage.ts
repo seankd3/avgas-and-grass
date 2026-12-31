@@ -49,36 +49,64 @@ function ductTape() {
   return new T.MeshStandardMaterial({ map, roughness: 0.46, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })
 }
 
+// A run of neighbouring triangles in a skin, and the space they stand in.
+type Patchwork = { first: number; count: number; box: T.Box3 }
 type Skin = {
   mesh: T.Mesh
-  position: Float32Array // as built
+  position: Float32Array
   normal?: Float32Array
   box: T.Box3
+  runs: Patchwork[]
+  // The shadow caster these same triangles were copied into, and where they start in it.
+  shadow?: Copy
 }
+// Where a skin's vertices are drawn from.
+type Copy = { geometry: T.BufferGeometry; first: number }
+// A dent as it is pressed into the skin: where, which way, how deep, and how far it reaches.
+type Press = { dent: Dent; at: T.Vector3; push: T.Vector3; depth: number; reach: number; ball: T.Sphere }
+// How the airframe is bent: its dents, and how hard the panel is shoved at the pilot.
+type Shape = { presses: Press[]; hard: number }
 
 export function damageView(root: T.Group, body: T.Group, m: Finishes) {
-  const skins: Skin[] = []
   // Meshes the moving-parts batch drew copies of: tell it when their vertices move.
-  const view = { batches: undefined as { reshape(mesh: T.Mesh): void; repose(): void } | undefined }
-  const reshape = (mesh: T.Mesh) => view.batches?.reshape(mesh)
-  // The fixed airframe is baked into a few big meshes by paint (and a shadow-caster copy).
-  function collect() {
-    skins.length = 0
-    for (const o of body.children) {
-      if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) continue
-      const g = o.geometry as T.BufferGeometry
-      const position = g.getAttribute('position')
-      if (!(position instanceof T.BufferAttribute) || position.itemSize !== 3) continue
-      g.computeBoundingBox()
-      skins.push({
-        mesh: o,
-        position: Float32Array.from(position.array as ArrayLike<number>),
-        normal: g.getAttribute('normal') ? Float32Array.from(g.getAttribute('normal').array as ArrayLike<number>) : undefined,
-        box: g.boundingBox!.clone(),
-      })
-    }
+  const view = {
+    batches: undefined as { reshape(mesh: T.Mesh): void; copies(mesh: T.Mesh): Copy[]; repose(): void } | undefined,
   }
-  collect()
+  // The fixed airframe is baked into a few big meshes by paint (and a shadow-caster copy).
+  const skins: Skin[] = []
+  for (const o of body.children) {
+    if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) continue
+    const g = o.geometry as T.BufferGeometry
+    const position = g.getAttribute('position')
+    if (!(position instanceof T.BufferAttribute) || position.itemSize !== 3) continue
+    const rest = Float32Array.from(position.array as ArrayLike<number>), runs: Patchwork[] = [], box = new T.Box3(), v = new T.Vector3()
+    const long = g.index ? position.count : 96
+    for (let first = 0; first < position.count; first += long) {
+      const run = { first, count: Math.min(long, position.count - first), box: new T.Box3() }
+      for (let i = first; i < first + run.count; i++) run.box.expandByPoint(v.fromArray(rest, i * 3))
+      box.union(run.box)
+      runs.push(run)
+    }
+    // Room for what a crash can move, so its bounds hold however it is bent.
+    if (!g.boundingSphere) g.computeBoundingSphere()
+    g.boundingSphere!.radius += 0.7
+    skins.push({ mesh: o, position: rest, normal: g.getAttribute('normal') && Float32Array.from(g.getAttribute('normal').array as ArrayLike<number>), box, runs })
+  }
+
+  // The shadow caster is other skins laid end to end: bend those, and copy.
+  for (const caster of skins.filter((s) => !s.normal)) {
+    const { position, mesh } = caster, found: { skin: Skin; first: number }[] = []
+    let at = 0
+    while (at < position.length) {
+      const skin = skins.find((s) => s.normal && !s.mesh.geometry.index && !found.some((f) => f.skin === s) && [0, 1, 2, 3, 4, 5, s.position.length - 1].every((k) => s.position[k] === position[at + k]))
+      if (!skin) break
+      found.push({ skin, first: at / 3 })
+      at += skin.position.length
+    }
+    if (at !== position.length) continue
+    for (const { skin, first } of found) skin.shadow = { geometry: mesh.geometry, first }
+    skins.splice(skins.indexOf(caster), 1)
+  }
 
   // A crushed nose carries the propeller back with it.
   const blades = root.getObjectByName('Propeller blades')
@@ -88,199 +116,223 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   // How far a dent has moved a point of the skin as built. The skin goes in as a wide bowl, never
   // steeper than sheet can fold, and what the bowl gathers up buckles in and out across the push
   // in broad creased facets. It depends on the place alone, so parts that met still meet.
-  const centre = new T.Vector3(),
-    push = new T.Vector3(),
-    v = new T.Vector3(),
+  const v = new T.Vector3(),
     a = new T.Vector3(),
-    b = new T.Vector3(),
-    c = new T.Vector3()
-  const spread = (d: Dent, depth: number) => Math.max(d.radius, 1.7 * depth)
+    b = new T.Vector3()
   const crease = (t: number) => Math.asin(Math.sin(t)) / (Math.PI / 2)
-  // The welded cage round the seats gives far less than the sheet and cloth outside it, and what is
-  // bolted to the panel moves with the panel alone.
+  // The welded cage round the seats gives far less than the sheet and cloth outside it, and the dash
+  // goes with the panel.
   const cage = new T.Box3(new T.Vector3(-0.42, -0.4, -0.95), new T.Vector3(0.42, 1.08, 1))
   const give = (x: number, y: number, z: number) => {
-    const out = Math.hypot(Math.max(0, Math.abs(x) - cage.max.x), Math.max(0, cage.min.y - y, y - cage.max.y), Math.max(0, cage.min.z - z, z - cage.max.z))
-    return out > 0.5 ? 1 : (0.3 + 0.7 * smooth(0, 0.5, out)) * (1 - fascia(x, y, z))
+    const dx = Math.max(0, Math.abs(x) - cage.max.x), dy = Math.max(0, cage.min.y - y, y - cage.max.y), dz = Math.max(0, cage.min.z - z, z - cage.max.z)
+    const out = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    return out > 0.5 ? 1 : (0.3 + 0.7 * smooth(0, 0.5, out)) * (1 - dash(x, y, z))
   }
-  function crush(x: number, y: number, z: number, reach: number, depth: number, sign: number, out: T.Vector3) {
-    const rx = x - centre.x, ry = y - centre.y, rz = z - centre.z
-    const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
-    if (depth <= 0 || q >= 1) return
-    const share = give(x, y, z), w = share * (1 - q) ** 2
-    const along = rx * push.x + ry * push.y + rz * push.z
-    const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
-    const folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
-    const buckle = Math.min(0.055, 0.3 * depth) * share * (1 - q) * (folds - 0.3)
-    const aside = (sign * buckle) / (Math.hypot(sx, sy, sz) + 0.1)
-    const inward = sign * depth * w
-    out.x += push.x * inward + sx * aside
-    out.y += push.y * inward + sy * aside
-    out.z += push.z * inward + sz * aside
-  }
-  // Deepen one dent from `was` to its depth now, creasing the triangles it moves to their own faces.
-  function press(d: Dent, was: number) {
-    toModel(d.at, centre)
-    toModel(d.dir, push).normalize()
-    const before = spread(d, was), after = spread(d, d.depth)
-    const sphere = new T.Sphere(centre, after)
-    if (hub) {
-      crush(hubRest.x, hubRest.y, hubRest.z, after, d.depth, 1, hub.position)
-      crush(hubRest.x, hubRest.y, hubRest.z, before, was, -1, hub.position)
-    }
-    for (const s of skins) {
-      if (!s.box.intersectsSphere(sphere)) continue
-      const g = s.mesh.geometry as T.BufferGeometry
-      const pos = g.getAttribute('position') as T.BufferAttribute
-      const arr = pos.array as Float32Array, rest = s.position
-      const normals = g.getAttribute('normal') as T.BufferAttribute | undefined
-      const moved = new Set<number>()
-      for (let i = 0; i < pos.count; i++) {
-        const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2]
-        if ((x - centre.x) ** 2 + (y - centre.y) ** 2 + (z - centre.z) ** 2 >= after * after) continue
-        v.set(0, 0, 0)
-        crush(x, y, z, after, d.depth, 1, v)
-        crush(x, y, z, before, was, -1, v)
-        arr[i * 3] += v.x
-        arr[i * 3 + 1] += v.y
-        arr[i * 3 + 2] += v.z
-        moved.add(i - (i % 3))
+  function crush(presses: Press[], x: number, y: number, z: number, out: T.Vector3) {
+    let share = -1, folds = 0
+    for (const { at, push, depth, reach } of presses) {
+      const rx = x - at.x, ry = y - at.y, rz = z - at.z
+      const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
+      if (depth <= 0 || q >= 1) continue
+      if (share < 0) {
+        share = give(x, y, z)
+        folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
       }
-      if (!moved.size) continue
-      pos.needsUpdate = true
-      if (normals && !g.index)
-        for (const t of moved) {
-          a.fromArray(arr, t * 3)
-          b.fromArray(arr, t * 3 + 3)
-          c.fromArray(arr, t * 3 + 6)
-          v.subVectors(b, a).cross(c.sub(a)).normalize()
-          // What was carried along whole keeps its own smooth shading.
-          a.fromArray(rest, t * 3)
-          b.fromArray(rest, t * 3 + 3).sub(a)
-          c.fromArray(rest, t * 3 + 6).sub(a)
-          if (v.dot(b.cross(c).normalize()) > 0.985) continue
-          for (let j = 0; j < 3; j++) normals.setXYZ(t + j, v.x, v.y, v.z)
-        }
-      if (normals) normals.needsUpdate = true
-      g.computeBoundingSphere()
-      reshape(s.mesh)
+      const along = rx * push.x + ry * push.y + rz * push.z
+      const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
+      const aside = (Math.min(0.055, 0.3 * depth) * share * (1 - q) * (folds - 0.3)) / (Math.sqrt(sx * sx + sy * sy + sz * sz) + 0.1)
+      const inward = depth * share * (1 - q) * (1 - q)
+      out.x += push.x * inward + sx * aside
+      out.y += push.y * inward + sy * aside
+      out.z += push.z * inward + sz * aside
     }
   }
 
-  // A nose or roof crushed hard enough shoves the instrument panel back and down at the pilot, skewed on
-  // its mounts. The dash behind it stretches between the panel and the firewall.
+  // A nose or roof crushed hard enough tears the instrument panel off its lower mounts and tips it back
+  // at the pilot in one stiff piece, clear of the stick. The dash stretches between it and the firewall.
   const seat = new T.Vector3(0, 0.449, -0.565), lean = 0.39
-  function fascia(x: number, y: number, z: number) {
+  // How much of the panel's own shove the dash and what stands on it take, down to nothing at the firewall.
+  function dash(x: number, y: number, z: number) {
+    if (z > -0.4 || z < -0.95 || y < 0.3 || y > 0.8 || Math.abs(x) > 0.3925) return 0
     const ry = y - seat.y, rz = z - seat.z
     const up = ry * Math.cos(lean) - rz * Math.sin(lean), off = ry * Math.sin(lean) + rz * Math.cos(lean)
-    return smooth(0.397, 0.386, Math.abs(x)) * smooth(-0.3, -0.21, up) * smooth(0.44, 0.33, up) * smooth(-0.32, -0.05, off) * smooth(0.15, 0.08, off)
+    return off > 0.02 || up < -0.075 || up > 0.3 ? 0 : clamp((off + 0.332) / 0.332)
   }
-  let shoved = 0
-  const still = new T.Quaternion(), knocked = new T.Quaternion()
-  const skewed = (hard: number) => new T.Quaternion().setFromEuler(new T.Euler(-0.28 * hard, 0.08 * hard, 0.13 * hard))
-  const shoveTo = (hard: number, skew: T.Quaternion, x: number, y: number, z: number, out: T.Vector3) => {
+  const still = new T.Quaternion(), skew = new T.Quaternion(), tilt = new T.Euler()
+  const skewed = (hard: number) => skew.setFromEuler(tilt.set(0.2 * hard, 0.04 * hard, 0.05 * hard))
+  /** How far a place that is one with the panel moves, once `skewed` is set. */
+  const shoved = (hard: number, x: number, y: number, z: number, out: T.Vector3) => {
     out.set(x, y, z).sub(seat).applyQuaternion(skew).add(seat)
-    out.x += 0.015 * hard
-    out.y -= 0.05 * hard
-    out.z += 0.16 * hard
-    return out.sub(a.set(x, y, z)).multiplyScalar(fascia(x, y, z))
+    out.x -= x
+    out.y -= y + 0.03 * hard
+    out.z -= z - 0.1 * hard
+    return out
   }
-  const to = new T.Vector3(), from = new T.Vector3()
-  function shove(hard: number) {
-    const now = skewed(hard), was = skewed(shoved)
-    for (const s of skins) {
-      if (!s.box.intersectsBox(cage)) continue
-      const pos = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
-      const arr = pos.array as Float32Array, rest = s.position
-      let any = false
-      for (let i = 0; i < rest.length; i += 3) {
-        const x = rest[i], y = rest[i + 1], z = rest[i + 2]
-        if (z > -0.2 || z < -1 || y < 0.1 || y > 1 || Math.abs(x) > 0.397 || fascia(x, y, z) <= 0) continue
-        shoveTo(hard, now, x, y, z, to).sub(shoveTo(shoved, was, x, y, z, from))
-        arr[i] += to.x
-        arr[i + 1] += to.y
-        arr[i + 2] += to.z
-        any = true
-      }
-      if (!any) continue
-      pos.needsUpdate = true
-      s.mesh.geometry.computeBoundingSphere()
-      reshape(s.mesh)
-    }
-    shoved = hard
+  const to = new T.Vector3()
+  /** How far the fixed airframe and what stands on it moves at a place. */
+  function moved({ presses, hard }: Shape, x: number, y: number, z: number, out: T.Vector3) {
+    crush(presses, x, y, z, out.set(0, 0, 0))
+    const w = hard ? dash(x, y, z) : 0
+    if (w) out.addScaledVector(shoved(hard, x, y, z, to), w)
+    return out
   }
-  // Needles, switches, levers and what hangs or is clamped in the cabin go where the cabin round them
-  // went. The fittings are posed every frame, so each stands in a frame of its own that moves. The rest,
-  // clamped on over the airplane, are knocked loose as well.
-  const carriers = new Map<T.Object3D, { frame: T.Object3D; at: T.Vector3; loose: boolean }>()
-  function carry(d: State) {
-    root.updateWorldMatrix(true, true)
-    const box = new T.Box3()
-    const add = (o: T.Object3D, loose: boolean) => {
-      if (carriers.has(o)) return
-      const at = o.position.clone()
-      if (!box.setFromObject(o).isEmpty()) root.worldToLocal(box.getCenter(at))
-      if (!cage.containsPoint(at) || at.z > 0.7) return
-      let frame = o
-      if (!loose) {
-        frame = new T.Group()
-        frame.name = 'Damage: shoved'
-        root.add(frame)
-        frame.add(o)
+
+  const shaped = (d: State): Shape => ({
+    presses: d.dents.map((dent) => {
+      const at = toModel(dent.at), reach = Math.max(dent.radius, 1.7 * dent.depth)
+      return { dent, at, push: toModel(dent.dir).normalize(), depth: dent.depth, reach, ball: new T.Sphere(at, reach) }
+    }),
+    hard: Math.round(20 * Math.max(smooth(0.5, 1.35, d.crush.nose), 0.5 * smooth(0.2, 0.6, d.crush.top))) / 20,
+  })
+  let shape: Shape = { presses: [], hard: 0 }
+  /** The dents that are not the same in both, as wide as either has them. */
+  function changes(was: Shape, now: Shape) {
+    const out: T.Sphere[] = []
+    for (const [from, others] of [[was, now], [now, was]])
+      for (const p of from.presses) {
+        const other = others.presses.find((q) => q.dent === p.dent)
+        if (Math.abs(p.depth - (other?.depth ?? 0)) > 0.002) out.push(p.ball)
       }
-      carriers.set(o, { frame, at, loose })
+    return out
+  }
+  /** The way a triangle faces. */
+  function across(p: Float32Array, i: number, out: T.Vector3) {
+    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
+    const wx = p[i + 6] - p[i], wy = p[i + 7] - p[i + 1], wz = p[i + 8] - p[i + 2]
+    return out.set(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx).normalize()
+  }
+  // Bend the airframe from `shape` to another, a few triangles at a time: a crash reaches tens of
+  // thousands, and the frame it happens in must not wait. Nothing is sent to be drawn until every one is ready.
+  function* bending(next: Shape, spheres: T.Sphere[]) {
+    const reshove = next.hard !== shape.hard, front = new T.Box3(new T.Vector3(-0.3925, 0.3, -0.95), new T.Vector3(0.3925, 0.8, -0.4))
+    const bentRuns: { attribute: T.BufferAttribute; first: number; count: number }[] = []
+    for (const skin of skins) {
+      if (!spheres.some((s) => skin.box.intersectsSphere(s)) && !(reshove && skin.box.intersectsBox(front))) continue
+      const creased = skin.normal && !skin.mesh.geometry.index
+      // The mesh itself is written too when only its batch is drawn: tears are laid on it.
+      const copies: Copy[] = [{ geometry: skin.mesh.geometry, first: 0 }, ...(skin.shadow ? [skin.shadow] : []), ...(view.batches?.copies(skin.mesh) ?? [])]
+      for (const run of skin.runs) {
+        if (!spheres.some((s) => run.box.intersectsSphere(s)) && !(reshove && run.box.intersectsBox(front))) continue
+        const from = run.first * 3, end = from + run.count * 3
+        skewed(next.hard)
+        const rest = skin.position, position = rest.slice(from, end), normal = creased ? skin.normal!.slice(from, end) : undefined
+        const near: Shape = { presses: next.presses.filter((p) => run.box.intersectsSphere(p.ball)), hard: next.hard }
+        const bent = near.presses.length > 0 || (next.hard > 0 && run.box.intersectsBox(front))
+        for (let i = 0; bent && i < position.length; i += 3) {
+          const x = position[i], y = position[i + 1], z = position[i + 2]
+          // Triangles that share a corner mostly follow each other.
+          const back = Math.max(0, i - 27)
+          let k = i - 3
+          while (k >= back && (rest[from + k] !== x || rest[from + k + 1] !== y || rest[from + k + 2] !== z)) k -= 3
+          if (k >= back) {
+            position[i] = position[k]
+            position[i + 1] = position[k + 1]
+            position[i + 2] = position[k + 2]
+          } else {
+            moved(near, x, y, z, v)
+            position[i] = x + v.x
+            position[i + 1] = y + v.y
+            position[i + 2] = z + v.z
+          }
+        }
+        // Bent triangles crease to their own faces. What was carried along whole keeps its smooth shading.
+        if (normal && bent)
+          for (let t = 0; t < position.length; t += 9) {
+            const now = across(position, t, a), built = across(rest, from + t, b)
+            if (now.dot(built) <= 0.985)
+              for (let j = t; j < t + 9; j += 3) {
+                normal[j] = now.x
+                normal[j + 1] = now.y
+                normal[j + 2] = now.z
+              }
+          }
+        for (const { geometry, first } of copies)
+          for (const [name, values] of [['position', position], ['normal', normal]] as const) {
+            const attribute = values && (geometry.getAttribute(name) as T.BufferAttribute | undefined)
+            if (!attribute) continue
+            attribute.array.set(values, (first + run.first) * 3)
+            if (geometry !== skin.mesh.geometry || skin.mesh.parent) bentRuns.push({ attribute, first: (first + run.first) * 3, count: values.length })
+          }
+        yield
+      }
     }
-    for (const o of [...root.children]) {
-      if (o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved') continue
-      if (o.userData.interior) add(o, false)
-      else if (o.type === 'Group' && !o.position.lengthSq())
-        for (const part of o.children) if (!box.setFromObject(part).isEmpty() && fascia(...root.worldToLocal(box.getCenter(from)).toArray()) > 0.3) add(part, true)
+    for (const { attribute, first, count } of bentRuns) {
+      attribute.addUpdateRange(first, count)
+      attribute.needsUpdate = true
     }
-    const skew = skewed(shoved)
-    for (const { frame, at, loose } of carriers.values()) {
-      const w = fascia(at.x, at.y, at.z)
-      frame.quaternion.slerpQuaternions(still, skew, w)
-      if (loose) frame.quaternion.multiply(knocked.setFromEuler(new T.Euler(0.12 * shoved * w, -0.16 * shoved * w, 0.42 * shoved * w)))
+    shape = next
+    carry()
+  }
+
+  // Needles, switches, levers and what hangs in the cabin go where the cabin round them went. They are
+  // posed every frame, so each then stands in a frame of its own that moves. The GPS is clamped to the
+  // panel's edge: it goes with the panel and slips round on its clamp.
+  const grip = new T.Vector3(-0.322, 0.5, -0.565)
+  type Fitting = { part: T.Object3D; frame?: T.Object3D; at: T.Vector3; on: 'cabin' | 'panel' | 'clamp' }
+  const fittings: Fitting[] = [], measured = new WeakSet<T.Object3D>(), box = new T.Box3(), extent = new T.Vector3()
+  // Measuring them takes a while, so it is done one at a time, long before they are needed. What is
+  // brought aboard later is found the same way.
+  function measure() {
+    for (const o of root.children) {
+      const fixed = o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved'
+      const inside = !fixed && o.userData.interior
+      const parts = inside ? [o] : fixed || o.type !== 'Group' || o.position.lengthSq() ? [] : o.children
+      for (const part of parts) {
+        if (measured.has(part)) continue
+        measured.add(part)
+        part.updateWorldMatrix(true, true)
+        const at = part.position.clone()
+        box.makeEmpty()
+        part.traverse((x) => {
+          if (!(x instanceof T.Mesh)) return
+          if (!x.geometry.boundingBox) x.geometry.computeBoundingBox()
+          box.union(whole.copy(x.geometry.boundingBox!).applyMatrix4(within.copy(root.matrixWorld).invert().multiply(x.matrixWorld)))
+        })
+        if (!box.isEmpty()) box.getCenter(at)
+        if (part.name === 'Instrument panel') fittings.push({ part, at, on: 'panel' })
+        else if (inside) cage.containsPoint(at) && at.z < 0.7 && fittings.push({ part, at, on: 'cabin' })
+        else if (box.containsPoint(grip) && box.getSize(extent).length() < 0.6) fittings.push({ part, frame: part, at: grip, on: 'clamp' })
+        return true
+      }
+    }
+    return false
+  }
+  const whole = new T.Box3(), within = new T.Matrix4(), slip = new T.Quaternion()
+  function carry() {
+    const { hard, presses } = shape
+    if (hub) {
+      hub.position.copy(hubRest)
+      crush(presses, hubRest.x, hubRest.y, hubRest.z, hub.position)
+    }
+    skewed(hard)
+    for (const f of fittings) {
+      if (!f.frame) {
+        f.frame = new T.Group()
+        f.frame.name = 'Damage: shoved'
+        root.add(f.frame)
+        f.frame.add(f.part)
+      }
+      const { frame, at, on } = f
       // Turned about its own middle, then moved with the place it stood.
-      v.set(0, 0, 0)
-      for (const dent of d.dents) {
-        toModel(dent.at, centre)
-        toModel(dent.dir, push).normalize()
-        crush(at.x, at.y, at.z, spread(dent, dent.depth), dent.depth, 1, v)
+      if (on === 'cabin') {
+        moved(shape, at.x, at.y, at.z, v)
+        frame.quaternion.slerpQuaternions(still, skew, dash(at.x, at.y, at.z))
+      } else {
+        shoved(hard, at.x, at.y, at.z, v)
+        frame.quaternion.copy(skew)
+        if (on === 'clamp') frame.quaternion.multiply(slip.setFromEuler(tilt.set(0, 0, 0.3 * hard)))
       }
-      v.add(shoveTo(shoved, skew, at.x, at.y, at.z, to))
-      if (loose) v.y -= 0.03 * shoved * w
-      frame.position.copy(at).add(v).sub(from.copy(at).applyQuaternion(frame.quaternion))
+      frame.position.copy(at).add(v).sub(to.copy(at).applyQuaternion(frame.quaternion))
     }
     // The cracked sheet stays in its bent frame.
     const corners = shield.getAttribute('position')
     for (let i = 0; i < corners.count; i++) {
       at.fromArray(sheet, i * 3)
-      v.set(0, 0, 0)
-      for (const dent of d.dents) {
-        toModel(dent.at, centre)
-        toModel(dent.dir, push).normalize()
-        crush(at.x, at.y, at.z, spread(dent, dent.depth), dent.depth, 1, v)
-      }
+      moved(shape, at.x, at.y, at.z, v)
       corners.setXYZ(i, at.x + v.x, at.y + v.y, at.z + v.z)
     }
     corners.needsUpdate = true
     view.batches?.repose()
-  }
-  function restoreSkins() {
-    shoved = 0
-    hub?.position.copy(hubRest)
-    for (const s of skins) {
-      const g = s.mesh.geometry as T.BufferGeometry
-      ;(g.getAttribute('position').array as Float32Array).set(s.position)
-      g.getAttribute('position').needsUpdate = true
-      if (s.normal && g.getAttribute('normal')) {
-        ;(g.getAttribute('normal').array as Float32Array).set(s.normal)
-        g.getAttribute('normal').needsUpdate = true
-      }
-      g.computeBoundingSphere()
-      reshape(s.mesh)
-    }
   }
 
   // The propeller: blades along ±y in its own frame, z aft. A struck blade curls back and twists
@@ -310,7 +362,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
     pos.needsUpdate = true
     bladeMesh.geometry.computeBoundingSphere()
-    reshape(bladeMesh)
+    view.batches?.reshape(bladeMesh)
   }
 
   // Torn fabric: a flap of doped linen peeled back from a dark hole, beating in the slipstream.
@@ -337,10 +389,12 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     // Each triangle's bounds on the view, its height and slope, and what places a point inside it.
     const near: number[] = [], stride = 13
     const sphere = new T.Sphere(centre, reach * 1.5 + 0.4)
-    for (const { mesh, box } of skins) {
+    // Bent skin can stand nearer than it was built.
+    if (shape.presses.length) sphere.radius += 0.5
+    for (const { mesh, box, runs } of skins) {
       if ((mesh.material as T.Material).name !== cloth || !box.intersectsSphere(sphere)) continue
       const p = mesh.geometry.getAttribute('position').array as Float32Array
-      for (let i = 0; i < p.length; i += 9) {
+      for (const run of runs) if (run.box.intersectsSphere(sphere)) for (let i = run.first * 3; i < (run.first + run.count) * 3; i += 9) {
         const au = p[i + iu], bu = p[i + 3 + iu], du = p[i + 6 + iu]
         const u0 = Math.min(au, bu, du), u1 = Math.max(au, bu, du)
         if (u0 > cu + reach || u1 < cu - reach) continue
@@ -631,9 +685,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   root.add(crack)
 
   let applied: State | undefined
-  const appliedDents = new Map<Dent, number>()
-  let time = 0,
-    pressed = -1
+  let time = 0
+  let work: ReturnType<typeof bending> | undefined
+  let late = false
   let released = false
   // Unattached tear materials share the damage view's lifetime with `shield` (which is always
   // attached under `root`), so `release(root)` cleans them up automatically on hot-swap.
@@ -660,45 +714,26 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   function update(p: Plane, dt: number) {
     const d = p.damage
     time += dt
-    // A different damage object or evicted dents (after maxDents = 40 shifts the array)
-    // redraws from the skin as built; otherwise only dents that deepened press in further.
-    let reset = d !== applied
-    if (!reset && appliedDents.size > 0) {
-      for (const dent of appliedDents.keys()) {
-        if (!d.dents.includes(dent)) {
-          reset = true
-          break
-        }
-      }
-    }
-    if (reset) {
-      const bent = appliedDents.size || shoved
-      if (bent) restoreSkins()
-      appliedDents.clear()
+    // A different damage object, as after a repair, is patched afresh.
+    if (d !== applied) {
       applied = d
       for (const patch of patches) patch.tear = undefined
-      pressed = -1
-      if (bent) carry(d)
     }
-    if (time - pressed > 0.12) {
-      const was = pressed
-      const hard = Math.round(20 * Math.max(smooth(0.5, 1.35, d.crush.nose), 0.5 * smooth(0.2, 0.6, d.crush.top))) / 20
-      if (hard !== shoved) {
-        shove(hard)
-        pressed = time
-      }
-      for (const dent of d.dents) {
-        const done = appliedDents.get(dent) ?? 0
-        if (dent.depth - done > 0.002) {
-          press(dent, done)
-          appliedDents.set(dent, dent.depth)
-          pressed = time
-        }
-      }
-      if (pressed !== was) carry(d)
+    if (!work) {
+      const next = shaped(d), spheres = changes(shape, next)
+      if (spheres.length || next.hard !== shape.hard) work = bending(next, spheres)
     }
+    // A small share of each frame.
+    const start = performance.now(), spare = 1.6
+    do
+      if (measure()) late = shape.hard > 0 || shape.presses.length > 0
+      else if (late) carry(), (late = false)
+      else if (work?.next().done) work = undefined
+      else if (!work) break
+    while (performance.now() - start < spare)
     bend(d.parts.prop)
-    mend(d.tears)
+    // Tape and torn cloth lie on the skin as it ends up.
+    if (!work) mend(d.tears)
     // The slipstream and the airspeed beat the flaps; parked, they stir in the breeze.
     const blow = clamp(p.speed / 25) + 0.4 * clamp(p.rpm / 2400)
     for (const { flap: f } of patches) {

@@ -18,11 +18,20 @@ function painted(size: number, stops: [number, string][]) {
 }
 
 // The veil a bright point throws across the eye: a small hot core that falls away quickly, then a
-// wide faint skirt. Added to the picture, it all but vanishes against a daylit sky.
-const veil = () => painted(128, [
-  [0, 'rgba(255,255,255,1)'], [0.05, 'rgba(255,255,255,0.8)'], [0.11, 'rgba(255,255,255,0.36)'], [0.2, 'rgba(255,255,255,0.15)'],
-  [0.32, 'rgba(255,255,255,0.06)'], [0.5, 'rgba(255,255,255,0.02)'], [0.72, 'rgba(255,255,255,0.005)'], [1, 'rgba(255,255,255,0)'],
-])
+// wide faint skirt that runs out to nothing without an edge. The skirt is far fainter than one step of
+// an ordinary picture, so it is held in half floats. Added to the scene, it all but vanishes by day.
+function veil() {
+  const size = 128, data = new Uint16Array(4 * size * size).fill(T.DataUtils.toHalfFloat(1))
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const r = Math.min(1, Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2))
+      data[4 * (y * size + x) + 3] = T.DataUtils.toHalfFloat((1 - r * r) ** 3 / (1 + (r / 0.085) ** 2))
+    }
+  const t = new T.DataTexture(data, size, size, T.RGBAFormat, T.HalfFloatType)
+  t.minFilter = t.magFilter = T.LinearFilter
+  t.needsUpdate = true
+  return t
+}
 // The front of a lit sealed beam: the filament's bright patch in the bowl, thinning to a warm rim.
 const bowl = () => painted(128, [
   [0, '#ffffff'], [0.3, '#fffaf0'], [0.62, '#f2dfbd'], [0.86, '#c79f6a'], [1, '#6e5030'],

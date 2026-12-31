@@ -8,6 +8,9 @@ import { lake as lakeSpot, nearest, sea, stream } from '../../tests/spots'
 import { Atmosphere } from '../weather/atmosphere'
 import { propeller } from '../sim/gear'
 import { sampleSurface } from '../surface'
+import { contact } from '../wilderness/water'
+import { particles as shotDust } from '../player/effects'
+import { scars } from './tracks/scars'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { rotation } from './engine'
@@ -713,4 +716,24 @@ it('keeps births across skipped uploads and reuses the split upload ranges after
   emit(1)
   expect(data.updateRanges).toEqual([{ start: 32, count: 16 }])
   spray.dispose()
+})
+
+it('throws crystals, not water, off a frozen lake that is shot at', () => {
+  const scene = new T.Scene(), shots = shotDust(scene)
+  const pool = scene.children.find((o) => o instanceof T.Mesh) as T.Mesh<T.InstancedBufferGeometry>
+  const at = new T.Vector3(tarn.x, contact(tarn.x, tarn.z, winter).top, tarn.z), up = new T.Vector3(0, 1, 0)
+  const kindsThrown = () => {
+    shots.update(0.02)
+    const kind = pool.geometry.getAttribute('shape')
+    return Array.from({ length: pool.geometry.instanceCount }, (_, i) => kind.getZ(i))
+  }
+  scars.season = () => winter
+  shots.impact(at, up, 'terrain')
+  const frozen = kindsThrown()
+  scars.season = undefined
+  shots.impact(at, up, 'terrain')
+  expect(frozen.length).toBeGreaterThan(5)
+  expect(frozen).not.toContain(drop)
+  expect(kindsThrown()).toContain(drop)
+  shots.dispose()
 })

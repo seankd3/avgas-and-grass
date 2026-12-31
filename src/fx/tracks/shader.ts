@@ -47,7 +47,8 @@ const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n))
 
 /**
  * One mark at one texel. `u` runs along it from its start and `v` across, in
- * metres. Only scalars, so the tests can run this same text. `seed` is its own for each mark.
+ * metres. Only scalars, so the tests can run this same text. `seed` is its own for each mark, and
+ * `east` and `south` place the point on the ground, over again every 64 m.
  */
 export const stamp = /* glsl */ `
   // A mark thinner than a texel is drawn a texel wide and fainter.
@@ -57,6 +58,7 @@ export const stamp = /* glsl */ `
   float outside = 0.;
   float hold = 1.;
   float heap = 0.;
+  float even = 1.;
   // Ground does not part along a line. It crumbles, by a few millimetres where the texels can show it.
   float close = 1.-smoothstep(.008,.03,texel);
   // Bent out of line, or the waves show as a weave.
@@ -92,17 +94,37 @@ export const stamp = /* glsl */ `
     outside = sqrt(a*a+b*b)-.13+.035*lump+.022*(1.-bite)+close*.004*crumb;
     hold = (.74+.2*smoothstep(0.,.5,u/len)+.06*bite)*(1.-.05*lump);
     wall = max(.075,texel*.75);
-  }else{
+  }else if(shape<4.5){
     // What the shovel threw aside: a lumpy heap that thins out into crumbs.
     float a = (u-len*.5)/(len*.5);
     float b = v/reach;
     float d = a*a+b*b+.2*lump;
     heap = max(0.,1.-d)*(.82+.14*lump+close*.09*crumb);
     outside = 9.;
+  }else{
+    // Torn open by metal and tube. The ground breaks where it is weak and not where the mark ends,
+    // so a pit and the furrow that leaves it tear as one, and growing longer moves nothing.
+    float ex = east*.09817477;
+    float ez = south*.09817477;
+    float bx = ex+.009*sin(ez*83.+ex*31.);
+    float bz = ez+.009*sin(ex*71.-ez*37.);
+    float broad = .5*(sin(bx*103.+bz*38.)+sin(bz*117.-bx*45.+1.7));
+    float clod = sin(bx*283.+bz*121.)*sin(bz*311.-bx*97.)+.5*sin(bx*419.-bz*233.+4.*broad);
+    float bits = (1.-smoothstep(.03,.07,texel))*sin(bx*811.+bz*367.+2.*clod)*sin(bz*739.-bx*401.+3.*broad);
+    float beyond = max(0.,max(-u,u-len));
+    float from = sqrt(beyond*beyond+v*v)/reach;
+    outside = reach*(from-.8+.24*broad+.13*clod)+.018*bits;
+    // Deepest along the middle, with clods lying where they fell back in.
+    hold = clamp(1.05-.75*from*from+.12*broad+.14*clod+.1*bits,.12,1.);
+    wall = max(.3*reach,texel*.75);
+    // The rest lies about it in lumps, thickest at the edge.
+    float thrown = smoothstep(0.,.05+.12*reach,outside)*(1.-smoothstep(.1*reach,.75*reach+.08,outside));
+    heap = thrown*max(0.,.16+.3*broad+.3*clod+.22*bits);
+    even = 0.;
   }
   float press = hold*(1.-smoothstep(-.5*wall,.5*wall,outside));
   float spread = max(.5*reach,2.*texel);
-  float lip = smoothstep(0.,.35*spread,outside)*(1.-smoothstep(.35*spread,spread,outside));
+  float lip = even*smoothstep(0.,.35*spread,outside)*(1.-smoothstep(.35*spread,spread,outside));
   float seen = press*cover*smoothstep(0.,.01,depth);
   float pressed = sqrt(press*cover*depth/${glsl(full)});
   // The rim stands in lumps too.
@@ -120,13 +142,16 @@ export const vertexShader = /* glsl */ `
   out vec2 at;
   flat out vec4 vForm, vLook;
   flat out float vSeed;
+  out vec2 vGround;
+  uniform vec2 anchor;
   void main(){
-    float pad = .1+.5*form.y+3.*ring.w;
+    float pad = .1+.5*form.y*(form.w>4.5 ? 2. : 1.)+3.*ring.w;
     at = vec2(mix(-pad,form.x+pad,corner.x),(corner.y*2.-1.)*(.5*form.y+pad));
     vForm = form;
     vLook = look;
     vSeed = fract(place.z*43.17+place.w*71.73+form.x*13.7)*6.283;
     vec2 p = place.xy+place.zw*at.x+vec2(place.w,-place.z)*at.y;
+    vGround = p+anchor;
     gl_Position = vec4((p-ring.xy)*ring.z*2.-1.,0.,1.);
   }
 `
@@ -135,12 +160,14 @@ export const fragmentShader = /* glsl */ `
   in vec2 at;
   flat in vec4 vForm, vLook;
   flat in float vSeed;
+  in vec2 vGround;
   uniform vec4 ring;
   out vec4 mark;
   void main(){
     float u = at.x, v = at.y, texel = ring.w;
     float len = vForm.x, width = vForm.y, depth = vForm.z, shape = vForm.w;
     float rim = vLook.x, snow = vLook.y, tone = vLook.z, seed = vSeed;
+    float east = vGround.x, south = vGround.y;
     ${stamp}
     // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
     if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));

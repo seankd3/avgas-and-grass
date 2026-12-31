@@ -40,7 +40,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     glslVersion: T.GLSL3,
     vertexShader,
     fragmentShader,
-    uniforms: { ring: { value: new T.Vector4() } },
+    uniforms: { ring: { value: new T.Vector4() }, /** The point the marks are counted from, within the 64 m that torn ground repeats over. */ anchor: { value: new T.Vector2() } },
     // Marks that overlap keep the deeper one instead of adding up.
     blending: T.CustomBlending,
     blendEquation: T.MaxEquation,
@@ -102,6 +102,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     // All layers share one mip chain. Rebuild it once, after the last of them.
     target.texture.mipmapsAutoUpdate = last
     material.uniforms.ring.value.set(ring.i * ring.texel - ax, ring.j * ring.texel - az, 1 / ring.width, ring.texel)
+    material.uniforms.anchor.value.set(ax - 64 * Math.floor(ax / 64), az - 64 * Math.floor(az / 64))
     renderer.setRenderTarget(target, ring.layer)
     if (wipe) renderer.clear(true, false, false)
     renderer.render(mesh, camera)
@@ -121,7 +122,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     if (cutting && above < near) for (const m of store.within(eye.x - near, eye.z - near, eye.x + near, eye.z + near)) {
       // Only a deep mark that reaches in is worth its sines.
       if (m.depth < trenched || Math.hypot(m.x - eye.x, m.z - eye.z) > near + m.length || store.remaining(m) < trenched) continue
-      const sin = Math.sin(m.heading), cos = Math.cos(m.heading), side = m.width / 2 + 0.1
+      const sin = Math.sin(m.heading), cos = Math.cos(m.heading), side = m.width * (m.shape === 'gouge' ? 1 : 0.5) + 0.1
       for (let u = 0, end = false; !end; u += 0.5) {
         end = u >= m.length
         const x = m.x + sin * Math.min(u, m.length), z = m.z + cos * Math.min(u, m.length)

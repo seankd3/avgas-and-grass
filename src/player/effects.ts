@@ -270,7 +270,7 @@ export function particles(scene: T.Scene) {
         pool.add(spot, time, normal.x * 0.8, 0.3, normal.z * 0.8, 0.9 + 0.5 * rng(), shade, 0.3, 0.04, 0.3, washDust, point.y - 9)
         return
       }
-      const hit = thrown(point.x, point.z), up = temp.copy(normal)
+      const hit = thrown(point.x, point.z, scars.season?.()), up = temp.copy(normal)
       up.y += 0.6
       up.normalize()
       if (hit.wet) {

@@ -169,10 +169,15 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
       if (!mark) continue
       // Metal and tube go in edge first, far deeper than a tyre.
       mark.depth = Math.min(deepest, mark.depth + 0.05)
-      if (fresh && p.groundSpeed + Math.abs(p.vy) > 4) store.add(x, z - 0.45, 0, 0.9, { ...mark, width: 0.5 + width, depth: mark.depth + 0.05 }, 'pad')
-      store.roll('hull ' + name, p.time, x, y, z, { ...mark, width })
+      if (fresh && p.groundSpeed + Math.abs(p.vy) > 4) {
+        // It digs in the way it was going.
+        const way = Math.atan2(p.vx, p.vz), long = 0.3 + clamp(p.groundSpeed / 25) * 0.6
+        store.add(x - Math.sin(way) * 0.2, z - Math.cos(way) * 0.2, way, long, { ...mark, width: 0.4 + width, depth: mark.depth + 0.05 }, 'gouge')
+      }
+      store.roll('hull ' + name, p.time, x, y, z, { ...mark, width }, 'gouge')
     }
   }
+  scars.season = season
   scars.press = (x, z) => {
     const y = altitude(x, z), water = contact(x, z, season(), y)
     if (water.top > water.bed || y <= 0) return
@@ -333,7 +338,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
     serialize: () => store.serialize(),
     restore: (saved: unknown) => store.restore(saved),
     dispose() {
-      scars.press = undefined
+      scars.press = scars.season = undefined
       mask?.dispose()
       mounds?.dispose()
     },

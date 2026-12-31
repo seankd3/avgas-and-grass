@@ -195,6 +195,14 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     c.y += 0.03
     return !world.intersectionWithShape(c, zeroQuat, shape, undefined, undefined, collider, undefined, (hit) => tags.get(hit.handle)?.what !== 'item')
   }
+  /** A short step toward the nearest free spot for a pilot something has closed on, the way (x, z) by choice. */
+  function wayOut(x: number, z: number, free: (x: number, z: number) => boolean) {
+    const heading = Math.atan2(z, x)
+    for (let far = 0.05; far < 0.45; far += 0.05) for (let i = 0; i < 16; i++) {
+      const a = heading + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8), c = Math.cos(a), s = Math.sin(a)
+      if (free(c * far, s * far)) return [c * 0.03, s * 0.03] as const
+    }
+  }
   const centerOf = (f: T.Vector3, h = height) => ({ x: f.x, y: f.y + h / 2, z: f.z })
   function place(f: T.Vector3) {
     feet.copy(f)
@@ -265,7 +273,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
           // Failing that, along the wall, or a hair back out of what it has been pressed into.
           const free = (x: number, z: number) => clear(probePos.set(feet.x + x, feet.y, feet.z + z), height)
           const step = free(desired.x, desired.z) ? [desired.x, desired.z] as const
-            : slide(desired.x, desired.z, free) ?? slide(-desired.x, -desired.z, free)
+            : slide(desired.x, desired.z, free) ?? slide(-desired.x, -desired.z, free) ?? wayOut(desired.x, desired.z, free)
           if (step) {
             out.set(step[0], Math.max(0, m.y), step[1])
             stalls = 2 // and again next step, if it is still wedged

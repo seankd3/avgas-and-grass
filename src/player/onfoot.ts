@@ -1502,6 +1502,16 @@ export async function onFoot(d: Deps) {
     euler.setFromQuaternion(q, 'YXZ')
     yaw = -euler.y
     pitch = euler.x
+    // The airplane may have come down meanwhile: stoop under it, or get out from there.
+    phys.syncPlane(true)
+    phys.step(walkStep)
+    if (phys.clear(phys.feet, phys.height)) return
+    const at = outsidePose(new T.Vector3())
+    phys.resize(crouched ? body.crouching : body.standing)
+    if (at.distanceTo(phys.feet) > 0.2) {
+      eye = phys.height - body.eye
+      stand(at)
+    }
   }
   function skipTransition() {
     const tr = transition!

@@ -5,7 +5,7 @@ import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cragginess } from './tideline'
 import { cells, row } from '../patch'
 import { deepWater, inletAt } from '../../sim/ice'
-import { apron, bank, clamp, falls, ice, smooth } from '../../land'
+import { apron, bank, clamp, ice, smooth } from '../../land'
 import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, waterBeside, waterOver, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
@@ -76,16 +76,6 @@ export function surfaceCurrent(
   const [vx, vz] = drift(x, z, depth)
   const gain = rapidGain(bedFall(x, z, vx, vz, surface))
   return [vx * gain, vz * gain]
-}
-
-/** Whether a place lies on the rock behind a waterfall. Only the falling sheet (cascades.ts) draws water there. */
-function behindFall(x: number, y: number, z: number) {
-  return falls.some(f => {
-    const dx = x - f.lip.x, dz = z - f.lip.z
-    if (Math.abs(dx) + Math.abs(dz) > 120 || y < f.y + 1.5) return false
-    const c = Math.cos(f.heading), s = Math.sin(f.heading), out = dz * c - dx * s
-    return out > -1.5 && out < f.reach + 12 && Math.abs(dx * c + dz * s) < f.width / 2 + 14 + 0.12 * f.rise
-  })
 }
 
 export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
@@ -211,7 +201,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     return gaps![i]
   }
   // The sea lays its own shore. The river's fades out above it, before the last triangle that carries it.
-  const overTide = (y: number) => smooth(1, 3.5, y)
+  const overTide = (x: number, y: number, z: number) => Math.max(smooth(1, 3.5, y), smooth(1, 1.4, y) * smooth(30, 60, bank(x, z)))
   function bankside(i: number) {
     let index = strip.get(i)
     if (index === undefined) {
@@ -221,7 +211,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       const bare = land ? smooth(.25, .7, land.scree) * (1 - .8 * land.canopy) : 0
       // Neither stones nor sand lie on a wall.
       const rise = Math.hypot(surface(x + 2, z) - surface(x - 2, z), surface(x, z + 2) - surface(x, z - 2)) / 4
-      const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise)) * overTide(positions[3 * i + 1])
+      const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise)) * overTide(x, positions[3 * i + 1], z)
       position.push(x, positions[3 * i + 1], z)
       response.push(0, 1)
       lane.push(1001, 0)
@@ -262,8 +252,6 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     if (gaps && Math.max(ya, yb, yc) > 1 && low > 0 && Math.min(gap(a), gap(b), gap(c)) < bankWidth && (Math.max(gap(a), gap(b), gap(c)) > 0 || Math.min(raised![a], raised![b], raised![c]) < .5))
       shore.push(bankside(a), bankside(b), bankside(c))
     if (stream && low > 0) {
-      const middle = (axis: number) => (positions[3 * a + axis] + positions[3 * b + axis] + positions[3 * c + axis]) / 3
-      if (behindFall(middle(0), middle(1), middle(2))) return
       waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }

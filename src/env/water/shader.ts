@@ -726,7 +726,7 @@ export const fragmentShader = /* glsl */ `
           exposed = exposedStone(depth,relief.y,tone,wash,dist);
           cobble = coatStone(stone,relief,view,1.);
         }
-        vec3 nearBed = mix(stone*.74,sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
+        vec3 nearBed = mix(stone*mix(.74,1.,creek),sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
                      * mix(1., caustic, 1. - .55*settle);
         bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
       }

@@ -152,6 +152,7 @@ export class Region {
     this.settleStreams(first)
     const corner = row * (half - 1) * wide + col * (half - 1), planes = 3 * count
     unwring(bytes, planes, half, (x, z, d) => { this.shore[corner + z * wide + x] = d })
+    this.openMouths(first, corner)
     for (let z = 0; z < half; z++) {
       const i = corner + z * wide
       const plane = (p: number) => bytes.subarray(planes + p * few + z * half, planes + p * few + (z + 1) * half)
@@ -200,6 +201,36 @@ export class Region {
       nodes.forEach((i, k) => { head[i] = Math.round(next[k]) })
     }
     lower()
+  }
+
+  /**
+   * Beaches reach out past the sea of the survey (seaWander). Where a stream ran into it, let the
+   * stream run on over the sand, or it would end a stone's throw short of the water.
+   */
+  private openMouths(first: number, corner: number) {
+    const { shore, water, head } = this
+    const out = (x: number, z: number) => {
+      const i = corner + (z >> 1) * wide + (x >> 1), dx = x & 1, dz = (z & 1) * wide
+      return shore[i] + shore[i + dx] + shore[i + dz] + shore[i + dz + dx]
+    }
+    const mouths: [number, number][] = []
+    for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++)
+      if (channel(water[i]) && (water[i - 1] === 255 || water[i + 1] === 255 || water[i - width] === 255 || water[i + width] === 255)) mouths.push([x, z])
+    for (let [x, z] of mouths) for (let run = 0; run < 3; run++) {
+      let next: [number, number] | undefined, low = Infinity
+      for (let j = Math.max(0, z - 1); j <= Math.min(side - 1, z + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(side - 1, x + 1); i++)
+        if (water[first + j * width + i] === 255 && out(i, j) < low) {
+          low = out(i, j)
+          next = [i, j]
+        }
+      if (!next || low < -1200) break
+      ;[x, z] = next
+      const i = first + z * width + x, near = (n: number) => Math.min(blocks - 1, Math.floor(n / block))
+      const at = near(Math.floor(i / width)) * blocks + near(i % width)
+      water[i] = 224
+      head[i] = 2
+      this.freshwater[at] = Math.max(this.freshwater[at], depth(224))
+    }
   }
 
   /** Open water, far from any land. */

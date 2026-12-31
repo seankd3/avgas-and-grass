@@ -1,4 +1,4 @@
-import { altitude } from '../../land'
+import { altitude, falls } from '../../land'
 import { chartHasLake, freshwaterKind, hasFreshwater, landAt, shoreCover, shoreGap, signedInland, surveyStep, surveyWidth } from '../../worldsim'
 import { cells, row } from '../patch'
 
@@ -74,14 +74,26 @@ function streamTop(x: number, z: number) {
   return all ? 0.1 * sum / all : undefined
 }
 
+/** Under a waterfall only the falling sheet draws water (cascades.ts). The pool stays level up to the rock behind it. */
+function poolTop(x: number, z: number) {
+  for (const f of falls) {
+    const dx = x - f.lip.x, dz = z - f.lip.z
+    if (Math.abs(dx) + Math.abs(dz) > 120) continue
+    const c = Math.cos(f.heading), s = Math.sin(f.heading), out = dz * c - dx * s
+    if (out > -1.5 && out < f.reach + 12 && Math.abs(dx * c + dz * s) < f.width / 2 + 14 + 0.12 * f.rise) return f.y + 0.2
+  }
+  return Infinity
+}
+
 /**
  * Where the water stands over ground of a height, and how deep it is there. Rock that rises
  * out of a stream stands dry: the water keeps its level and ends on it, and never climbs it.
  */
 export function waterOver(x: number, z: number, ground: number, depth: number): [top: number, depth: number] {
-  const level = streamTop(x, z)
-  if (level === undefined || ground + depth <= level) return [ground + depth, depth]
-  return [level, level - ground]
+  const nodes = streamTop(x, z)
+  // Down on the beach the sand is laid over the bed of the survey, and the stream runs over the sand.
+  const level = Math.min(poolTop(x, z), nodes === undefined ? Infinity : Math.max(nodes, 0.05 + depth))
+  return ground + depth <= level ? [ground + depth, depth] : [level, level - ground]
 }
 
 /**

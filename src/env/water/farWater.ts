@@ -79,6 +79,6 @@ export const farWaterSky = /* glsl */ `
     vec3 away = vec3(look.x,max(-look.y,.02),look.z);
     float edge = 1.-away.y, mirror = .021+.979*edge*edge*edge*edge*edge;
     vec3 above = mix(skyScatter(normalize(away))*gain,wxLight*wxAirColor(0.),wxHaze.w)*lightResponse.x;
-    outgoingLight = mix(outgoingLight,above*mix(.6,1.,smoothstep(.03,.2,away.y)),waterFar*mirror);
+    outgoingLight = mix(outgoingLight,above*mix(.5,1.,smoothstep(.03,.25,away.y)),waterFar*mirror);
   }
 `

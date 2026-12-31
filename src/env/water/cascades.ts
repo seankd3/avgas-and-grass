@@ -269,6 +269,9 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         vec4 fibres=texture2D(field,vec2((strand+1.8*air*(streak-.5))/8.6-form.z,phase*.36));
         float grain=fibres.b;
         float lace=mix(1.,smoothstep(.34,.68,.62*streak+.38*grain),rope*air);
+        // Falling water comes apart into comets a hand wide, each drawn out by its
+        // speed, with the dark of the rock between them.
+        float comet=smoothstep(.27,.73,texture2D(field,vec2((strand+.9*(fibres.r-.5))/2.3+form.z,phase*1.25)).b);
         // The rope stays dense for its first tens of metres, then breaks
         // into comets and translucent veils that spread to the mesh edge.
         float frays=smoothstep(14.,80.,d);
@@ -287,6 +290,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         // A sheet of spray has no thickness. Seen along itself it thins to nothing,
         // where its folds would show as a flat pale board.
         body*=mix(1.,smoothstep(.06,.62,abs(dot(n,normalize(cameraPosition-world)))),rope*air);
+        body=mix(body,smoothstep(.12,.80,body+.62*(comet-.5)),air*(.4+.6*fall));
         float rapid=(1.-smoothstep(.79,.94,n.y))*(1.-smoothstep(-20.,0.,d));
         body*=mix(1.,(.46+.54*threads)*(1.-smoothstep(.36,.95,side+.61*(grain-.5))),rapid);
         float quick=smoothstep(-34.,0.,d);
@@ -299,7 +303,8 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float bubbles=sheet*ribs*(.48+.38*fall);
         float aerated=clamp(.62+.43*threads+.25*(grain-.5),0.,1.);
         white=mix(white,aerated,bubbles);
-        vec3 albedo=mix(vec3(.05,.1,.11),vec3(.64,.68,.69),white);
+        // Each strand shades the ones behind it.
+        vec3 albedo=mix(vec3(.05,.1,.11),vec3(.60,.65,.67),white)*mix(1.,.44+.52*comet+.2*grain,air);
         n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*(air+rapid));
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);

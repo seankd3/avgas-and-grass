@@ -773,7 +773,7 @@ export function terrain(
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
-                  waterFar = open*(1.-frozenWater)*(1.-broken);
+                  waterFar = open*(1.-frozenWater)*(1.-broken)*mix(.55,1.,lake);
                   pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.

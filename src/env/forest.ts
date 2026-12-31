@@ -142,8 +142,8 @@ export function crownsMaterial(
       float id=floor(instanceColor.r);
       float w=instanceMatrix[0].x, h=instanceMatrix[1].y;
       float reach=min(${crownRange}.,${farBase}.+h*${metresPerHeight}.);
-      // Trees leave one by one, not as a front.
-      reach*=.84+.16*fract(instanceColor.g*17.31+instanceColor.b*29.7);
+      // Trees leave one by one over a third of the way, not as a front.
+      reach*=.64+.36*fract(instanceColor.g*17.31+instanceColor.b*29.7);
       bool spray=normal.y<.5;
       if(dist<=${nearStart}. || dist>=reach || (spray && (dist>=168. || id>=14.))) {
         gl_Position=vec4(2.,2.,2.,1.);

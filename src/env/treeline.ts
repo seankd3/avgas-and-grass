@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { altitude, bank, random } from '../land'
-import { ecology, hardwoods, lastTree, steepest } from './ecology'
+import { ecology, hardwoods, huddle, lastTree, steepest, stocking } from './ecology'
 import { crownSampling } from './crowns'
 import { canopyLift, distantCrown, groveGround, groveSite } from './flora/distantMix'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
@@ -63,9 +63,9 @@ export function treelineMaterial() {
     shader.uniforms.groveRelief = { value: relief }
     shader.uniforms.groveViewport = groveViewport
     const vars = `
-      varying float visibility, elevation, mirrorX, tone, lod, bankSlope, exposure;
+      varying float visibility, elevation, mirrorX, lod, bankSlope, exposure;
       varying vec2 cell, upright, upperAxis;
-      varying vec3 lit, upperLight;
+      varying vec3 lit, upperLight, tone;
     `
     shader.vertexShader =
       vars + canopyLift + groveGround + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
@@ -73,10 +73,10 @@ export function treelineMaterial() {
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           float d=distance(position,cameraPosition);
-          // The single trees of a stand leave by their height (forest.ts), and
-          // its groves come in just before they do.
-          float reach=min(${crownRange}.,280.+88.*tree.y);
-          visibility=smoothstep(max(650.,.62*reach),max(950.,.9*reach),d)*(1.-smoothstep(3700.,${groveFar}.,d));
+          // The single trees of a stand leave by their height (forest.ts), each at
+          // its own distance. Groves come in among them, spread as widely.
+          float reach=min(${crownRange}.,280.+88.*tree.y)*(.72+.28*fract(tree.x*31.7));
+          visibility=smoothstep(max(480.,.62*reach),max(700.,.88*reach),d)*(1.-smoothstep(3700.,${groveFar}.,d));
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;
@@ -85,7 +85,8 @@ export function treelineMaterial() {
           float vigour,cover,brush;
           vec2 grade;
           groveGround(tree.x,vigour,grade,cover,brush);
-          tone=.84+.33*vigour;
+          // Hardwoods go by the season instead, as crownHue has it (transmission.ts).
+          tone=id>=8. && id<12. ? vec3(mix(.72,1.14,vigour),mix(1.04,.96,vigour),1.) : vec3(.84+.33*vigour);
           mirrorX=fract(tree.x*13.)<.5 ? -1. : 1.;
           vec3 eye=(cameraPosition-position)/max(d,.001);
           // Choose adjacent projections. The uppermost view faces north
@@ -153,8 +154,8 @@ export function treelineMaterial() {
         // Interlocked lower boughs see blue skylight. Exposed leaders
         // and the crowns facing the sun retain the warm direct beam.
         // Kept low, for no hill casts its shadow on them.
-        vec3 ambient=mix(vec3(.30,.38,.46),vec3(.58,.64,.66),shape.w);
-        vec3 light=ambient+direct*vec3(1.30,1.09,.76)*(.42+.78*shape.z);
+        vec3 ambient=mix(vec3(.25,.31,.34),vec3(.50,.55,.53),shape.w);
+        vec3 light=ambient+direct*vec3(1.72,1.44,.92)*(.42+.78*shape.z);
         diffuseColor.rgb*=tone*shape.w*light;
       `)
   }
@@ -176,18 +177,19 @@ export function treeline() {
   }
 }
 
-const across = 28
+const across = 34
 export const groveLimit = across * across
 
-// One grove is about as many trees as the near forest grows on 37 m square,
+// One grove is about as many trees as the near forest grows on 30 m square,
 // so the share of sites that carry one is simply the cover of the wood.
 function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
   const rng = random(Math.imul(x, 174337) ^ Math.imul(z, 751813) ^ 531)
   const step = 1024 / across
   for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) {
-    const u = x + (i + .05 + .9 * rng()) * step, v = z + (j + .05 + .9 * rng()) * step
+    const roomX = x + (i + .05 + .9 * rng()) * step, roomZ = z + (j + .05 + .9 * rng()) * step
     const chance = rng(), roll = rng(), variant = rng(), size = rng()
-    const y = altitude(u, v)
+    const level = altitude(roomX, roomZ), [u, v] = huddle(roomX, roomZ, level)
+    const y = u === roomX && v === roomZ ? level : altitude(u, v)
     if (y < 2.4 || y > lastTree) continue
     const shore = bank(u, v)
     if (shore < 8) continue
@@ -196,7 +198,7 @@ function appendGroves(x: number, z: number, roots: number[], trees: number[]) {
     const slope = Math.max(Math.abs(south), Math.abs(east))
     if (slope > steepest) continue
     const stand = ecology(u, v, y, shore, slope, south)
-    if (chance >= stand.canopy * (1 - stand.burn)) continue
+    if (chance >= stocking(u, v, y, slope, stand.canopy) * (1 - stand.burn)) continue
     // A third of the crowns in a mixed grove are gold, and all of them in a pure
     // one. Split the two so that together they show the share the near trees have.
     const gold = hardwoods(stand)

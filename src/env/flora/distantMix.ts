@@ -1,12 +1,13 @@
 import { clamp, noise, smooth } from '../../land'
 import { species } from '../boughs'
-import { hardwoods, type Ecology } from '../ecology'
+import { hardwoods, turning, type Ecology } from '../ecology'
 
-// The distant ground mesh rises into the continuous canopy. A projected
-// stand must emerge from that same surface as individual trees fade.
+// The distant ground mesh rises into the canopy. A projected stand must
+// emerge from that same surface as individual trees fade. The ground stays low
+// among the stands, so their spires show, and takes over their height as they go.
 export const canopyLift = /* glsl */ `
   float canopyLift(float range, float cover, float speciesMix){
-    return smoothstep(1300.,2150.,range)*cover*(11.+8.*min(0.,speciesMix));
+    return smoothstep(1300.,2150.,range)*cover*(4.+7.*smoothstep(3300.,4800.,range))*(1.+.73*min(0.,speciesMix));
   }
 `
 
@@ -59,6 +60,6 @@ export function distantCrown(site: Ecology, x: number, z: number, roll: number, 
     (0.82 + 0.36 * young) *
     (1 - 0.34 * exposed)
   const id = kind.start + Math.floor(variant * kind.count)
-  // The fraction carries the vigour for the tint. It stays below one.
-  return [id + young * 0.98, h] as const
+  // The fraction carries the vigour for the tint, or how far the leaves have turned. It stays below one.
+  return [id + (leaf ? turning(x, z) : young) * 0.98, h] as const
 }

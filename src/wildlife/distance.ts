@@ -10,7 +10,7 @@ export const silhouette = (kind: Bird) => plumage(kind, false)
 export function batch(parent: T.Object3D, s: Bird, limit: number, geometry: T.BufferGeometry) {
   const phase = new T.InstancedBufferAttribute(new Float32Array(limit * 2), 2).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('phase', phase)
-  const material = new T.MeshPhongMaterial({ vertexColors: true, specular: 0x1c1f24, shininess: 22 })
+  const material = new T.MeshPhongMaterial({ vertexColors: true, ...(s === 'raven' ? { specular: 0x4a5160, shininess: 34 } : { specular: 0x1c1f24, shininess: 22 }) })
   // Visibility compacts these batches every frame. A slot is not an animal ID.
   const history = temporalAA ? previousPoses(geometry, limit) : undefined
   if (history) temporalSurface(material, { previousPosition: '(priorPose * vec4(priorVertex,1.)).xyz' })

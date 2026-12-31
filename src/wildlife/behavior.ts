@@ -18,7 +18,7 @@ export const stature = {
   raven: 0.2,
 }
 /** The same measure for every bird. The span is about seven times it. */
-export const wingUnit: Record<Bird, number> = { eagle: stature.eagle, raven: stature.raven, gull: 0.2, duck: 0.135, goose: 0.225, swan: 0.32, crane: 0.29 }
+export const wingUnit: Record<Bird, number> = { eagle: stature.eagle, raven: stature.raven, gull: 0.2, duck: 0.135, hen: 0.128, goose: 0.225, swan: 0.32, crane: 0.29 }
 const run = { bear: 12, moose: 13, caribou: 15, sheep: 10, fox: 9, eagle: 17, raven: 12 }
 
 export class Behavior {

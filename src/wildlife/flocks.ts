@@ -27,8 +27,9 @@ type Bird = {
   nerve: number
   scale: number
 }
+type Kind = Exclude<Fowl, 'hen'>
 type Flock = {
-  kind: Fowl
+  kind: Kind
   birds: Bird[]
   /** Where the leader is, and how high above the ground it means to fly. */
   x: number; y: number; z: number; course: number; high: number
@@ -42,15 +43,15 @@ type Flock = {
 }
 type Land = { altitude: (x: number, z: number) => number; season?: () => Season }
 
-const cell = 640, reach = 2, pace: Record<Fowl, number> = { gull: 9.5, duck: 19, goose: 16, swan: 18, crane: 14.5 }
+const cell = 640, reach = 2, pace: Record<Kind, number> = { gull: 9.5, duck: 19, goose: 16, swan: 18, crane: 14.5 }
 /** Wingbeats a second. Bigger birds beat slower. */
-const beats: Record<Fowl, number> = { gull: 2.7, duck: 6.5, goose: 4.2, swan: 3.2, crane: 2.4 }
-const legs: Record<Fowl, number> = { gull: 0.55, duck: 0.3, goose: 0.6, swan: 0.5, crane: 2.1 }
+const beats: Record<Kind, number> = { gull: 2.7, duck: 6.5, goose: 4.2, swan: 3.2, crane: 2.4 }
+const legs: Record<Kind, number> = { gull: 0.55, duck: 0.3, goose: 0.6, swan: 0.5, crane: 2.1 }
 
 export function settleFlock(i: number, j: number, land: Land): Flock[] {
   const rng = random(Math.imul(i, 60493) ^ Math.imul(j, 19990303) ^ 7331), flocks: Flock[] = []
   const between = (low: number, high: number) => Math.floor(low + (high - low + 1) * rng())
-  const add = (kind: Fowl, count: number, x: number, z: number, room: number, spot: (x: number, z: number) => number | undefined, high: number, passing = false) => {
+  const add = (kind: Kind, count: number, x: number, z: number, room: number, spot: (x: number, z: number) => number | undefined, high: number, passing = false) => {
     const birds: Bird[] = [], course = rng() * Math.PI * 2, afloat = !passing && signedInland(x, z) > 0.25 && land.altitude(x, z) > 0
     for (let k = 0; k < count; k++) {
       const a = k * 2.4 + rng(), r = room * Math.sqrt(k + 0.3) * (0.8 + 0.5 * rng()), px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r, y = passing ? 0 : spot(px, pz)
@@ -219,7 +220,7 @@ export function createFlocks(land: Partial<Land>) {
       b.p.z += Math.cos(b.yaw) * b.speed * dt
       const ease = 1 - Math.exp(-dt * 4)
       b.bank += (-Math.atan((b.speed * rate) / 9.81) * 0.8 - b.bank) * ease
-      // Coming in, they rear back and brake on wingUnit wings.
+      // Coming in, they rear back and brake on spread wings.
       b.pitch += (-Math.atan2(climb, Math.max(4, b.speed)) - (home && flat < 9 ? 0.55 : 0) - b.pitch) * ease
     })
     if (f.state === 'landing' && !left) f.state = 'down'
@@ -255,6 +256,7 @@ export function createFlocks(land: Partial<Land>) {
       for (const flocks of cells.values()) for (const f of flocks) {
         const { kind, afloat } = f, hz = beats[kind] * 2 * Math.PI
         for (const b of f.birds) {
+          const who = kind === 'duck' && b.nerve < 0.55 ? 'hen' : kind
           if (!b.up) {
             const feeding = Math.sin(time * 0.21 + b.nerve * 37) > (kind === 'gull' ? 0.75 : 0.05)
             slot.copy(b.home)
@@ -264,13 +266,13 @@ export function createFlocks(land: Partial<Land>) {
               slot.x += 1.1 * Math.sin(time * 0.05 + b.nerve * 30)
               slot.z += 1.1 * Math.cos(time * 0.043 + b.nerve * 19)
             }
-            draw(kind, slot, b.faces + 0.5 * Math.sin(time * 0.09 + b.nerve * 21), b.scale, feeding ? 'down' : 'up', 0, 0, afloat ? 0.02 * Math.sin(time * 1.3 + b.nerve * 9) : 0)
+            draw(who, slot, b.faces + 0.5 * Math.sin(time * 0.09 + b.nerve * 21), b.scale, feeding ? 'down' : 'up', 0, 0, afloat ? 0.02 * Math.sin(time * 1.3 + b.nerve * 9) : 0)
             continue
           }
           // Gulls and cranes rest on their wings between bouts. The rest beat all the way.
           const bout = kind === 'gull' || kind === 'crane' ? smooth(-0.1, 0.5, Math.sin(time * 0.6 + b.nerve * 17) + Math.max(0, -b.pitch) * 3) : 1
           const cycle = time * hz * (0.96 + 0.08 * b.nerve) + b.nerve * 6.28, power = bout * (kind === 'duck' ? 0.75 : 0.55)
-          draw(kind, b.p, b.yaw, b.scale, 0.09 + power * Math.sin(cycle), -0.03 + power * (0.5 * Math.cos(cycle - 0.2) + 0.22), b.bank, b.pitch)
+          draw(who, b.p, b.yaw, b.scale, 0.09 + power * Math.sin(cycle), -0.03 + power * (0.5 * Math.cos(cycle - 0.2) + 0.22), b.bank, b.pitch)
         }
       }
     },

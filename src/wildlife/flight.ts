@@ -7,7 +7,7 @@ import { corvid, fingered, pointed, type Tips } from './wing'
 // `stature`, +Z forward, and all wings hinge at the same places so one shader beats them all.
 
 export type Bird = 'eagle' | 'raven' | Fowl
-export const fowl = ['gull', 'duck', 'goose', 'swan', 'crane'] as const
+export const fowl = ['gull', 'duck', 'hen', 'goose', 'swan', 'crane'] as const
 export type Fowl = (typeof fowl)[number]
 type Station = [along: number, middle: number, wide: number, high: number]
 type Look = {
@@ -20,6 +20,8 @@ type Look = {
   tail: { long: number; wide: number; fork: number }
   legs: { color: number; trail: number; long: number }
   neck: number
+  /** The colour of the eye round its pupil, where it is pale. */
+  iris?: number
   back: number; wing: number; quill: number; tail_: number; belly: number; crown: number
   /** Markings laid over the plain colours of the body. */
   mark?(p: T.Vector3, n: T.Vector3, c: T.Color, head: number): void
@@ -28,9 +30,22 @@ const tint = new T.Color()
 const mix = (c: T.Color, hex: number, t: number) => void c.lerp(tint.set(hex), Math.max(0, Math.min(1, t)))
 const raptor: Station[] = [[-1, 0, 0.03, 0.04], [-0.73, 0, 0.21, 0.227], [-0.14, -0.023, 0.327, 0.367], [0.31, -0.023, 0.306, 0.345], [0.59, 0.012, 0.244, 0.249], [0.86, 0.066, 0.2, 0.2], [1.03, 0.064, 0.155, 0.146], [1.14, 0.044, 0.06, 0.06]]
 
+const mallard: Look = {
+  body: [[-1.5, 0.08, 0.03, 0.03], [-1.2, 0.05, 0.24, 0.2], [-0.5, -0.03, 0.44, 0.42], [0.25, -0.05, 0.46, 0.46], [0.8, 0.0, 0.32, 0.33], [1.15, 0.07, 0.18, 0.18], [1.5, 0.11, 0.17, 0.17], [1.75, 0.12, 0.2, 0.21], [1.97, 0.1, 0.14, 0.14], [2.07, 0.08, 0.06, 0.05]],
+  head: { z: 1.78, y: 0.12, r: 0.2 }, bill: { long: 0.42, deep: 0.05, color: 0xa88f2e }, tips: pointed, chord: 0.82,
+  tail: { long: 1.85, wide: 0.34, fork: -0.2 }, legs: { color: 0xc06c2a, trail: 0, long: 0.3 }, neck: 0.75,
+  back: 0x6d5f4f, wing: 0x6a6056, quill: 0x4d463f, tail_: 0xc9c2b3, belly: 0x97907f, crown: 0x14301f,
+  mark: (p, n, c) => {
+    mix(c, 0x14301f, smooth(1.2, 1.24, p.z))
+    mix(c, 0xd9d6cc, smooth(1.13, 1.16, p.z) * smooth(1.24, 1.21, p.z))
+    mix(c, 0x4a2a1c, smooth(0.6, 0.8, p.z) * smooth(1.15, 1.12, p.z))
+    mix(c, 0x1a1918, smooth(-1.05, -1.2, p.z))
+  },
+}
+
 export const looks: Record<Bird, Look> = {
   eagle: {
-    body: raptor, head: { z: 0.95, y: 0.07, r: 0.19 }, bill: { long: 0.27, deep: 0.085, color: 0xd9a02c, hook: 0.13 }, tips: fingered, chord: 1,
+    body: raptor, head: { z: 0.95, y: 0.07, r: 0.19 }, iris: 0xd8cc94, bill: { long: 0.235, deep: 0.078, color: 0xc9962f, hook: 0.105 }, tips: fingered, chord: 1,
     tail: { long: 1.46, wide: 0.5, fork: -0.1 }, legs: { color: 0xd9a02c, trail: 0, long: 0.5 }, neck: 0.4,
     back: 0x3a2d25, wing: 0x43352b, quill: 0x292320, tail_: 0xe5e0d2, belly: 0x33271f, crown: 0xe9e5d8,
     mark: (p, n, c, head) => { mix(c, 0xe9e5d8, smooth(0.5, 0.68, p.z + 0.05 * Math.sin(p.x * 60) + 0.04 * Math.sin(p.y * 47)) - head); mix(c, 0xe5e0d2, smooth(-0.68, -0.8, p.z)) },
@@ -38,7 +53,7 @@ export const looks: Record<Bird, Look> = {
   raven: {
     body: raptor, head: { z: 0.95, y: 0.07, r: 0.175 }, bill: { long: 0.3, deep: 0.08, color: 0x101011, hook: 0.03 }, tips: corvid, chord: 0.95,
     tail: { long: 1.79, wide: 0.44, fork: -0.42 }, legs: { color: 0x141414, trail: 0, long: 0.45 }, neck: 0.4,
-    back: 0x111113, wing: 0x131315, quill: 0x0d0d0f, tail_: 0x0d0d0f, belly: 0x121214, crown: 0x111113,
+    back: 0x19191b, wing: 0x1c1c1f, quill: 0x151517, tail_: 0x151517, belly: 0x1a1a1c, crown: 0x19191b,
   },
   gull: {
     body: [[-1.0, 0.02, 0.03, 0.03], [-0.75, 0.01, 0.17, 0.16], [-0.2, -0.03, 0.29, 0.31], [0.3, -0.03, 0.3, 0.32], [0.65, 0.01, 0.22, 0.23], [0.9, 0.05, 0.18, 0.18], [1.05, 0.05, 0.14, 0.135], [1.14, 0.035, 0.05, 0.05]],
@@ -47,16 +62,14 @@ export const looks: Record<Bird, Look> = {
     back: 0x959ca1, wing: 0x959ca1, quill: 0x7f868b, tail_: 0xe8e8e4, belly: 0xe8e8e4, crown: 0xe8e8e4,
     mark: (p, n, c) => mix(c, 0xe8e8e4, Math.max(smooth(0.1, -0.2, n.y), smooth(0.45, 0.6, p.z), smooth(-0.65, -0.75, p.z))),
   },
-  duck: {
-    body: [[-1.5, 0.08, 0.03, 0.03], [-1.2, 0.05, 0.24, 0.2], [-0.5, -0.03, 0.44, 0.42], [0.25, -0.05, 0.46, 0.46], [0.8, 0.0, 0.32, 0.33], [1.15, 0.07, 0.18, 0.18], [1.5, 0.11, 0.17, 0.17], [1.75, 0.12, 0.2, 0.21], [1.97, 0.1, 0.14, 0.14], [2.07, 0.08, 0.06, 0.05]],
-    head: { z: 1.78, y: 0.12, r: 0.2 }, bill: { long: 0.42, deep: 0.05, color: 0xa88f2e }, tips: pointed, chord: 0.82,
-    tail: { long: 1.85, wide: 0.34, fork: -0.2 }, legs: { color: 0xc06c2a, trail: 0, long: 0.3 }, neck: 0.75,
-    back: 0x6d5f4f, wing: 0x6a6056, quill: 0x4d463f, tail_: 0xc9c2b3, belly: 0x97907f, crown: 0x14301f,
+  duck: mallard,
+  hen: {
+    ...mallard, bill: { ...mallard.bill, color: 0x8a6636 },
+    back: 0x5d4a37, wing: 0x5f4f3e, tail_: 0xa89a83, belly: 0x86725a, crown: 0x4a3b2c,
     mark: (p, n, c) => {
-      mix(c, 0x14301f, smooth(1.2, 1.24, p.z))
-      mix(c, 0xd9d6cc, smooth(1.13, 1.16, p.z) * smooth(1.24, 1.21, p.z))
-      mix(c, 0x4a2a1c, smooth(0.6, 0.8, p.z) * smooth(1.15, 1.12, p.z))
-      mix(c, 0x1a1918, smooth(-1.05, -1.2, p.z))
+      // Every feather is dark with a pale edge, which a little way off reads as mottling.
+      c.multiplyScalar(0.72 + 0.62 * noise(p.x * 23 + p.y * 19, p.z * 17))
+      mix(c, 0x9a866c, smooth(1.2, 1.3, p.z) * smooth(0.3, -0.2, n.y))
     },
   },
   goose: {
@@ -140,13 +153,15 @@ function trunk(bird: Plumage, look: Look, fine: boolean) {
   }, false, { sides: fine ? 20 : 8, subdivisions: fine ? 3 : 1 })
   bill(bird, look, 0, look.head.y, look.body[look.body.length - 1][0], fine)
 }
-function bill(bird: Plumage, { bill: { long, deep, color, hook = 0 }, head }: Look, x: number, y: number, z: number, fine: boolean, down = 0) {
+function bill(bird: Plumage, { bill: { long, deep, color, hook = 0 }, head, iris, crown }: Look, x: number, y: number, z: number, fine: boolean, down = 0) {
   const at = (u: number, v: number): Point => [x, y + v - u * Math.sin(down), z + u * Math.cos(down)]
   bird.sweep([at(-0.09, -0.01), at(long * 0.45, 0), at(long * 0.85, -deep * 0.35), at(long, -deep * 0.3 - hook)], [deep * 1.25, deep, deep * (hook > 0.1 ? 0.75 : 0.5), deep * 0.08], color, 0, 0.2, undefined, fine ? 8 : 4, fine ? 9 : 3)
   if (fine) for (const d of [-1, 1]) {
     // Set into the side of the face, under a slight brow.
-    const out = d * head.r * 0.86, back = z - Math.max(0.06, head.r * 0.55)
-    bird.oval([x + out, y + head.r * 0.24, back], [head.r * 0.16, head.r * 0.2, head.r * 0.2], 0x070605, 0, 0, 1, [10, 7])
+    const { r } = head, out = d * r * 0.83, back = z - Math.max(0.06, r * 0.55), high = y + r * 0.24
+    if (iris) bird.oval([x + out, high, back], [r * 0.13, r * 0.155, r * 0.155], iris, 0, 0, 1, [9, 6])
+    bird.oval([x + out * (iris ? 1.055 : 1), high, back], iris ? [r * 0.1, r * 0.085, r * 0.085] : [r * 0.13, r * 0.145, r * 0.145], 0x070605, 0, 0, 1, [8, 5])
+    bird.oval([x + out * 0.93, high + r * 0.17, back + r * 0.02], [r * 0.19, r * 0.09, r * 0.3], shaded(crown, 0.86), 0.12, 0, 0, [8, 5])
   }
 }
 
@@ -211,7 +226,7 @@ export function perched(kind: Fowl, down: boolean) {
   const reach = neck + 0.25, path: Point[] = down
     ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, Math.max(r * 1.5, look.bill.long), sz + 0.52 * reach]]
     : [[0, foot - 0.05, sz - 0.2], [0, foot + 0.12 * neck, sz + 0.12], [0, foot + 0.55 * neck, sz + 0.05], [0, foot + neck, sz + 0.1]]
-  bird.sweep(path, [sw * 1.05, Math.max(thick, sw * 0.62), thick, Math.max(thick, r * 0.8)], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
+  bird.sweep(path, neck < 1 ? [sw * 1.12, Math.max(thick, sw * 0.8), thick, Math.max(thick, r * 0.86)] : [sw * 1.05, Math.max(thick, sw * 0.62), thick, thick * 0.92], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
   const [, hy, hz] = path[3], lean = down ? 1.15 : 0.12
   bird.oval([0, hy + r * 0.1, hz + r * 0.35], [r * 0.92, r, r * 1.28], kind === 'crane' ? 0x94908a : look.crown, lean, 0, 0, [14, 10])
   if (kind === 'crane') bird.oval([0, hy + r * 0.62, hz + r * 0.85], [r * 0.6, r * 0.5, r * 0.7], 0x7c1f1a, lean, 0, 0, [8, 6])
@@ -219,13 +234,14 @@ export function perched(kind: Fowl, down: boolean) {
   if (kind === 'duck') bird.sweep([[0, foot + 0.3 * neck, sz + 0.1], [0, foot + 0.4 * neck, sz + 0.08]], [thick * 1.12, thick * 1.1], 0xd9d6cc, 0, 0, undefined, 10, 1)
   bill(bird, look, 0, hy + r * 0.05, hz + r * (down ? 0.8 : 1.45), true, down ? 1.2 : 0.1)
   for (const d of [-1, 1]) {
-    const w = 0.4 * (kind === 'duck' ? 1.25 : 1), back = body[0][0]
+    const w = 0.4 * (kind === 'duck' || kind === 'hen' ? 1.25 : 1), back = body[0][0]
     // The folded wing: small feathers at the shoulder, then longer, the flight feathers crossed over the tail.
     for (const [row, from, to, y, size, hex] of [
       [5, 0.05, -0.75, 0.02, 0.13, look.quill], [5, 0.3, -0.35, 0.1, 0.14, look.wing], [4, 0.55, 0.0, 0.13, 0.14, look.wing],
     ] as const) for (let j = 0; j < row; j++) {
       const u = j / (row - 1), out = w * (0.9 - 0.5 * u), high = lift - 0.1 + y + u * 0.3
-      bird.quill([d * out, high + from * tilt + 0.02, from + 0.3], [d * out * (hex === look.quill ? 0.5 : 0.92), high + (hex === look.quill ? 0.08 : 0), to + (hex === look.quill ? back * 0.45 : 0) - 0.06 * j], size, shaded(hex, 0.92 + 0.1 * (j % 2)), { up: [d * (1 - 0.6 * u), 0.35 + u, 0], end: 0.35, steps: 5, tip: shaded(hex, 1.1) })
+      // Its roots are down among the feathers of the breast.
+      bird.quill([d * out * 0.72, high + from * tilt - 0.02, from + 0.16], [d * out * (hex === look.quill ? 0.5 : 0.92), high + (hex === look.quill ? 0.08 : 0), to + (hex === look.quill ? back * 0.45 : 0) - 0.06 * j], size, shaded(hex, 0.92 + 0.1 * (j % 2)), { up: [d * (1 - 0.6 * u), 0.35 + u, 0], end: 0.35, steps: 5, tip: shaded(hex, 1.1) })
     }
     const x = d * 0.15, knee = legs.long * 0.52
     bird.sweep([[x, lift - 0.2, -0.05], [x, knee, -0.12], [x, 0.03, -0.02]], [0.07, 0.028, 0.024], legs.color, 0, 0, undefined, 5, 6)

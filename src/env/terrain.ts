@@ -424,6 +424,10 @@ export function terrain(
             vec2 regionUV = (off+22010.)/44020.;
             float region = 1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)));
             vec4 water = textureGrad(cover,vec3(regionUV,0.),pDx/44020.,pDy/44020.);
+            // Where water runs and gathers was worked out from cell to cell, in ruled lines. Read it a little to one side
+            // and the other, so that no bog ends along them. The gravel lies by the real river and stays.
+            vec2 aside = (52.*vec2(rough.b-.5,rough.a-.5)+13.*vec2(grain.b-.5,grain.a-.5))/44020.;
+            water.rg = textureGrad(cover,vec3(regionUV+aside,0.),pDx/44020.,pDy/44020.).rg;
             vec4 coverMap = textureGrad(cover,vec3(regionUV,1.),pDx/44020.,pDy/44020.);
             drainage = mix(drainage,.72*water.g+.28*water.r+.49*(rough.b-.5),.67*region);
             // Bars and outwash the rivers left lie as bare as a beach.

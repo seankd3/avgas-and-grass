@@ -100,7 +100,10 @@ function plume(s: Bird, history: boolean) {
   shadow.customProgramCacheKey = () => 'wing-shadow'
   shadow.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
-    shader.vertexShader = posing + shader.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = poised(phase);')
+    shader.vertexShader = posing + shader.vertexShader.replace('#include <begin_vertex>', `
+      vec3 transformed = poised(phase);
+      // A leg is finer than the shadow map can show. It casts as one just wide enough to join the shadow to the foot.
+      if (lay.w > 1.5) transformed.xz += sign(normal.xz)*min(vec2(1.),abs(normal.xz)*2.)*${(0.022 / wingUnit[s]).toFixed(3)};`)
   }
   return { material, shadow }
 }

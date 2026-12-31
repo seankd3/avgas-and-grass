@@ -65,7 +65,8 @@ export function marks(parent: T.Object3D) {
         float age = vWhat.z; vec2 at = vec2(vAt.x, .5-.5*vAt.y);
         float top = 4.*age*(1.-age)*.85+.12, fan = abs(at.x)/(.16+.75*at.y+.2*age);
         vec2 cell = vec2(at.x*30., at.y*24. - age*5.) + vWhat.w*13.;
-        float drop = smoothstep(.72,1.,speck(floor(cell))) * smoothstep(.5,.0,length(fract(cell)-.5));
+        vec2 id = floor(cell), spot = .28 + .44*vec2(speck(id+3.1), speck(id+9.7));
+        float drop = smoothstep(.55,1.,speck(id)) * smoothstep(.1+.18*speck(id+5.3),.0,length((fract(cell)-spot)*vec2(1.,.6)));
         float mist = cloud(cell*.16)*cloud(cell*.4+3.)*1.3*(1.-age);
         shown = (drop+mist) * (1.-smoothstep(.75*top,top,at.y)) * (1.-smoothstep(.6,1.,fan)) * (1.-age*age);
         bright = .85; round = 1.;

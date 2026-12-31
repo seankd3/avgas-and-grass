@@ -49,14 +49,14 @@ export function ruff() {
   coat.sweep([[0, 0.118, 0.098], [0, 0.109, 0.11], [0, 0.096, 0.119], [0, 0.093, 0.112]],
     [0.002, 0.002, 0.002, 0.002], 0x987133, 0, 0.65, undefined, 6)
   coat.oval([0, 0.084, 0.119], [0.016, 0.017, 0.003], 0xd9aa4a, -0.4, 0, 0.78, [18, 8])
-  // The ruff above falls over the upper edge, in locks, and hides most of it at the back and sides.
+  // The ruff above falls over the upper edge, no two hairs alike, and hides more of it at the back and sides.
   const rng = random(4471), shade = new T.Color()
-  coat.hairs(1500, () => {
-    const a = rng() * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a), lock = noise(a * 9 + 5, 2.5), high = 0.137 + 0.019 * rng()
-    const falls = (0.013 + 0.013 * lock + 0.007 * rng()) * (1 - 0.35 * smooth(0.7, 1, c)) + high - 0.137, r = 0.097 - 0.25 * (high - 0.139), aside = a + 0.09 * (lock - 0.5) + 0.05 * (rng() - 0.5)
-    const out = r + 0.009 + 0.004 * rng()
-    shade.set(sable).lerp(pale, smooth(-0.22, 0.6, c + 0.3 * (rng() - 0.5))).multiplyScalar(0.72 + 0.4 * rng())
-    return { root: [r * s, high, r * c], tip: [out * Math.sin(aside), high - falls, out * Math.cos(aside)], out: [s, 0.35, c], color: shade, wide: 0.0016 + 0.0012 * rng() }
+  coat.hairs(1600, () => {
+    const a = rng() * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a), lock = noise(a * 5 + 5, 2.5), root = 0.1385 + 0.024 * rng()
+    const long = (0.011 + 0.024 * rng() ** 2 + 0.008 * lock) * (1 - 0.3 * smooth(0.6, 1, c)), aside = a + 0.3 * (lock - 0.5) + 0.22 * (rng() - 0.5)
+    const r = 0.097 - 0.25 * (root - 0.139), out = r + 0.005 + 0.011 * rng()
+    shade.set(sable).lerp(pale, smooth(-0.22, 0.6, c + 0.4 * (rng() - 0.5))).multiplyScalar(0.5 + 0.5 * rng())
+    return { root: [r * s, root, r * c], tip: [out * Math.sin(aside), root - long, out * Math.cos(aside)], out: [s, 0.35, c], color: shade, wide: 0.0007 + 0.0009 * rng() }
   })
   return coat
 }

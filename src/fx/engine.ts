@@ -144,7 +144,8 @@ export function shimmer(scene: T.Object3D, field: T.Texture, width: number, heig
     // There is nothing finished to copy until the last layers are drawn.
     if (renderer.getRenderTarget() || material.uniforms.useSceneDepth.value < 0.5) return
     renderer.getCurrentViewport(viewport)
-    eye.setFromMatrixPosition(place)
+    // The hottest of it is near where it comes in.
+    eye.set(-0.25 * width, 0, 0).applyMatrix4(place)
     const away = eye.distanceTo((camera as T.PerspectiveCamera).position)
     eye.project(camera)
     if (viewport.z < size || viewport.w < size || away > 14 || eye.z > 1 || Math.abs(eye.x) > 1.1 || Math.abs(eye.y) > 1.1) return
@@ -179,7 +180,7 @@ export function shimmer(scene: T.Object3D, field: T.Texture, width: number, heig
 
 /** The exhaust's jet, seen from outside. */
 export function heat(scene: T.Object3D, field: T.Texture) {
-  const hot = shimmer(scene, field, 1.7, 0.62, 256, 1.8)
+  const hot = shimmer(scene, field, 1.7, 0.62, 512, 1.8)
   const local = new T.Matrix4().compose(
     new T.Vector3(0.16, -0.14, 0.78).add(outlet), new T.Quaternion().setFromEuler(new T.Euler(0.2, -1.4, 0, 'YXZ')), new T.Vector3(1, 1, 1),
   )

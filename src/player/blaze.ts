@@ -20,7 +20,7 @@ const green = new T.Color(0.78, 0.78, 0.76), dry = new T.Color(0.42, 0.45, 0.5)
 /** Flames, smoke and hot air for the fires the pilot has built, from how each of them burns. */
 export function blaze(scene: T.Object3D, wind: Wind) {
   const drawn = new Map<number, Drawn>(), field = turbulence()
-  const smoke = particles(scene, 1536, field), hot = shimmer(scene, field, 1.3, 0.75, 384, 1.1)
+  const smoke = particles(scene, 1536, field), hot = shimmer(scene, field, 1.3, 0.75, 512, 1.1)
   const at = new T.Vector3(), here = { x: 0, z: 0 }, below = { x: 0, z: 0 }, shade = new T.Color()
   const upright = new T.Vector3(1, 1, 1), turn = new T.Quaternion(), rise = new T.Euler(0, 0, 0, 'YXZ')
   function drop(id: number, d: Drawn) {

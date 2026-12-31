@@ -222,13 +222,14 @@ export const fragmentShader = /* glsl */ `
     return slope;
   }
 
-  // The edge of a stream is a sharp line that wanders in and out over its flat
-  // stones. The survey only knows it in round sweeps.
-  float creekCoverage(vec2 p, float depth, float depthPixel, vec2 dx, vec2 dy){
-    if(depth>.12+depthPixel) return 1.;
-    vec4 bars = textureGrad(field,p/19.,dx/19.,dy/19.), stones2 = textureGrad(field,p/2.3,dx/2.3,dy/2.3);
-    float lip = .012+.10*smoothstep(.30,.70,.62*bars.b+.38*stones2.b);
-    return smoothstep(0.,.008+depthPixel,depth-lip);
+  // The edge of a stream is a sharp line, a pixel or two wide.
+  float creekCoverage(float depth, float depthPixel){
+    return smoothstep(0.,.008+depthPixel,depth);
+  }
+  // Metres that its flat bars stand up into the shallows, so that the edge wanders in and
+  // out among the stones. The survey only knows it in round sweeps.
+  float creekBars(vec2 p, vec2 dx, vec2 dy){
+    return .012+.10*smoothstep(.30,.70,.62*textureGrad(field,p/19.,dx/19.,dy/19.).b+.38*textureGrad(field,p/2.3,dx/2.3,dy/2.3).b);
   }
 
   // A swash runs up the signed depth contour and drains back. Change
@@ -878,7 +879,7 @@ export const fragmentShader = /* glsl */ `
     float edge = min(.17,.068+.5*depthPixel);
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
-    opacity = mix(opacity,creekCoverage(p,depth,depthPixel,pDx,pDy),creek);
+    if(creek>0.) opacity = mix(opacity,creekCoverage(depth-(depth<.12+depthPixel ? creekBars(p,pDx,pDy) : 0.),depthPixel),creek);
     opacity *= shoreFade(dist,min(depth,max(0.,channel.z)));
     return vec4(water,opacity);
   }
@@ -991,7 +992,10 @@ export const fragmentShader = /* glsl */ `
     mirrorY = dFdy(inMirror);
     vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
     vec3 pX = dFdx(world), pY = dFdy(world), sheet = cross(pX,pY);
-    float steep = max(lake,tributary)*smoothstep(.55,1.4,length(sheet.xz)/max(.000001,abs(sheet.y)));
+    float steep = max(lake,tributary)*length(sheet.xz)/max(.000001,abs(sheet.y));
+    // It turns white here and there, not all at once along the crease between two triangles.
+    if(steep>.25) steep = smoothstep(.55,1.4,steep+1.1*(textureGrad(field,world.xz/5.3,pDx/5.3,pDy/5.3).b-.5));
+    else steep = 0.;
     vec4 reach = textureGrad(field,world.xz/156.,pDx/156.,pDy/156.);
     vec4 color;
     vec3 view = eye/max(.001,dist);

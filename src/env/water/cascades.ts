@@ -304,7 +304,7 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         float aerated=clamp(.62+.43*threads+.25*(grain-.5),0.,1.);
         white=mix(white,aerated,bubbles);
         // Each strand shades the ones behind it.
-        vec3 albedo=mix(vec3(.05,.1,.11),vec3(.60,.65,.67),white)*mix(1.,.44+.52*comet+.2*grain,air);
+        vec3 albedo=mix(vec3(.05,.1,.11),vec3(.54,.64,.71),white)*mix(1.,.44+.52*comet+.2*grain,air);
         n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*(air+rapid));
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);

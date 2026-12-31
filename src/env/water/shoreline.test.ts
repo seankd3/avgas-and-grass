@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { altitude, bank, contactHeight, smooth } from '../../land'
 import { seasons } from '../../wilderness/seasons'
 import { contact } from '../../wilderness/water'
-import { freshwaterKind, inland, region, seaWander, shoreDistance, signedInland } from '../../worldsim'
+import { freshwaterKind, inland, region, runoff, seaWander, shoreDistance, signedInland } from '../../worldsim'
 import { drawnRuns } from '../parts'
 import { lake, nearest, slope, stream as creek } from '../../../tests/spots'
 import { cells, row } from '../patch'
@@ -15,7 +15,26 @@ import { terrain } from '../terrain'
 import { weather } from '../weather'
 import { channelGeometry } from './channel'
 import { vertexShader, fragmentShader } from './shader'
-import { insideBank, mixedShore, refineShore } from './shoreline'
+import { insideBank, mixedShore, refineShore, waterOver } from './shoreline'
+
+it('never lets a stream climb the rock that stands in it', () => {
+  let wet = 0, rock = 0
+  for (let z = -4170; z <= -4060; z += 2.5) for (let x = 60; x <= 180; x += 2.5) {
+    const depth = inland(x, z), about: number[] = []
+    if (!depth) continue
+    for (let j = -10; j <= 10; j += 10) for (let i = -10; i <= 10; i += 10) {
+      const node = runoff(x + i, z + j)
+      if (node?.stream) about.push(node.level)
+    }
+    const ground = altitude(x, z), [top, over] = waterOver(x, z, ground, depth)
+    wet++
+    if (over < 0) rock++
+    expect(top).toBeLessThanOrEqual(Math.max(...about) + 0.01)
+    expect(top - ground).toBeCloseTo(over, 4)
+  }
+  expect(wet).toBeGreaterThan(200)
+  expect(rock).toBeLessThan(0.5 * wet)
+})
 
 it('extends only mixed tiles, with bounded range, hysteresis and a 64 m floor', () => {
   const tile = terrainPatch(0, 0, 512)
@@ -283,14 +302,14 @@ it('keeps every lake level and every stream continuous from cell to cell', () =>
   expect(contact(still.x, still.z, { name: 'winter', ...seasons.winter }).height).toBeCloseTo(level, 4)
 })
 
-it('feathers the edge of a creek', () => {
+it('ends a creek in a sharp line', () => {
   const body = fragmentShader.match(/float creekCoverage\([^)]*\)\{([^}]+)\}/)![1]
   const coverage = new Function('smoothstep', 'depth', 'depthPixel', body)
   expect(coverage(smooth, -.1, .1)).toBe(0)
   expect(coverage(smooth, 0, .1)).toBe(0)
-  expect(coverage(smooth, .1, .1)).toBeGreaterThan(0)
-  expect(coverage(smooth, .1, .1)).toBeLessThan(.4)
-  expect(coverage(smooth, .33, .05)).toBe(1)
+  expect(coverage(smooth, .05, .1)).toBeGreaterThan(0)
+  expect(coverage(smooth, .05, .1)).toBeLessThan(1)
+  expect(coverage(smooth, .02, .005)).toBe(1)
 })
 
 it('rounds the edge of the sea and gives it bays, without holes, islets or a step anywhere', () => {

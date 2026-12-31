@@ -205,7 +205,8 @@ export class Region {
 
   /**
    * Beaches reach out past the sea of the survey (seaWander). Where a stream ran into it, let the
-   * stream run on over the sand, or it would end a stone's throw short of the water.
+   * stream run on over the sand, or it would end a stone's throw short of the water. The edge
+   * nodes stay, for the next square holds them too.
    */
   private openMouths(first: number, corner: number) {
     const { shore, water, head } = this
@@ -218,7 +219,7 @@ export class Region {
       if (channel(water[i]) && (water[i - 1] === 255 || water[i + 1] === 255 || water[i - width] === 255 || water[i + width] === 255)) mouths.push([x, z])
     for (let [x, z] of mouths) for (let run = 0; run < 3; run++) {
       let next: [number, number] | undefined, low = Infinity
-      for (let j = Math.max(0, z - 1); j <= Math.min(side - 1, z + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(side - 1, x + 1); i++)
+      for (let j = Math.max(1, z - 1); j <= Math.min(side - 2, z + 1); j++) for (let i = Math.max(1, x - 1); i <= Math.min(side - 2, x + 1); i++)
         if (water[first + j * width + i] === 255 && out(i, j) < low) {
           low = out(i, j)
           next = [i, j]

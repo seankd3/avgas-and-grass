@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import { afterAll, expect, it } from 'vitest'
-import { falls } from './land'
-import { homeRegion, moveRegion, region, type Region } from './worldsim'
+import { bank, falls } from './land'
+import { homeRegion, inland, moveRegion, region, type Region } from './worldsim'
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
 afterAll(() => moveRegion(read, 0, 0), 900000)
@@ -22,6 +22,16 @@ it('leaves no hump of rock for a steep stream to be drawn over', () => {
       if (r.water[i] || about.length < 6) continue
       expect(r.head[i], `${x} ${z}`).toBeLessThanOrEqual(about.reduce((sum, n) => sum + r.head[i + n], 0) / about.length + 30)
     }
+  }
+})
+
+it('lets a river cross its beach into the sea', () => {
+  // The river by Spruce Creek, from its last reach out to the edge of the water.
+  for (let x = -210; ; x -= 5) {
+    const across = [-40, -30, -20, -10, 0, 10, 20].map(z => [x, -460 + z] as const).filter(([u, v]) => bank(u, v) > 3)
+    if (!across.length) break
+    expect(x).toBeGreaterThan(-260)
+    if (across.length === 7) expect(Math.max(...across.map(([u, v]) => inland(u, v))), `${x}`).toBeGreaterThan(0)
   }
 })
 

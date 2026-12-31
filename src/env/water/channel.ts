@@ -5,8 +5,8 @@ import { wetLineAbove, wetLineBelow } from './wetLine'
 import { cragginess } from './tideline'
 import { cells, row } from '../patch'
 import { deepWater, inletAt } from '../../sim/ice'
-import { apron, clamp, ice, smooth } from '../../land'
-import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, waterBeside, wetSteps } from './shoreline'
+import { apron, bank, clamp, falls, ice, smooth } from '../../land'
+import { bankGap, bankWidth, hasRaisedFreshwater, insideBank, raisedFreshwaterDepth, running, waterBeside, waterOver, wetSteps } from './shoreline'
 
 type Surface = (x: number, z: number) => number
 
@@ -76,6 +76,16 @@ export function surfaceCurrent(
   const [vx, vz] = drift(x, z, depth)
   const gain = rapidGain(bedFall(x, z, vx, vz, surface))
   return [vx * gain, vz * gain]
+}
+
+/** Whether a place lies on the rock behind a waterfall. Only the falling sheet (cascades.ts) draws water there. */
+function behindFall(x: number, y: number, z: number) {
+  return falls.some(f => {
+    const dx = x - f.lip.x, dz = z - f.lip.z
+    if (Math.abs(dx) + Math.abs(dz) > 120 || y < f.y + 1.5) return false
+    const c = Math.cos(f.heading), s = Math.sin(f.heading), out = dz * c - dx * s
+    return out > -1.5 && out < f.reach + 12 && Math.abs(dx * c + dz * s) < f.width / 2 + 14 + 0.12 * f.rise
+  })
 }
 
 export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
@@ -164,7 +174,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
         z = positions[3 * i + 2]
       // Keep terrain coordinates so the wet gravel rasterizes at the same depth.
       position.push(x, beach ? y : 0, z)
-      response.push(0, 1)
+      // The wet gravel ends inland where the beach does, by its distance from the sea.
+      response.push(0, beach ? bank(x, z) : 1)
       lane.push(0, beach ? 0 : -1)
       // The wet line has no current. It carries how rocky the shore is instead.
       flow.push(beach ? cragginess(x, z) : 0, 0, -y, beach ? -1 : 0)
@@ -178,11 +189,11 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const index = position.length / 3
     upstream!.set(i, index)
     const x = positions[i * 3], z = positions[i * 3 + 2]
-    const depth = raised![i]
+    const [top, depth] = waterOver(x, z, positions[i * 3 + 1], raised![i])
     const kind = waterBeside(x, z)
     const share = depth > 0 || kind ? running(x, z) : 0
     const [vx, vz] = drift(x, z, Math.max(0, depth), share)
-    position.push(x, positions[i * 3 + 1] + depth, z)
+    position.push(x, top, z)
     // Lakes run from -1, and down to -2 where a creek keeps the winter ice weak.
     // A thread of stream that the survey lays through a lake rises and freezes with it.
     const still = kind === 'lake' || !!kind && share < .8
@@ -251,6 +262,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     if (gaps && Math.max(ya, yb, yc) > 1 && low > 0 && Math.min(gap(a), gap(b), gap(c)) < bankWidth && (Math.max(gap(a), gap(b), gap(c)) > 0 || Math.min(raised![a], raised![b], raised![c]) < .5))
       shore.push(bankside(a), bankside(b), bankside(c))
     if (stream && low > 0) {
+      const middle = (axis: number) => (positions[3 * a + axis] + positions[3 * b + axis] + positions[3 * c + axis]) / 3
+      if (behindFall(middle(0), middle(1), middle(2))) return
       waterTriangle(fresh(a), fresh(b), fresh(c))
       return
     }

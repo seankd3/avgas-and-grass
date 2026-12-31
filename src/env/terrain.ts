@@ -27,7 +27,7 @@ import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/sh
 import { layingLib } from '../sim/lie'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
-import { farWaterLib } from './water/farWater'
+import { farWaterLib, farWaterSky } from './water/farWater'
 import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -374,6 +374,7 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
           gravel = heightSplat(gravel,edgeRise+.42*(grain.a-.5),contrast);
         }
+        float waterFar = 0.; // painted water that mirrors the sky
         float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., icy = 0.;
         // Level ground that frost has broken into a sheet of loose stones.
@@ -772,6 +773,7 @@ export function terrain(
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
+                  waterFar = open*(1.-frozenWater)*(1.-broken);
                   pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.
@@ -783,6 +785,9 @@ export function terrain(
                   closeHollow *= 1.-open;
                 }
                 axis = normalize(mix(axis,vec3(0.,1.,0.),open));
+                // A river runs on open over the beach.
+                shore *= 1.-open;
+                crag *= 1.-open;
                 crownWeight *= 1.-open;
                 rock *= 1.-open;
               }
@@ -798,6 +803,7 @@ export function terrain(
             crownWeight *= 1.-verge;
             // Ditches drain the ground a road stands on.
             pool *= 1.-verge;
+            waterFar *= 1.-verge;
             bog *= 1.-verge;
             soil = mix(soil,mix(vec3(.105,.098,.038),vec3(.185,.152,.066),rough.b+.5*(grain.b-.5)),.62*verge);
             float bedCover = (1.-smoothstep(way.y-.3-.5*foot,way.y+.3+.5*foot,off))*min(1.,2.*way.y/max(foot,.01))*step(off,900.);
@@ -905,6 +911,7 @@ export function terrain(
           cavity *= 1.-gravel;
           rock *= 1.-gravel;
           pool *= 1.-gravel;
+          waterFar *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
         if(closeSeen>0.){
@@ -1028,11 +1035,14 @@ export function terrain(
         outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
         #ifdef WX_CLOUD_LIGHT
           ${mudSky}
+          #ifdef TERRAIN_FIELDS
+            ${farWaterSky}
+          #endif
         #endif
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
-          outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
+          outgoingLight += pool*vec3(.36,.49,.62)*(1.-waterFar)*(.02+.86*fresnel*fresnel);
         }
         ${
           devAov

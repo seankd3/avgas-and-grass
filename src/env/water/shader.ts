@@ -48,8 +48,8 @@ export const vertexShader = /* glsl */ `
     lake = lane.x >= 999.5 ? 1.-tributary : response.x < 0. ? 1. : 0.;
     fall = max(0.,abs(lane.y)-1.);
     float range = distance(position,cameraPosition);
-    // The stones of a bank lie on the ground, wherever that moves nearby.
-    if(flow.w<0. && tributary>0.) world.y += closeLift(position.xz,range);
+    // The stones of a bank or beach lie on the ground, wherever that moves nearby.
+    if(flow.w<0.) world.y += closeLift(position.xz,range);
     sea = seaAt(position.xz)*(1.-smoothstep(0.,.3,flow.w))*(1.-frozen);
     // Only streams respond to the river stage. Lakes and salt water take the
     // waves by world position alone, so patches meet without a seam. Every patch within
@@ -222,10 +222,13 @@ export const fragmentShader = /* glsl */ `
     return slope;
   }
 
-  // Give the sloping bed a soft wet margin. Do not widen the edge on
-  // tidal water, where the submerged terrain may have been culled.
-  float creekCoverage(float depth, float depthPixel){
-    return smoothstep(0.,.24+.5*depthPixel,depth);
+  // The edge of a stream is a sharp line that wanders in and out over its flat
+  // stones. The survey only knows it in round sweeps.
+  float creekCoverage(vec2 p, float depth, float depthPixel, vec2 dx, vec2 dy){
+    if(depth>.12+depthPixel) return 1.;
+    vec4 bars = textureGrad(field,p/19.,dx/19.,dy/19.), stones2 = textureGrad(field,p/2.3,dx/2.3,dy/2.3);
+    float lip = .012+.10*smoothstep(.30,.70,.62*bars.b+.38*stones2.b);
+    return smoothstep(0.,.008+depthPixel,depth-lip);
   }
 
   // A swash runs up the signed depth contour and drains back. Change
@@ -262,16 +265,27 @@ export const fragmentShader = /* glsl */ `
     return mix(stone,light,gloss);
   }
 
+  // How much of a place is beach, as the ground under it judges (terrain.ts).
+  float beachShare(float height, vec2 dx, vec2 dy){
+    vec2 p = world.xz, st = p+vec2(.38,-.69)*height;
+    float broad = textureGrad(field,st/1610.,dx/1610.,dy/1610.).b, rough = textureGrad(field,st/171.,dx/171.,dy/171.).b;
+    vec2 sc = 1./vec2(24.7,38.9);
+    float grain = textureGrad(field,(p+vec2(7.9,-5.6)*(rough-.5))*sc,dx*sc,dy*sc).b;
+    return 1.-smoothstep(2.,9.+32.*smoothstep(.33,.68,broad+.55*(rough-.5)),inside+8.*(rough-.5)+3.*(grain-.38));
+  }
+
   // The last draining film picks up a broad, broken reflection between
   // exposed stones. Keep the relief in the glints as the bank dries out.
   vec4 wetGravel(vec3 view, float dist, float depthPixel, vec4 reach, vec2 dx, vec2 dy){
     float wash = 1.-smoothstep(0.,.5,frozen);
-    float height = world.y-stage;
+    float height = -channel.z;
     float wet = beachWetness(height,depthPixel,reach.b,wash);
     float coverage = wet*beachCoverage(height,dist);
     if(coverage<=0.) return vec4(0.);
     // On a beach the shingle of the bed carries on up the bank.
     float ledge = smoothstep(.25,.75,channel.x);
+    float beach = max(ledge,beachShare(height,dx,dy));
+    if(beach<=0.) return vec4(0.);
     vec3 shingle = vec3(0.);
     if(ledge<1.){
       vec3 relief;
@@ -279,6 +293,9 @@ export const fragmentShader = /* glsl */ `
       vec3 stone = gravel(world.xz,dx,dy,vec4(sun,1.),relief,tone);
       stone = mix(stone,dot(stone,vec3(.3,.5,.2))*vec3(1.02,1.,.93),.32);
       shingle = coatStone(stone,relief,view,wet);
+      // Large stones lie on alone among the finer ones of the upper beach, then stop.
+      float bed = min(wet,beach);
+      coverage = beachCoverage(height,dist)*smoothstep(.40,.62,bed+.42*(smoothstep(.04,.26,tone)-.5)*(1.-smoothstep(.8,1.,bed)));
       if(ledge<=0.) return vec4(shingle,coverage);
     }
     // Bare rock shows through. The film only darkens it and takes the light
@@ -861,7 +878,7 @@ export const fragmentShader = /* glsl */ `
     float edge = min(.17,.068+.5*depthPixel);
     float ripple = clamp(.055*chop.b+.074*wave.b,-.06,.06);
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
-    opacity = mix(opacity,creekCoverage(depth,depthPixel),creek);
+    opacity = mix(opacity,creekCoverage(p,depth,depthPixel,pDx,pDy),creek);
     opacity *= shoreFade(dist,min(depth,max(0.,channel.z)));
     return vec4(water,opacity);
   }
@@ -937,11 +954,13 @@ export const fragmentShader = /* glsl */ `
   vec4 fallingWater(vec4 color, float steep, vec2 face, vec3 pX, vec3 pY){
     vec2 share = abs(face)/max(.0001,abs(face.x)+abs(face.y));
     float run = 1.7*time;
-    vec2 sc = vec2(.21,.034);
-    vec4 a = textureGrad(field,vec2(world.z,world.y+5.*run)*sc,pX.zy*sc,pY.zy*sc);
-    vec4 b = textureGrad(field,vec2(world.x,world.y+5.*run)*sc,pX.xy*sc,pY.xy*sc);
-    float strand = mix(b.b,a.b,share.x), thread = mix(b.r,a.r,share.x);
-    float white = smoothstep(.38,.74,strand+.45*(thread-.5));
+    // Long ropes of white, and finer threads that fall faster and split them up.
+    vec2 sc = vec2(.31,.013), fineSc = vec2(1.13,.071);
+    vec3 at = vec3(world.x,world.y+4.*run,world.z), fast = vec3(world.x,world.y+6.5*run,world.z);
+    vec4 a = textureGrad(field,at.zy*sc,pX.zy*sc,pY.zy*sc), a2 = textureGrad(field,fast.zy*fineSc,pX.zy*fineSc,pY.zy*fineSc);
+    vec4 b = textureGrad(field,at.xy*sc,pX.xy*sc,pY.xy*sc), b2 = textureGrad(field,fast.xy*fineSc,pX.xy*fineSc,pY.xy*fineSc);
+    float strand = mix(b.b,a.b,share.x), thread = mix(b2.b,a2.b,share.x);
+    float white = smoothstep(.34,.70,strand+.55*(thread-.5));
     vec3 light = vec3(.42,.47,.52)+vec3(.48,.44,.38)*beam*(.4+.6*max(0.,sun.y));
     vec3 torn = mix(vec3(.030,.052,.058),vec3(.74,.79,.80),white)*light;
     wxReflW *= 1.-steep;

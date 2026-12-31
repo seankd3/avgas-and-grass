@@ -32,8 +32,9 @@ export const sunkenSolids = /* glsl */ `
     return height<top ? height-q.y : -1.;
   }
 
-  // Distance along the ray to the first thing drawn in its way, or -1.
-  float solidHit(vec3 at, vec3 ray, float path, float slack, vec2 from, float bend){
+  // Distance along the ray to the first thing drawn in its way, or -1, and how surely
+  // the ray meets it.
+  vec2 solidHit(vec3 at, vec3 ray, float path, float slack, vec2 from, float bend){
     float stride = path/8., lo = 0., hi = stride;
     float gap = solidGap(at+ray*hi,at.y,from,bend);
     for(int k=0;k<7;k++){
@@ -43,7 +44,7 @@ export const sunkenSolids = /* glsl */ `
         gap = solidGap(at+ray*hi,at.y,from,bend);
       }
     }
-    if(gap<0.) return -1.;
+    if(gap<0.) return vec2(-1.,0.);
     for(int k=0;k<5;k++){
       float middle = .5*(lo+hi);
       float g = solidGap(at+ray*middle,at.y,from,bend);
@@ -53,8 +54,9 @@ export const sunkenSolids = /* glsl */ `
         gap = g;
       }
     }
-    // Still well above the ray: it passes behind this edge, out of sight.
-    return gap<slack ? hi : -1.;
+    // Still above the ray: it passes behind this edge, out of sight. Let the bed show
+    // there, or the last row of the edge would smear on behind it.
+    return vec2(hi,1.-smoothstep(.25*slack,slack,gap));
   }
 
   // Colour and depth below the surface of what the ray meets. solidShare
@@ -67,9 +69,9 @@ export const sunkenSolids = /* glsl */ `
     vec2 shift = solidScreen(at+ray*path)-from, side = step(vec2(0.),shift);
     vec2 room = (side-from)/(shift+(2.*side-1.)*1.e-6);
     float bend = clamp(min(room.x,room.y),0.,1.);
-    float hit = solidHit(at,ray,path,.12+.004*dist,from,bend);
-    if(hit<0.) return vec4(0.);
-    vec3 q = at+ray*hit;
+    vec2 hit = solidHit(at,ray,path,.04+.003*dist,from,bend);
+    if(hit.x<0. || hit.y<=0.) return vec4(0.);
+    vec3 q = at+ray*hit.x;
     vec2 p = (from+bend*(solidScreen(q)-from))*vec2(textureSize(solids,0))-.5;
     vec2 base = floor(p), f = p-base;
     vec4 a = solidTexel(base), b = solidTexel(base+vec2(1.,0.));
@@ -80,7 +82,7 @@ export const sunkenSolids = /* glsl */ `
                   solidCover(c.a,at.y,floorAt,margin),solidCover(d.a,at.y,floorAt,margin));
     float share = dot(w,vec4(1.));
     if(share<.001) return vec4(0.);
-    solidShare = share*(1.-smoothstep(.7*solidReach,solidReach,dist));
+    solidShare = share*hit.y*(1.-smoothstep(.7*solidReach,solidReach,dist));
     vec4 found = (a*w.x+b*w.y+c*w.z+d*w.w)/share;
     return vec4(found.rgb,at.y-found.a);
   }

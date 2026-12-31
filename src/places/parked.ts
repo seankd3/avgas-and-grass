@@ -50,7 +50,7 @@ const wagon: Shape = {
   rudder: [[-0.28, -5.08, -5.42], [0, -5.08, -5.52], [0.9, -5.25, -5.6], [1.06, -5.29, -5.61], [1.12, -5.34, -5.56]],
   stabilizer: [[0.1, -4.18, -5.18], [1.5, -4.4, -5.1], [1.68, -4.5, -5.08], [1.74, -4.62, -5.0]],
   tail: { at: -5.2, high: 1.78 },
-  sits: 0.86,
+  sits: 1.0,
   prop: 1.02,
 }
 
@@ -240,8 +240,10 @@ function assemble(y: Parts, n: Parts, { shape, paint, stripe, number, nose = fal
     y.rod(0xc6c7c2, [1.67, 0.6, 0], [1.6, 0.98, 0], 0.042, 0.042, 10, f.chrome)
     n.rod(0xb9a274, [tail.at + 0.4, 1.42, 0], [tail.at + 0.2, 0.02, 0], 0.011, 0.011, 5, f.cloth)
   } else {
-    const foot = shape.sits
-    y.shape(0x2c2d2f, loft([[-0.35, 0.33, 0.07], [-0.05, 0.2, 0.06], [0.12, 0.1, 0.05]].map(([u, v, w]): Spot[] => [[tail.at + 0.1 - u, foot + v, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, -w / 2], [tail.at + 0.1 - u, foot + v + 0.018, w / 2], [tail.at + 0.1 - u, foot + v, w / 2]])), 0, 0, 0, f.dope)
+    // A leaf spring runs from under the hull back and down to the axle.
+    const foot = shape.sits, from = tail.at + 0.5, root = between(hull, from)[1]
+    y.shape(0x2c2d2f, loft([[from, root + 0.03, 0.07], [from - 0.2, root - 0.04, 0.066], [tail.at + 0.12, foot + 0.21, 0.058], [tail.at - 0.02, foot + 0.1, 0.05]]
+      .map(([u, v, w]): Spot[] => [[u, v, -w / 2], [u, v + 0.018, -w / 2], [u, v + 0.018, w / 2], [u, v, w / 2]])), 0, 0, 0, f.dope)
     y.rod(0x232325, [tail.at, foot + 0.1, -0.045], [tail.at, foot + 0.1, 0.045], 0.1, 0.1, 14)
     n.rod(0xb9a274, [tail.at + 0.2, foot + 0.3, 0], [tail.at - 0.4, foot + 0.05, 0.1], 0.011, 0.011, 5, f.cloth)
   }

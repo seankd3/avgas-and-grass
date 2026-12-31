@@ -294,7 +294,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
       const puddle = contact && rain.touches(point)
       // A saturated bar throws a low fan even between standing pools.
       const film = contact && air.temp > 0 && !snow && (surface === 'sand' || surface === 'gravel')
-        ? smooth(0.48, 0.94, patch.moisture) * speed * load
+        ? smooth(0.48, 0.94, patch.moisture) * speed * (0.45 + 0.55 * load)
         : 0
       const surfaceY = waterTop > -Infinity ? Math.max(groundY, waterTop) : groundY
       point.y = surfaceY + 0.014
@@ -313,7 +313,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
           : 0.32 * film
         // Off a clean bottom it is clear water. Off a wet strip it carries the strip's own silt.
         const shade = skim ? water : muddy
-        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 3600); j > 0; j--) {
+        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 4600); j > 0; j--) {
           // Fine drops break away at the crest of the sheet and make up most of it. A few are fat.
           const size = rng() ** 3
           const v = (skim || puddle ? force : 0.38 + 0.45 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)
@@ -332,11 +332,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
         }
         // It takes speed to beat water to mist.
         const beaten = smooth(2.5, 11, velocity)
-        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 1.6) * 110); j > 0; j--)
+        for (let j = count(slot.filmMist + i, beaten * (skim || puddle ? force : film * 2.6) * 110); j > 0; j--)
           emit(
             sprayMist,
             shade,
-            0.13 + 0.2 * force,
+            0.13 + 0.16 * (skim || puddle ? force : film),
             0.09 + 0.14 * rng(),
             0.5 + (0.4 + force) * rng(),
             0.6 + rng() * 0.8,
@@ -371,7 +371,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
             emit(
               sprayMist,
               water,
-              0.16 + 0.2 * tail,
+              0.13 + 0.15 * tail,
               0.09 + 0.14 * rng(),
               0.5 + 0.9 * tail * rng(),
               0.9 + 0.9 * rng(),

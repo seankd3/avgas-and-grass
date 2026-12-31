@@ -33,7 +33,7 @@ export function strikes(pool: Pick<ReturnType<typeof particles>, 'add'>) {
   function plume(n: number, time: number, s: Thrown, force: number, width: number) {
     const { x, y, z } = at
     for (; n >= 1; n--) {
-      const fine = rng() ** 1.5, keep = 0.06 + 0.5 * rng(), turn = 6.283 * rng(), wide = (0.6 + 3.4 * force) * rng()
+      const fine = rng() ** 1.5, keep = 0.03 + 0.5 * rng() ** 2, turn = 6.283 * rng(), wide = (0.6 + 3.4 * force) * rng()
       at.set(x + spread() * width, y + 0.1, z + spread() * width)
       if (s.wet && rng() < 0.75) {
         pool.add(at, time, before.x * keep + Math.cos(turn) * wide, 1 + 9 * force * rng(), before.z * keep + Math.sin(turn) * wide,

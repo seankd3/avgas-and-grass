@@ -225,7 +225,7 @@ export const highCountry = /* glsl */ `
     float midRel = clamp(dot(midPbr.rgb,vec3(.3,.58,.12))/.164,.45,1.8);
     float fineRel = clamp(finePbr.y/.154,.38,1.9);
     float macroLum = clamp(dot(macroPbr.rgb,vec3(.3,.58,.12))/.096,.36,2.0);
-    float photoRock = mix(midRel,midRel*fineRel,.52*nearRock)*mix(mix(.82,macroLum,.42),1.,.75*cliff);
+    float photoRock = mix(midRel,midRel*fineRel,.78*nearRock)*mix(mix(.82,macroLum,.42),1.,.75*cliff);
 
     vec3 colour = vec3(.256,.236,.212)*rockTone(country)*mix(vec3(.93,.98,1.05),vec3(1.09,1.,.89),oxide);
     if(country==0) colour *= mix(vec3(.50,.54,.60),vec3(1.24,1.15,1.02),smoothstep(-.42,.42,bedTone));
@@ -266,7 +266,7 @@ export const highCountry = /* glsl */ `
     float scarp = (1.-smoothstep(.37,.73,slope+.10*blocks))*(1.-.62*cleft);
     vec3 bluffSoil = mix(vec3(.098,.078,.056),vec3(.225,.180,.126),clamp(.45+.75*(midPbr.a-.5)+.5*(finePbr.x-.5),0.,1.)) * fineRel;
     stone = mix(stone,bluffSoil*(.76+.42*finePbr.x),cutbank*(.84-.70*scarp));
-    vec3 scree = vec3(.236,.213,.182)*(.74+.46*rough.b)*mix(1.,photoRock,.54)*mix(vec3(1.),rockTone(country),.8);
+    vec3 scree = vec3(.236,.213,.182)*(.74+.46*rough.b)*mix(1.,photoRock,.54+.3*nearRock)*mix(vec3(1.),rockTone(country),.8);
     stone = mix(stone,scree,fan);
     // Level stony ground creeps downhill each thaw and piles up in low steps along
     // the slope. Old stones grow dark lichen, and plants keep to the damp lines

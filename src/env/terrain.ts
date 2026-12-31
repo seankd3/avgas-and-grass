@@ -362,7 +362,8 @@ export function terrain(
             // Loose rock slides off a wall, where the granite scan takes over.
             float holds = smoothstep(.66,.84,slope);
             // On simulated ground it gathers on ledges and leaves faces bare.
-            holds *= mix(1.,smoothstep(.2,.7,closeAt.z),closeSeen);
+            // Where one could walk there is always some of it.
+            holds *= mix(1.,max(smoothstep(.2,.7,closeAt.z),.85*smoothstep(.74,.86,slope+.10*(grain.b-.5))),closeSeen);
             vec4 fall = vec4(.5);
             if(holds>.01){
               vec2 loose;

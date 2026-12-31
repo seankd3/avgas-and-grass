@@ -105,13 +105,14 @@ export function groundMarks(field: T.Texture) {
         frozen=step(1e-4,wxLain.w);
       #endif
       float depth=-1.;
-      if(worn>.5 && diffuseColor.a>0.){
+      // Marks that overlap are damp in the same places. Only thin ones, as under a roof, hold no water.
+      if(diffuseColor.a>0.){
         vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
         float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
-        depth=low-mix(.75,.56,smoothstep(0.,.7,rained))-.6*(1.-smoothstep(.5,.78,worn));
+        depth=low-mix(.75,.56,smoothstep(0.,.7,rained));
       }
       float damp=smoothstep(-.15,-.015,depth+.05*(grit.b-.5));
-      float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen);
+      float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen)*smoothstep(.5,.56,worn);
       tone*=mix(1.,mix(.68,.5,smoothstep(0.,.5,rained)),damp);
       lean*=1.-.45*damp;
       if(puddle>0.){

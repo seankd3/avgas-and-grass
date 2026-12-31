@@ -41,7 +41,7 @@ const valley = /* glsl */ `
         // Read no finer than the steps, or a far shower breaks up into upright bars. Single streaks
         // show only close by. From afar a shower is one soft shaft under its own cloud.
         float shower=wxShower(wxRank(source,max(1.,log2(width/60.))));
-        float streak=mix(textureLod(wxField,source/850.,1.5).b,.5,smoothstep(1200.,3600.,t));
+        float streak=t<3600. ? mix(textureLod(wxField,source/850.,1.5).b,.5,smoothstep(1200.,3600.,t)) : .5;
         // It frays and dries as it falls.
         float fall=clamp(p.y/here.r,0.,1.), torn=textureLod(wxField,source/5200.,1.).b;
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y)*mix(1.,smoothstep(-.35,.55,fall+1.6*(torn-.5)),smoothstep(900.,3000.,t));

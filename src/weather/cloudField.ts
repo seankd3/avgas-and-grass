@@ -195,11 +195,13 @@ export const cloudField = /* glsl */ `
     cell=.4*(rank-.5)+1.3*roll;
     float h=y-.9*rim*cell;
     float edge=min(h,depth-h)/rim;
-    // The most the noise can add is .6.
+    // The most the noise can add is .6. Skip each read that can no longer bring this place into cloud.
     if(edge<=-.7) return 0.;
     float u=x/1480.+.05*roll, v=y/1480., w=z/1480.;
     float puff=wxBillow(u,v,w,max(.5,lod))-.54;
+    if(edge+.66*puff<=-.34) return 0.;
     float lump=wxBillow(w*3.4+.21+.12*puff,u*3.4+.47-.1*puff,v*3.4+.13,clamp(lod+1.8,.4,5.))-.54;
+    if(edge+.66*puff+.44*lump<=-.14) return 0.;
     // Well inside, the smallest no longer changes anything.
     float shred=edge>1.3 ? 0. : wxBillow(v*11.+.33,w*11.+.71+.12*lump,u*11.+.05-.12*lump,clamp(lod+3.4,.3,5.))-.54;
     relief=.66*puff+.44*lump+.2*shred;

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { treat } from '../airframe/paint'
 import { smooth } from '../land'
 import { size, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { laying, lieAt, pitch, type Lie } from '../sim/lie'
@@ -183,6 +184,9 @@ const loadOnto = /* glsl */ `
   float wxPowder=0.;
   #ifdef WX_CLOUD_LIGHT
     vec3 wxUp=inverseTransformDirection(normal,viewMatrix);
+    #ifdef SKIN_LINED
+      if(!gl_FrontFacing) wxUp.y=0.; // none inside the fuselage
+    #endif
     if(wxLoad>.0005 && wxUp.y>.2){
       vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*mat3(wxMudFrame);
       vec2 st=at.xz+vec2(.31,.57)*at.y;
@@ -197,17 +201,11 @@ const loadOnto = /* glsl */ `
   #endif
 `
 /** Lets snow lie on an outer paint of the airplane, and on every paint later made from it. */
-export function loaded<M extends T.MeshStandardMaterial>(paint: M): M {
-  const { clone } = paint
-  paint.onBeforeCompile = shader => {
-    shader.uniforms.wxLoad = airplaneSnow.uniform
-    shader.fragmentShader = loadLib + shader.fragmentShader.replace('#include <lights_physical_fragment>', `${loadOnto}
+export const loaded = <M extends T.MeshStandardMaterial>(paint: M): M => treat(paint, 'snow-load', (shader) => {
+  shader.uniforms.wxLoad = airplaneSnow.uniform
+  shader.fragmentShader = loadLib + shader.fragmentShader.replace('#include <lights_physical_fragment>', `${loadOnto}
       #include <lights_physical_fragment>
       #ifdef USE_CLEARCOAT
         material.clearcoat*=1.-wxPowder;
       #endif`)
-  }
-  paint.customProgramCacheKey = () => 'snow-load'
-  paint.clone = function () { return loaded(clone.call(this) as M) }
-  return paint
-}
+})

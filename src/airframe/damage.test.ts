@@ -244,3 +244,24 @@ it('tips the panel back in one stiff piece with its needles and GPS, stretches t
   expect(at(bracket, -0.322, 0.5, -0.565).distanceTo(jaw)).toBeLessThan(1e-6)
   expect(Float32Array.from(dash.geometry.getAttribute('position').array)).toEqual(built)
 })
+
+it('carries a lamp along with the wingtip it is let into, and puts it out when the tip is crushed', () => {
+  const { root, view } = airplane(), fixtures = new T.Group(), lamp = new T.Group(), p = new Plane()
+  lamp.name = 'Lamp'
+  lamp.position.set(5.3, 1.1, -0.4)
+  fixtures.add(lamp)
+  root.add(fixtures)
+  const crushed = (depth: number) => {
+    p.damage = intact()
+    if (depth) p.damage.dents.push({ at: [0.4, 1.1, 5.3], dir: [0, 1, 0], depth, radius: 0.6 })
+    settle(view, p)
+  }
+  crushed(0.15)
+  expect(lamp.visible).toBe(true)
+  expect(lamp.position.y).toBeCloseTo(1.25, 2)
+  crushed(0.6)
+  expect(lamp.visible).toBe(false)
+  crushed(0)
+  expect(lamp.visible).toBe(true)
+  expect(lamp.position.toArray()).toEqual([5.3, 1.1, -0.4])
+})

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Atmosphere } from './atmosphere'
+import { dropClock } from './wetSurface'
 
 // Draw after the world and sky (5) but before the solid airframe. Custom
 // blending keeps weather in the depth-tested opaque queue. The aircraft
@@ -345,6 +346,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
     }
     const dt = Math.max(0, weather.time - last)
     last = weather.time
+    dropClock.value = last % 3600
     wet.set(weather.film, weather.slush, weather.icing, weather.condensation)
     // Fresh impacts follow the same local shower as airborne precipitation,
     // even before the first simulation step has laid down a film.

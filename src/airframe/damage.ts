@@ -2,15 +2,18 @@ import * as T from 'three'
 import type { Plane } from '../flight'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { clamp, random, smooth } from '../land'
+import { mesh as drawn } from '../shapes'
 import { cloth } from './finish'
 import { windshield } from './fuselage'
+import { chord, leadingZ } from './planform'
+import { bones, flap as cutFlap, flapGeometry, showDents, showTear, splay, wreckUniforms } from './wreck'
 import { propeller as disc } from '../sim/gear'
 import type { Dent, State } from '../sim/damage'
 
 // What the damage looks like on N72AK (src/sim/damage holds what it is). Dents push the skin's
-// own vertices in where something hit, buckling it into creased facets; the
-// propeller's blades curl back from where they struck; torn fabric flaps in the slipstream and
-// taped tears show their tape; a cracked windshield shows its cracks. The gear legs bend and fold
+// own vertices in where something hit, and its paint folds, scrapes and splits there
+// (./wreck.ts), showing the broken ribs; the propeller's blades curl back from where they struck;
+// torn fabric flaps in the slipstream beside its hole and taped tears show their tape; a cracked windshield shows its cracks. The gear legs bend and fold
 // in src/airframe/gear.ts. Aircraft axes are x right, y up, z aft: body axes (forward, up, right)
 // map to (right, up, −forward).
 const toModel = (b: readonly number[], out = new T.Vector3()) => out.set(b[2], b[1], -b[0])
@@ -118,7 +121,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   // in broad creased facets. It depends on the place alone, so parts that met still meet.
   const v = new T.Vector3(),
     a = new T.Vector3(),
-    b = new T.Vector3()
+    b = new T.Vector3(),
+    off = new T.Vector3(),
+    way = new T.Vector3()
   const crease = (t: number) => Math.asin(Math.sin(t)) / (Math.PI / 2)
   // The welded cage round the seats gives far less than the sheet and cloth outside it, and the dash
   // goes with the panel.
@@ -141,7 +146,8 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       const along = rx * push.x + ry * push.y + rz * push.z
       const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
       const aside = (Math.min(0.055, 0.3 * depth) * share * (1 - q) * (folds - 0.3)) / (Math.sqrt(sx * sx + sy * sy + sz * sz) + 0.1)
-      const inward = depth * share * (1 - q) * (1 - q)
+      // Driven in most where it was hit, then straight out to a sharp bend at the edge of the dent.
+      const f = Math.sqrt(q), inward = depth * share * (f < 0.3 ? 1 - 0.3 / 2 - (f * f) / 0.6 : 1 - f) / 0.85
       out.x += push.x * inward + sx * aside
       out.y += push.y * inward + sy * aside
       out.z += push.z * inward + sz * aside
@@ -195,11 +201,17 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       }
     return out
   }
-  /** The way a triangle faces. */
-  function across(p: Float32Array, i: number, out: T.Vector3) {
-    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
-    const wx = p[i + 6] - p[i], wy = p[i + 7] - p[i + 1], wz = p[i + 8] - p[i + 2]
-    return out.set(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx).normalize()
+  // Which way the skin faces once bent: two short steps along it as built, and where the bend takes
+  // them. It depends on the place alone, so the sheet shades as one however it was cut into triangles.
+  const step = 0.012
+  function faced(near: Shape, x: number, y: number, z: number, by: T.Vector3, n: T.Vector3) {
+    a.set(Math.abs(n.x) < 0.7 ? 1 : 0, Math.abs(n.x) < 0.7 ? 0 : 1, 0).cross(n).normalize()
+    b.crossVectors(n, a)
+    moved(near, x + step * a.x, y + step * a.y, z + step * a.z, off).sub(by)
+    a.addScaledVector(off, 1 / step)
+    moved(near, x + step * b.x, y + step * b.y, z + step * b.z, off).sub(by)
+    b.addScaledVector(off, 1 / step)
+    return n.crossVectors(a, b).normalize()
   }
   // Bend the airframe from `shape` to another, a few triangles at a time: a crash reaches tens of
   // thousands, and the frame it happens in must not wait. Nothing is sent to be drawn until every one is ready.
@@ -223,29 +235,21 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           // Triangles that share a corner mostly follow each other.
           const back = Math.max(0, i - 27)
           let k = i - 3
-          while (k >= back && (rest[from + k] !== x || rest[from + k + 1] !== y || rest[from + k + 2] !== z)) k -= 3
+          while (k >= back && (rest[from + k] !== x || rest[from + k + 1] !== y || rest[from + k + 2] !== z ||
+            (normal && (skin.normal![from + k] !== skin.normal![from + i] || skin.normal![from + k + 1] !== skin.normal![from + i + 1])))) k -= 3
           if (k >= back) {
             position[i] = position[k]
             position[i + 1] = position[k + 1]
             position[i + 2] = position[k + 2]
+            normal?.copyWithin(i, k, k + 3)
           } else {
             moved(near, x, y, z, v)
             position[i] = x + v.x
             position[i + 1] = y + v.y
             position[i + 2] = z + v.z
+            if (normal && v.lengthSq() > 1e-10) faced(near, x, y, z, v, way.fromArray(normal, i)).toArray(normal, i)
           }
         }
-        // Bent triangles crease to their own faces. What was carried along whole keeps its smooth shading.
-        if (normal && bent)
-          for (let t = 0; t < position.length; t += 9) {
-            const now = across(position, t, a), built = across(rest, from + t, b)
-            if (now.dot(built) <= 0.985)
-              for (let j = t; j < t + 9; j += 3) {
-                normal[j] = now.x
-                normal[j + 1] = now.y
-                normal[j + 2] = now.z
-              }
-          }
         for (const { geometry, first } of copies)
           for (const [name, values] of [['position', position], ['normal', normal]] as const) {
             const attribute = values && (geometry.getAttribute(name) as T.BufferAttribute | undefined)
@@ -256,25 +260,54 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
         yield
       }
     }
+    for (const frame of broken) {
+      const own: Shape = { presses: next.presses.filter((p) => p.ball.intersectsBox(frame.box)), hard: 0 }
+      frame.worst = Math.max(0, ...own.presses.map((p) => p.depth))
+      if (frame.worst <= snaps) continue
+      const g = frame.mesh.geometry, position = g.getAttribute('position').array as Float32Array, normal = g.getAttribute('normal').array as Float32Array
+      for (let i = 0; i < position.length; i += 3) {
+        const x = frame.position[i], y = frame.position[i + 1], z = frame.position[i + 2]
+        moved(own, x, y, z, v)
+        faced(own, x, y, z, v, way.fromArray(frame.normal, i)).toArray(normal, i)
+        splay(x, y, z, frame.worst, v)
+        position[i] = x + v.x
+        position[i + 1] = y + v.y
+        position[i + 2] = z + v.z
+        if (i % 288 === 285) yield
+      }
+      view.batches?.reshape(frame.mesh)
+    }
     for (const { attribute, first, count } of bentRuns) {
       attribute.addUpdateRange(first, count)
       attribute.needsUpdate = true
     }
     shape = next
+    showDents(next.presses)
     carry()
   }
+
+  // The outer ends of the wings' own frames, seen once a crash has split the cloth over them. They are
+  // drawn with the moving parts, so a crash has no new shader to wait for.
+  const snaps = 0.12, wreck = new T.Group()
+  wreck.name = 'Damage: broken'
+  root.add(wreck)
+  const broken = m.metal ? [-1, 1].map((side) => {
+    const g = bones(side), mesh = drawn(wreck, g, m.metal)
+    g.computeBoundingBox()
+    return { mesh, worst: 0, box: g.boundingBox!.clone(), position: Float32Array.from(g.getAttribute('position').array), normal: Float32Array.from(g.getAttribute('normal').array) }
+  }) : []
 
   // Needles, switches, levers and what hangs in the cabin go where the cabin round them went. They are
   // posed every frame, so each then stands in a frame of its own that moves. The GPS is clamped to the
   // panel's edge: it goes with the panel and slips round on its clamp.
   const grip = new T.Vector3(-0.322, 0.5, -0.565)
-  type Fitting = { part: T.Object3D; frame?: T.Object3D; at: T.Vector3; on: 'cabin' | 'panel' | 'clamp' }
+  type Fitting = { part: T.Object3D; frame?: T.Object3D; at: T.Vector3; on: 'cabin' | 'panel' | 'clamp' | 'skin' }
   const fittings: Fitting[] = [], measured = new WeakSet<T.Object3D>(), box = new T.Box3(), extent = new T.Vector3()
   // Measuring them takes a while, so it is done one at a time, long before they are needed. What is
   // brought aboard later is found the same way.
   function measure() {
     for (const o of root.children) {
-      const fixed = o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved'
+      const fixed = o === body || o === tearGroup || o === crack || o === hub || o === wreck || o instanceof T.BatchedMesh || o.name === 'Damage: shoved'
       const inside = !fixed && o.userData.interior
       const parts = inside ? [o] : fixed || o.type !== 'Group' || o.position.lengthSq() ? [] : o.children
       for (const part of parts) {
@@ -289,7 +322,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
           box.union(whole.copy(x.geometry.boundingBox!).applyMatrix4(within.copy(root.matrixWorld).invert().multiply(x.matrixWorld)))
         })
         if (!box.isEmpty()) box.getCenter(at)
-        if (part.name === 'Instrument panel') fittings.push({ part, at, on: 'panel' })
+        // Outside lamps ride on the skin they are let into (src/systems/lights.ts).
+        if (part.name === 'Lamp') fittings.push({ part, frame: part, at: part.position.clone(), on: 'skin' })
+        else if (part.name === 'Instrument panel') fittings.push({ part, at, on: 'panel' })
         else if (inside) cage.containsPoint(at) && at.z < 0.7 && fittings.push({ part, at, on: 'cabin' })
         else if (box.containsPoint(grip) && box.getSize(extent).length() < 0.6) fittings.push({ part, frame: part, at: grip, on: 'clamp' })
         return true
@@ -314,6 +349,13 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       }
       const { frame, at, on } = f
       // Turned about its own middle, then moved with the place it stood.
+      if (on === 'skin') {
+        // A knock that moves a lamp far breaks its filament.
+        moved(shape, at.x, at.y, at.z, v)
+        frame.position.copy(at).add(v)
+        frame.visible = v.length() < 0.3
+        continue
+      }
       if (on === 'cabin') {
         moved(shape, at.x, at.y, at.z, v)
         frame.quaternion.slerpQuaternions(still, skew, dash(at.x, at.y, at.z))
@@ -365,16 +407,21 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     view.batches?.reshape(bladeMesh)
   }
 
-  // Torn fabric: a flap of doped linen peeled back from a dark hole, beating in the slipstream.
+  // Torn fabric: the paint opens the skin there, and the cloth that came out of the hole beats in the slipstream.
   // Taped, two strips of silver duct tape rubbed down over the hole instead.
   const tearGroup = new T.Group()
   tearGroup.name = 'Damage: tears'
   root.add(tearGroup)
-  const hole = new T.MeshStandardMaterial({ color: 0x0b0a08, roughness: 1, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })
   const tape = ductTape()
-  const linen = m.linen.clone()
-  linen.side = T.DoubleSide
-  type Flap = { pivot: T.Group; phase: number; wing: boolean }
+  // A flap for each tear there can be, of the wing's own cloth and drawn with the moving parts.
+  const wingCloth = skins.find((s) => (s.mesh.material as T.Material).name === cloth && s.box.max.x > 4)?.mesh.material as T.Material | undefined
+  const flaps = wreckUniforms.wreckTear.value.map(() => {
+    const spot = new T.Group(), pivot = new T.Group()
+    spot.add(pivot)
+    wreck.add(spot)
+    return { spot, pivot, mesh: drawn(pivot, flapGeometry(), wingCloth ?? m.linen) }
+  })
+  type Flap = { spot: T.Group; pivot: T.Group; phase: number; wing: boolean }
   // What stands on the skin for each tear in the record, in its order.
   type Patch = { tear?: State['tears'][number]; taped: boolean; pieces: T.Object3D[]; flap?: Flap }
   const patches: Patch[] = []
@@ -521,6 +568,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       o.traverse((x) => (x as T.Mesh).geometry?.dispose())
     }
     patch.pieces = []
+    if (patch.flap) {
+      showTear(flaps.findIndex((f) => f.spot === patch.flap!.spot))
+    }
     patch.flap = undefined
   }
   function buildTear(t: State['tears'][number], n: number): Patch {
@@ -536,13 +586,15 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       for (let k = 0; on && k < 3 && skinAt(u, v + 0.05) && !skinAt(u, v - 0.12); k++) v += 0.05
       on = skinAt(u, v)
     }
-    const spot = new T.Group()
+    if (!t.taped && !flaps[n]) return patch
+    const { spot, pivot, mesh } = flaps[n]
     if (on) spot.position.copy(at)
     else {
       spot.position.copy(centre)
       out.set(wing ? 0 : Math.sign(t.at[2]), wing ? 1 : 0, 0)
     }
-    spot.position.addScaledVector(out, 0.004)
+    if (!t.taped) showTear(n, spot.position, t.size)
+    spot.position.addScaledVector(out, 0.002)
     // Its own y runs forward on a wing and up on a side, along the skin.
     const y = new T.Vector3(0, wing ? 0 : 1, wing ? -1 : 0).addScaledVector(out, wing ? out.z : -out.y).normalize()
     spot.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(y.clone().cross(out), y, out))
@@ -554,32 +606,15 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       }
       return patch
     }
-    patch.pieces.push(spot)
-    const gap = new T.Mesh(new T.CircleGeometry(t.size * 0.42, 13), hole)
-    gap.scale.y = 0.6
-    const ragged = gap.geometry.getAttribute('position')
-    for (let i = 1; i < ragged.count; i++) {
-      const f = 0.8 + 0.2 * Math.sin(i * 2.7 + n)
-      ragged.setXY(i, ragged.getX(i) * f, ragged.getY(i) * f)
-    }
-    spot.add(gap)
-    // The flap is hinged on its forward edge so the air lifts and beats it.
-    const pivot = new T.Group()
-    pivot.position.set(0, t.size * 0.25, 0.002)
-    spot.add(pivot)
-    const piece = new T.Mesh(new T.PlaneGeometry(t.size * 0.8, t.size * 0.55, 6, 5), linen)
-    piece.position.y = -t.size * 0.27
-    const g = piece.geometry.getAttribute('position') as T.BufferAttribute
-    const rng = random(77 + n)
-    for (let i = 0; i < g.count; i++) {
-      const free = 0.5 - g.getY(i) / (t.size * 0.55)
-      // Frayed along the free edge, and curled where the dope has let go.
-      g.setXYZ(i, g.getX(i) * (1 - 0.35 * free), g.getY(i) + free * rng() * 0.09 * t.size, 0.16 * t.size * free * free + (rng() - 0.5) * 0.012)
-    }
-    piece.geometry.computeVertexNormals()
-    piece.castShadow = true
-    pivot.add(piece)
-    patch.flap = { pivot, phase: n * 1.7, wing }
+    // The wing's cloth is cut to its bays, so take the paint from the place it came out of. The side's comes from a plain bay.
+    const marked = 64 // whole bays, so the paint is the same and the shader can tell a flap from the skin
+    const hinge = cutFlap(mesh.geometry, t.size, n, (x, y) => wing
+      ? [marked + (Math.abs(centre.x + x) - 0.397) / 0.31, (spot.position.z - y - leadingZ) / chord]
+      : [marked + 0.5 + 0.2 * x, 0.45 + 0.2 * y])
+    // Still fast along its forward edge, so the air lifts and beats it.
+    pivot.position.set(0, hinge, 0)
+    view.batches?.reshape(mesh)
+    patch.flap = { spot, pivot, phase: n * 1.7, wing }
     return patch
   }
   // Only what is new or newly taped is built, one a frame: a hard crash tears many places at once.
@@ -696,10 +731,8 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     released = true
     shield.removeEventListener('dispose', release)
     patches.splice(0).forEach(strike)
-    hole.dispose()
     tape.map?.dispose()
     tape.dispose()
-    linen.dispose()
   }
   shield.addEventListener('dispose', release)
   function dispose() {
@@ -710,10 +743,14 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     glassCrack.map?.dispose()
     glassCrack.dispose()
   }
+  showDents([])
+  flaps.forEach((_, i) => showTear(i))
   return Object.assign(view, { update, dispose })
   function update(p: Plane, dt: number) {
     const d = p.damage
     time += dt
+    for (const f of broken) f.mesh.visible = f.worst > snaps
+    flaps.forEach((f, i) => (f.spot.visible = !!patches[i]?.flap))
     // A different damage object, as after a repair, is patched afresh.
     if (d !== applied) {
       applied = d

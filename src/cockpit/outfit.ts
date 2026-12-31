@@ -500,13 +500,14 @@ function headset(fixed: T.Group, root: T.Group, m: Finishes, interaction: Cockpi
     rod(cup, m.rim, [s * 0.039, 0.005, 0], [s * 0.046, 0.005, 0], 0.018, 0.016, 16)
   }
   mesh(phones, new RoundedBoxGeometry(0.134, 0.022, 0.045, 2, 0.01), m.seal)
+  // The microphone is swung up beside the band while the set hangs, clear of whoever sits behind.
   cord(phones, m.rim, 0.004, [
     [-0.135, -0.168, 0],
-    [-0.133, -0.206, -0.081],
-    [-0.075, -0.234, -0.135],
-    [-0.009, -0.236, -0.151],
+    [-0.133, -0.087, -0.038],
+    [-0.106, -0.031, -0.055],
+    [-0.062, -0.002, -0.058],
   ])
-  sphere(phones, m.seal, -0.009, -0.236, -0.151, 0.026, 0.014, 0.015)
+  sphere(phones, m.seal, -0.05, 0.001, -0.058, 0.024, 0.014, 0.015).rotation.z = 0.3
   // The lead stays in its jack at the bottom and follows the ear cup it comes from at the top.
   const plug = new T.Vector3(0.086, -0.575, -0.119),
     cup = new T.Vector3(0.071, -0.2, -0.05)

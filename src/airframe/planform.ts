@@ -13,6 +13,7 @@ export const round = wing.round * IN
 export const tipStart = span - round
 export const dihedral = Math.tan(wing.dihedral * DEG)
 export const hingeZ = leadingZ + chord * (1 - wing.controls[0].share)
+const hingeT = 1 - wing.controls[0].share
 export const tipZ = leadingZ + 0.42 * chord
 export const sightZ = leadingZ + 0.552
 // The sight glasses stand close in front of their scales, out from the centre line.
@@ -59,8 +60,9 @@ export function section(x: number, t: number, side: number, fabric = true) {
   const z = leadingZ + root + (chord - root) * (0.42 + (t - 0.42) * taper)
   const rib = Math.sin((Math.PI * (x - 0.397)) / 0.31) ** 2
   const sag = fabric
-    ? // Sheet metal wraps the nose back to the front spar. Only the cloth behind it sags.
-      (0.006 * Math.sqrt(rib) - 0.0012 * (1 - rib) ** 5) * Math.sin(Math.PI * t) ** 0.65 * smooth(0.05, 0.26, t)
+    ? // Sheet metal wraps the nose back to the front spar. Only the cloth behind it sags, and it is
+      // drawn straight along the false spar and the edge of the flaps and ailerons.
+      smooth(0.012, 0.1, Math.abs(t - hingeT)) * (0.006 * Math.sqrt(rib) - 0.0012 * (1 - rib) ** 5) * Math.sin(Math.PI * t) ** 0.65 * smooth(0.05, 0.26, t)
     : 0
   const y =
     datum.up + wing.root[1] * IN +

@@ -124,6 +124,19 @@ export function ribFinish(m: Finishes) {
   return paint
 }
 
+// A flat fitting cut from plate, standing across the span: its outline as aft and up, closed round a
+// bolt's eye at its lower end.
+function plate(parent: T.Group, paint: T.Material, x: number, thick: number, outline: [number, number][], [z, y, r]: [number, number, number]) {
+  const shape = new T.Shape(outline.map(([z, y]) => new T.Vector2(z, y)))
+  // Round the eye from the last corner to the first, the long way.
+  const a = outline[outline.length - 1], b = outline[0], from = Math.atan2(a[1] - y, a[0] - z), to = Math.atan2(b[1] - y, b[0] - z)
+  const way = outline.length > 2 ? -1 : 1
+  const start = from + way * 0.9, end = to - way * 0.9, turn = way * ((way * (end - start) + 4 * Math.PI) % (2 * Math.PI))
+  for (let i = 0; i <= 7; i++) shape.lineTo(z + r * Math.cos(start + (turn * i) / 7), y + r * Math.sin(start + (turn * i) / 7))
+  const g = new T.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false }).rotateY(-Math.PI / 2)
+  return mesh(parent, g, paint, x + thick / 2)
+}
+
 // Cut the bays at a constant aircraft Z, including where the root and tip
 // change chord. Each movable surface has its own rolled nose and end ribs.
 const radius = 0.043,
@@ -216,14 +229,18 @@ export function fairing(
   z: number,
   size: number,
   dzDy = 0,
+  // The height of the skin it closes onto. Without one its rim is level.
+  skinAt?: (x: number, z: number) => number,
 ) {
   const profile = [[-0.064, 0.013], [-0.038, 0.017], [-0.017, 0.026], [-0.008, 0.04], [0.006, 0.045]]
   return loft(body, paint, profile.length, 17, (i, j) => {
     const [h, r] = profile[i]
     const a = j * Math.PI / 8
     const aft = Math.cos(a)
-    return [x - size * r * Math.sin(a) * (1 - 0.32 * aft),
-      y + h * size, z + h * size * dzDy + size * r * (1.72 * aft + 0.53), j / 16, i / 4]
+    const px = x - size * r * Math.sin(a) * (1 - 0.32 * aft), pz = z + h * size * dzDy + size * r * (1.72 * aft + 0.53)
+    // The flange follows the skin, its rim let into it.
+    const bed = skinAt && i > 2 ? skinAt(px, pz) - (i === 3 ? 0.006 : -0.002) * size : y + h * size
+    return [px, bed, pz, j / 16, i / 4]
   })
 }
 
@@ -347,6 +364,12 @@ function rearRoof(body: T.Group, paint: T.Material, light: ReturnType<typeof tur
     for (const z of [0.683, 1.128]) rod(body, paint, [x, roofAt(x, z) - 0.002, z], [x, roofAt(x, z) + 0.0018, z], 0.0046, 0.0038, 6)
 }
 
+/** The underside of a wing at a place. */
+const lowerSkin = (x: number, z: number) => {
+  const lead = section(Math.abs(x), 0, -1).z
+  return section(Math.abs(x), (z - lead) / (section(Math.abs(x), 1, -1).z - lead), -1).y
+}
+
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
@@ -374,10 +397,28 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       const height = (x: number) => 1.036 + dihedral * (x - 0.397) - (flap ? 0.049 : 0)
       const z = noseZ + radius
       for (const x of [a + 0.15, (a + b) / 2, b - 0.15]) {
-        const y = height(x)
-        rod(body, m.yellow, [s * x, y, sparZ - 0.04], [s * x, y, z], 0.012)
-        rod(body, m.rim, [s * x - 0.025, y, z], [s * x + 0.025, y, z], 0.014)
-        rod(surface, tape, [s * x, y, z], [s * x, y, z + 0.075], 0.012)
+        const y = height(x), at = s * x
+        // Two plate ears stand down from the rear spar, with the surface's own single one between
+        // them on a clevis bolt. The flap's reach below the wing, so their feet show on the skin.
+        const under = (z: number) => lowerSkin(x, z)
+        const root = flap ? under(sparZ - 0.03) + 0.004 : y + 0.02, foot = flap ? under(z + 0.05) + 0.004 : y + 0.016
+        const drop = flap ? 0.052 : 0.03
+        for (const d of [-0.0115, 0.0115]) plate(body, m.yellow, at + d, 0.0032, [[sparZ - drop, root], [sparZ + 0.004, root], [z + 0.004, y + 0.0135]], [z, y, 0.0135])
+        plate(surface, m.yellow, at, 0.0045, [[z + 0.066, foot], [z + 0.03, foot]], [z, y, 0.0135])
+        rod(body, m.metal, [at - 0.019, y, z], [at + 0.021, y, z], 0.0042, 0.0042, 6)
+        rod(body, m.metal, [at - 0.0205, y, z], [at - 0.0155, y, z], 0.0076, 0.0076, 6)
+        rod(body, m.metal, [at + 0.0155, y, z], [at + 0.0195, y, z], 0.0074, 0.0074, 6)
+        if (flap)
+          for (const [parent, mid, long, w] of [[body, sparZ - 0.036, 0.074, 0.052], [surface, z + 0.058, 0.066, 0.036]] as const) {
+            // Doublers bedded on the cloth, each with its four screws.
+            const lift = under(mid) - 0.0012, lean = Math.atan2(under(mid + 0.02) - under(mid - 0.02), 0.04)
+            const pad = box(parent, m.yellow, at, lift, mid, w, 0.0032, long)
+            pad.rotation.set(-lean, 0, s * dihedral)
+            for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+              const px = at + dx * (w / 2 - 0.007), pz = mid + dz * (long / 2 - 0.008), py = under(pz) + s * dx * (w / 2) * dihedral
+              rod(parent, m.metal, [px, py - 0.0024, pz], [px, py - 0.0045, pz], 0.0032, 0.0024, 6)
+            }
+          }
       }
       const name = (s < 0 ? 'Left ' : 'Right ') + (flap ? 'flap' : 'aileron')
       const rotate = hinge(surface, name, [s * a, height(a), z], new T.Vector3(1, s * dihedral, 0))
@@ -516,7 +557,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       joints.push(joint)
       const attach = section(Math.abs(joint[0]), t, -1)
       rod(body, m.yellow, joint, [joint[0], attach.y, z], 0.012)
-      fairing(body, m.yellow, joint[0], attach.y, z, 1, (z - joint[2]) / (attach.y - joint[1]))
+      fairing(body, m.yellow, joint[0], attach.y, z, 1, (z - joint[2]) / (attach.y - joint[1]), lowerSkin)
       rod(body, m.metal, at(0.478), at(0.493), 0.03).scale.z = 1.55
       const far = section(1.946, 0.845 - t, -1)
       rod(body, m.yellow, joint, [joint[0], far.y, far.z], 0.008)
@@ -551,14 +592,14 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         mesh(body, new T.LatheGeometry(bowl.map(([r, d]) => new T.Vector2(r, d)), 32).rotateX(-Math.PI / 2), m.metal, x, h, face + 0.012)
         mesh(body, sealedBeam(), m.polish, x, h, face + 0.0125)
         for (const a of [0.8, 2.34, 3.94, 5.48])
-          knob(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.027], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.021], 0.0042)
+          rod(body, m.metal, [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.027], [x + 0.053 * Math.cos(a), h + 0.05 * Math.sin(a), face + 0.021], 0.0042, 0.0034, 8)
       }
       for (const j of [3, 9, 15, 21, 27, 33, 39, 45]) {
         const [x, y] = ring(0.0016, face, j)
-        knob(body, m.metal, [x, y, face + 0.002], [x, y, face - 0.0022], 0.0032)
+        rod(body, m.metal, [x, y, face + 0.002], [x, y, face - 0.0022], 0.0032, 0.0025, 8)
       }
       const pitot = section(2.32, 0.165, -1)
-      fairing(body, m.yellow, -2.32, pitot.y, pitot.z, 1.15)
+      fairing(body, m.yellow, -2.32, pitot.y, pitot.z, 1.15, 0, lowerSkin)
       rod(body, m.rim, [-2.32, pitot.y - 0.064, pitot.z], [-2.32, pitot.y - 0.081, pitot.z], 0.017, 0.015, 6)
       const elbow = new T.CatmullRomCurve3([
         new T.Vector3(-2.32, pitot.y, pitot.z),

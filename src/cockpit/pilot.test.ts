@@ -156,8 +156,8 @@ it('keeps seat geometry watertight within budget, clears shoulder straps from vi
     // Verify CARB HEAT legend at (-375, 80) is unobstructed from the seated eye with GPS mounted.
     instrumentPanel(root, fixed, finishes, controls, () => new T.Mesh())
     gps(root)
-    const front = fixed.children.find((c) => c.rotation.x < -0.3)!
-    const fasciaMesh = front.children.find((c) => (c as T.Mesh).geometry?.type === 'ShapeGeometry') as T.Mesh
+    const front = root.getObjectByName('Panel board')!
+    const fasciaMesh = front.children.find((c) => ((c as T.Mesh).material as T.MeshStandardMaterial).roughnessMap)!
     const occluders: T.Object3D[] = []
     root.traverse((o) => { if (o instanceof T.Mesh && o !== fasciaMesh) occluders.push(o) })
     const eye = new T.Vector3(0, 0.795, -0.088)

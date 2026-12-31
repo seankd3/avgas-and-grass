@@ -5,7 +5,7 @@ import { random } from '../land'
 import { loft, type Point } from './skin'
 import { along } from './tail'
 import { firewall } from './fuselage'
-import { baseRelief } from './finish'
+import { baseRelief, skinned } from './finish'
 import { propeller } from '../sim/gear'
 
 // The nose is one barrel. It leaves the firewall on the fuselage's own
@@ -180,7 +180,7 @@ function enamel(m: Finishes) {
     c.fillStyle = '#5a40240e'
     c.fillRect(X(exit) + rng() * 20, Math.abs(side - rng() ** 1.4 * h * 0.16), 20 + rng() * 90, 1 + rng() * 5)
   }
-  const paint = m.yellow.clone()
+  const paint = skinned(m.yellow.clone())
   paint.map = texture(c)
   paint.map.anisotropy = 8
   paint.roughnessMap = paint.clearcoatRoughnessMap = null
@@ -475,8 +475,15 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
   }
   bake(flange, true)
   hub.rotation.z = 0.72
+  // Turning fast, the blades cover each ring of the disc for their own share of the time: a good part
+  // of it near the hub, hardly any at the tips, where the yellow bands draw a faint hoop.
+  const smear = canvas(256), share = smear.createRadialGradient(128, 128, 0, 128, 128, 128)
+  for (const [r, ink, cover] of [[0.1, '62,60,54', 0.9], [0.2, '62,60,54', 0.72], [0.3, '62,60,54', 0.73], [0.5, '62,60,54', 0.58], [0.7, '62,60,54', 0.34], [0.885, '62,60,54', 0.19], [0.9, '196,150,34', 0.4], [0.985, '196,150,34', 0.3], [1, '196,150,34', 0]] as const)
+    share.addColorStop(r, `rgba(${ink},${cover})`)
+  smear.fillStyle = share
+  smear.fillRect(0, 0, 256, 256)
   const blur = new T.MeshStandardMaterial({
-    color: 0x434038,
+    map: texture(smear),
     roughness: 0.55,
     transparent: true,
     side: T.DoubleSide,
@@ -488,9 +495,9 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
   // Cranking and idling, the blades turn at their real speed. Faster, they blur into the
   // disc, turned slower than life so the frame rate never strobes them backwards.
   return (dt: number, rpm: number, cockpit: boolean) => {
-    prop.visible = rpm < 900 || (!cockpit && rpm < 1300)
+    prop.visible = rpm < 700
     disc.visible = rpm > 500
-    blur.opacity = (cockpit ? 0.021 : 0.095) * Math.min(1, (rpm - 500) / 700)
+    blur.opacity = (cockpit ? 0.045 : 0.24) * Math.min(1, (rpm - 500) / 200)
     // Inside the cockpit at cruise rpm, the blades are replaced by the blur disc
     // and the nose flange sits occluded below the cowling brow; skip spinning
     // the hub so its batched hardware and shadow caster stay clean.

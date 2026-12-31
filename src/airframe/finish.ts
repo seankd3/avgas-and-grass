@@ -154,14 +154,43 @@ function glazing(envMap: T.Texture) {
   glass.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
       float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-      vec3 shine = reflectedLight.directSpecular + reflectedLight.indirectSpecular * (2.6 + 3. * pow(1. - facing, 2.));
-      float cover = clamp(.07 + .1 * pow(1. - facing, 2.) + max(shine.r, max(shine.g, shine.b)), 0., .92);
-      outgoingLight = (vec3(.02, .035, .03) * .07 + shine) / cover;
+      // Both faces of the sheet give back their Fresnel share, the far one's dimmed by the near, and the
+      // tint takes a little more from what stands behind. Light given back was not let through.
+      float face = .04 + .96 * pow(1. - facing, 5.), back = 2. * face / (1. + face);
+      vec3 shine = reflectedLight.directSpecular + 2. / (1. + face) * reflectedLight.indirectSpecular;
+      float cover = clamp(.05 + back, 0., .9);
+      outgoingLight = shine / cover;
       diffuseColor.a = cover;
       #include <opaque_fragment>`)
   }
   glass.customProgramCacheKey = () => 'outer-glazing'
   return glass
+}
+
+// The sun's map is coarse beside a curved skin a few centimetres off its own outline: seen on foot
+// one of its squares covers a hand. Read it from as far off the surface as a tilted square is deep,
+// or the skin draws bands of shade across itself.
+const seat = 'directionalLightShadows[ i ].shadowNormalBias'
+const row = [0, 1, 2].map((k) => `directionalShadowMatrix[ i ][ ${k} ].z`).join(', ')
+const shadeSeat = T.ShaderChunk.shadowmap_vertex.replace(seat, `${seat} * (1. + 3.4 * length(cross(shadowWorldNormal, normalize(vec3(${row})))))`)
+
+/** How the airframe's own skin takes light. `lined`: its back shows, bare cloth with the paint only a shadow through it. */
+export function skinned<M extends T.MeshStandardMaterial>(paint: M, lined = false): M {
+  paint.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <shadowmap_vertex>', shadeSeat)
+    if (!lined) return
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (!gl_FrontFacing) diffuseColor.rgb = vec3(.4, .27, .1) * mix(.72, 1., smoothstep(.02, .3, diffuseColor.g));`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (!gl_FrontFacing) roughnessFactor = .96;`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+          if (!gl_FrontFacing) material.clearcoat = 0.;
+        #endif`)
+  }
+  paint.customProgramCacheKey = () => (lined ? 'airframe-lined' : 'airframe-skin')
+  return paint
 }
 
 /** The doped fabric's name, which the paints made from it for each part keep: what can tear, and take tape. */
@@ -222,7 +251,7 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
     red: loaded(fogged(cabin.red)),
     glass,
     polish,
-    linen,
-    yellow: enamel,
+    linen: skinned(linen),
+    yellow: skinned(enamel),
   }
 }

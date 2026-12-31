@@ -3,6 +3,7 @@ import type { Plane } from '../flight'
 import { canvas, texture, type Finishes } from '../cockpit/materials'
 import { clamp, random, smooth } from '../land'
 import { cloth } from './finish'
+import { windshield } from './fuselage'
 import { propeller as disc } from '../sim/gear'
 import type { Dent, State } from '../sim/damage'
 
@@ -48,36 +49,64 @@ function ductTape() {
   return new T.MeshStandardMaterial({ map, roughness: 0.46, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })
 }
 
+// A run of neighbouring triangles in a skin, and the space they stand in.
+type Patchwork = { first: number; count: number; box: T.Box3 }
 type Skin = {
   mesh: T.Mesh
-  position: Float32Array // as built
+  position: Float32Array
   normal?: Float32Array
   box: T.Box3
+  runs: Patchwork[]
+  // The shadow caster these same triangles were copied into, and where they start in it.
+  shadow?: Copy
 }
+// Where a skin's vertices are drawn from.
+type Copy = { geometry: T.BufferGeometry; first: number }
+// A dent as it is pressed into the skin: where, which way, how deep, and how far it reaches.
+type Press = { dent: Dent; at: T.Vector3; push: T.Vector3; depth: number; reach: number; ball: T.Sphere }
+// How the airframe is bent: its dents, and how hard the panel is shoved at the pilot.
+type Shape = { presses: Press[]; hard: number }
 
 export function damageView(root: T.Group, body: T.Group, m: Finishes) {
-  const skins: Skin[] = []
   // Meshes the moving-parts batch drew copies of: tell it when their vertices move.
-  const view = { batches: undefined as { reshape(mesh: T.Mesh): void } | undefined }
-  const reshape = (mesh: T.Mesh) => view.batches?.reshape(mesh)
-  // The fixed airframe is baked into a few big meshes by paint (and a shadow-caster copy).
-  function collect() {
-    skins.length = 0
-    for (const o of body.children) {
-      if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) continue
-      const g = o.geometry as T.BufferGeometry
-      const position = g.getAttribute('position')
-      if (!(position instanceof T.BufferAttribute) || position.itemSize !== 3) continue
-      g.computeBoundingBox()
-      skins.push({
-        mesh: o,
-        position: Float32Array.from(position.array as ArrayLike<number>),
-        normal: g.getAttribute('normal') ? Float32Array.from(g.getAttribute('normal').array as ArrayLike<number>) : undefined,
-        box: g.boundingBox!.clone(),
-      })
-    }
+  const view = {
+    batches: undefined as { reshape(mesh: T.Mesh): void; copies(mesh: T.Mesh): Copy[]; repose(): void } | undefined,
   }
-  collect()
+  // The fixed airframe is baked into a few big meshes by paint (and a shadow-caster copy).
+  const skins: Skin[] = []
+  for (const o of body.children) {
+    if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) continue
+    const g = o.geometry as T.BufferGeometry
+    const position = g.getAttribute('position')
+    if (!(position instanceof T.BufferAttribute) || position.itemSize !== 3) continue
+    const rest = Float32Array.from(position.array as ArrayLike<number>), runs: Patchwork[] = [], box = new T.Box3(), v = new T.Vector3()
+    const long = g.index ? position.count : 96
+    for (let first = 0; first < position.count; first += long) {
+      const run = { first, count: Math.min(long, position.count - first), box: new T.Box3() }
+      for (let i = first; i < first + run.count; i++) run.box.expandByPoint(v.fromArray(rest, i * 3))
+      box.union(run.box)
+      runs.push(run)
+    }
+    // Room for what a crash can move, so its bounds hold however it is bent.
+    if (!g.boundingSphere) g.computeBoundingSphere()
+    g.boundingSphere!.radius += 0.7
+    skins.push({ mesh: o, position: rest, normal: g.getAttribute('normal') && Float32Array.from(g.getAttribute('normal').array as ArrayLike<number>), box, runs })
+  }
+
+  // The shadow caster is other skins laid end to end: bend those, and copy.
+  for (const caster of skins.filter((s) => !s.normal)) {
+    const { position, mesh } = caster, found: { skin: Skin; first: number }[] = []
+    let at = 0
+    while (at < position.length) {
+      const skin = skins.find((s) => s.normal && !s.mesh.geometry.index && !found.some((f) => f.skin === s) && [0, 1, 2, 3, 4, 5, s.position.length - 1].every((k) => s.position[k] === position[at + k]))
+      if (!skin) break
+      found.push({ skin, first: at / 3 })
+      at += skin.position.length
+    }
+    if (at !== position.length) continue
+    for (const { skin, first } of found) skin.shadow = { geometry: mesh.geometry, first }
+    skins.splice(skins.indexOf(caster), 1)
+  }
 
   // A crushed nose carries the propeller back with it.
   const blades = root.getObjectByName('Propeller blades')
@@ -87,85 +116,223 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   // How far a dent has moved a point of the skin as built. The skin goes in as a wide bowl, never
   // steeper than sheet can fold, and what the bowl gathers up buckles in and out across the push
   // in broad creased facets. It depends on the place alone, so parts that met still meet.
-  const centre = new T.Vector3(),
-    push = new T.Vector3(),
-    v = new T.Vector3(),
+  const v = new T.Vector3(),
     a = new T.Vector3(),
-    b = new T.Vector3(),
-    c = new T.Vector3()
-  const spread = (d: Dent, depth: number) => Math.max(d.radius, 1.7 * depth)
+    b = new T.Vector3()
   const crease = (t: number) => Math.asin(Math.sin(t)) / (Math.PI / 2)
-  function crush(x: number, y: number, z: number, reach: number, depth: number, sign: number, out: T.Vector3) {
-    const rx = x - centre.x, ry = y - centre.y, rz = z - centre.z
-    const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
-    if (depth <= 0 || q >= 1) return
-    const w = (1 - q) ** 2
-    const along = rx * push.x + ry * push.y + rz * push.z
-    const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
-    const folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
-    const buckle = Math.min(0.055, 0.3 * depth) * Math.sqrt(w) * (folds - 0.3)
-    const aside = (sign * buckle) / (Math.hypot(sx, sy, sz) + 0.1)
-    const inward = sign * depth * w
-    out.x += push.x * inward + sx * aside
-    out.y += push.y * inward + sy * aside
-    out.z += push.z * inward + sz * aside
+  // The welded cage round the seats gives far less than the sheet and cloth outside it, and the dash
+  // goes with the panel.
+  const cage = new T.Box3(new T.Vector3(-0.42, -0.4, -0.95), new T.Vector3(0.42, 1.08, 1))
+  const give = (x: number, y: number, z: number) => {
+    const dx = Math.max(0, Math.abs(x) - cage.max.x), dy = Math.max(0, cage.min.y - y, y - cage.max.y), dz = Math.max(0, cage.min.z - z, z - cage.max.z)
+    const out = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    return out > 0.5 ? 1 : (0.3 + 0.7 * smooth(0, 0.5, out)) * (1 - dash(x, y, z))
   }
-  // Deepen one dent from `was` to its depth now, creasing the triangles it moves to their own faces.
-  function press(d: Dent, was: number) {
-    toModel(d.at, centre)
-    toModel(d.dir, push).normalize()
-    const before = spread(d, was), after = spread(d, d.depth)
-    const sphere = new T.Sphere(centre, after)
-    if (hub) {
-      crush(hubRest.x, hubRest.y, hubRest.z, after, d.depth, 1, hub.position)
-      crush(hubRest.x, hubRest.y, hubRest.z, before, was, -1, hub.position)
-    }
-    for (const s of skins) {
-      if (!s.box.intersectsSphere(sphere)) continue
-      const g = s.mesh.geometry as T.BufferGeometry
-      const pos = g.getAttribute('position') as T.BufferAttribute
-      const arr = pos.array as Float32Array, rest = s.position
-      const normals = g.getAttribute('normal') as T.BufferAttribute | undefined
-      const moved = new Set<number>()
-      for (let i = 0; i < pos.count; i++) {
-        const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2]
-        if ((x - centre.x) ** 2 + (y - centre.y) ** 2 + (z - centre.z) ** 2 >= after * after) continue
-        v.set(0, 0, 0)
-        crush(x, y, z, after, d.depth, 1, v)
-        crush(x, y, z, before, was, -1, v)
-        arr[i * 3] += v.x
-        arr[i * 3 + 1] += v.y
-        arr[i * 3 + 2] += v.z
-        moved.add(i - (i % 3))
+  function crush(presses: Press[], x: number, y: number, z: number, out: T.Vector3) {
+    let share = -1, folds = 0
+    for (const { at, push, depth, reach } of presses) {
+      const rx = x - at.x, ry = y - at.y, rz = z - at.z
+      const q = (rx * rx + ry * ry + rz * rz) / (reach * reach)
+      if (depth <= 0 || q >= 1) continue
+      if (share < 0) {
+        share = give(x, y, z)
+        folds = 0.6 * crease(x * 9 + z * 24 + y * 6) + 0.4 * crease(y * 31 - x * 23 + z * 15)
       }
-      if (!moved.size) continue
-      pos.needsUpdate = true
-      if (normals && !g.index)
-        for (const t of moved) {
-          a.fromArray(arr, t * 3)
-          b.fromArray(arr, t * 3 + 3)
-          c.fromArray(arr, t * 3 + 6)
-          v.subVectors(b, a).cross(c.sub(a)).normalize()
-          for (let j = 0; j < 3; j++) normals.setXYZ(t + j, v.x, v.y, v.z)
+      const along = rx * push.x + ry * push.y + rz * push.z
+      const sx = rx - along * push.x, sy = ry - along * push.y, sz = rz - along * push.z
+      const aside = (Math.min(0.055, 0.3 * depth) * share * (1 - q) * (folds - 0.3)) / (Math.sqrt(sx * sx + sy * sy + sz * sz) + 0.1)
+      const inward = depth * share * (1 - q) * (1 - q)
+      out.x += push.x * inward + sx * aside
+      out.y += push.y * inward + sy * aside
+      out.z += push.z * inward + sz * aside
+    }
+  }
+
+  // A nose or roof crushed hard enough tears the instrument panel off its lower mounts and tips it back
+  // at the pilot in one stiff piece, clear of the stick. The dash stretches between it and the firewall.
+  const seat = new T.Vector3(0, 0.449, -0.565), lean = 0.39
+  // How much of the panel's own shove the dash and what stands on it take, down to nothing at the firewall.
+  function dash(x: number, y: number, z: number) {
+    if (z > -0.4 || z < -0.95 || y < 0.3 || y > 0.8 || Math.abs(x) > 0.3925) return 0
+    const ry = y - seat.y, rz = z - seat.z
+    const up = ry * Math.cos(lean) - rz * Math.sin(lean), off = ry * Math.sin(lean) + rz * Math.cos(lean)
+    return off > 0.02 || up < -0.075 || up > 0.3 ? 0 : clamp((off + 0.332) / 0.332)
+  }
+  const still = new T.Quaternion(), skew = new T.Quaternion(), tilt = new T.Euler()
+  const skewed = (hard: number) => skew.setFromEuler(tilt.set(0.2 * hard, 0.04 * hard, 0.05 * hard))
+  /** How far a place that is one with the panel moves, once `skewed` is set. */
+  const shoved = (hard: number, x: number, y: number, z: number, out: T.Vector3) => {
+    out.set(x, y, z).sub(seat).applyQuaternion(skew).add(seat)
+    out.x -= x
+    out.y -= y + 0.03 * hard
+    out.z -= z - 0.1 * hard
+    return out
+  }
+  const to = new T.Vector3()
+  /** How far the fixed airframe and what stands on it moves at a place. */
+  function moved({ presses, hard }: Shape, x: number, y: number, z: number, out: T.Vector3) {
+    crush(presses, x, y, z, out.set(0, 0, 0))
+    const w = hard ? dash(x, y, z) : 0
+    if (w) out.addScaledVector(shoved(hard, x, y, z, to), w)
+    return out
+  }
+
+  const shaped = (d: State): Shape => ({
+    presses: d.dents.map((dent) => {
+      const at = toModel(dent.at), reach = Math.max(dent.radius, 1.7 * dent.depth)
+      return { dent, at, push: toModel(dent.dir).normalize(), depth: dent.depth, reach, ball: new T.Sphere(at, reach) }
+    }),
+    hard: Math.round(20 * Math.max(smooth(0.5, 1.35, d.crush.nose), 0.5 * smooth(0.2, 0.6, d.crush.top))) / 20,
+  })
+  let shape: Shape = { presses: [], hard: 0 }
+  /** The dents that are not the same in both, as wide as either has them. */
+  function changes(was: Shape, now: Shape) {
+    const out: T.Sphere[] = []
+    for (const [from, others] of [[was, now], [now, was]])
+      for (const p of from.presses) {
+        const other = others.presses.find((q) => q.dent === p.dent)
+        if (Math.abs(p.depth - (other?.depth ?? 0)) > 0.002) out.push(p.ball)
+      }
+    return out
+  }
+  /** The way a triangle faces. */
+  function across(p: Float32Array, i: number, out: T.Vector3) {
+    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
+    const wx = p[i + 6] - p[i], wy = p[i + 7] - p[i + 1], wz = p[i + 8] - p[i + 2]
+    return out.set(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx).normalize()
+  }
+  // Bend the airframe from `shape` to another, a few triangles at a time: a crash reaches tens of
+  // thousands, and the frame it happens in must not wait. Nothing is sent to be drawn until every one is ready.
+  function* bending(next: Shape, spheres: T.Sphere[]) {
+    const reshove = next.hard !== shape.hard, front = new T.Box3(new T.Vector3(-0.3925, 0.3, -0.95), new T.Vector3(0.3925, 0.8, -0.4))
+    const bentRuns: { attribute: T.BufferAttribute; first: number; count: number }[] = []
+    for (const skin of skins) {
+      if (!spheres.some((s) => skin.box.intersectsSphere(s)) && !(reshove && skin.box.intersectsBox(front))) continue
+      const creased = skin.normal && !skin.mesh.geometry.index
+      // The mesh itself is written too when only its batch is drawn: tears are laid on it.
+      const copies: Copy[] = [{ geometry: skin.mesh.geometry, first: 0 }, ...(skin.shadow ? [skin.shadow] : []), ...(view.batches?.copies(skin.mesh) ?? [])]
+      for (const run of skin.runs) {
+        if (!spheres.some((s) => run.box.intersectsSphere(s)) && !(reshove && run.box.intersectsBox(front))) continue
+        const from = run.first * 3, end = from + run.count * 3
+        skewed(next.hard)
+        const rest = skin.position, position = rest.slice(from, end), normal = creased ? skin.normal!.slice(from, end) : undefined
+        const near: Shape = { presses: next.presses.filter((p) => run.box.intersectsSphere(p.ball)), hard: next.hard }
+        const bent = near.presses.length > 0 || (next.hard > 0 && run.box.intersectsBox(front))
+        for (let i = 0; bent && i < position.length; i += 3) {
+          const x = position[i], y = position[i + 1], z = position[i + 2]
+          // Triangles that share a corner mostly follow each other.
+          const back = Math.max(0, i - 27)
+          let k = i - 3
+          while (k >= back && (rest[from + k] !== x || rest[from + k + 1] !== y || rest[from + k + 2] !== z)) k -= 3
+          if (k >= back) {
+            position[i] = position[k]
+            position[i + 1] = position[k + 1]
+            position[i + 2] = position[k + 2]
+          } else {
+            moved(near, x, y, z, v)
+            position[i] = x + v.x
+            position[i + 1] = y + v.y
+            position[i + 2] = z + v.z
+          }
         }
-      if (normals) normals.needsUpdate = true
-      g.computeBoundingSphere()
-      reshape(s.mesh)
-    }
-  }
-  function restoreSkins() {
-    hub?.position.copy(hubRest)
-    for (const s of skins) {
-      const g = s.mesh.geometry as T.BufferGeometry
-      ;(g.getAttribute('position').array as Float32Array).set(s.position)
-      g.getAttribute('position').needsUpdate = true
-      if (s.normal && g.getAttribute('normal')) {
-        ;(g.getAttribute('normal').array as Float32Array).set(s.normal)
-        g.getAttribute('normal').needsUpdate = true
+        // Bent triangles crease to their own faces. What was carried along whole keeps its smooth shading.
+        if (normal && bent)
+          for (let t = 0; t < position.length; t += 9) {
+            const now = across(position, t, a), built = across(rest, from + t, b)
+            if (now.dot(built) <= 0.985)
+              for (let j = t; j < t + 9; j += 3) {
+                normal[j] = now.x
+                normal[j + 1] = now.y
+                normal[j + 2] = now.z
+              }
+          }
+        for (const { geometry, first } of copies)
+          for (const [name, values] of [['position', position], ['normal', normal]] as const) {
+            const attribute = values && (geometry.getAttribute(name) as T.BufferAttribute | undefined)
+            if (!attribute) continue
+            attribute.array.set(values, (first + run.first) * 3)
+            if (geometry !== skin.mesh.geometry || skin.mesh.parent) bentRuns.push({ attribute, first: (first + run.first) * 3, count: values.length })
+          }
+        yield
       }
-      g.computeBoundingSphere()
-      reshape(s.mesh)
     }
+    for (const { attribute, first, count } of bentRuns) {
+      attribute.addUpdateRange(first, count)
+      attribute.needsUpdate = true
+    }
+    shape = next
+    carry()
+  }
+
+  // Needles, switches, levers and what hangs in the cabin go where the cabin round them went. They are
+  // posed every frame, so each then stands in a frame of its own that moves. The GPS is clamped to the
+  // panel's edge: it goes with the panel and slips round on its clamp.
+  const grip = new T.Vector3(-0.322, 0.5, -0.565)
+  type Fitting = { part: T.Object3D; frame?: T.Object3D; at: T.Vector3; on: 'cabin' | 'panel' | 'clamp' }
+  const fittings: Fitting[] = [], measured = new WeakSet<T.Object3D>(), box = new T.Box3(), extent = new T.Vector3()
+  // Measuring them takes a while, so it is done one at a time, long before they are needed. What is
+  // brought aboard later is found the same way.
+  function measure() {
+    for (const o of root.children) {
+      const fixed = o === body || o === tearGroup || o === crack || o === hub || o instanceof T.BatchedMesh || o.name === 'Damage: shoved'
+      const inside = !fixed && o.userData.interior
+      const parts = inside ? [o] : fixed || o.type !== 'Group' || o.position.lengthSq() ? [] : o.children
+      for (const part of parts) {
+        if (measured.has(part)) continue
+        measured.add(part)
+        part.updateWorldMatrix(true, true)
+        const at = part.position.clone()
+        box.makeEmpty()
+        part.traverse((x) => {
+          if (!(x instanceof T.Mesh)) return
+          if (!x.geometry.boundingBox) x.geometry.computeBoundingBox()
+          box.union(whole.copy(x.geometry.boundingBox!).applyMatrix4(within.copy(root.matrixWorld).invert().multiply(x.matrixWorld)))
+        })
+        if (!box.isEmpty()) box.getCenter(at)
+        if (part.name === 'Instrument panel') fittings.push({ part, at, on: 'panel' })
+        else if (inside) cage.containsPoint(at) && at.z < 0.7 && fittings.push({ part, at, on: 'cabin' })
+        else if (box.containsPoint(grip) && box.getSize(extent).length() < 0.6) fittings.push({ part, frame: part, at: grip, on: 'clamp' })
+        return true
+      }
+    }
+    return false
+  }
+  const whole = new T.Box3(), within = new T.Matrix4(), slip = new T.Quaternion()
+  function carry() {
+    const { hard, presses } = shape
+    if (hub) {
+      hub.position.copy(hubRest)
+      crush(presses, hubRest.x, hubRest.y, hubRest.z, hub.position)
+    }
+    skewed(hard)
+    for (const f of fittings) {
+      if (!f.frame) {
+        f.frame = new T.Group()
+        f.frame.name = 'Damage: shoved'
+        root.add(f.frame)
+        f.frame.add(f.part)
+      }
+      const { frame, at, on } = f
+      // Turned about its own middle, then moved with the place it stood.
+      if (on === 'cabin') {
+        moved(shape, at.x, at.y, at.z, v)
+        frame.quaternion.slerpQuaternions(still, skew, dash(at.x, at.y, at.z))
+      } else {
+        shoved(hard, at.x, at.y, at.z, v)
+        frame.quaternion.copy(skew)
+        if (on === 'clamp') frame.quaternion.multiply(slip.setFromEuler(tilt.set(0, 0, 0.3 * hard)))
+      }
+      frame.position.copy(at).add(v).sub(to.copy(at).applyQuaternion(frame.quaternion))
+    }
+    // The cracked sheet stays in its bent frame.
+    const corners = shield.getAttribute('position')
+    for (let i = 0; i < corners.count; i++) {
+      at.fromArray(sheet, i * 3)
+      moved(shape, at.x, at.y, at.z, v)
+      corners.setXYZ(i, at.x + v.x, at.y + v.y, at.z + v.z)
+    }
+    corners.needsUpdate = true
+    view.batches?.repose()
   }
 
   // The propeller: blades along ±y in its own frame, z aft. A struck blade curls back and twists
@@ -195,7 +362,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
     pos.needsUpdate = true
     bladeMesh.geometry.computeBoundingSphere()
-    reshape(bladeMesh)
+    view.batches?.reshape(bladeMesh)
   }
 
   // Torn fabric: a flap of doped linen peeled back from a dark hole, beating in the slipstream.
@@ -222,10 +389,12 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     // Each triangle's bounds on the view, its height and slope, and what places a point inside it.
     const near: number[] = [], stride = 13
     const sphere = new T.Sphere(centre, reach * 1.5 + 0.4)
-    for (const { mesh, box } of skins) {
+    // Bent skin can stand nearer than it was built.
+    if (shape.presses.length) sphere.radius += 0.5
+    for (const { mesh, box, runs } of skins) {
       if ((mesh.material as T.Material).name !== cloth || !box.intersectsSphere(sphere)) continue
       const p = mesh.geometry.getAttribute('position').array as Float32Array
-      for (let i = 0; i < p.length; i += 9) {
+      for (const run of runs) if (run.box.intersectsSphere(sphere)) for (let i = run.first * 3; i < (run.first + run.count) * 3; i += 9) {
         const au = p[i + iu], bu = p[i + 3 + iu], du = p[i + 6 + iu]
         const u0 = Math.min(au, bu, du), u1 = Math.max(au, bu, du)
         if (u0 > cu + reach || u1 < cu - reach) continue
@@ -423,51 +592,92 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     if (patches[n].pieces.length) tearGroup.add(...patches[n].pieces)
   }
 
-  // The windshield's cracks: a star from the hit and long runners across the Plexiglas.
-  const cracks = canvas(512, 512)
-  const rng = random(4051)
-  cracks.strokeStyle = 'rgba(235,240,245,0.95)'
-  cracks.lineCap = 'round'
-  const star = (cx: number, cy: number, n: number, reach: number) => {
-    for (let i = 0; i < n; i++) {
-      let x = cx,
-        y = cy,
-        angle = (i / n) * Math.PI * 2 + rng() * 0.5
-      cracks.lineWidth = 1.2 + rng() * 1.4
-      cracks.beginPath()
-      cracks.moveTo(x, y)
-      const steps = 6 + Math.floor(rng() * 8)
-      for (let k = 0; k < steps; k++) {
-        angle += (rng() - 0.5) * 0.5
-        x += Math.cos(angle) * reach * (0.5 + rng())
-        y += Math.sin(angle) * reach * (0.5 + rng())
-        cracks.lineTo(x, y)
-      }
-      cracks.stroke()
+  // The windshield's cracks. Acrylic breaks in a few long, smooth runs that wander off from the blow,
+  // fork, and end in the sheet or at its edge. A crack is a sliver of air through the thickness of the
+  // sheet. Its face leans now one way and now the other: broad and silvery where it lies across the
+  // view, a hair where it stands on edge.
+  const size = 1536, cracks = canvas(size), rng = random(4051)
+  type Spot = [x: number, y: number]
+  // A band beside a path, from one offset across it to another. Drawn whole, so it has no joints.
+  const band = (path: Spot[], ink: string, near: (k: number) => number, far: (k: number) => number) => {
+    const side = (k: number, off: number): Spot => {
+      const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      return [path[k][0] - ((b[1] - a[1]) / l) * off, path[k][1] + ((b[0] - a[0]) / l) * off]
     }
-    cracks.fillStyle = 'rgba(240,244,248,0.55)'
+    cracks.fillStyle = ink
     cracks.beginPath()
-    cracks.arc(cx, cy, 6 + rng() * 6, 0, Math.PI * 2)
+    for (let k = 0; k < path.length; k++) cracks.lineTo(...side(k, near(k)))
+    for (let k = path.length - 1; k >= 0; k--) cracks.lineTo(...side(k, far(k)))
+    cracks.closePath()
     cracks.fill()
   }
-  star(300, 330, 13, 22)
-  star(150, 220, 7, 14)
+  // `wide`: how broad its face can show, in pixels of half a millimetre.
+  const vein = (path: Spot[], wide: number) => {
+    const phase = rng() * 9, pace = 0.1 + 0.08 * rng(), last = path.length - 1
+    const thin = (k: number) => (1 - k / last) ** 0.4
+    const lean = (k: number) => thin(k) * wide * (0.62 * Math.sin(phase + pace * k) + 0.38 * Math.sin(2.3 * phase + 2.7 * pace * k))
+    const glint = (k: number) => thin(k) * (0.7 + 1.3 * Math.max(0, Math.sin(phase * 1.7 + 1.9 * pace * k)) ** 3)
+    band(path, 'rgba(206,222,226,0.3)', () => 0, lean)
+    band(path, 'rgba(232,241,244,0.5)', (k) => lean(k) - 0.4 * thin(k), (k) => lean(k) + 0.4 * thin(k))
+    band(path, 'rgba(12,18,20,0.8)', (k) => 0.3 * thin(k), (k) => 2 * thin(k))
+    band(path, 'rgba(250,253,255,0.95)', (k) => -glint(k), glint)
+  }
+  const run = (x: number, y: number, angle: number, long: number, wide: number, forks: number) => {
+    const path: Spot[] = [[x, y]], step = 9, bend = (rng() - 0.5) * 0.024
+    for (let gone = 0, turn = 0; gone < long; gone += step) {
+      turn = turn * 0.93 + (rng() - 0.5) * 0.022
+      angle += turn + bend
+      x += Math.cos(angle) * step
+      y += Math.sin(angle) * step
+      path.push([x, y])
+      if (gone > 60 && rng() < (forks * step) / long)
+        run(x, y, angle + (rng() > 0.5 ? 1 : -1) * (0.22 + 0.3 * rng()), (long - gone) * (0.3 + 0.6 * rng()), wide * 0.7, 0)
+    }
+    vein(path, wide)
+    return path
+  }
+  const star = (cx: number, cy: number, n: number, reach: number) => {
+    const turn = rng() * 6
+    const runs = Array.from({ length: n }, (_, i) => run(cx, cy, turn + ((i + 0.6 * rng()) / n) * 2 * Math.PI, reach * (0.3 + 1.1 * rng() ** 1.3), 15, 2))
+    // Short arcs join neighbouring runs close in, and the plastic is crazed and chalky under the blow.
+    for (const at of [2, 4, 7])
+      for (let i = 0; i < n; i++) {
+        const a = runs[i][at + Math.floor(rng() * 2)], b = runs[(i + 1) % n][at + Math.floor(rng() * 2)]
+        if (!a || !b || rng() < 0.12 * at) continue
+        const out = 1.1, m: Spot = [cx + out * ((a[0] + b[0]) / 2 - cx), cy + out * ((a[1] + b[1]) / 2 - cy)]
+        vein([a, m, b], 5)
+      }
+    const chalk = cracks.createRadialGradient(cx, cy, 0, cx, cy, 34)
+    chalk.addColorStop(0, 'rgba(240,246,248,0.75)')
+    chalk.addColorStop(0.35, 'rgba(232,240,243,0.28)')
+    chalk.addColorStop(1, 'rgba(232,240,243,0)')
+    cracks.fillStyle = chalk
+    cracks.fillRect(cx - 34, cy - 34, 68, 68)
+    for (let i = 0; i < 70; i++) {
+      const a = rng() * 7, r = 52 * rng() ** 1.5, l = 1.5 + 5 * rng(), x = cx + r * Math.cos(a), y = cy + r * Math.sin(a)
+      cracks.fillStyle = `rgba(240,246,249,${0.1 + 0.6 * rng() ** 2})`
+      cracks.beginPath()
+      for (let k = 0; k < 3; k++) cracks.lineTo(x + l * Math.cos(a + 2.1 * k + rng()), y + l * Math.sin(a + 2.1 * k + rng()))
+      cracks.fill()
+    }
+  }
+  star(860, 900, 12, 820)
+  star(400, 600, 8, 560)
   const glassCrack = new T.MeshStandardMaterial({
     map: texture(cracks),
+    color: new T.Color(1.5, 1.5, 1.5),
     transparent: true,
     depthWrite: false,
     roughness: 0.3,
     opacity: 0,
     side: T.DoubleSide,
   })
-  // The windshield's own corners (src/cockpit/interior.ts glazing), a few millimetres outboard.
-  const post = (s: number) => [s * 0.397, 0.329, -0.923]
-  const header = (s: number) => [s * 0.397, 1.014, -0.566]
-  const shield = new T.BufferGeometry()
-  shield.setAttribute('position', new T.Float32BufferAttribute([...post(-1), ...post(1), ...header(1), ...header(-1)], 3))
-  shield.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
-  shield.setIndex([0, 1, 2, 0, 2, 3])
+  // It lies on the bowed windshield itself.
+  const shield = new T.PlaneGeometry(1, 1, 16, 10)
+  const spot = shield.getAttribute('position')
+  for (let i = 0; i < spot.count; i++) spot.setXYZ(i, ...windshield(spot.getX(i) * 1.98, spot.getY(i) * 0.98 + 0.5))
   shield.computeVertexNormals()
+  const sheet = Float32Array.from(spot.array)
   const crack = new T.Mesh(shield, glassCrack)
   crack.name = 'Damage: windshield'
   crack.visible = false
@@ -475,9 +685,9 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   root.add(crack)
 
   let applied: State | undefined
-  const appliedDents = new Map<Dent, number>()
-  let time = 0,
-    pressed = -1
+  let time = 0
+  let work: ReturnType<typeof bending> | undefined
+  let late = false
   let released = false
   // Unattached tear materials share the damage view's lifetime with `shield` (which is always
   // attached under `root`), so `release(root)` cleans them up automatically on hot-swap.
@@ -504,35 +714,26 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   function update(p: Plane, dt: number) {
     const d = p.damage
     time += dt
-    // A different damage object or evicted dents (after maxDents = 40 shifts the array)
-    // redraws from the skin as built; otherwise only dents that deepened press in further.
-    let reset = d !== applied
-    if (!reset && appliedDents.size > 0) {
-      for (const dent of appliedDents.keys()) {
-        if (!d.dents.includes(dent)) {
-          reset = true
-          break
-        }
-      }
-    }
-    if (reset) {
-      if (appliedDents.size) restoreSkins()
-      appliedDents.clear()
+    // A different damage object, as after a repair, is patched afresh.
+    if (d !== applied) {
       applied = d
       for (const patch of patches) patch.tear = undefined
-      pressed = -1
     }
-    if (time - pressed > 0.12)
-      for (const dent of d.dents) {
-        const done = appliedDents.get(dent) ?? 0
-        if (dent.depth - done > 0.002) {
-          press(dent, done)
-          appliedDents.set(dent, dent.depth)
-          pressed = time
-        }
-      }
+    if (!work) {
+      const next = shaped(d), spheres = changes(shape, next)
+      if (spheres.length || next.hard !== shape.hard) work = bending(next, spheres)
+    }
+    // A small share of each frame.
+    const start = performance.now(), spare = 1.6
+    do
+      if (measure()) late = shape.hard > 0 || shape.presses.length > 0
+      else if (late) carry(), (late = false)
+      else if (work?.next().done) work = undefined
+      else if (!work) break
+    while (performance.now() - start < spare)
     bend(d.parts.prop)
-    mend(d.tears)
+    // Tape and torn cloth lie on the skin as it ends up.
+    if (!work) mend(d.tears)
     // The slipstream and the airspeed beat the flaps; parked, they stir in the breeze.
     const blow = clamp(p.speed / 25) + 0.4 * clamp(p.rpm / 2400)
     for (const { flap: f } of patches) {

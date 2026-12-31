@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { block, box, group, knob, mesh, rod } from '../shapes'
+import { bake, block, box, group, knob, mesh, rod } from '../shapes'
 import { loft } from '../airframe/skin'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
@@ -229,8 +229,8 @@ function crinkle() {
   return normalMapFromCanvas(c, 0.55, true, [width / 0.078, height / 0.078])
 }
 
-function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
-  const housing = group(fixed, 0.165, 0.557, -0.666)
+function compass(parent: T.Group, m: Finishes, label: Placard) {
+  const housing = group(parent, 0.165, 0.557, -0.666)
   block(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
   block(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073, 0.0025)
   for (const x of [-0.052, 0.052]) rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
@@ -335,9 +335,12 @@ export function instrumentPanel(
 ) {
   const panel = group(parent, 0, 0.449, -0.565)
   panel.rotation.x = -0.39
-  const front = group(fixed)
-  front.position.copy(panel.position)
-  front.rotation.copy(panel.rotation)
+  // The board and everything bolted to it is one stiff piece: a hard crash moves it whole
+  // (airframe/damage.ts). The compass stands on it, placed in the airplane's own axes.
+  panel.name = 'Instrument panel'
+  const front = group(panel), stand = group(panel)
+  stand.quaternion.copy(panel.quaternion).invert()
+  stand.position.copy(panel.position).negate().applyQuaternion(stand.quaternion)
   const { geometry, map, roughnessMap } = fascia()
   mesh(
     front,
@@ -356,7 +359,7 @@ export function instrumentPanel(
   )
   const update = gauges(panel, front, m)
   mountInstruments(front, m)
-  const direction = compass(parent, fixed, m, label)
+  const direction = compass(stand, m, label)
   // Key switch: the panel's one polished, thumb-worn ring around a red key.
   // The key turns clockwise OFF, R, L, BOTH and springs back from START.
   const [kx, ky] = ignition
@@ -399,7 +402,10 @@ export function instrumentPanel(
   deck.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   deck.setIndex(indices)
   deck.computeVertexNormals()
-  mesh(front, deck, m.pad)
+  // The dash is part of the airframe, from the panel's edge to the firewall.
+  const dash = mesh(fixed, deck, m.pad)
+  dash.position.copy(panel.position)
+  dash.rotation.copy(panel.rotation)
   // A folded lower edge, circuit breaker bank and small friction collars.
   box(front, m.rim, 0, -0.21, 0.004, 0.768, 0.012, 0.015)
   box(front, m.pad, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
@@ -540,6 +546,8 @@ export function instrumentPanel(
       plunger.position.z = s[key] ? 0.038 : 0
     })
   }
+  front.name = 'Panel board'
+  bake(front, true)
   return (p: Plane, systems: Readout, trimPosition: number) => {
     update(p, systems, trimPosition)
     direction(p.heading)

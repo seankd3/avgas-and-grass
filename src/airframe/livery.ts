@@ -2,7 +2,7 @@ import * as T from 'three'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { random } from '../land'
 import { hingeStations, jamb, leverBoss } from './door'
-import { baseRelief } from './finish'
+import { baseRelief, skinned } from './finish'
 import type { Point } from './skin'
 
 // One projection for both sides, the moving door and the full height of
@@ -135,7 +135,7 @@ export function livery(m: Finishes, s: number, frames: number[][]) {
       (z > 0.5 ? 0.12 : 0) + (rng() - 0.5) * 0.15, 0, Math.PI * 2)
     c.fill()
   }
-  const side = m.linen.clone()
+  const side = skinned(m.linen.clone(), true)
   side.map = texture(c)
   side.roughness = 0.64
   side.roughnessMap = new T.CanvasTexture(relief.canvas)

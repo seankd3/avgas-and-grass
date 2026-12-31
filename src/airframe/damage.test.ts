@@ -27,6 +27,10 @@ function airplane() {
   const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never)
   return { root, view, hub, skin: nose.geometry.getAttribute('position') as T.BufferAttribute }
 }
+/** Long enough for the skin to finish bending: that is spread over frames. */
+const settle = (view: ReturnType<typeof damageView>, p: Plane) => {
+  for (let i = 0; i < 400; i++) view.update(p, 1)
+}
 const struck = (depth: number) => ({ at: [1.78, -0.36, 0] as [number, number, number], dir: [-1, 0, 0] as [number, number, number], depth, radius: 0.5 })
 
 it('crumples a crushed nose without shredding it, and carries the propeller back', () => {
@@ -34,7 +38,7 @@ it('crumples a crushed nose without shredding it, and carries the propeller back
   const built = Float32Array.from(skin.array), p = new Plane()
   p.damage = intact()
   p.damage.dents.push(struck(0.6))
-  view.update(p, 1)
+  settle(view, p)
   let most = 0, stretched = 0
   const edge = (from: ArrayLike<number>, i: number, j: number) => Math.hypot(from[i * 3] - from[j * 3], from[i * 3 + 1] - from[j * 3 + 1], from[i * 3 + 2] - from[j * 3 + 2])
   for (let i = 0; i < skin.count; i++) {
@@ -48,9 +52,29 @@ it('crumples a crushed nose without shredding it, and carries the propeller back
   expect(hub.position.z).toBeLessThan(-1.5)
   // Fixed in the shop, it is as built.
   p.damage = intact()
-  view.update(p, 1)
+  settle(view, p)
   expect(Float32Array.from(skin.array)).toEqual(built)
   expect(hub.position.z).toBeCloseTo(-2.101, 6)
+})
+
+it('spreads a crash over frames, and shows nothing until all of it is bent', () => {
+  const { view, skin } = airplane(), built = Float32Array.from(skin.array), p = new Plane()
+  p.damage = intact()
+  p.damage.dents.push(struck(0.6))
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+  try {
+    let frames = 0
+    const sent = skin.version
+    while (frames < 1000 && skin.version === sent) view.update(p, 1 / 60), frames++
+    expect(frames).toBeGreaterThan(5)
+    expect(skin.array.some((x, i) => x !== built[i])).toBe(true)
+    const bent = Float32Array.from(skin.array)
+    settle(view, p)
+    expect(Float32Array.from(skin.array)).toEqual(bent)
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 it('ends the same however slowly a dent deepens', () => {
@@ -60,7 +84,7 @@ it('ends the same however slowly a dent deepens', () => {
     p.damage.dents.push(dent)
     for (const depth of steps) {
       dent.depth = depth
-      view.update(p, 1)
+      settle(view, p)
     }
     return skin.array
   }
@@ -155,4 +179,68 @@ it('carries tape over a crease without the skin standing through it', () => {
     for (const { point } of down.intersectObjects(strips)) hits++, expect(point.y).toBeGreaterThan(1.1)
   }
   expect(hits).toBeGreaterThan(40)
+})
+
+it('tips the panel back in one stiff piece with its needles and GPS, stretches the dash to it, and spares the cage', () => {
+  const root = new T.Group(), body = new T.Group(), panel = new T.Group(), gps = new T.Group(), bracket = new T.Group()
+  // A dash like the real one, with corners only along the panel's edge and the firewall.
+  const lean = 0.39, dash = new T.Mesh(new T.PlaneGeometry(0.76, 0.332).rotateX(-Math.PI / 2).translate(0, 0, -0.166).rotateX(-lean).translate(0, 0.449, -0.565).toNonIndexed(), new T.MeshStandardMaterial())
+  const header = new T.Mesh(new T.BoxGeometry(0.78, 0.02, 0.02).toNonIndexed().translate(0, 1.014, -0.563), new T.MeshStandardMaterial())
+  body.add(dash, header)
+  panel.name = 'Instrument panel'
+  panel.position.set(0, 0.449, -0.565)
+  panel.rotation.x = -lean
+  panel.userData.interior = true
+  const board = new T.Mesh(new T.BoxGeometry(0.78, 0.28, 0.01).translate(0, -0.07, 0)), needle = new T.Object3D()
+  needle.position.set(0.3, 0.05, 0.01)
+  panel.add(board, needle)
+  bracket.add(new T.Mesh(new T.BoxGeometry(0.1, 0.2, 0.25).translate(-0.3, 0.55, -0.47)))
+  gps.add(bracket)
+  root.add(body, panel, gps)
+  const view = damageView(root, body, { linen: new T.MeshStandardMaterial() } as never), p = new Plane()
+  const at = (mesh: T.Object3D, x: number, y: number, z: number) => root.worldToLocal(mesh.localToWorld(new T.Vector3(x, y, z)))
+  const middle = (mesh: T.Mesh) => new T.Box3().setFromBufferAttribute(mesh.geometry.getAttribute('position') as T.BufferAttribute).getCenter(new T.Vector3())
+  // The dash's own corners on the panel's side, wherever they are now.
+  const built = Float32Array.from(dash.geometry.getAttribute('position').array)
+  const edges = () => {
+    const { array } = dash.geometry.getAttribute('position'), out: { was: T.Vector3; now: T.Vector3 }[] = []
+    for (let i = 0; i < array.length; i += 3) out.push({ was: new T.Vector3().fromArray(built, i), now: new T.Vector3().fromArray(array, i) })
+    return out
+  }
+  // Built at the origin, and flown away before anything is measured.
+  root.updateMatrixWorld(true)
+  root.position.set(300, 40, -900)
+  p.damage = intact()
+  settle(view, p)
+  const jaw = at(bracket, -0.322, 0.5, -0.565), needleWas = at(needle, 0, 0, 0)
+  p.damage.crush.nose = 1.35
+  p.damage.dents.push({ at: [0.1, 1.16, 0], dir: [0, -1, 0], depth: 0.6, radius: 0.6 })
+  settle(view, p)
+  root.updateMatrixWorld(true)
+  expect(at(panel, 0, 0, 0).z).toBeGreaterThan(-0.48)
+  expect(at(needle, 0, 0, 0).distanceTo(needleWas)).toBeGreaterThan(0.08)
+  // The needle still stands on its own dial, and the foot of the board stops short of the stick.
+  expect(panel.worldToLocal(needle.getWorldPosition(new T.Vector3())).distanceTo(new T.Vector3(0.3, 0.05, 0.01))).toBeLessThan(1e-6)
+  for (const x of [-0.39, 0.39]) {
+    expect(at(board, x, -0.21, 0.005).z).toBeLessThan(-0.39)
+    expect(Math.abs(at(board, x, -0.21, 0.005).x)).toBeLessThan(0.42)
+  }
+  // The GPS keeps its grip on the panel's edge.
+  const lip = panel.worldToLocal(root.localToWorld(at(bracket, -0.322, 0.5, -0.565)))
+  panel.parent!.updateWorldMatrix(true, false)
+  const lipWas = new T.Vector3(jaw.x, jaw.y - 0.449, jaw.z + 0.565).applyAxisAngle(new T.Vector3(1, 0, 0), lean)
+  expect(lip.distanceTo(lipWas)).toBeLessThan(1e-6)
+  for (const { was, now } of edges()) {
+    const local = was.clone().sub(panel.position).applyAxisAngle(new T.Vector3(1, 0, 0), lean)
+    if (local.z > -0.01) expect(now.distanceTo(at(panel, local.x, local.y, local.z))).toBeLessThan(1e-6)
+  }
+  // The roof comes down, but not onto the pilot's lap.
+  expect(middle(header).y).toBeLessThan(0.98)
+  expect(middle(header).y).toBeGreaterThan(0.85)
+  p.damage = intact()
+  settle(view, p)
+  root.updateMatrixWorld(true)
+  expect(at(needle, 0, 0, 0).distanceTo(needleWas)).toBeLessThan(1e-6)
+  expect(at(bracket, -0.322, 0.5, -0.565).distanceTo(jaw)).toBeLessThan(1e-6)
+  expect(Float32Array.from(dash.geometry.getAttribute('position').array)).toEqual(built)
 })

@@ -223,7 +223,7 @@ export const trackGround = /* glsl */ `
     trackRead(2.,trackRing[2],trackPart.z,p,pDx,pDy,track,trackShape);
     trackRead(3.,trackRing[3],trackPart.w,p,pDx,pDy,track,trackShape);
     if(track!=vec4(0.)){
-      float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z), pressed = clamp(track.b,0.,1.)*(1.-smoothstep(0.,.02,trackShape.z));
+      float bare = 1.-crownWeight, sunk = max(0.,-trackShape.z), pressed = clamp(track.b,0.,1.)*(1.-smoothstep(0.,.003,trackShape.z));
       axis = normalize(vec3(axis.x-bare*trackShape.x*axis.y,axis.y,axis.z-bare*trackShape.y*axis.y));
       // Packed snow is bluer than loose, packed soil darker, and a deep mark sees less sky.
       diffuseColor.rgb *= mix(vec3(1.),vec3(.80,.86,.93)*(1.-.3*smoothstep(0.,.07,sunk)),bare*pressed)

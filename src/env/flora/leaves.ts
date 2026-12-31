@@ -4,7 +4,7 @@ import { shadeSpan } from '../shade'
 
 // What a fragment shader draws on the flat pieces that scrub.ts bends into
 // plants. Every kind is cut out along its true edge and has veins with relief
-// between them. Whatever is finer than a pixel turns into thinner cover.
+// between them. Whatever is finer than a pixel runs together into a smaller solid shape.
 
 /** Kinds of piece, as `sprig.z` names them. */
 export const piece = { spray: 1, frond: 2, palm: 3, blade: 4, cane: 5, palms: 6 } as const
@@ -39,7 +39,7 @@ export const leafShapes = /* glsl */ `
   }
 
   // A leaf too small to show its lobes: a spot that stops as much light.
-  float palmSpot(vec2 p) { return .58-length(p-vec2(.12,0.)); }
+  float palmSpot(vec2 p) { return .52-length(p-vec2(.12,0.)); }
 
   // Many leaves over one far piece, two deep and each turned its own way. They
   // end raggedly inside the piece, so that no edge of it is ever seen.
@@ -67,27 +67,35 @@ export const leafShapes = /* glsl */ `
 
   // A whole fern frond: "at" runs along the stalk and out to either side.
   // Leaflets are cut into lobes, and taper to a point as the frond does.
-  // Gives how far inside, the height, the tone and the share of light it stops.
+  // Gives how far inside, the height, the tone and how many leaflets a side it is drawn with.
   vec4 fernFrond(vec2 at, vec2 pixel, float own) {
-    // Too far to tell one leaflet from the next, only the frond is left, and light comes through it.
-    float side=abs(at.y), blur=smoothstep(.35,1.05,24.*pixel.x+3.*pixel.y), whole=2.*(frondReach(at.x)-side);
-    if(blur>=1.) return vec4(whole,.6,.93,.75);
+    // Further off it has fewer and larger leaflets, each still a few pixels wide, so the edge stays a comb.
+    float side=abs(at.y), raw=24.*pixel.x+3.*pixel.y, rows=max(6.,24./exp2(ceil(max(0.,log2(max(raw,.001)/.36)))));
+    // Too far to tell even those apart, only the frond is left, as wide as what its leaflets cover.
+    float reached=frondReach(at.x), blur=smoothstep(.5,1.2,raw*rows/24.), whole=2.*(.8*reached-side);
+    if(blur>=1.) return vec4(whole,.6,.84,rows);
     float left=at.y>0. ? 1. : 0.;
-    float row=24.*at.x-(1.9+1.6*side)*side+.5*left, lot=floor(row), across=row-lot-.5;
-    float mid=(lot+.5-.5*left)/24., chance=leafLot(lot+31.*own,left);
+    float row=rows*(at.x-(1.9+1.6*side)*side/24.)+.5*left, lot=floor(row), across=row-lot-.5;
+    float mid=(lot+.5-.5*left)/rows, chance=leafLot(lot+31.*own,left);
     float reach=frondReach(mid)*(.9+.16*chance);
     float out1=side/max(.02,reach), wide=max(0.,.43*(1.-out1)*(1.+1.5*out1));
-    float fine=pixel.y*24.*2.5, lobe=16.*side/max(.2,reach)-2.2*abs(across), part=fract(lobe);
+    float lobe=16.*side/max(.2,reach)-2.2*abs(across), part=fract(lobe);
     float tooth=sqrt(max(0.,4.*part*(1.-part))), cut=1.-smoothstep(.3,.85,16.*pixel.y/max(.2,reach));
     float size=.82+.3*leafLot(floor(lobe),lot+7.*sign(across));
     float edge=wide*mix(.72,.16+.84*tooth*size,cut);
     float inside=out1<1. ? edge-abs(across) : -1.;
     float height=1.-pow(abs(across)/max(.05,wide),2.)*.8+cut*.25*(tooth-.7);
     float tone=1.+.34*(chance-.5)+cut*(.12*(tooth-.75)-.24*(1.-smoothstep(.02,.09,abs(across))));
+    // The gaps near the stalk close up into the shade between leaflets, and only the tips stand free.
+    float web=mix(-1.,2.*(.66*reached-side),smoothstep(.2,.8,raw));
+    if(web>inside && inside<.04) {
+      tone=mix(.52,tone,smoothstep(-.12,.04,inside));
+      inside=max(inside,min(web,.5));
+    }
     inside=mix(inside,whole,blur);
     float stalk=.034*(1.15-at.x)-side;
-    if(stalk>0. && blur<.9 && at.x<.985) return vec4(max(inside,24.*stalk),1.2,1.35-.5*own*(1.-at.x),1.);
-    return vec4(inside,height,mix(tone,.93,blur),mix(1.,.75,blur));
+    if(stalk>0. && blur<.9 && at.x<.985) return vec4(max(inside,24.*stalk),1.2,1.35-.5*own*(1.-at.x),rows);
+    return vec4(inside,height,mix(tone,.84,blur),rows);
   }
 `
 

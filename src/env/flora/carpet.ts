@@ -70,9 +70,9 @@ export const carpetLib = /* glsl */ `
     return t<.5 ? mix(a,b,2.*t) : mix(b,c,2.*t-1.);
   }
   vec3 carpetTone(float layer, vec4 g, vec3 soil){
-    vec3 tone = layer==${glsl(beds.moss)} ? carpetRamp(vec3(.215,.070,.034),vec3(.185,.165,.050),vec3(.072,.118,.032),g.a)
-      : layer==${glsl(beds.heath)} ? carpetRamp(vec3(.205,.052,.028),vec3(.064,.076,.032),vec3(.262,.254,.178),g.a)
-      : carpetRamp(vec3(.110,.128,.038),vec3(.282,.202,.084),vec3(.205,.104,.040),g.a);
+    vec3 tone = layer==${glsl(beds.moss)} ? carpetRamp(vec3(.150,.082,.042),vec3(.160,.146,.056),vec3(.074,.108,.036),g.a)
+      : layer==${glsl(beds.heath)} ? carpetRamp(vec3(.142,.064,.036),vec3(.078,.084,.038),vec3(.192,.198,.142),g.a)
+      : carpetRamp(vec3(.104,.116,.044),vec3(.222,.176,.088),vec3(.150,.096,.050),g.a);
     return layer==${glsl(beds.litter)} ? soil : tone*(.5+g.b);
   }
 `
@@ -91,7 +91,7 @@ export const floorKind = /* glsl */ `
     float shaded = smoothstep(.14,.46,land.z+.4*(rough.b-.5)+.3*(grain.b-.5));
     float dry = .5*(broad.b-.5)+.9*(rough.b-.5)+.75*(grain.b-.5)-.5*clamp(worldCurv,-.6,.6)+.1*upland;
     float along = mix(1.+2.*smoothstep(-.21,.21,dry),.98*smoothstep(-.17,.17,.8*(rough.b-.5)+.9*(grain.b-.5)),shaded);
-    float low = min(floor(along),2.), share = smoothstep(.34,.66,along-low);
+    float low = min(floor(along),2.), share = smoothstep(.12,.88,along-low);
     vec4 order = vec4(${[beds.litter, beds.moss, beds.sedge, beds.heath].map(glsl)});
     floorLayer = order[int(low)];
     floorNext = order[int(low)+1];
@@ -124,7 +124,7 @@ export const turfPatch = /* glsl */ `
 /** The plan view, read before the plant cover is chosen so that it can fray the edges. */
 export const quiltRead = /* glsl */ `
   vec4 quilt = vec4(.5,.5,.5,.39);
-  float quiltShade = 0., quiltSeen = smoothstep(14.,44.,dist)*(1.-smoothstep(1500.,3200.,dist))*(1.-wet);
+  float quiltShade = 0., quiltSeen = smoothstep(9.,30.,dist)*(1.-smoothstep(1500.,3200.,dist))*(1.-wet);
   if(quiltSeen>0.){
     const mat2 lean = mat2(.6,.8,-.8,.6), cross = mat2(.96,-.28,.28,.96);
     vec2 bend = vec2(6.,-4.)*(rough.b-.5);
@@ -160,20 +160,27 @@ export const quiltFloor = /* glsl */ `
     float shrub = smoothstep(.54,.72,quilt.a+.24*draw-.20*lichen+.16*(land.z-.2));
     float mat = 1.-smoothstep(.24,.36,quilt.a);
     float open = quiltSeen*smoothstep(.72,.9,slope)*(1.-.8*bog);
-    vec3 plan = moss*mix(1.06,1.16,mat)*(.62+.76*quilt.b);
-    plan = mix(plan,leafy*(.35+1.55*quilt.b),shrub*.84);
+    // Every tussock has a lit crown and a dark foot. Close by they show one by one.
+    float close = 1.-smoothstep(70.,320.,dist);
+    vec3 plan = moss*mix(1.06,1.16,mat)*mix(.62+.76*quilt.b,.22+1.56*quilt.b,close);
+    // Straw stands on the crowns and green at their skirts, whatever the broad colour is.
+    float tuft = smoothstep(.34,.44,quilt.a)*(1.-smoothstep(.60,.74,quilt.a));
+    vec3 grassy = mix(vec3(.070,.086,.032),vec3(.205,.166,.080),smoothstep(.30,.74,quilt.b+.35*(grain.b-.5)));
+    plan = mix(plan,grassy*(.55+.9*quilt.b),(.30+.28*close)*tuft);
+    plan = mix(plan,leafy*(.35+1.55*quilt.b),shrub*mix(.45,.84,smoothstep(20.,70.,dist)));
     plan *= 1.-.62*smoothstep(.06,.4,quiltShade);
     // Dead stems and dry leaves grey the mats, and break up the green of the draws.
     float dry = clamp(.17+.7*(grain.b-.5)+.5*draw*quilt.b*(1.-shrub),0.,.5);
     plan = mix(plan,dot(plan,vec3(.3,.58,.12))*vec3(1.12,1.,.66),dry);
     moss = mix(moss,plan,open);
-    groundPbrNorm += (quilt.rg-.5)*(1.7*open);
+    groundPbrNorm += (quilt.rg-.5)*(mix(1.7,2.5,close)*open);
   }
 `
 
 /** Colours the relief underfoot. The mean brightness stays with the broad cover. */
 export const floorTone = /* glsl */ `
-  float tread = (1.-smoothstep(30.,96.,dist))*(1.-wet)*(1.-.55*bog);
+  // The plan view takes over as it goes.
+  float tread = (1.-smoothstep(12.,46.,dist))*(1.-wet)*(1.-.55*bog);
   if(tread>0. && mineral<.99){
     // Lichen is thick in some places and gone from others, so its mats never form a pattern.
     vec4 laid = grit;
@@ -187,7 +194,7 @@ export const floorTone = /* glsl */ `
     // before the rows can show. The plan view has taken over by then.
     float even = .85*smoothstep(9.,34.,dist);
     vec3 kin = moss*(mix(dot(worn,eye),.112,even)/max(broadly,.02));
-    worn = mix(worn,kin,mix(.25,.95,smoothstep(8.,40.,dist)));
+    worn = mix(worn,kin,mix(.24,.66,smoothstep(8.,40.,dist)));
     moss = mix(moss,worn*clamp(mix(1.,broadly/.112,.6),.4,1.6),.88*tread);
   }
 `

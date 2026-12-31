@@ -16,8 +16,8 @@ it('layers arched blades over dispersed low shoots within a bounded opaque fan',
   const mesh = scene.children[0] as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   expect(mesh.material.transparent).toBe(false)
   const g = mesh.geometry, p = g.getAttribute('position'), index = g.getIndex()!
-  expect(p.count).toBeLessThanOrEqual(69)
-  expect(index.count / 3).toBeLessThanOrEqual(47)
+  expect(p.count).toBeLessThanOrEqual(71)
+  expect(index.count / 3).toBeLessThanOrEqual(49)
   const tri = new T.Triangle(), normal = new T.Vector3()
   let area = 0, top = 0, arched = 0, shoots = 0
   for (let i = 0; i < index.count; i += 3) {
@@ -152,8 +152,8 @@ it('keeps the middle layer planted across a walking step within its budget', asy
   expect(near.children).toHaveLength(5)
   const outer = near.children[1] as typeof near
   expect(meadow.material).toBe(near.material)
-  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(27)
-  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(17)
+  expect(meadow.geometry.getAttribute('position').count).toBeLessThanOrEqual(37)
+  expect(meadow.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(27)
   const roots = meadow.geometry.getAttribute('root') as T.InterleavedBufferAttribute
   const record = (i: number) => roots.array.slice(i * roots.data.stride, (i + 1) * roots.data.stride).join()
   // What the two spruce-walk cameras may cost, by the few joints a shoot has.

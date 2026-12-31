@@ -36,11 +36,15 @@ type Leaf = { x: number; y: number; length: number; width: number; angle: number
 // and `round` runs from a flat blade to a dome.
 function lay(bed: Bed, { x, y, length, width, angle, value, tint, rise, round = 0, lobes = 0 }: Leaf) {
   const c = Math.cos(angle), s = Math.sin(angle), pad = 1.5
-  const rx = Math.ceil(Math.abs(c) * length + Math.abs(s) * width + pad), ry = Math.ceil(Math.abs(s) * length + Math.abs(c) * width + pad)
+  const far = length + pad, wide = width + pad, ry = Math.ceil(Math.abs(s) * far + Math.abs(c) * wide)
   const cx = Math.floor(x), cy = Math.floor(y), px = x - cx, py = y - cy
   const base = bed.height[at(cx, cy)]
-  for (let v = -ry; v <= ry; v++)
-    for (let u = -rx; u <= rx; u++) {
+  for (let v = -ry; v <= ry; v++) {
+    // Only the part of this row that crosses the leaf.
+    const h = v - py, flat = Math.abs(s) < 1e-3, steep = Math.abs(c) < 1e-3
+    const from = Math.max(flat ? -far : (c * h - Math.sign(s) * wide) / s, steep ? -wide : (-s * h - Math.sign(c) * far) / c)
+    const to = Math.min(flat ? far : (c * h + Math.sign(s) * wide) / s, steep ? wide : (-s * h + Math.sign(c) * far) / c)
+    for (let u = Math.floor(from + px); u <= to + px + 1; u++) {
       const a = (c * (u - px) + s * (v - py)) / length, b = (c * (v - py) - s * (u - px)) / width
       let d = round ? Math.sqrt(a * a + b * b) : Math.max(Math.abs(a), Math.abs(b) + 0.8 * a * a)
       if (lobes) d *= 1 + 0.16 * Math.sin(lobes * Math.atan2(b, a) + tint * 40)
@@ -58,6 +62,7 @@ function lay(bed: Bed, { x, y, length, width, angle, value, tint, rise, round = 
       bed.value[k] = blend(bed.value[k], value * (0.62 + 0.38 * dome), cover)
       bed.tint[k] = blend(bed.tint[k], tint, cover)
     }
+  }
 }
 
 // Swells that repeat with the tile, 0 to 1.
@@ -74,6 +79,20 @@ function swell(rng: () => number, n: number) {
 const blank = (): Bed => ({ height: new Float32Array(size * size), value: new Float32Array(size * size), tint: new Float32Array(size * size) })
 const spot = (rng: () => number) => ({ x: rng() * size, y: rng() * size, angle: 2 * Math.PI * rng() })
 
+/** A trailing stem with leaves in pairs along it, the highest of them at its tip. */
+function sprig(bed: Bed, rng: () => number, x: number, y: number, angle: number, reach: number, leaf: Pick<Leaf, 'length' | 'width' | 'value' | 'tint' | 'rise'>, spread = 0.9) {
+  const pairs = Math.max(2, Math.round(reach / (1.3 * leaf.length))), bend = 0.7 * (rng() - 0.5)
+  for (let i = 0; i < 2 * pairs; i++) {
+    const t = (i + rng()) / (2 * pairs), way = angle + bend * t, side = i % 2 ? 1 : -1
+    const size = leaf.length * (1.15 - 0.45 * t) * (0.75 + 0.5 * rng()), out = way + side * spread * (1 - 0.5 * t)
+    lay(bed, {
+      x: x + Math.cos(way) * reach * t + Math.cos(out) * size, y: y + Math.sin(way) * reach * t + Math.sin(out) * size, angle: out,
+      length: size, width: leaf.width * (0.8 + 0.4 * rng()), value: leaf.value * (0.62 + 0.5 * t) * (0.75 + 0.5 * rng()),
+      tint: clamp(leaf.tint + 0.1 * (rng() - 0.5)), rise: leaf.rise * (0.7 + 0.6 * t),
+    })
+  }
+}
+
 /** Feather moss in cushions, with cowberry leaves and a few dead ones. Tint runs from red through gold to green. */
 function moss(rng: () => number, dust: Float32Array) {
   const bed = blank(), wide = swell(rng, 7), mid = swell(rng, 19), hue = swell(rng, 11)
@@ -82,19 +101,20 @@ function moss(rng: () => number, dust: Float32Array) {
     for (let x = 0; x < size; x++) {
       const k = at(x, y), h = cushion(x, y)
       bed.height[k] = 13 * h + 0.5 * dust[k]
-      bed.value[k] = 0.16 + 0.22 * h + 0.1 * dust[k]
+      bed.value[k] = 0.07 + 0.14 * h + 0.1 * dust[k]
       bed.tint[k] = 0.35 + 0.3 * hue(x, y)
     }
-  for (let i = 0; i < 30000; i++) {
+  // Small feathers that lie over one another.
+  for (let i = 0; i < 8000; i++) {
     const p = spot(rng), h = cushion(p.x, p.y)
-    lay(bed, { ...p, length: 2.4 + 3.6 * rng(), width: 0.8 + 0.7 * rng(), value: 0.3 + 0.55 * h * (0.6 + 0.6 * rng()), tint: clamp(0.25 + 0.75 * hue(p.x, p.y) + 0.24 * (rng() - 0.5)), rise: 0.8 })
+    sprig(bed, rng, p.x, p.y, p.angle, 8 + 9 * rng(), { length: 2.7, width: 0.85, value: 0.34 + 0.6 * h * (0.6 + 0.6 * rng()), tint: clamp(0.25 + 0.75 * hue(p.x, p.y) + 0.24 * (rng() - 0.5)), rise: 1 }, 1.05)
   }
-  for (let i = 0; i < 1500; i++) {
+  for (let i = 0; i < 260; i++) {
     const p = spot(rng)
-    if (mid(p.x, p.y) < 0.52) continue
-    lay(bed, { ...p, length: 3.2 + 2 * rng(), width: 1.7 + 0.8 * rng(), value: 0.4 + 0.35 * rng(), tint: rng() < 0.2 ? 0.04 : 0.95, rise: 1.6 })
+    if (mid(p.x, p.y) < 0.5) continue
+    sprig(bed, rng, p.x, p.y, p.angle, 9 + 7 * rng(), { length: 3.1, width: 1.7, value: 0.5 + 0.25 * rng(), tint: rng() < 0.2 ? 0.12 : 0.95, rise: 1.4 }, 1.1)
   }
-  for (let i = 0; i < 130; i++) lay(bed, { ...spot(rng), length: 7 + 6 * rng(), width: 4 + 2 * rng(), value: 0.65 + 0.3 * rng(), tint: 0.12 + 0.2 * rng(), rise: 1.4 })
+  for (let i = 0; i < 45; i++) lay(bed, { ...spot(rng), length: 5 + 5 * rng(), width: 2.6 + 1.6 * rng(), value: 0.42 + 0.25 * rng(), tint: 0.16 + 0.2 * rng(), rise: 1.2 })
   return bed
 }
 
@@ -104,52 +124,64 @@ function heath(rng: () => number, dust: Float32Array) {
   const pale = (x: number, y: number) => 0.42 * wide(x, y) + 0.34 * mid(x, y) + 0.24 * fine(x, y)
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
-      const k = at(x, y), w = pale(x, y)
-      // Lichen grows in raised mats with ragged edges.
-      bed.height[k] = 5 * mid(x, y) + 7 * smooth(0.5, 0.62, w) + 0.6 * dust[k]
-      bed.value[k] = 0.15 + 0.1 * dust[k] + 0.3 * smooth(0.52, 0.56, w)
-      bed.tint[k] = 0.4 + 0.42 * smooth(0.52, 0.56, w)
+      const k = at(x, y)
+      bed.height[k] = 6 * mid(x, y) + 0.6 * dust[k]
+      bed.value[k] = 0.13 + 0.09 * dust[k]
+      bed.tint[k] = 0.42 + 0.1 * dust[k]
     }
-  for (let i = 0; i < 36000; i++) {
-    const p = spot(rng), r = red(p.x, p.y) + 0.3 * (rng() - 0.5)
-    if (pale(p.x, p.y) + 0.06 * rng() > 0.57) continue
-    if (r > 0.64) lay(bed, { ...p, length: 3 + 2.6 * rng(), width: 1.7 + 1.1 * rng(), value: 0.3 + 0.4 * rng(), tint: 0.03 + 0.24 * rng(), rise: 1.3 })
-    else lay(bed, { ...p, length: 2.4 + 3 * rng(), width: 0.9 + 0.7 * rng(), value: 0.18 + 0.36 * rng(), tint: 0.36 + 0.2 * rng(), rise: 1 })
+  // Crowberry trails over everything. Bearberry turns red a patch at a time, with green left in it.
+  const trail = (p: ReturnType<typeof spot>, value: number) => {
+    if (red(p.x, p.y) + 0.5 * (rng() - 0.5) > 0.66) sprig(bed, rng, p.x, p.y, p.angle, 6 + 6 * rng(), { length: 2.9, width: 1.35, value: value * 1.05, tint: 0.05 + 0.3 * rng(), rise: 1.2 }, 1.1)
+    else sprig(bed, rng, p.x, p.y, p.angle, 9 + 10 * rng(), { length: 2.4, width: 0.8, value, tint: 0.36 + 0.2 * rng(), rise: 0.9 })
   }
-  // The branched tips catch the light one by one.
-  for (let i = 0; i < 62000; i++) {
-    const p = spot(rng), w = pale(p.x, p.y) + 0.05 * (rng() - 0.5)
-    if (w < 0.53) continue
-    const q = 1.1 + 2.2 * rng() ** 2
-    lay(bed, { ...p, length: q, width: q * (0.7 + 0.3 * rng()), value: 0.45 + 0.5 * rng(), tint: 0.8 + 0.2 * rng(), rise: 0.7 + 0.5 * q, round: 1 })
+  for (let i = 0; i < 9000; i++) trail(spot(rng), 0.34 + 0.34 * rng())
+  // Each lichen is a cushion of forked twigs, thick on top and dark between them.
+  // Cushions crowd together where it is pale and stand alone further out.
+  for (let i = 0; i < 5200; i++) {
+    const p = spot(rng), w = pale(p.x, p.y), chance = smooth(0.4, 0.62, w)
+    if (rng() > chance ** 1.5) continue
+    const r = (4.5 + 11 * rng() ** 1.6) * (0.6 + 0.4 * chance), tone = 0.75 + 0.35 * rng()
+    lay(bed, { ...p, length: r * 0.72, width: r * (0.5 + 0.2 * rng()), value: 0.2, tint: 0.66, rise: 0.36 * r, round: 1, lobes: 5 })
+    for (let n = Math.round(0.4 * r * r) + 4; n > 0; n--) {
+      const a = 2 * Math.PI * rng(), d = Math.sqrt(rng()) * (0.8 + 0.3 * rng()), x = p.x + r * d * Math.cos(a), y = p.y + r * d * Math.sin(a)
+      const way = 2 * Math.PI * rng(), value = tone * (1 - 0.5 * d * d) * (0.45 + 0.65 * rng()), tint = 0.76 + 0.24 * rng()
+      for (const fork of [-0.6, 0.5]) {
+        const length = 0.9 + 1.1 * rng(), turn = way + fork
+        lay(bed, { x: x + Math.cos(turn) * length, y: y + Math.sin(turn) * length, angle: turn, length, width: 0.5 + 0.2 * rng(), value, tint, rise: 0.7 })
+      }
+    }
   }
+  // Some of it grows up through the lichen again.
+  for (let i = 0; i < 1100; i++) trail(spot(rng), 0.3 + 0.3 * rng())
   return bed
 }
 
-/** Last year's sedge, combed outward from its tussocks. Tint runs from green through straw to rust. */
+/** Last year's sedge, fallen in locks that lie over one another. Tint runs from green through straw to rust. */
 function sedge(rng: () => number, dust: Float32Array) {
-  const bed = blank(), hue = swell(rng, 8), wet = swell(rng, 13)
-  for (let k = 0; k < size * size; k++) {
-    bed.height[k] = 0.5 * dust[k]
-    bed.value[k] = 0.13 + 0.07 * dust[k]
-    bed.tint[k] = 0.62
-  }
-  const blade = (x: number, y: number, angle: number, length: number, rise: number) => {
-    const h = hue(x, y)
-    lay(bed, { x: x + Math.cos(angle) * length * 0.8, y: y + Math.sin(angle) * length * 0.8, angle, length, width: 0.75 + 0.65 * rng(), value: 0.26 + 0.6 * rng() ** 1.4, tint: clamp(0.18 + 0.62 * h + 0.42 * (rng() - 0.5)), rise })
-  }
-  for (let i = 0; i < 21000; i++) {
-    const p = spot(rng)
-    blade(p.x, p.y, p.angle, 6 + 12 * rng(), 0.45)
-  }
-  for (let i = 0; i < 120; i++) {
-    const p = spot(rng), r = 14 + 20 * rng()
-    if (wet(p.x, p.y) < 0.36) continue
-    lay(bed, { ...p, length: r * 0.7, width: r * 0.6, value: 0.34, tint: 0.5, rise: 5, round: 1, lobes: 3 })
-    for (let n = 0; n < 4 * r; n++) {
-      const a = 2 * Math.PI * rng(), d = 0.6 * r * Math.sqrt(rng())
-      blade(p.x + d * Math.cos(a), p.y + d * Math.sin(a), a + 1.3 * (rng() - 0.5), 9 + 17 * rng(), 1 + 1.2 * (1 - d / r))
+  const bed = blank(), hue = swell(rng, 8), lie = swell(rng, 4), swirl = swell(rng, 11), wet = swell(rng, 13)
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const k = at(x, y)
+      bed.height[k] = 9 * wet(x, y) + 0.5 * dust[k]
+      bed.value[k] = 0.1 + 0.07 * dust[k]
+      bed.tint[k] = 0.55
     }
+  // The leaves of a tussock come out of its crown on one side of it and are laid down the way the snow left them.
+  const lock = (x: number, y: number, angle: number, blades: number, reach: number, rise: number) => {
+    const h = hue(x, y), tone = 0.65 + 0.6 * rng()
+    for (let n = 0; n < blades; n++) {
+      const way = angle + 0.75 * (rng() - 0.5) * (1 + rng()), length = reach * (0.45 + 0.75 * rng()), off = 0.55 * reach * (rng() - 0.5)
+      const px = x - Math.sin(angle) * off, py = y + Math.cos(angle) * off, value = tone * (0.24 + 0.55 * rng() ** 1.5)
+      const tint = clamp(0.18 + 0.58 * h + 0.36 * (rng() - 0.5)), width = 0.7 + 0.5 * rng(), bend = 0.5 * (rng() - 0.5)
+      // Two lengths of a bent leaf.
+      lay(bed, { x: px + Math.cos(way) * length, y: py + Math.sin(way) * length, angle: way, length, width, value, tint, rise })
+      const ex = px + 1.75 * Math.cos(way) * length, ey = py + 1.75 * Math.sin(way) * length, tip = 0.55 * length
+      lay(bed, { x: ex + Math.cos(way + bend) * tip, y: ey + Math.sin(way + bend) * tip, angle: way + bend, length: tip, width: 0.8 * width, value: value * 1.12, tint, rise: 0.8 * rise })
+    }
+  }
+  for (let i = 0; i < 5200; i++) {
+    const p = spot(rng), way = 5 * lie(p.x, p.y) + 2.6 * swirl(p.x, p.y) + 0.9 * (rng() - 0.5)
+    lock(p.x, p.y, way, 6 + Math.floor(5 * rng()), 9 + 9 * rng(), 0.55)
   }
   return bed
 }
@@ -161,14 +193,20 @@ function quilt(rng: () => number, dust: Float32Array) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const k = at(x, y), n = fine(x, y)
-      bed.height[k] = 1.6 * n + 0.7 * dust[k]
-      bed.value[k] = 0.46 + 0.2 * (n - 0.5) + 0.2 * dust[k]
+      bed.height[k] = 2.4 * n + 0.7 * dust[k]
+      bed.value[k] = 0.34 + 0.24 * (n - 0.5) + 0.2 * dust[k]
       bed.tint[k] = 0.22 + 0.16 * dust[k]
     }
+  // Tussocks up to half a metre across, each a ragged crown of pale leaves in a dark ring.
   for (let i = 0; i < 9000; i++) {
-    const p = spot(rng), r = 1.7 + 3.6 * rng() ** 2
-    if (Math.abs(mid(p.x, p.y) - 0.5) + 0.2 * rng() > 0.27) continue
-    lay(bed, { ...p, length: r, width: r * (0.7 + 0.3 * rng()), value: 0.5 + 0.35 * rng(), tint: 0.42 + 0.16 * rng(), rise: 0.7 + 0.5 * r, round: 1 })
+    const p = spot(rng), r = 2 + 5 * rng() ** 1.9, thin = Math.abs(mid(p.x, p.y) - 0.5)
+    if (thin + 0.22 * rng() > 0.27) continue
+    const tint = 0.42 + 0.16 * rng(), light = 0.4 + 0.3 * rng()
+    lay(bed, { ...p, length: r, width: r * (0.75 + 0.25 * rng()), value: 0.8 * light, tint, rise: 0.6 + 0.5 * r, round: 1, lobes: 5 })
+    for (let n = Math.round(2.6 * r); n > 0; n--) {
+      const a = 2 * Math.PI * rng(), d = r * Math.sqrt(rng()), length = 0.7 + 0.28 * r * rng()
+      lay(bed, { x: p.x + d * Math.cos(a), y: p.y + d * Math.sin(a), angle: a + rng() - 0.5, length, width: 0.6 + 0.3 * rng(), value: light * (0.8 + 0.8 * rng()), tint, rise: 0.6 })
+    }
   }
   for (let i = 0; i < 2300; i++) {
     const p = spot(rng), w = thick(p.x, p.y) + 0.12 * (rng() - 0.5)

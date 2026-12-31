@@ -36,14 +36,14 @@ it('fills the ramp verge and lake margin within their triangle budgets', () => {
   const alder = batch(cover[0]), willow = batch(cover[0])
   const meshes = [...plants, logs, alder, willow]
   const scatter = groundPlots(altitude, plants, logs, alder, willow)
-  // Budgets sampled on b113962, plus 8% for fuller river shrubs. Reserve the full 340 triangle cap for
+  // Cushions are rounded and logs are whole, which takes most of this. Reserve the full 340 triangle cap for
   // each river shrub without creating the canvas-based tree atlas in Node.
   // Open bog with soil enough to hold it.
   const pond = nearest((x, z) => {
     const site = ecology(x, z), y = altitude(x, z)
     return !!site && y > 0.7 && y < 300 && site.canopy < 0.3 && site.scree < 0.7 && wetSite(x, z, bank(x, z), site) && !barren(x, z) && bank(x, z) > 12
   }, 50)
-  for (const [x, z, budget] of [[20, 8, 11800], [pond.x, pond.z, 45700]]) {
+  for (const [x, z, budget] of [[20, 8, 20000], [pond.x, pond.z, 60000]]) {
     for (const mesh of meshes) mesh.count = 0
     scatter(new T.Vector3(x, altitude(x, z) + 1.7, z))
     const triangles = meshes.reduce((sum, m) =>

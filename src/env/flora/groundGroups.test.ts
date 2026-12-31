@@ -159,21 +159,21 @@ it('seats the actual bark across a diagonal hollow and declines a ridge that wou
   wood.material.dispose()
 })
 
-it('closes both broken ends of the fallen trunk and keeps the wood and moss rigid', () => {
+it('closes both broken ends of the fallen trunk and keeps all of it rigid', () => {
   const { log } = groundModels()
   const { position, normal, flex } = log.attributes
   const points = Array.from(log.index!.array, (i) => new T.Vector3().fromBufferAttribute(position, i))
-  const face = new T.Triangle(),
-    n = new T.Vector3()
+  const face = new T.Triangle(), n = new T.Vector3()
   const joins = new Map<string, number>()
+  // Ten lengths of eleven sides, and a cap on either end. Splinters and stubs come after.
+  const shell = 11 * (10 * 2 + 2)
   for (let i = 0; i < points.length; i += 3) {
     face.set(points[i], points[i + 1], points[i + 2]).getNormal(n)
     for (let j = 0; j < 3; j++) {
       const index = log.index!.getX(i + j)
       expect(flex.getX(index)).toBe(-2)
       expect(n.dot(new T.Vector3().fromBufferAttribute(normal, index))).toBeGreaterThan(0)
-      // Check the uninterrupted shell independently of the embedded limbs.
-      if (i >= 26 * 3) continue
+      if (i >= shell * 3) continue
       const key = [points[i + j], points[i + ((j + 1) % 3)]]
         .map((p) => p.toArray().join(','))
         .sort()
@@ -182,15 +182,29 @@ it('closes both broken ends of the fallen trunk and keeps the wood and moss rigi
     }
   }
   expect([...joins.values()].every((count) => count === 2)).toBe(true)
-  // The two final triangles carry moss. All four corners must follow
-  // the bark within the tiny bias needed to avoid coplanar flicker.
-  const closest = new T.Vector3()
-  for (const p of points.slice(-6)) {
-    let distance = Infinity
-    for (let i = 0; i < 20 * 3; i += 3) {
-      face.set(points[i], points[i + 1], points[i + 2]).closestPointToPoint(p, closest)
-      distance = Math.min(distance, p.distanceTo(closest))
-    }
-    expect(distance).toBeLessThan(.001)
+})
+
+it('lays moss along the back of a log, on the bark and in reach of its ends', () => {
+  const { cover, log } = groundModels()
+  const material = new T.MeshBasicMaterial()
+  const batch = (g: T.BufferGeometry) => new T.InstancedMesh(g, material, capacity)
+  const plants = cover.map(batch), logs = batch(log)
+  const scatter = groundPlots(altitude, plants, logs, batch(cover[0]), batch(cover[0]))
+  scatter(new T.Vector3(40, altitude(40, -219) + 1.7, -219))
+  const m = new T.Matrix4(), bark = Array.from({ length: logs.count }, (_, i) => {
+    logs.getMatrixAt(i, m)
+    return new T.Matrix4().copy(m).invert()
+  })
+  const pads = plants[plant.moss]
+  let on = 0
+  for (let i = 0; i < pads.count; i++) {
+    pads.getMatrixAt(i, m)
+    const p = new T.Vector3().setFromMatrixPosition(m)
+    if (p.y - altitude(p.x, p.z) < .01) continue
+    // Off the ground there has to be a log right under it.
+    const local = bark.map(b => p.clone().applyMatrix4(b)).find(q => Math.abs(q.x) < .5 && Math.hypot(q.y, q.z) < .03)
+    expect(local).toBeDefined()
+    on++
   }
+  expect(on).toBeGreaterThan(3)
 })

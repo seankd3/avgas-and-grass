@@ -39,12 +39,13 @@ const valley = /* glsl */ `
         // Rain slants downwind from the part of the deck that dropped it.
         vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
         // Read no finer than the steps, or a far shower breaks up into upright bars. Single streaks
-        // show only close by. From afar a shower is one soft shaft under its own cloud.
+        // show only close by. From afar a shower is one soft shaft under its own cloud, which frays
+        // and dries as it falls.
         float shower=wxShower(wxRank(source,max(1.,log2(width/60.))));
-        float streak=t<3600. ? mix(textureLod(wxField,source/850.,1.5).b,.5,smoothstep(1200.,3600.,t)) : .5;
-        // It frays and dries as it falls.
-        float fall=clamp(p.y/here.r,0.,1.), torn=textureLod(wxField,source/5200.,1.).b;
-        float ground=smoothstep(-20.,min(160.,.45*here.r),p.y)*mix(1.,smoothstep(-.35,.55,fall+1.6*(torn-.5)),smoothstep(900.,3000.,t));
+        float near=1.-smoothstep(900.,2000.,t), far=smoothstep(2000.,3600.,t);
+        float grey=textureLod(wxField,source/(t<2000. ? 850. : 5200.),1.5).b;
+        float streak=mix(.5,grey,near);
+        float ground=smoothstep(-20.,min(160.,.45*here.r),p.y)*mix(1.,smoothstep(-.35,.55,clamp(p.y/here.r,0.,1.)+1.6*(grey-.5)),far);
         float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
         // The air here is already hazed for the weather here. Add what stands ahead beyond it.
         veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);

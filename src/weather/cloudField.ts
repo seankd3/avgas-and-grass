@@ -196,7 +196,7 @@ export const cloudField = /* glsl */ `
     float h=y-.9*rim*cell;
     float edge=min(h,depth-h)/rim;
     // The most the noise can add is .6. Skip each read that can no longer bring this place into cloud.
-    if(edge<=-.7) return 0.;
+    if(edge<=-.64) return 0.;
     float u=x/1480.+.05*roll, v=y/1480., w=z/1480.;
     float puff=wxBillow(u,v,w,max(.5,lod))-.54;
     if(edge+.66*puff<=-.34) return 0.;

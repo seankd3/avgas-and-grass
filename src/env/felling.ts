@@ -43,6 +43,9 @@ function butt() {
   return g
 }
 
+/** Indices of a pole before those of its limbs: four lengths of seven sides, and the butt. */
+const bole = 3 * (4 * 2 * 7 + 7)
+
 /** A bare pole along x, thick end first, a little crooked, with the stubs of its limbs. */
 function pole() {
   const rng = random(311), positions: number[] = [], index: number[] = []
@@ -173,11 +176,14 @@ export function felling(scene: T.Scene) {
     return (eye: T.Vector3, budget: number) => {
       const away = Math.hypot(eye.x - centre.x, eye.z - centre.z)
       const near = away < radius + seen && eye.y - strip.y < seen
+      const close = eye.y - strip.y < 40 && away < radius + 40
       if (meshes) for (const m of meshes) {
         m.visible = near && m.count > 0
         // The shadow map reaches only a few steps from the eye.
-        m.castShadow = eye.y - strip.y < 40 && away < radius + 40
+        m.castShadow = close
       }
+      // From the air the limbs of a pole are finer than a pixel.
+      if (near) shapes[1].setDrawRange(0, close ? Infinity : bole)
       if (!near || tried >= tries) return
       meshes ??= shapes.map((g, k) => {
         const mesh = new T.InstancedMesh(g, materials[k], k ? poles : stumps)

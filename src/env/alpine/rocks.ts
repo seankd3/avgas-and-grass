@@ -128,7 +128,7 @@ export function wallPieces(i: number, j: number): Rock[] {
     const kind = rockKind(x, z), [length, height, depth] = builds[kind]
     setting.setFromEuler(upright.set(0.1 * lean, -fabrics[kind].joint + 0.2 * turn + Math.floor(cut * 4) * Math.PI / 2, 0.08 * turn, 'YXZ')).premultiply(dips[kind])
     pieces.push({
-      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.05 + 0.25 * tint, proud: 0.99, fast: true,
+      x: place.x, y: place.y, z: place.z, size, kind, shape: Math.floor(((cut * 7) % 1) * heldShapes), tint: 0.2 + 0.35 * tint, proud: 0.99, fast: true,
       matrix: new T.Matrix4().compose(place, setting, stretch.set(length * size, height * size, depth * size)),
     })
   }
@@ -263,7 +263,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
     shader.uniforms.rockLooks = { value: Object.values(looks).map(({ tone, streaks }) => new T.Vector4(...tone, streaks)) }
-    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook; varying float rockPrint;\n'
+    const vars = 'varying vec3 rockAt, rockNormal, rockSeat; varying vec4 rockLook; varying float rockPrint, rockHeld;\n'
     shader.vertexShader = `uniform vec4 rockLooks[${kinds}];\n` + vars + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       mat3 turn = mat3(instanceMatrix);
@@ -281,6 +281,8 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       rockPrint = 1.7*max(1.,span);
       rockLook = rockLooks[int(instanceColor.z)];
       // Height above the ground, then tint and lichen.
+      // A block that stands in a wall wears the light of the wall (terrain.ts), not that of the ground.
+      rockHeld = step(.985,fract(instanceColor.z));
       rockSeat = vec3((turn*position).y/span+fract(instanceColor.z), instanceColor.xy);
     `)
     // instanceColor carries tint, lichen, and kind plus height, never a plain colour.
@@ -325,7 +327,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
         // The ground beside them takes a cool, dimmer light from the sky (terrain.ts).
         .replace('#include <lights_fragment_end>', `
           #include <lights_fragment_end>
-          reflectedLight.indirectDiffuse *= vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.));
+          reflectedLight.indirectDiffuse *= mix(vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.)),vec3(.86,.93,1.03),rockHeld);
         `)
         .replace('#include <normal_fragment_maps>', `
           // Carry the bump through the instance rotation held by the normal.

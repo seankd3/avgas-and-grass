@@ -172,23 +172,28 @@ export class Region {
     const beside = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1], uneven = new Set<number>()
     for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++)
       if (runs(i) && beside.some(n => runs(i + n) && Math.abs(head[i + n] - head[i]) > 8)) uneven.add(i)
-    const nodes = Int32Array.from(uneven), next = new Float32Array(nodes.length)
-    // One dry node with the stream about it is a rock in the rapids, not a hill that carries water on its sides.
-    const rocks = new Set<number>()
-    for (const i of uneven) for (const n of beside) {
-      const k = i + n, x = (k - first) % width, z = Math.floor((k - first) / width)
-      if (x > 0 && z > 0 && x < side - 1 && z < side - 1 && !water[k] && beside.filter(m => runs(k + m)).length >= 5) rocks.add(k)
-    }
-    const lower = () => {
+    // One dry node with the stream about it would stand as a hill that carries water on its sides. The rapids run over it.
+    for (let more = true; more;) {
+      const rocks = new Set<number>()
+      for (const i of uneven) for (const n of beside) {
+        const k = i + n, x = (k - first) % width, z = Math.floor((k - first) / width)
+        if (x > 0 && z > 0 && x < side - 1 && z < side - 1 && !water[k] && beside.filter(m => runs(k + m)).length >= 5) rocks.add(k)
+      }
       for (const k of rocks) {
         const about = beside.filter(m => runs(k + m))
-        head[k] = Math.min(head[k], Math.round(about.reduce((sum, m) => sum + head[k + m], 0) / about.length) + 3)
+        head[k] = Math.min(head[k], Math.round(about.reduce((sum, m) => sum + head[k + m], 0) / about.length))
       }
+      // All at once, or one would count as water for the next.
+      for (const k of rocks) {
+        water[k] = 222
+        uneven.add(k)
+      }
+      more = rocks.size > 0
     }
-    lower()
+    const nodes = Int32Array.from(uneven), next = new Float32Array(nodes.length)
     // The water may sink as it likes, but never rise over a bank.
     const brim = Float32Array.from(nodes, i => beside.reduce((low, n) => water[i + n] ? low : Math.min(low, head[i + n]), Infinity))
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < 8; pass++) {
       nodes.forEach((i, k) => {
         let sum = 2 * head[i], all = 2
         for (const n of beside) if (runs(i + n) && Math.abs(head[i + n] - head[i]) < 80) {
@@ -199,7 +204,6 @@ export class Region {
       })
       nodes.forEach((i, k) => { head[i] = Math.round(next[k]) })
     }
-    lower()
   }
 
   /** Open water, far from any land. */

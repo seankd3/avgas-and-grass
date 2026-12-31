@@ -709,6 +709,8 @@ export function terrain(
                 bar = heightSplat(bar,grit.b-.5,nearGround);
               }
               float cut = smoothstep(2.,6.,toe)*(1.-smoothstep(7.,14.,toe))*smoothstep(.4,.64,broad.b);
+              // Silt dries pale where it lies thick, in broad drifts and never in streaks.
+              bar = mix(bar,.5,.45*(1.-coast));
               vec3 silt = mix(vec3(.168,.122,.078),vec3(.435,.348,.235),bar);
               #ifdef TERRAIN_FIELDS
                 silt *= 1.+.42*region*(water.a-.5);
@@ -733,13 +735,14 @@ export function terrain(
                 // Modulate riverbank cobbles with Layer 1 photogrammetry so the
                 // dry/damp bank matches the warm pebbles below y = 0.48 m.
                 float cobbleVis = 1.-smoothstep(140.,320.,dist);
-                vec2 cUv = p/6.2;
-                vec4 cPhoto = textureGrad(pbrAlbedo,vec3(cUv,1.),pDx/6.2,pDy/6.2);
-                vec4 cNormS = textureGrad(pbrNormal,vec3(cUv,1.),pDx/6.2,pDy/6.2);
-                float cLum = clamp(dot(cPhoto.rgb,vec3(.3,.58,.12))/.096,.55,1.55);
-                vec3 cTint = mix(vec3(1.),clamp(cPhoto.rgb/vec3(.112,.094,.076),vec3(.65),vec3(1.45))*(.72+.52*cPhoto.a),.62*cobbleVis);
+                // The same stones as underfoot, laid larger and turned, so the two never line up.
+                const mat2 lay = mat2(.8,.6,-.6,.8);
+                vec2 cUv = lay*p/7.7, cDx = lay*pDx/7.7, cDy = lay*pDy/7.7;
+                vec4 cPhoto = textureGrad(pbrAlbedo,vec3(cUv,5.),cDx,cDy);
+                float cLum = clamp(dot(cPhoto.rgb,vec3(.3,.58,.12))/.237,.55,1.55);
+                vec3 cTint = mix(vec3(1.),clamp(cPhoto.rgb/vec3(.270,.231,.181),vec3(.65),vec3(1.45))*(.72+.52*cPhoto.a),.62*cobbleVis);
                 strand *= mix(vec3(1.),cTint*mix(1.,.84+.32*cLum,.35*cobbleVis),1.-underfoot);
-                vec2 cNorm = vec2(cNormS.r-.5097,.4994-cNormS.g)*2.2;
+                vec2 cNorm = photoNormal(textureGrad(pbrNormal,vec3(cUv,5.),cDx,cDy).rg,5.)*lay;
                 groundPbrNorm = mix(groundPbrNorm,cNorm,shore*cobbleVis*.75*(1.-underfoot));
               }
               soil = mix(moss,strand,shore);

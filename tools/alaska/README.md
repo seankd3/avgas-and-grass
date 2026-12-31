@@ -83,6 +83,7 @@ python tools/alaska/whole.py artifacts/alaska/run/today.pkl artifacts/alaska/run
 node tools/alaska/towns.mjs
 mv public/worldsim artifacts/alaska/run/straight
 python tools/alaska/bend.py artifacts/alaska/run/straight public/worldsim src/survey.json
+python tools/alaska/lakeshores.py public/worldsim artifacts/alaska/run/shores src/survey.json  # then copy its squares over
 python tools/alaska/rims.py public/worldsim src/survey.json
 node tools/wildlife/trails.mjs
 ```

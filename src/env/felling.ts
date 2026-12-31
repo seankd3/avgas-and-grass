@@ -57,12 +57,12 @@ function pole() {
         positions.push(...p.clone().addScaledVector(out, wide[j] * Math.cos(a)).addScaledVector(up, wide[j] * Math.sin(a)).toArray())
         if (!j) continue
         const k = start + j * sides + i, n = start + j * sides + (i + 1) % sides
-        index.push(k - sides, n - sides, n, k - sides, n, k)
+        index.push(k - sides, n, n - sides, k - sides, k, n)
       }
     })
     const end = positions.length / 3
     positions.push(...path[0].toArray())
-    for (let i = 0; i < sides; i++) index.push(end, start + (i + 1) % sides, start + i)
+    for (let i = 0; i < sides; i++) index.push(end, start + i, start + (i + 1) % sides)
   }
   const bend = (t: number) => new T.Vector3(t - 0.5, 0.012 * Math.sin(5 * t), 0.02 * Math.sin(4 * t + 1))
   limb([0, 0.25, 0.5, 0.75, 1].map(bend), [0.018, 0.016, 0.013, 0.009, 0.002], 7)
@@ -117,10 +117,10 @@ function wood(cut: boolean) {
       // The saw left it pale. Years of rain have greyed it, checked it from the heart out and let moss in at the rim.
       float ring = fibre(vec2(r*74.+2.*fibre(vec2(around*3.,own*9.)),own*50.));
       float check = 1.-smoothstep(.0,.05,abs(fract(around*1.114+own+.03*sin(r*40.))-.5)*r*2.);
-      vec3 face = mix(vec3(.300,.262,.210),vec3(.175,.142,.108),.75*ring*seenAs);
+      vec3 face = mix(vec3(.225,.192,.150),vec3(.140,.110,.080),.75*ring*seenAs);
       face *= 1.-.72*check*smoothstep(.04,.2,r)*seenAs;
-      face = mix(face,vec3(.085,.105,.036),smoothstep(.50,.78,fibre(grown.xz*5.+own*31.)+.8*(r-.32)));
-      carving = .016*plates;
+      face = mix(face,vec3(.085,.105,.036),smoothstep(.45,1.05,fibre(grown.xz*5.+own*31.)+.5*fibre(grown.xz*23.)+.8*(r-.40)));
+      carving = .009*smoothstep(.15,.75,scale);
       float sawn = smoothstep(.925,.95,grown.y-.05*cos(around+.4)*smoothstep(0.,.4,r));
       carving = mix(carving,.0016*ring*seenAs-.006*check*seenAs,sawn);
       diffuseColor.rgb *= mix(bark,face,sawn)*(.8+.4*own);
@@ -128,7 +128,7 @@ function wood(cut: boolean) {
       #include <color_fragment>
       float along = grown.x*46.+own*70.;
       float grain = fibre(vec2(along*.35,atan(grown.z,grown.y)*4.));
-      carving = .004*grain;
+      carving = .002*grain;
       vec3 bare = mix(vec3(.088,.077,.065),vec3(.205,.185,.158),grain);
       vec3 bark = mix(vec3(.042,.032,.025),vec3(.112,.088,.068),grain);
       diffuseColor.rgb *= mix(bare,bark,smoothstep(.42,.60,fibre(vec2(along*.09,own*40.))))*(.8+.4*own);`)

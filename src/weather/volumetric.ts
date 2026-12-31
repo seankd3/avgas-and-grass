@@ -264,7 +264,9 @@ const sceneFrag = /* glsl */ `
     // map was taken from (occlusion.ts), or a rock there may get the clear air of the sky here.
     vec2 pixel=1./vec2(textureSize(sceneDepth,0));
     float z=distanceAt((floor(vUv/pixel)+.5)*pixel);
-    wxWhere=vec4(-1.,z,0.,1.);
+    // Stand the sky far behind the last land, or that land would settle with the sky's empty texels
+    // and draw a dark line along a grey horizon.
+    wxWhere=vec4(-1.,z<clipPlanes.y*.97 ? z : 1.e9,0.,1.);
     if(z>=clipPlanes.y*.97 || z<=wxMinBound){
       gl_FragColor=vec4(0.,0.,0.,1.);
       return;

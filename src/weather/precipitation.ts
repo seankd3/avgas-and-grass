@@ -80,7 +80,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         vec3 motion=mat3(viewMatrix)*(relative+drift);
         // What a sixtieth of a second smears.
         vec2 trail=(motion.xy-motion.z*eye.xy/eye.z)*mix(.016,.012,frozen)*(.75+.5*own.y);
-        float width=scale*mix(.003,.0125,frozen)*(far ? 3.2 : 1.);
+        float width=scale*mix(.003,.0125,frozen)*(far ? mix(3.2,4.4,frozen) : 1.);
         float reach=length(trail)*.5;
         // A drop smeared along a long path covers each point for less of the
         // exposure, so fast streaks thin out instead of drawing bright lines.
@@ -88,7 +88,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         // Never thinner than a pixel, which would flicker. What is lost in width comes off the strength.
         float pixel=-eye.z*(invRes.y<.5 ? invRes.y : .001)/projectionMatrix[1][1];
         float drawn=max(width,1.2*pixel);
-        opacity*=smear*sqrt(width/drawn);
+        opacity*=smear*pow(width/drawn,mix(.5,.25,frozen));
         // Showers hang in sheets that travel with the wind.
         float sheet=sin(6.2832*(2.*seed.x+seed.y+.35*sin(18.85*seed.z)));
         if(far) opacity*=1.+.45*sheet;

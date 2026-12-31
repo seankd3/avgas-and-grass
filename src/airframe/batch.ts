@@ -162,6 +162,10 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
   }
   // A part's vertices changed in place (a dent, a bent blade): copy them into its batch again.
   return Object.assign(update, {
+    /** The cabin's fittings were moved by something other than their own pose: place them again, even seen from outside. */
+    repose() {
+      for (const part of parts) if (part.interior) part.hasMatrix = false
+    },
     reshape(source: T.Mesh) {
       for (const part of parts) if (part.source === source) part.batch.setGeometryAt(part.geometryId, part.geometry)
     },

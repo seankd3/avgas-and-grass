@@ -58,7 +58,7 @@ type Skin = {
 export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   const skins: Skin[] = []
   // Meshes the moving-parts batch drew copies of: tell it when their vertices move.
-  const view = { batches: undefined as { reshape(mesh: T.Mesh): void } | undefined }
+  const view = { batches: undefined as { reshape(mesh: T.Mesh): void; repose(): void } | undefined }
   const reshape = (mesh: T.Mesh) => view.batches?.reshape(mesh)
   // The fixed airframe is baked into a few big meshes by paint (and a shadow-caster copy).
   function collect() {
@@ -264,6 +264,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
       corners.setXYZ(i, at.x + v.x, at.y + v.y, at.z + v.z)
     }
     corners.needsUpdate = true
+    view.batches?.repose()
   }
   function restoreSkins() {
     shoved = 0

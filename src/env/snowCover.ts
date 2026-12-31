@@ -41,7 +41,7 @@ export function laySnow(eye: { x: number; z: number }, { fresh, blowX, blowZ }: 
   frame.y = (j - 0.5) * pitch
 }
 
-const buryLib = /* glsl */ `
+export const buryLib = /* glsl */ `
   uniform sampler2D snowShare;
   uniform vec4 snowFrame;
   float snowDepth(vec2 p){

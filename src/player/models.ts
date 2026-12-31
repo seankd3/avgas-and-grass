@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { bury } from '../env/snowCover'
+import { buryLib, snowUniforms } from '../env/snowCover'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { surface } from './finishes'
 import { shotgun, revolver } from './weapons'
@@ -210,9 +210,7 @@ export function materials() {
     pine: std({ map: planks, bumpMap: planks, bumpScale: 0.0014, roughness: 0.82, roughnessMap: grain }),
     batten: std({ color: 0x6d4f2e, roughness: 0.85, roughnessMap: grain }),
     tarp: std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
-    // Laid on the ground a dusting whitens it. Real depth buries it, and only what stands on it shows.
-    groundsheet: bury(std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2, userData: { snowCap: 'true' } }),
-      '(modelMatrix*vec4(position,1.)).xyz', 'depth*smoothstep(.03,.07,depth)'),
+    groundsheet: groundsheet(std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 })),
     flash: new T.MeshBasicMaterial({
       color: 0xffddac,
       forceSinglePass: true,
@@ -431,21 +429,32 @@ export function crate(m: Materials) {
   return { root, handles }
 }
 
-// What lies about outdoors is snowed on like timber and roofs (src/env/snowCover.ts). The same
-// things in the hands are not, so these are paints of their own.
-const snowy = new WeakMap<T.Material, T.Material>()
-function outdoors(root: T.Group) {
-  root.traverse((o) => {
-    if (!(o instanceof T.Mesh) || o.material.userData.snowCap) return
-    let paint = snowy.get(o.material)
-    if (!paint) {
-      paint = (o.material as T.Material).clone()
-      paint.userData.snowCap = 'true'
-      snowy.set(o.material, paint)
-    }
-    o.material = paint
-  })
-  return root
+/** Lets snow lie on a thing for as long as `open` is 1, as it lies on timber and roofs (src/env/snowCover.ts). */
+export function snowedOn<M extends T.Material>(paint: M, open: T.IUniform<number>) {
+  paint.userData.snowCap = 'inTheOpen>.5'
+  paint.onBeforeCompile = (shader) => {
+    shader.uniforms.inTheOpen = open
+    shader.fragmentShader = 'uniform float inTheOpen;\n' + shader.fragmentShader
+  }
+  return paint
+}
+
+// Laid on the ground, a dusting whitens it. Then it fades into the deeper snow that covers it, and
+// only what stands on it shows.
+function groundsheet<M extends T.Material>(paint: M) {
+  paint.transparent = true
+  paint.userData.snowCap = 'true'
+  paint.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, snowUniforms)
+    shader.vertexShader = buryLib + 'varying float sheetShows;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      sheetShows = 1.-smoothstep(.03,.06,snowDepth((modelMatrix*vec4(transformed,1.)).xz));`)
+    shader.fragmentShader = 'varying float sheetShows;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      if(sheetShows<=0.) discard;
+      diffuseColor.a *= sheetShows;`)
+  }
+  return paint
 }
 
 // Broken limbs in a loose bundle, or spruce boughs with the needles on.
@@ -468,7 +477,7 @@ export function firewood(m: Materials, green = false) {
     }
   }
   bake(root, true)
-  return outdoors(root)
+  return root
 }
 
 // A short aluminium scoop on an ash shaft with a D handle. It lies along z, blade forward, face up.
@@ -575,7 +584,7 @@ export function planks(m: Materials, boards = 2) {
   return root
 }
 
-function kitModel(kind: Kit, m: Materials, boards?: number): T.Group {
+export function itemModel(kind: Kit, m: Materials, boards?: number): T.Group {
   let root: T.Group
   switch (kind) {
     case 'shotgun':
@@ -607,8 +616,6 @@ function kitModel(kind: Kit, m: Materials, boards?: number): T.Group {
   bake(root, true)
   return root
 }
-
-export const itemModel = (kind: Kit, m: Materials, boards?: number) => outdoors(kitModel(kind, m, boards))
 
 // How each model sits inside its physics box (the box is centered; models have their own origin).
 export const modelOffset: Record<Kit, [number, number, number]> = {

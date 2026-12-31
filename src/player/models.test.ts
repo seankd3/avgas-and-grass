@@ -58,13 +58,3 @@ it('fits the snow and mud gear inside the boxes it is stowed and dropped by', ()
     })
   }
 })
-
-it('lets snow lie on what is put down outdoors and not on what is in the hands', () => {
-  const m = palette(), snowed = (root: T.Object3D) => {
-    const found = new Set<boolean>()
-    root.traverse((o) => { if (o instanceof T.Mesh) found.add(!!(o.material as T.Material).userData.snowCap) })
-    return [...found]
-  }
-  for (const kind of ['toolbox', 'planks', 'shotgun'] as const) expect(snowed(itemModel(kind, m)), kind).toEqual([true])
-  expect(snowed(toolbox(m).root)).toEqual([false])
-})

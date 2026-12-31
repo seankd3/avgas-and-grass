@@ -101,7 +101,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
     const wets = !ground && !water && !noFog && !m.alphaToCoverage &&
       (m instanceof T.MeshStandardMaterial || m instanceof T.MeshLambertMaterial)
     // Roofs, timber and stone catch the snow on top (src/env/snowCover.ts).
-    const solid: string | undefined = aircraft || noFog ? undefined : m.userData?.snowCap
+    const solid: string | undefined = noFog ? undefined : m.userData?.snowCap
     const key = (solid ? 'cap-' + solid + '-' : '') + (wets ? 'wet-' : '') + getKey.call(m) + (ground ? '-wet-land' : water ? '-mist-water' : '-mist') +
       (unlit ? '-sky-fill' : '') + (m.userData?.snowLoad ? '-load-' + m.userData.snowLoad : '') + (additive ? '-additive' : '') + (debug ? '-transmission' : '')
     m.customProgramCacheKey = () => key + (aircraft ? noFog ? '-cabin' : '-airframe' : '')

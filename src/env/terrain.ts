@@ -958,7 +958,8 @@ export function terrain(
                              +.14*worldCurv+.20*rutDepth+.16*(.5-grain.b);
             float filled = smoothstep(.17,.24,depression+.10*moisture);
             float basin = smoothstep(.96,.997,slope)*(1.-smoothstep(.49,.59,grit.b));
-            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare;
+            // Further off a dip is smaller than a pixel, and would flash the sun as one white dot.
+            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare*(1.-smoothstep(11.,22.,dist));
           }
           float bankSlope = wet*(1.-smoothstep(.94,.985,slope));
           float dampBase = mix(max(surfaceRoughness,dryFloor),max(.54,filmRoughness),bankSlope);

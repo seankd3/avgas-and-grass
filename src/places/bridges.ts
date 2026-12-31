@@ -10,8 +10,9 @@ const log = 0x6f553f, deck = [0x93816b, 0x877460, 0x9d8a72]
 const reach = 1600
 
 /** Local frame: z runs along the road, x across it, y up from the deck, which climbs `slope`.
- * `bed` is the height of the ground, and `drift` how far across the middle of the road lies, looked for from x. */
-function build(yard: Yard, span: number, half: number, slope: number, bed: (x: number, z: number) => number, drift: (x: number, z: number) => number, wet: (x: number, z: number) => boolean, roll: () => number) {
+ * `bed` is the height of the ground, and `drift` how far across the middle of the road lies, looked for from x. `dry` tells where it
+ * has a bank under its whole width. */
+function build(yard: Yard, span: number, half: number, slope: number, bed: (x: number, z: number) => number, drift: (x: number, z: number) => number, dry: (x: number, z: number) => boolean, roll: () => number) {
   const wide = half + 0.45, end = span / 2
   // Whole spruce laid from bank to bank, thick end to thin end by turns.
   const stringers = half > 2 ? [-1, -0.36, 0.36, 1] : [-0.8, 0.8]
@@ -44,7 +45,7 @@ function build(yard: Yard, span: number, half: number, slope: number, bed: (x: n
       // No sharper than the planks can be laid round.
       lean += Math.max(-0.09, Math.min(0.09, Math.max(-0.6, Math.min(0.6, 0.45 * off)) - lean))
       path.push({ x: x + lean * pace, z, turn: k * Math.atan(lean) })
-      landed = run > 0.6 && Math.abs(off) < 0.3 + 0.45 * half && !wet(x, z) && bed(x, z) > -run / 7
+      landed = run > 0.6 && Math.abs(off) < 0.3 + 0.45 * half && dry(x, z) && bed(x, z) > -run / 7
     }
     const last = path.at(-1)!, fall = bed(last.x, last.z) + 0.02
     const at = (t: number) => {
@@ -96,6 +97,7 @@ export function bridges(scene: T.Scene, obstacles: Obstacle[], materials: { mate
       y = Math.max(y, surveyAltitude(...spot(x, z)) + 0.2 - slope * z)
     }
     y = Math.min(y, low + 1.3)
+    const dry = (x: number, z: number) => [-b.half, 0, b.half].every(k => inland(...spot(x + k, z)) < 0.02)
     // The road bends where it leaves the bridge. Down the gap to the nearest edge is the way to its middle.
     const drift = (x: number, z: number) => {
       const gap = (x: number) => wayGap(...spot(x, z)), step = 0.25, here = gap(x)
@@ -103,13 +105,15 @@ export function bridges(scene: T.Scene, obstacles: Obstacle[], materials: { mate
       const way = gap(x + step) < here ? step : gap(x - step) < here ? -step : 0
       let to = x
       while (way && Math.abs(to - x) < 9 && gap(to + way) < gap(to)) to += way
+      // Where the road itself lies in the shallows, the nearer bank will do.
+      for (let off = 0; off < 7; off += step) for (const k of sides) if (dry(to + k * off, z)) return to + k * off
       return to
     }
     root.name = `Bridge ${i + 1}`
     root.position.set(b.x, y, b.z)
     root.rotation.set(-Math.atan(slope), -b.heading, 0, 'YXZ')
     const yard = new Yard({ x: b.x, y, z: b.z, type: 'bridge', sin, cos, width: 2 * b.half, length: b.span }, obstacles)
-    build(yard, b.span, b.half, slope, (x, z) => surveyAltitude(...spot(x, z)) - y - slope * z, drift, (x, z) => inland(...spot(x, z)) > 0.02, random(Math.round(b.x * 7 + b.z * 13)))
+    build(yard, b.span, b.half, slope, (x, z) => surveyAltitude(...spot(x, z)) - y - slope * z, drift, dry, random(Math.round(b.x * 7 + b.z * 13)))
     yard.bake(root, materials.material, materials.trim, true)
     root.visible = false
     scene.add(root)

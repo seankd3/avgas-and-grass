@@ -79,8 +79,8 @@ export const coastline = /* glsl */ `
 export const tideline = /* glsl */ `
   if(coast>0.){
     float dry = 1.-pool;
-    // Turf and moss soak the sea up, but where every tide reaches. Only bare stone and sand keep a film of it.
-    wet *= mix(1.,max(mix(1.,.15,smoothstep(.12,.55,ground.y)),max(shore,crag)),coast);
+    // Turf and moss soak the sea up. Only bare stone and sand keep a film of it.
+    wet *= mix(1.,max(.15,max(shore,crag)),coast);
     // Seen from afar every stone turns another way, and no strip of shore shines as one.
     float across = max(length(pDx),length(pDy)), matte = smoothstep(.04,.7,across);
     float soft = .07+.5*heightPixel;

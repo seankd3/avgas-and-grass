@@ -45,7 +45,7 @@ import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
 import { slide } from './player/slide'
-import { roaming } from './roam'
+import { roaming, strayed as offLand } from './roam'
 import { waveAt } from './env/water/seaWaves'
 import type { Swell } from './sim/floats'
 import { chaseView } from './player/chase'
@@ -792,7 +792,6 @@ function lamp() {
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
   if (mode !== 'home') field.flush()
-  const far = mode !== 'home' && Math.hypot(camera.position.x - strips[0].x, camera.position.z - strips[0].z) > 400
   career.leave()
   career.catchUp()
   onFoot.body.reset()
@@ -801,7 +800,7 @@ function home() {
   career.resetFlight()
   p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
   p.skis &&= career.model().state.upgrades.includes('skis')
-  p.reset()
+  standHome()
   aircraftModel.place(p)
   dog.reset()
   syncLoad()
@@ -809,8 +808,8 @@ function home() {
   practice = false
   from = 0
   setMode('home')
-  landing = { age: 0, quiet: 0, drawn: 0, ground: altitude(p.x, p.z), veil: +far }
-  veil(+far)
+  landing = { since: performance.now(), lit: landComing() ? Infinity : 0, quiet: 0, drawn: 0, ground: altitude(p.x, p.z) }
+  veil(landing.lit ? 1 : 0)
   title()
   const news = career.news()
   if (strayed) news.push(`N72AK could not be set down where you left it. It is parked at ${strips[0].name}.`)
@@ -819,23 +818,36 @@ function home() {
     dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
       news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Understood', resume]])
 }
-// Coming home from far off, the land about the strip is brought in under the title. The picture stays dark until
-// the first of it is there, and stops being drawn only once the last of it is.
-let landing = { age: 0, quiet: 0, drawn: 0, ground: 0, veil: 0 }
+/** Whether the detailed land about the title's airplane has still to be brought back. */
+const landComing = () => roaming() || offLand(p.x, p.z)
+// The title goes on being drawn until the last of the land about it is in. It stays dark only while the detailed
+// land is another place's, and never for more than ten seconds.
+let landing = { since: 0, lit: 0, quiet: 0, drawn: 0, ground: 0 }
 function arrived(dt: number) {
   const { render, memory } = renderer.info, drawn = render.triangles + memory.geometries, at = landing, ground = altitude(p.x, p.z)
-  at.age += dt
-  at.quiet = drawn === at.drawn && !roaming() ? at.quiet + dt : 0
+  const now = performance.now(), age = now - at.since
+  at.quiet = drawn === at.drawn && !landComing() ? at.quiet + dt : 0
   at.drawn = drawn
   // The airplane stands on whatever ground has come.
   if (Math.abs(ground - at.ground) > 0.002) {
     at.ground = ground
-    p.reset()
+    standHome()
     aircraftModel.place(p)
   }
-  if (at.veil && (at.quiet > 0.4 || at.age > 7)) at.veil = Math.max(0, at.veil - dt / 0.7)
-  veil(at.veil)
-  return (at.quiet > 3 && !at.veil) || at.age > 60
+  if (at.lit === Infinity && (!landComing() || age > 10000)) at.lit = now
+  const dark = at.lit === Infinity ? 1 : clamp(1 - (now - at.lit) / 700)
+  veil(dark)
+  return (at.quiet > 3 && !dark) || age > 60000
+}
+/** Stands the airplane at home. A damaged one is let down onto what is left of its legs, and is hurt no further. */
+function standHome() {
+  p.reset()
+  const damage = p.damage = career.damage
+  if (!Damage.damaged(damage)) return
+  p.damage = structuredClone(damage)
+  for (let i = 0; i < 360 && !p.asleep; i++) p.tick({ ...neutral, rpm: 0, empty: true })
+  p.damage = damage
+  p.impacts.events.length = 0
 }
 let veiled = 0
 function veil(amount: number) {
@@ -1578,13 +1590,18 @@ function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'
     aircraftModel.place(Object.assign(p, pose))
     return !touching()
   }
-  for (const turn of [{ heading, pitch, bank }, { heading: was.heading, pitch: was.pitch, bank: was.bank }]) {
-    if (!free({ ...turn, x: was.x, y, z: was.z })) continue
+  const swung = { heading, pitch, bank, y }, square = { heading: was.heading, pitch: was.pitch, bank: was.bank, y }
+  // On its wheels it can be the give of the legs that lifts or lowers it into the tree. Then it keeps its height,
+  // and the legs gather no speed.
+  const held = p.ground ? [{ ...swung, y: was.y }, { ...square, y: was.y }] : []
+  for (const turn of [swung, square, ...held]) {
+    if (!free({ ...turn, x: was.x, z: was.z })) continue
     const way = slide(dx, dz, (x, z) => free({ x: was.x + x, z: was.z + z }))
     if (!way) free({ x: was.x, z: was.z })
     const [sx, sz] = way ?? [0, 0], far = Math.hypot(sx, sz) || 1, along = Math.max(0, (p.vx * sx + p.vz * sz) / far)
     p.vx = (along * sx) / far
     p.vz = (along * sz) / far
+    if (held.includes(turn)) p.vy = 0
     if (turn.heading !== heading) p.yawRate = p.pitchRate = p.rollRate = 0
     return
   }
@@ -1592,7 +1609,8 @@ function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'
   Object.assign(p, was)
   if (collision.trunk?.(aircraftModel.root.position, aircraftModel.root.quaternion, touching() || 'cabin')) {
     // No treetop holds an airplane up. It breaks its way down through the boughs, and is let go of at the foot.
-    p.vy = Math.max(p.vy, -3)
+    // Nor does it gather speed upward against what holds it, off legs that are squashed under it.
+    p.vy = clamp(p.vy, -3, 0)
     p.y = Math.min(was.y, y)
     if (p.ground) against.settle(false, () => false)
   } else p.vy = 0 // resting on a roof
@@ -2524,14 +2542,19 @@ function setDown(s: Snapshot) {
 // The finest ground is worked out again after a reload. Until it is all there, an airplane parked on
 // it is kept standing on whatever has arrived, rather than dropped or thrown by the change.
 let resting: { ground: number; until: number } | undefined
+// Where it stood a frame ago. Finer ground can come in under it at any time, and carries it up or down.
+let footing: { x: number; z: number; ground: number } | undefined
 function rest() {
-  if (!resting || mode !== 'flight') return
-  if (p.groundSpeed > 0.5 || performance.now() > resting.until) return void (resting = undefined)
+  const rise = footing && p.ground && !p.floats ? altitude(footing.x, footing.z) - footing.ground : 0
   const ground = altitude(p.x, p.z)
-  if (Math.abs(ground - resting.ground) > 0.005) {
-    p.place(p.x, p.z, p.heading)
-    resting.ground = ground
-  }
+  footing = { x: p.x, z: p.z, ground }
+  if (mode !== 'flight' || p.groundSpeed > 0.5 || (resting && performance.now() > resting.until)) resting = undefined
+  if (resting) {
+    if (Math.abs(ground - resting.ground) > 0.005) {
+      p.place(p.x, p.z, p.heading)
+      resting.ground = ground
+    }
+  } else if (Math.abs(rise) > 0.005) p.y += rise
 }
 function saveField() {
   if (mode === 'home') return

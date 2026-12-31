@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { noise, smooth } from '../land'
+import { noise, random, smooth } from '../land'
 import { Coat, type Point } from '../wildlife/coat'
 import { DetailedCoat, eye, nose } from './detail'
 
@@ -8,14 +8,16 @@ const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Colo
 
 export function ruff() {
   const coat = new DetailedCoat(p => {
-    const tuck = smooth(0.023, 0.013, Math.abs(p.y - 0.121))
-    const scale = 1 - tuck * Math.max(0, 1 - 0.097 / Math.hypot(p.x, p.z))
+    // Pressed in under the leather, and standing out again over both its edges.
+    const tuck = smooth(0.017, 0.009, Math.abs(p.y - 0.121))
+    const scale = 1 - tuck * Math.max(0, 1 - 0.092 / Math.hypot(p.x, p.z))
     p.x *= scale
     p.z *= scale
   })
   coat.loft([
     [0.23, 0, 0.048, 0.057, sable],
     [0.158, 0, 0.091, 0.093, sable],
+    [0.139, 0, 0.099, 0.1, sable],
     [0.119, 0, 0.088, 0.088, charcoal],
     [0.083, 0, 0.11, 0.115, sable],
     [0.036, 0, 0.126, 0.129, sable],
@@ -27,26 +29,35 @@ export function ruff() {
     c.multiplyScalar(0.51 + 0.49 * smooth(0.01, 0.048, Math.abs(p.y - 0.12)))
   }, false, { density: 1.9, strand: 0.026 })
 
-  // Rolled edges sit proud of the leather and compress the underlying ruff.
+  // Rolled edges sit proud of the leather, which lies close on the neck.
   const band = [
-    [0.105, 0.097, 0x331c16], [0.105, 0.109, 0x4a2417], [0.107, 0.111, 0x985638],
-    [0.11, 0.11, 0x69341e], [0.132, 0.104, 0x572b1b], [0.135, 0.104, 0x8c5033],
-    [0.137, 0.102, 0x4c2416], [0.137, 0.088, 0x35190e],
+    [0.105, 0.088, 0x331c16], [0.105, 0.1, 0x4a2417], [0.107, 0.102, 0x985638],
+    [0.11, 0.1015, 0x69341e], [0.132, 0.0985, 0x572b1b], [0.135, 0.0985, 0x8c5033],
+    [0.137, 0.0965, 0x4c2416], [0.137, 0.084, 0x35190e],
   ]
   coat.rings(48, band.length, 'rim', (i, a) => {
     const [y, r, color] = band[i]
     return [[r * Math.cos(a), y, r * Math.sin(a)], new T.Color(color), 0.31]
   })
-  const seam = (a: number): Point => [0.1095 * Math.sin(a), 0.113, 0.1095 * Math.cos(a)]
+  const seam = (a: number): Point => [0.1011 * Math.sin(a), 0.113, 0.1011 * Math.cos(a)]
   for (let i = 0; i < 40; i++) {
     const a = i * Math.PI / 20
     coat.tine(seam(a), seam(a + 0.098), 0.00067, 0.00067, 0xd3b587)
   }
   for (const s of [-1, 1])
-    coat.oval([s * 0.04, 0.124, 0.098], [0.004, 0.004, 0.003], 0xad8346, 0, 0, 0.65, [10, 6])
-  coat.sweep([[0, 0.118, 0.105], [0, 0.109, 0.117], [0, 0.096, 0.123], [0, 0.093, 0.116]],
+    coat.oval([s * 0.04, 0.124, 0.091], [0.004, 0.004, 0.003], 0xad8346, 0, 0, 0.65, [10, 6])
+  coat.sweep([[0, 0.118, 0.098], [0, 0.109, 0.11], [0, 0.096, 0.119], [0, 0.093, 0.112]],
     [0.002, 0.002, 0.002, 0.002], 0x987133, 0, 0.65, undefined, 6)
-  coat.oval([0, 0.084, 0.121], [0.016, 0.017, 0.003], 0xd9aa4a, -0.4, 0, 0.78, [18, 8])
+  coat.oval([0, 0.084, 0.119], [0.016, 0.017, 0.003], 0xd9aa4a, -0.4, 0, 0.78, [18, 8])
+  // The ruff above falls over the upper edge, in locks, and hides most of it at the back and sides.
+  const rng = random(4471), shade = new T.Color()
+  coat.hairs(1500, () => {
+    const a = rng() * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a), lock = noise(a * 9 + 5, 2.5), high = 0.137 + 0.019 * rng()
+    const falls = (0.013 + 0.013 * lock + 0.007 * rng()) * (1 - 0.35 * smooth(0.7, 1, c)) + high - 0.137, r = 0.097 - 0.25 * (high - 0.139), aside = a + 0.09 * (lock - 0.5) + 0.05 * (rng() - 0.5)
+    const out = r + 0.009 + 0.004 * rng()
+    shade.set(sable).lerp(pale, smooth(-0.22, 0.6, c + 0.3 * (rng() - 0.5))).multiplyScalar(0.72 + 0.4 * rng())
+    return { root: [r * s, high, r * c], tip: [out * Math.sin(aside), high - falls, out * Math.cos(aside)], out: [s, 0.35, c], color: shade, wide: 0.0016 + 0.0012 * rng() }
+  })
   return coat
 }
 

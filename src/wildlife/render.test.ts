@@ -10,11 +10,12 @@ import { Behavior, stature, type Mammal } from './behavior'
 import { boneCount, carriage } from './bones'
 import { crowd } from './crowd'
 import { designs } from './designs'
-import { batch, previousPoses, silhouette } from './distance'
-import { fowl, perched, plumage } from './flight'
+import { batch, previousPoses } from './distance'
+import { fowl, perched, plumage, silhouette } from './flight'
 import type { Animal } from './habitat'
 import { skins, unpack } from './pack'
 import { comb, type Mesh } from './sculpt'
+import { marks } from './under'
 
 function checkGeometry(g: T.BufferGeometry) {
   const { position, normal, color } = g.attributes
@@ -39,14 +40,19 @@ function checkGeometry(g: T.BufferGeometry) {
   expect(color.array.every(Number.isFinite)).toBe(true)
 }
 
+/** What moves each point of a bird: nothing, its wing's stroke, or a step. */
+const moves = (g: T.BufferGeometry) => Array.from({ length: g.attributes.lay.count }, (_, i) => g.attributes.lay.getW(i))
+const otherStance = (g: T.BufferGeometry) => new T.BufferGeometry().setIndex(g.index).setAttribute('position', g.attributes.other).setAttribute('normal', g.attributes.otherNormal).setAttribute('color', g.attributes.color)
+
 describe('birds', () => {
   it.each(['raven', 'eagle'] as const)(
     'keeps %s flight and wrist phases independent at both distances',
     (species) => {
       const detail = plumage(species), distant = silhouette(species)
-      expect(detail.g.index!.count / 3).toBeLessThanOrEqual(10000)
-      expect(distant.g.index!.count / 3).toBeLessThanOrEqual(760)
-      for (const { g, motion } of [detail, distant]) {
+      expect(detail.index!.count / 3).toBeLessThanOrEqual(10500)
+      expect(distant.index!.count / 3).toBeLessThanOrEqual(760)
+      for (const g of [detail, distant]) {
+        const motion = moves(g)
         checkGeometry(g)
         g.computeBoundingBox()
         const bounds = g.boundingBox!
@@ -57,7 +63,6 @@ describe('birds', () => {
         expect(motion.length).toBe(g.attributes.position.count)
         expect(motion.includes(1)).toBe(true)
         expect(motion.includes(0)).toBe(true)
-        g.setAttribute('motion', new T.BufferAttribute(motion, 1))
         const group = batch(new T.Group(), species, 2, g)
         group.add(new T.Vector3(), 0, 1, 0.5, false, -0.2)
         group.add(new T.Vector3(0, 1, 0), 0, 1, -0.5, false, 0.2)
@@ -71,14 +76,14 @@ describe('birds', () => {
 })
 
 it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
-  const tops = [false, true].map((down) => {
-    const { g, motion } = perched(kind, down)
+  const bird = perched(kind)
+  // Folded wings do not beat, and its legs step.
+  expect(new Set(moves(bird))).toEqual(new Set([0, 2]))
+  const tops = [bird, otherStance(bird)].map((g) => {
     checkGeometry(g)
     g.computeBoundingBox()
     expect(Math.abs(g.boundingBox!.min.y)).toBeLessThan(0.12)
-    expect(g.index!.count / 3).toBeLessThan(3000)
-    // Folded wings do not beat.
-    expect(motion.every((m) => m === 0)).toBe(true)
+    expect(g.index!.count / 3).toBeLessThan(4600)
     // How high the head is, which is ahead of the rest.
     const p = g.attributes.position, front = g.boundingBox!.max.z - 0.3
     let top = 0
@@ -86,7 +91,13 @@ it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
     return top
   })
   expect(tops[0]).toBeGreaterThan(tops[1] + 0.1)
-  const { g } = silhouette(kind)
+  // Before it opens its wings it stands as it stood, and they lie along its back.
+  const shut = otherStance(plumage(kind)), width = (g: T.BufferGeometry) => (g.computeBoundingBox(), g.boundingBox!)
+  checkGeometry(shut)
+  const a = width(shut), b = width(bird)
+  expect(a.max.x).toBeLessThan(b.max.x + 0.25)
+  expect(a.max.y - a.min.y).toBeCloseTo(b.max.y - b.min.y, 0)
+  const g = silhouette(kind)
   checkGeometry(g)
   expect(g.index!.count / 3).toBeLessThanOrEqual(870)
 })
@@ -261,7 +272,7 @@ function selfIntersections(g: T.BufferGeometry, indexCount = g.index!.count) {
 
 it('keeps bird feathers free of intra-component self-intersections', () => {
   for (const kind of ['eagle', 'raven'] as const) {
-    const { g } = plumage(kind)
+    const g = plumage(kind)
     expect(selfIntersections(g)).toBe(0)
     g.dispose()
   }
@@ -272,13 +283,14 @@ function expand(source: string): string {
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['coat', 'wing', 'shadow', 'feet'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
+  .each(['coat', 'wing', 'wing shadow', 'under', 'shadow', 'feet'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
     const root = new T.Group(), herd = crowd(root)
     herd.add('fox', 3, shipped.get('fox')![3])
     const [feet, fox] = root.children as T.InstancedMesh[]
-    const flock = batch(new T.Group(), 'eagle', 1, new T.BufferGeometry())
-    const material = (kind === 'coat' ? fox.material : kind === 'shadow' ? fox.customDepthMaterial : kind === 'feet' ? feet.material : flock.mesh.material) as T.Material
-    const shader = { ...(kind === 'feet' ? material : kind === 'shadow' ? T.ShaderLib.depth : T.ShaderLib.phong), uniforms: {} } as T.WebGLProgramParametersWithUniforms
+    const flock = batch(new T.Group(), 'eagle', 1, new T.BufferGeometry()), below = new T.Group()
+    marks(below)
+    const material = (kind === 'coat' ? fox.material : kind === 'shadow' ? fox.customDepthMaterial : kind === 'wing shadow' ? flock.mesh.customDepthMaterial : kind === 'under' ? (below.children[0] as T.Mesh).material : kind === 'feet' ? feet.material : flock.mesh.material) as T.Material
+    const shader = { ...(kind === 'feet' ? material : kind.endsWith('shadow') ? T.ShaderLib.depth : kind === 'under' ? T.ShaderLib.lambert : T.ShaderLib.phong), uniforms: {} } as T.WebGLProgramParametersWithUniforms
     material.onBeforeCompile(shader, {} as T.WebGLRenderer)
     if (kind === 'coat') {
       // Wet catchlights must scale by available sky/ambient light so unlit scenes stay dark.

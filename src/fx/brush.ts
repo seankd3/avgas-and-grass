@@ -3,7 +3,7 @@ import { setSurfaceMaterial } from '../weather/sky'
 import { altitude, localPoint, random, type Strip } from '../land'
 import { temporalSurface } from '../render/post/surface'
 import { batch } from '../wildlife/distance'
-import { silhouette } from '../wildlife/distance'
+import { silhouette } from '../wildlife/flight'
 
 // The shoulder plots are unindexed, three vertices per blade, in world
 // coordinates. Only the third vertex bends. The roots stay fixed.
@@ -59,9 +59,7 @@ export function grass(scene: T.Scene) {
 
 export function flush(scene: T.Scene) {
   // Wildlife now builds bird shapes explicitly; flush a small flock of ravens from the brush.
-  const shape = silhouette('raven')
-  shape.g.setAttribute('motion', new T.BufferAttribute(shape.motion, 1))
-  const flock = batch(scene, 'raven', 7, shape.g)
+  const flock = batch(scene, 'raven', 7, silhouette('raven'))
   const birds: { origin: T.Vector3; yaw: number; lag: number; rate: number }[] = []
   const position = new T.Vector3()
   let armed = true,

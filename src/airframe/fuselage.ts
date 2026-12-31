@@ -137,7 +137,7 @@ export function windshield(across: number, up: number): Point {
   return [across * 0.399, T.MathUtils.lerp(foot, 1.018, up) + bow * 0.03 * Math.sin(Math.PI * up), z]
 }
 
-// A sheet of acrylic sprung into its frame: outward by `bow` in the middle.
+// A sheet of acrylic sprung into its frame: outward by `bow` in the middle, and facing out.
 function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boolean, bow = 0.004) {
   const [a, b, c, d] = corners.map((p) => new T.Vector3(...p))
   const out = b.clone().sub(a).cross(d.clone().sub(a)).normalize().multiplyScalar(reverse ? 1 : -1)
@@ -147,7 +147,7 @@ function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boo
     at.lerpVectors(a, b, u).lerp(top.lerpVectors(d, c, u), v)
     at.addScaledVector(out, bow * Math.sin(Math.PI * u) ** 0.7 * Math.sin(Math.PI * v) ** 0.7)
     return [at.x, at.y, at.z, u, v]
-  }, reverse)
+  }, !reverse)
 }
 
 export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
@@ -231,7 +231,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   loft(body, m.glass, 13, 25, (i, j) => {
     const [x, y, z] = windshield(j / 12 - 1, i / 12)
     return [x, y, z, j / 24, i / 12]
-  }, true)
+  })
   const foot = Array.from({ length: 25 }, (_, j) => new T.Vector3(...windshield(j / 12 - 1, 0)))
   const run = new T.CatmullRomCurve3(foot)
   mesh(body, new T.TubeGeometry(run, 40, 0.0075, 8), m.seal)

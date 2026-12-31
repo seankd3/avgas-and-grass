@@ -58,7 +58,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       if (lit.g <= 0.) return c;
       // The last land mixes into the haze above it before it has taken any itself, and would draw a
       // dark line along a grey horizon. Hold it to the sky over it.
-      c = mix(c, max(c, min(textureLod(frame, skyUV + vec2(0., 1.5 * texel.y), 0.).rgb, sky.rgb + 2. * sky.a)), 1. - smoothstep(.02, .3, sky.a));
+      c = mix(c, max(c, min(textureLod(frame, skyUV + vec2(0., 3.5 * texel.y), 0.).rgb, sky.rgb + 2. * sky.a)), 1. - smoothstep(.02, .3, sky.a));
       // Cloud thick enough to hide both the sky and the land hides the edge between them.
       return mix(max(c, min(lit.rgb, sky.rgb)), sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, lit.a)));
     }

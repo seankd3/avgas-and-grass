@@ -644,6 +644,10 @@ ${shoots ? '' : `      // Needles clothe the upper bole of a spruce, and hold sn
           diffuseColor.a = ${wholeSamples};
           if(fade > .94 || diffuseColor.a < .1) discard;
           diffuseColor.rgb *= sprig.rgb;
+          #ifdef WX_CLOUD_LIGHT
+            // Snow lies on moss and lichen, the last three cells, whatever their colour. Gaps between the sprigs stay dark.
+            if(vMapUv.x>.25 && vMapUv.y<.25) snowSeat=.9*max(wxSnow,.85*smoothstep(0.,.12,wxLying.x))*smoothstep(.02,.15,sprig.g);
+          #endif
         `
             : `
           if(held<=0.) discard;

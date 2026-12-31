@@ -622,27 +622,30 @@ export function treeModels() {
  * inside it that closes the gaps and goes into the soil, and a few sprigs on top.
  */
 function cushion(id: number) {
-  const mound = new Branches(), rng = random(4177 + id), sides = 8
-  // The scan of lichen is cold and pale. In the shade it would turn blue. Any warmer than this and snow leaves it bare (crowns.ts).
-  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.6, 0.57, 0.46)
-  // Lay the upper half of the scan over it, once for each side, so that its feathered edge
-  // goes all round. `out` measures along the surface from the top, so nothing smears.
-  const point = (x: number, y: number, z: number, light: number, turn: number, out: number) => {
-    const a = Math.atan2(z, x) + turn, u = 0.5 + out * Math.cos(a), v = 0.62 - out * Math.abs(Math.sin(a))
+  const mound = new Branches(), rng = random(4177 + id), sides = 6
+  // The scan of lichen is cold and pale, and would turn blue in the shade. That of moss is all but without blue, and would glow.
+  const tint = id === tile.moss ? new T.Color(0.36, 0.42, 1.2) : new T.Color(0.68, 0.6, 0.42)
+  // Where the top and each ring lie on the scan, from the middle of its feathered side inward and
+  // back, and how far a side of the ring reaches along it. Every other corner takes the other end,
+  // so the sides mirror each other, the rim is ragged all round and nothing smears.
+  const lies = [[0.46, 0.58, 0], [0.68, 0.62, 0.11], [0.48, 0.56, 0.2], [0.22, 0.53, 0.3]]
+  const point = (x: number, y: number, z: number, light: number, lie: number, k: number) => {
+    const [u, v, reach] = lies[lie], along = (k % 2 ? 1 : -1) * reach * (0.85 + 0.3 * rng())
     mound.positions.push(x, y, z)
     mound.normals.push(...new V(1.5 * x, 0.8, 1.5 * z).normalize().toArray())
     mound.colors.push(tint.r * light, tint.g * light, tint.b * light)
-    mound.uv.push(((id % 4) + u) / 4, 1 - (Math.floor(id / 4) + v) / 4)
+    mound.uv.push(((id % 4) + u + 0.43 * along) / 4, 1 - (Math.floor(id / 4) + v - 0.9 * along) / 4)
     mound.flex.push(0.5)
     return mound.flex.length - 1
   }
-  const dome = (rings: [number, number, number, number][], tall: number, light: number, turn: number) => {
-    const top = point(0.04 * (rng() - 0.5), tall, 0.04 * (rng() - 0.5), light, turn, 0)
-    let inner: number[] = []
-    for (const [out, up, along, shade] of rings) {
+  const dome = (rings: [number, number, number][], tall: number, light: number) => {
+    const top = point(0.04 * (rng() - 0.5), tall, 0.04 * (rng() - 0.5), light, 0, 0)
+    let inner: number[] = [], lie = 0
+    for (const [out, up, shade] of rings) {
+      lie++
       const ring = Array.from({ length: sides }, (_, k) => {
         const a = (k + 0.5 * (rng() - 0.5)) * 2 * Math.PI / sides, d = out * (0.82 + 0.34 * rng())
-        return point(d * Math.cos(a), up + 0.12 * (rng() - 0.5), d * Math.sin(a), light * shade, turn, along)
+        return point(d * Math.cos(a), up + 0.12 * (rng() - 0.5), d * Math.sin(a), light * shade, lie, k)
       })
       for (let k = 0; k < sides; k++) {
         const n = (k + 1) % sides
@@ -654,10 +657,10 @@ function cushion(id: number) {
   }
   // The ground shader darkens plants toward the foot. A cushion is open to the sky almost down to its
   // rim, and in its gaps lie more sprigs, so give that light back or it looks like a speckled stone.
-  dome([[0.33, 0.74, 0.2, 1.05], [0.62, -0.02, 0.43, 2]], 0.97, 1, 0)
-  dome([[0.38, -0.4, 0.3, 2.4]], 0.64, 0.95, 2.2)
-  for (let k = 0; k < 4; k++) {
-    const a = k * 1.8 + rng(), out = new V(Math.cos(a), 0, Math.sin(a)), across = new V(-out.z, 0, out.x).multiplyScalar(0.15 + 0.05 * rng())
+  dome([[0.24, 0.86, 1], [0.44, 0.52, 1.25], [0.62, -0.02, 2]], 0.97, 1)
+  dome([[0.38, -0.4, 2.4]], 0.64, 0.95)
+  for (let k = 0; k < 2; k++) {
+    const a = k * 2.6 + rng(), out = new V(Math.cos(a), 0, Math.sin(a)), across = new V(-out.z, 0, out.x).multiplyScalar(0.15 + 0.05 * rng())
     const foot = out.clone().multiplyScalar(0.1 + 0.2 * rng()).setY(0.62), tip = foot.clone().addScaledVector(out, 0.1).setY(1.04 + 0.12 * rng())
     mound.quad([foot.clone().sub(across), foot.clone().add(across), tip.clone().add(across), tip.clone().sub(across)],
       [out.clone().setY(1.2).normalize()], id, tint, 1, [0.3, 0.13, 0.7, 0.42])

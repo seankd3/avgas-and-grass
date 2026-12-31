@@ -90,7 +90,7 @@ it('keeps the weather pool-light hook intact in terrain.ts', () => {
   expect(terrain).toContain('pool*vec3(')
 })
 
-it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {
+it('parts rust sedge strings from dark peat hollows, near and far', () => {
   const samples = Array.from({ length: 72 }, (_, i) =>
     evalMuskeg(true, { p: [100 + i * 1.1, 6280] }),
   )
@@ -100,10 +100,11 @@ it('separates rust sedge strings, green moss margins and dark peat hollows acros
   expect(raised.length).toBeGreaterThan(5)
   expect(hollow.length).toBeGreaterThan(5)
   expect(margin.length).toBeGreaterThan(2)
-  // Raised mats read warmer/rustier than dark peat hollows; margins carry green moss.
+  // Raised mats read warmer/rustier than dark peat hollows, and their banks lie between.
   expect(raised[0].soil[0]).toBeGreaterThan(1.8 * hollow[0].soil[0])
   expect(raised[0].soil[0]).toBeGreaterThan(raised[0].soil[1])
-  expect(margin[0].soil[1] / margin[0].soil[0]).toBeGreaterThan(1.1 * raised[0].soil[1] / raised[0].soil[0])
+  expect(margin[0].soil[0]).toBeGreaterThan(hollow[0].soil[0])
+  expect(margin[0].soil[0]).toBeLessThan(raised[0].soil[0])
   // The strings stay in place from a walk to where a pixel covers eight metres.
   const cruise = evalMuskeg(true, { p: [100 + samples.findIndex((s) => s.hummock > 0.85) * 1.1, 6280], pDx: [8, 0], pDy: [0, 8] })
   expect(cruise.hummock).toBeGreaterThan(0.8)

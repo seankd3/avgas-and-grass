@@ -440,7 +440,7 @@ export const highCountry = /* glsl */ `
       if(walked>0.){
         vec2 bowl;
         float level = walked*smoothstep(.55,.8,slope);
-        vec3 cup = sunCups(nearEye+.45*(grain.rg-.5),.8,bowl);
+        vec3 cup = sunCups(nearEye+.15*sin(nearEye.yx*2.5133+2.1*sin(nearEye*1.2566)),.8,bowl);
         float shown = level*(1.-smoothstep(.25,.9,max(length(pDx),length(pDy))))*(1.-.6*firn);
         cups += bowl*.66*shown;
         // Dirt melts out on the rims. The hollows keep a blue shade.

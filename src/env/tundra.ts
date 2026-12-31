@@ -269,6 +269,8 @@ export function groundRelief(wait = typeof Worker === 'undefined') {
       const value = gravel ? 52 + 182 * rng() : 80 + 153 * rng()
       const tint = gravel ? 23 + 207 * rng() : 158 + 97 * rng()
       const rise = gravel ? 0.18 + length * (0.11 + rng() * 0.15) : needle ? 0.44 : 0.91
+      // A stone rests on what already lies there. It never presses a hole into a larger one.
+      const seat = gravel ? 0.55 * height[at(x, y)] : 0
       const rx = Math.ceil(Math.abs(c) * length + Math.abs(s) * width + 1)
       const ry = Math.ceil(Math.abs(s) * length + Math.abs(c) * width + 1)
       for (let v = -ry; v <= ry; v++) {
@@ -287,10 +289,12 @@ export function groundRelief(wait = typeof Worker === 'undefined') {
           const leaf = !gravel && !needle
           const rib = leaf && Math.abs(b) * width < 0.65 ? 38 : 0
           const curl = leaf ? b * b * (0.47 + 0.17 * Math.sin(19 * a)) : 0
+          const top = seat + rise * face + curl + rib * 0.009 + 0.09 * dust[index]
+          if (gravel && top < height[index]) continue
           const shade = 1 - 0.39 * (1 - Math.abs(Math.min(0, edge)))
           data[k + 2] = blend(data[k + 2] * shade, value * (0.78 + 0.32 * face) + 23 * dust[index] + rib, cover)
           data[k + 3] = blend(data[k + 3], tint, cover)
-          height[index] = blend(height[index], rise * face + curl + rib * 0.009 + 0.09 * dust[index], cover)
+          height[index] = blend(height[index], top, cover)
         }
       }
     }

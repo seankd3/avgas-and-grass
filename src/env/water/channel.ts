@@ -197,6 +197,8 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     if (gaps![i] < 0) gaps![i] = raised![i] > 0 ? 0 : bankGap(positions[3 * i], positions[3 * i + 2])
     return gaps![i]
   }
+  // The sea lays its own shore. The river's fades out above it, before the last triangle that carries it.
+  const overTide = (y: number) => smooth(1, 3.5, y)
   function bankside(i: number) {
     let index = strip.get(i)
     if (index === undefined) {
@@ -206,7 +208,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
       const bare = land ? smooth(.25, .7, land.scree) * (1 - .8 * land.canopy) : 0
       // Neither stones nor sand lie on a wall.
       const rise = Math.hypot(surface(x + 2, z) - surface(x - 2, z), surface(x, z + 2) - surface(x, z - 2)) / 4
-      const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise))
+      const clear = smooth(3, 7, apron(x, z)) * (1 - smooth(.1, .4, ice(x, z))) * (1 - smooth(.45, .9, rise)) * overTide(positions[3 * i + 1])
       position.push(x, positions[3 * i + 1], z)
       response.push(0)
       lane.push(1001, 0)
@@ -244,7 +246,7 @@ export function channelGeometry(terrain: T.BufferGeometry, surface: Surface) {
     const acX = positions[c * 3] - positions[a * 3],
       acZ = positions[c * 3 + 2] - positions[a * 3 + 2]
     if (abX * acZ === abZ * acX) return
-    if (gaps && low > 2 && Math.min(gap(a), gap(b), gap(c)) < bankWidth && (Math.max(gap(a), gap(b), gap(c)) > 0 || Math.min(raised![a], raised![b], raised![c]) < .5))
+    if (gaps && Math.max(ya, yb, yc) > 1 && low > 0 && Math.min(gap(a), gap(b), gap(c)) < bankWidth && (Math.max(gap(a), gap(b), gap(c)) > 0 || Math.min(raised![a], raised![b], raised![c]) < .5))
       shore.push(bankside(a), bankside(b), bankside(c))
     if (stream && low > 0) {
       waterTriangle(fresh(a), fresh(b), fresh(c))

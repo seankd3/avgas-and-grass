@@ -19,9 +19,56 @@ export type Piece = { x: number; y: number; z: number; size: number; shape: numb
 const shapes = 7, floating = 4 // the first four float, the rest stand
 const dry = -1e4
 
+/**
+ * A tower of an icefall: a slab that split off along two sets of cracks, and split again higher up.
+ * It has just let go, so its faces are flat and its edges sharp. Only the foot is ever hidden.
+ */
+function tower(shape: number) {
+  const rng = random(9127 + shape * 2069), points: number[] = [], v = new T.Vector3()
+  for (let k = 0; k < 3; k++) {
+    // The tallest in the middle, with others leaning on it.
+    const w = k ? 0.34 + 0.2 * rng() : 0.72, d = k ? 0.4 + 0.25 * rng() : 0.85, top = k ? 0.35 + 0.4 * rng() : 0.98
+    const x = k ? (k === 1 ? 0.45 : -0.42) : 0, z = k ? 0.5 * (rng() - 0.5) : 0
+    const lean = (k ? 0.22 : 0.1) * (rng() - 0.35), slant = 0.5 * (rng() - 0.5), slope = 0.5 * (rng() - 0.5), turn = 0.35 * (rng() - 0.5)
+    const chips = Array.from({ length: 5 }, () => {
+      const n = new T.Vector3(rng() < 0.5 ? -1 : 1, 0.25 + 0.9 * rng(), rng() < 0.5 ? -1 : 1)
+      n.x *= 0.3 + rng()
+      n.z *= 0.3 + rng()
+      n.normalize()
+      return { n, d: (Math.abs(n.x) * w + Math.abs(n.z) * d) / 2 + n.y * top * (0.55 + 0.3 * rng()) }
+    })
+    const box = new T.BoxGeometry(w, top + 0.95, d, 3, 5, 3).toNonIndexed(), p = box.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i)
+      v.y += (top - 0.95) / 2
+      const up = Math.max(0, v.y) / top
+      // A little wider at the foot, and the top cut at a slant.
+      v.x *= 1.12 - 0.22 * up
+      v.z *= 1.1 - 0.18 * up
+      v.y += up * (slant * v.x + slope * v.z)
+      for (const { n, d } of chips) v.addScaledVector(n, -Math.max(0, v.dot(n) - d))
+      v.x += lean * up
+      v.applyAxisAngle(axis.set(0, 1, 0), turn)
+      // It broke rough. Points that touch move alike, or the faces would part.
+      const a = Math.round(p.getX(i) * 40), b = Math.round(p.getY(i) * 40), c = Math.round(p.getZ(i) * 40)
+      const rough = 0.13 * (0.4 + 0.6 * Math.min(1, up + 0.3))
+      v.x += rough * (noise(a * 0.37 + 5 * k, b * 0.29 + c * 0.41) - 0.5)
+      v.y += 0.8 * rough * (noise(c * 0.33 - 9, a * 0.43 + 7 * k) - 0.5)
+      v.z += rough * (noise(b * 0.31 + 3 * shape, c * 0.39 - a * 0.27) - 0.5)
+      points.push(v.x + x, v.y, v.z + z)
+    }
+    box.dispose()
+  }
+  const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
+  g.computeVertexNormals()
+  g.computeBoundingSphere()
+  return g
+}
+
 /** A block bounded by the planes it broke along, worn by sun and water. */
 export function iceBlock(shape: number, detail: number) {
-  const rng = random(6151 + shape * 1733), stands = shape >= floating
+  if (shape >= floating) return tower(shape)
+  const rng = random(6151 + shape * 1733), stands = false
   const cuts: { n: T.Vector3; d: number }[] = []
   const cut = (x: number, y: number, z: number, d: number) => cuts.push({ n: new T.Vector3(x, y, z).normalize(), d })
   const sides = 5 + (shape % 3), start = rng() * 6.2832
@@ -142,14 +189,17 @@ export function seracs(i: number, j: number) {
   const torn = (1 - smooth(-0.08, 0.12, spread)) * smooth(0.16, 0.36, bulge + 0.1 * smooth(0.35, 0.6, slope) + 0.12 * (noise(cx / 90, cz / 90) - 0.5))
   if (torn < 0.05) return pieces
   const rng = random(Math.imul(i, 28411) ^ Math.imul(j, 91807) ^ 60413), down = Math.atan2(-uz, -ux)
-  for (let k = 0; k < 16; k++) {
-    const x = x0 + rng() * plotSize, z = z0 + rng() * plotSize, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
-    if (stay > torn || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
-    const size = 0.9 + 3.4 * pick * pick, tall = size * (0.45 + 0.7 * tint)
+  // They stand in ranks across the flow, a crack between each and the next.
+  const rank = 5.6, file = 3.7, half = plotSize * 0.75
+  for (let a = -half; a < half; a += rank) for (let b = -half; b < half; b += file) {
+    const p = a + (rng() - 0.5) * 2.4 + 1.6 * Math.sin(b * 0.31 + i + 2 * j), q = b + (rng() - 0.5) * 1.8
+    const x = cx + ux * p - uz * q, z = cz + uz * p + ux * q, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
+    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || stay > 1.15 * torn || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
+    const size = 1 + 2.4 * pick ** 1.7, tall = size * (0.75 + 1.25 * tint) * (0.6 + 0.4 * torn)
     // Sunk far enough that the slope shows no gap under the low side.
     const y = surveyAltitude(x, z) - size * slope * 0.8 + 0.05 * tall
     pieces.push({ x, y, z, size, shape: floating + Math.floor(cut * (shapes - floating)), line: dry, tint, blue: -1 - smooth(-150, 250, y - firnLine(z)),
-      matrix: matrix(x, y, z, size * (1.5 + 1.1 * cut), tall * 1.5, size * (1 + 0.5 * lean), Math.atan2(-ux, uz) + 1.2 * (yaw - 0.5), 0.02 + 0.42 * lean * lean, down) })
+      matrix: matrix(x, y, z, size * (1.5 + 0.8 * cut), tall * 1.5, size * (1.1 + 0.5 * lean), Math.atan2(-ux, uz) + 0.7 * (yaw - 0.5), 0.02 + 0.34 * lean * lean, down) })
   }
   return pieces
 }
@@ -356,7 +406,10 @@ function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
       float soot = pow(.5+.5*sin(bed),7.)*(1.-smoothstep(.8,2.4,bedPixel))*steepness;
       tone = mix(tone,vec3(.30,.33,.34),.34*soot);
       tone *= 1.+.55*mottled+.10*(iceLook.z-.5);
-      tone = mix(tone,vec3(.80,.845,.885),iceSnow*smoothstep(.15,.6,iceN.y+.5*mottled));
+      // A tower of an icefall is the ice around it, broken open: blue inside, and only its top has weathered.
+      float broken = step(.1,iceSnow);
+      tone = mix(tone,mix(tone*vec3(.74,.79,.86),vec3(.17,.35,.50)*(1.+1.1*mottled),.72*steepness),broken);
+      tone = mix(tone,mix(vec3(.80,.845,.885),vec3(.62,.68,.735),broken),iceSnow*smoothstep(mix(.15,.5,broken),mix(.6,.85,broken),iceN.y+.5*mottled));
       // Rain and sun bleach the top of a wall in long runs. Fresh blue shows below.
       tone *= mix(vec3(1.),vec3(1.13,1.07,1.03),steepness*smoothstep(4.,30.,iceOver+14.*mottled)*step(iceOver,200.));
       // Deep in a crack only blue is left.
@@ -442,10 +495,13 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       meshes.push(mesh)
     })
   }
-  function put(piece: Piece, d: number) {
+  const seenTo = (piece: Piece) => 60 + 260 * piece.size
+  function put(piece: Piece, d: number, end: number) {
     const mesh = layers[d < 6 + 14 * piece.size ? 0 : 1][piece.shape]
     if (mesh.count >= mesh.instanceMatrix.count) return
     piece.matrix.toArray(mesh.instanceMatrix.array, 16 * mesh.count)
+    // Over the last stretch it sinks out of sight, never all at once.
+    mesh.instanceMatrix.array[16 * mesh.count + 13] -= 2 * piece.size * smooth(0.8, 1, d / end)
     mesh.instanceColor!.array.set([piece.tint, piece.blue, piece.line], 3 * mesh.count)
     mesh.count++
   }
@@ -491,7 +547,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       }
       for (const piece of ready) {
         const d = Math.hypot(piece.x - eye.x, piece.y - eye.y, piece.z - eye.z)
-        if (d < 60 + 520 * piece.size) put(piece, d)
+        if (d < 60 + 520 * piece.size) put(piece, d, 60 + 520 * piece.size)
       }
     }
     // Seracs around the eye, nearest first.
@@ -501,25 +557,27 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       towers.clear()
     }
     const shades: Block[] = []
-    let near = eye.y - altitude(eye.x, eye.z) < 700
+    const near = eye.y - altitude(eye.x, eye.z) < 700
+    let whole = near
     if (near) for (const [i, j] of rounds) {
       const id = (a + i) * 65536 + b + j
       let plot = plots.get(id)
       if (!plot) {
+        // What stands already stays in sight while the rest is worked out.
         if (performance.now() > until) {
-          settled = near = false
-          break
+          settled = whole = false
+          continue
         }
         plots.set(id, plot = seracs(a + i, b + j))
         plot.forEach(towers.piece)
       }
       for (const piece of plot) {
         const d = Math.hypot(piece.x - eye.x, piece.y - eye.y, piece.z - eye.z)
-        if (d < 60 + 230 * piece.size) put(piece, d)
+        if (d < seenTo(piece)) put(piece, d, seenTo(piece))
         if (Math.hypot(piece.x - eye.x, piece.z - eye.z) < 260) shades.push({ x: piece.x, z: piece.z, w: 1.4 * piece.size, d: 1.4 * piece.size, h: piece.size })
       }
     }
-    if (near) castStones('ice', eye, shades, 220)
+    if (whole) castStones('ice', eye, shades, 220)
     for (const mesh of all) {
       mesh.visible = mesh.count > 0
       if (!mesh.count) continue

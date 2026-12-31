@@ -106,6 +106,21 @@ export function turtledeck(z: number, across: number): [x: number, y: number] {
   const a = point(i), b = point(i + 1)
   return [T.MathUtils.lerp(a[0], b[0], t), T.MathUtils.lerp(a[1], b[1], t)]
 }
+/** How that surface is shaded there, where its own few points share their light smoothly: what lies on it can take the same. */
+export function turtledeckLight() {
+  const cols = deck.length, light = loft(new T.Group(), new T.Material(), 3, cols, (i, j) => [...deckAt(i + 3, j, 1), 0, 0]).geometry.getAttribute('normal')
+  const a = new T.Vector3(), b = new T.Vector3()
+  return (z: number, across: number, out: T.Vector3) => {
+    const i = z < frames[4][0] ? 0 : 1, t = T.MathUtils.clamp((z - frames[i + 3][0]) / (frames[i + 4][0] - frames[i + 3][0]), 0, 1)
+    let j = 1
+    while (j < cols - 1 && deck[j][0] < Math.abs(across)) j++
+    const u = (Math.abs(across) - deck[j - 1][0]) / (deck[j][0] - deck[j - 1][0])
+    const row = (k: number, to: T.Vector3) => to.fromBufferAttribute(light, k * cols + j - 1).lerp(b.fromBufferAttribute(light, k * cols + j), u)
+    row(i, out).lerp(row(i + 1, a.clone()), t).normalize()
+    if (across < 0) out.x *= -1
+    return out
+  }
+}
 // Half of the front frame, bottom centre round to the crown of the scuttle.
 export const firewall = [
   ...profile.map((_, j) => skin(0, j, 1)),

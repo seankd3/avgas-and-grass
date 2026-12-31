@@ -4,7 +4,7 @@ import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/
 import { random } from '../land'
 import { baseRelief, skinned } from './finish'
 import { hinge, loft, type Point } from './skin'
-import { turtledeck } from './fuselage'
+import { turtledeck, turtledeckLight } from './fuselage'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
 import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
@@ -253,7 +253,7 @@ export function sealedBeam() {
 // Between the skylight and the deck the same surface carries on across the roof.
 const edge = { curb: 0.3045, outer: 0.445 }
 const roofEnd = 1.16, trailing = section(edge.outer, 1, 1), smoothstep = T.MathUtils.smoothstep, lerp = T.MathUtils.lerp
-const deckAt = (x: number, z: number) => {
+const acrossAt = (x: number, z: number) => {
   // The deck is widest at its rails, so find the place across it that stands at x.
   let low = 0, high = 1
   for (let k = 0; k < 14; k++) {
@@ -261,7 +261,20 @@ const deckAt = (x: number, z: number) => {
     if (turtledeck(z, mid)[0] < x) low = mid
     else high = mid
   }
-  return turtledeck(z, low)[1]
+  return low
+}
+const deckAt = (x: number, z: number) => turtledeck(z, acrossAt(x, z))[1]
+// Where the sheet beds down it is one skin with the deck, so it takes the deck's own shading.
+const deckLight = new T.Vector3(), ownLight = new T.Vector3()
+function bed(sheet: T.Mesh, light: ReturnType<typeof turtledeckLight>, share: (vertex: number, x: number, z: number) => number) {
+  const at = sheet.geometry.getAttribute('position'), normal = sheet.geometry.getAttribute('normal')
+  for (let i = 0; i < at.count; i++) {
+    const x = at.getX(i), z = at.getZ(i), w = share(i, x, z)
+    if (w <= 0) continue
+    light(z, Math.sign(x) * acrossAt(Math.abs(x), z), deckLight)
+    ownLight.fromBufferAttribute(normal, i).lerp(deckLight, w).normalize()
+    normal.setXYZ(i, ownLight.x, ownLight.y, ownLight.z)
+  }
 }
 function roofAt(x: number, z: number) {
   const flat = 1.0655
@@ -269,7 +282,7 @@ function roofAt(x: number, z: number) {
   const t = (z - 0.83) / (roofEnd - 0.83)
   return lerp(flat, deckAt(Math.min(Math.abs(x), 0.36), z) + 0.0012, t * t * (3 - 2 * t))
 }
-function rootFairing(body: T.Group, paint: T.Material, s: number) {
+function rootFairing(body: T.Group, paint: T.Material, s: number, light: ReturnType<typeof turtledeckLight>) {
   // Down the chord, then the run-out behind the trailing edge.
   const chord = Array.from({ length: 29 }, (_, i) => 0.5 - 0.5 * Math.cos((i * Math.PI) / 28))
   const tail = Array.from({ length: 10 }, (_, i) => (i + 1) / 10)
@@ -291,11 +304,12 @@ function rootFairing(body: T.Group, paint: T.Material, s: number) {
     return [s * x, lerp(roof - front, over, w), z - 0.007 * (1 - w) * (row === 0 ? 1 : 0)]
   }
   const rows = chord.length + tail.length
-  loft(body, paint, rows, across.length + 1, (i, j) => {
+  const upper = loft(body, paint, rows, across.length + 1, (i, j) => {
     const [x, y, z] = top(i, across[Math.max(0, j - 1)])
     // First a turned-down edge on the glass of the skylight.
     return [x, j ? y : y - 0.024, z, z * 1.3, Math.abs(x) * 2]
   }, s < 0)
+  bed(upper, light, (_, __, z) => smoothstep(z, lerp(trailing.z, roofEnd, 0.25), roofEnd - 0.01))
   // The lower half laps the bottom of the rib and the door's header tube.
   loft(body, paint, chord.length, 6, (i, j) => {
     const x = [0.384, 0.392, 0.401, 0.411, 0.428, 0.445][j], down = [-0.012, 0.001, 0.008, 0.009, 0.006, 0.001][j]
@@ -306,7 +320,7 @@ function rootFairing(body: T.Group, paint: T.Material, s: number) {
   // deck and stands off it only as far as the edge above does, so it runs out to nothing with it.
   const bay = [0, 0.35, 0.7, 1].map((f) => [lerp(0.836, trailing.z, f), 0])
   const back = [...bay, ...tail.map((past) => [lerp(trailing.z, roofEnd, past), past])]
-  loft(body, paint, back.length, 9, (i, j) => {
+  const web = loft(body, paint, back.length, 9, (i, j) => {
     const [z, past] = back[i], [ex, ey] = past ? top(chord.length + i - bay.length, 1) : [s * edge.outer, section(edge.outer, (z - leadingZ) / (trailing.z - leadingZ), -1).y - (i < bay.length - 1 ? 0.001 : -0.001)]
     // Where the deck stands under that edge, and how far down its side the web is let in.
     let under = 1
@@ -315,13 +329,15 @@ function rootFairing(body: T.Group, paint: T.Material, s: number) {
     const hang = (1 - f) ** 2, proud = 0.0014 * (1 - f)
     return [s * (x + (Math.abs(ex) - ax) * hang + proud), y + (ey - ay) * (1 - f) + proud, z, z * 1.3, f * 0.2]
   }, s < 0)
+  bed(web, light, (i, _, z) => Math.max(smoothstep((i % 9) / 8, 0.35, 1), smoothstep(z, lerp(trailing.z, roofEnd, 0.6), roofEnd - 0.01)))
 }
-function rearRoof(body: T.Group, paint: T.Material) {
+function rearRoof(body: T.Group, paint: T.Material, light: ReturnType<typeof turtledeckLight>) {
   const rows = [0.664, 0.665, 0.72, 0.785, 0.83, 0.87, 0.905, 0.94, 0.975, 1.01, 1.045, 1.08, 1.12, roofEnd]
-  loft(body, paint, rows.length, 13, (i, j) => {
+  const roof = loft(body, paint, rows.length, 13, (i, j) => {
     const x = edge.curb * (1 - j / 6), z = rows[i]
     return [x, roofAt(x, z) - (i ? 0 : 0.026), z, z * 1.3, x * 2]
   }, true)
+  bed(roof, light, (_, __, z) => smoothstep(z, 0.92, roofEnd - 0.01))
   for (const x of [-0.27, -0.16, -0.05, 0.05, 0.16, 0.27])
     for (const z of [0.683, 1.128]) rod(body, paint, [x, roofAt(x, z) - 0.002, z], [x, roofAt(x, z) + 0.0018, z], 0.0046, 0.0038, 6)
 }
@@ -329,7 +345,8 @@ function rearRoof(body: T.Group, paint: T.Material) {
 export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Material) {
   const lid = tankLid(m)
   const moves: ((motion: ControlMotion) => void)[] = []
-  rearRoof(body, m.yellow)
+  const light = turtledeckLight()
+  rearRoof(body, m.yellow, light)
   for (const s of [-1, 1]) {
     const stations: number[] = []
     for (let i = 0; i < 14; i++)
@@ -364,7 +381,7 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         rotate(rad * (flap ? degrees : -up * (up > 0 ? 20 : 16)))
       })
     }
-    rootFairing(body, m.yellow, s)
+    rootFairing(body, m.yellow, s, light)
     // The tank panel rests on the ribs, with its screws following the local camber. The outer
     // flange of the root fairing is screwed to the first rib, clear of the lid.
     for (let i = 0; i < 11; i++) {

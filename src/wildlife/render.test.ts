@@ -79,7 +79,11 @@ it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
     expect(g.index!.count / 3).toBeLessThan(3000)
     // Folded wings do not beat.
     expect(motion.every((m) => m === 0)).toBe(true)
-    return g.boundingBox!.max.y
+    // How high the head is, which is ahead of the rest.
+    const p = g.attributes.position, front = g.boundingBox!.max.z - 0.3
+    let top = 0
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) > front) top = Math.max(top, p.getY(i))
+    return top
   })
   expect(tops[0]).toBeGreaterThan(tops[1] + 0.1)
   const { g } = silhouette(kind)

@@ -198,7 +198,7 @@ export function plumage(kind: Bird, fine = true) {
       if (!fine) continue
       // Two rows of coverts lie over the roots, and small ones over the arm.
       bird.quill(at(x - 0.02, 0.1, 0.16), at(x + 0.09, 0.045, end * 0.52), 0.12, shaded(look.wing, 0.9 + 0.1 * (j % 2)), { end: 0.4, steps: 6, motion: 1, tip: shaded(look.wing, 1.12) })
-      bird.quill(at(x - 0.03, 0.135, 0.24), at(x + 0.05, 0.09, end * 0.2), 0.115, shaded(look.wing, 1 + 0.08 * (j % 2)), { end: 0.5, steps: 5, motion: 1, tip: shaded(look.wing, 1.15) })
+      bird.quill(at(x - 0.03, 0.16, 0.33), at(x + 0.05, 0.1, end * 0.2), 0.115, shaded(look.wing, 1 + 0.08 * (j % 2)), { end: 0.5, steps: 5, motion: 1, tip: shaded(look.wing, 1.15) })
     }
     const outer = tips.map((tip, j) => ({ tip, u: j / 9 })).filter((_, j) => fine || j % 2 || j === 8)
     for (const { tip: [x, z], u } of outer) {
@@ -215,7 +215,8 @@ export function plumage(kind: Bird, fine = true) {
 export function perched(kind: Fowl, down: boolean) {
   const look = looks[kind], bird = new Plumage(), { legs, neck } = look
   const chest = look.body.findIndex(([, , w], i) => i > 3 && w < 0.3), body = look.body.slice(0, chest + 1), shoulder = body[body.length - 1]
-  const lift = legs.long + 0.36, tilt = kind === 'crane' ? 0.12 : 0.06
+  // A gull's neck is too short to reach the beach, so the whole bird tips forward.
+  const lift = legs.long + 0.36, level = kind === 'crane' ? 0.12 : 0.06, tilt = down && kind === 'gull' ? -0.27 : level
   bird.loft([...body.map(([z, y, w, h]): [number, number, number, number, number] => [z, lift + y * 0.5 + z * tilt, w * 1.04, h * 1.02, look.back]), [shoulder[0] + 0.1, lift + (shoulder[0] + 0.1) * tilt, 0.04, 0.05, look.back]], 0, false, (p, n, c) => {
     mix(c, look.belly, smooth(0.35, -0.35, n.y))
     look.mark?.(p, n, c, 0)
@@ -224,9 +225,9 @@ export function perched(kind: Fowl, down: boolean) {
   // The neck rises in an S, or reaches down to feed.
   const [sz, , sw] = shoulder, foot = lift + sz * tilt, thick = look.body[look.body.length - 4][2], r = look.head.r
   const reach = neck + 0.25, path: Point[] = down
-    ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, Math.max(r * 1.5, look.bill.long), sz + 0.52 * reach]]
-    : [[0, foot - 0.05, sz - 0.2], [0, foot + 0.12 * neck, sz + 0.12], [0, foot + 0.55 * neck, sz + 0.05], [0, foot + neck, sz + 0.1]]
-  bird.sweep(path, neck < 1 ? [sw * 1.12, Math.max(thick, sw * 0.8), thick, Math.max(thick, r * 0.86)] : [sw * 1.05, Math.max(thick, sw * 0.62), thick, thick * 0.92], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
+    ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, Math.max(r * 1.5, look.bill.long, foot - neck * 1.3), sz + 0.52 * reach]]
+    : [[0, foot - 0.17, sz - 0.26], [0, foot + 0.12 * neck, sz + 0.12], [0, foot + 0.55 * neck, sz + 0.05], [0, foot + neck, sz + 0.1]]
+  bird.sweep(path, neck < 1 ? [sw * 0.8, Math.max(thick, sw * 0.8), thick, Math.max(thick, r * 0.86)] : [sw * 0.85, Math.max(thick, sw * 0.62), thick, thick * 0.92], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
   const [, hy, hz] = path[3], lean = down ? 1.15 : 0.12
   bird.oval([0, hy + r * 0.1, hz + r * 0.35], [r * 0.92, r, r * 1.28], kind === 'crane' ? 0x94908a : look.crown, lean, 0, 0, [14, 10])
   if (kind === 'crane') bird.oval([0, hy + r * 0.62, hz + r * 0.85], [r * 0.6, r * 0.5, r * 0.7], 0x7c1f1a, lean, 0, 0, [8, 6])
@@ -241,7 +242,8 @@ export function perched(kind: Fowl, down: boolean) {
     ] as const) for (let j = 0; j < row; j++) {
       const u = j / (row - 1), out = w * (0.9 - 0.5 * u), high = lift - 0.1 + y + u * 0.3
       // Its roots are down among the feathers of the breast.
-      bird.quill([d * out * 0.72, high + from * tilt - 0.02, from + 0.16], [d * out * (hex === look.quill ? 0.5 : 0.92), high + (hex === look.quill ? 0.08 : 0), to + (hex === look.quill ? back * 0.45 : 0) - 0.06 * j], size, shaded(hex, 0.92 + 0.1 * (j % 2)), { up: [d * (1 - 0.6 * u), 0.35 + u, 0], end: 0.35, steps: 5, tip: shaded(hex, 1.1) })
+      const long = hex === look.quill, end = to + (long ? back * 0.45 : 0) - 0.06 * j
+      bird.quill([d * out * 0.72, high + from * tilt - 0.02, from + 0.16], [d * out * (long ? 0.5 : 0.92), high + (long ? 0.08 : 0) + (tilt - level) * end, end], size, shaded(hex, 0.92 + 0.1 * (j % 2)), { up: [d * (1 - 0.6 * u), 0.35 + u, 0], end: 0.35, steps: 5, tip: shaded(hex, 1.1) })
     }
     const x = d * 0.15, knee = legs.long * 0.52
     bird.sweep([[x, lift - 0.2, -0.05], [x, knee, -0.12], [x, 0.03, -0.02]], [0.07, 0.028, 0.024], legs.color, 0, 0, undefined, 5, 6)

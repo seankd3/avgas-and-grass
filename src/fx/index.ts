@@ -24,7 +24,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
   const axles = ['Left axle', 'Right axle'].map((name) => root.getObjectByName(name))
   const field = turbulence(),
     drift = new T.Vector3(),
-    spray = particles(scene, 4096, field, drift),
+    spray = particles(scene, 6144, field, drift),
     breath = particles(root, 32, field)
   const lines = trails(scene, field),
     rain = puddles(scene, field)
@@ -313,7 +313,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Weather) {
           : 0.32 * film
         // Off a clean bottom it is clear water. Off a wet strip it carries the strip's own silt.
         const shade = skim ? water : muddy
-        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 4600); j > 0; j--) {
+        for (let j = count(slot.filmDrop + i, skim || puddle ? force * 1500 : film * 3600); j > 0; j--) {
           // Fine drops break away at the crest of the sheet and make up most of it. A few are fat.
           const size = rng() ** 3
           const v = (skim || puddle ? force : 0.38 + 0.45 * film) * (0.35 + 0.65 * rng()) * (1 - 0.5 * size)

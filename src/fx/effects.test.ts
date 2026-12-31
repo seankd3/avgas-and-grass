@@ -49,7 +49,7 @@ function rig(season?: Season) {
       )
       .map((o) => o.geometry)
   }
-  // Pools by role: the 4096-quad spray, and the ribbon pools by capacity.
+  // Pools by role: the 6144-quad spray, and the ribbon pools by capacity.
   function pool(capacity: number, ribbon: boolean) {
     return scene.children.find(
       (o): o is T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial> =>
@@ -59,7 +59,7 @@ function rig(season?: Season) {
         'foam' in o.material.uniforms === ribbon,
     )!.geometry
   }
-  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(4096, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
+  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(6144, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
 }
 
 // Live instances of one kind, with their attributes unpacked.
@@ -645,7 +645,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
   )
   // Snow the propeller lifts and clods of mud have pools of their own.
   expect(pools).toHaveLength(6)
-  const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 4096)!.geometry
+  const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 6144)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))
   p.throttle = 1
@@ -673,7 +673,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
     tick(2450)
   }
   expect(kinds()).toEqual(new Set([drop, sprayMist, exhaust]))
-  expect(geometry.instanceCount).toBe(4096)
+  expect(geometry.instanceCount).toBe(6144)
   expect(pools.filter(o => o.visible)).toHaveLength(2)
   for (const { geometry: g } of pools) {
     const data = (g.getAttribute('birth') as T.InterleavedBufferAttribute).data

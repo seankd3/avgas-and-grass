@@ -315,14 +315,15 @@ export const iceGround = /* glsl */ `
       ice *= 1.+bowl*(.17*(cup.x-.45)-.10*cup.y*(1.-.4*neve)*(.6+.8*grain.b));
       if(dist<26. && neve<.9){
         vec2 lean3;
-        vec3 well = sunCups(nearEye,.1,lean3);
+        // No hole is quite round, and most run together with the next.
+        vec3 well = sunCups(nearEye+.016*sin(nearEye.yx*50.2655+2.*sin(nearEye*31.4159)),.1,lean3);
         // They gather where dust has, and most of the ice has none.
-        float dirty = smoothstep(.50,.74,grain.b+.8*(rough.b-.5)+.5*dust);
+        float dirty = smoothstep(.56,.78,grain.b+.9*(rough.b-.5)+.5*dust);
         float mouth = .012+.23*pow(fract(17.*well.z),3.);
-        pit = step(1.-.5*dirty,well.z)*(1.-smoothstep(.72*mouth,mouth,well.x))*(1.-stream)*(.35+.65*fract(29.*well.z))*clear*(1.-neve)*(1.-smoothstep(12.,26.,dist))*smoothstep(.02,.3,below);
+        pit = step(1.-.42*dirty*dirty,well.z)*(1.-smoothstep(.5*mouth,mouth,well.x))*(1.-stream)*(.35+.65*fract(29.*well.z))*clear*(1.-neve)*(1.-smoothstep(12.,26.,dist))*smoothstep(.02,.3,below);
         // Black grit under a hand of meltwater. Its far wall catches the light, the near one hides the floor.
         float wall = smoothstep(.25*mouth,.8*mouth,well.x)*max(0.,dot(normalize(lean3+1e-5),normalize(sight.xz+1e-5)));
-        ice = mix(ice,mix(vec3(.040,.052,.054),vec3(.17,.26,.30),.7*wall),.9*pit);
+        ice = mix(ice,mix(vec3(.060,.080,.086),vec3(.20,.30,.345),.8*wall),.78*pit);
       }
       ice *= 1.+clear*(.5*(grit.b-.5)+.16*(grit.a-.5));
       if(dist<70.){

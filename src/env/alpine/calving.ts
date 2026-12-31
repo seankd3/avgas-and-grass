@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
@@ -59,8 +60,8 @@ function tower(shape: number) {
     }
     box.dispose()
   }
-  const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
-  g.computeVertexNormals()
+  // Each face it broke along is one rough plane. Only the edges between them are sharp.
+  const g = toCreasedNormals(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3)), 0.6)
   g.computeBoundingSphere()
   return g
 }
@@ -408,7 +409,7 @@ function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
       tone *= 1.+.55*mottled+.10*(iceLook.z-.5);
       // A tower of an icefall is the ice around it, broken open: blue inside, and only its top has weathered.
       float broken = step(.1,iceSnow);
-      tone = mix(tone,mix(tone*vec3(.74,.79,.86),vec3(.17,.35,.50)*(1.+1.1*mottled),.72*steepness),broken);
+      tone = mix(tone,mix(tone*vec3(.74,.79,.86),vec3(.145,.275,.445)*(1.+1.5*mottled),.86*steepness),broken);
       tone = mix(tone,mix(vec3(.80,.845,.885),vec3(.62,.68,.735),broken),iceSnow*smoothstep(mix(.15,.5,broken),mix(.6,.85,broken),iceN.y+.5*mottled));
       // Rain and sun bleach the top of a wall in long runs. Fresh blue shows below.
       tone *= mix(vec3(1.),vec3(1.13,1.07,1.03),steepness*smoothstep(4.,30.,iceOver+14.*mottled)*step(iceOver,200.));

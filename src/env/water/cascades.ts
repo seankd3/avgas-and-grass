@@ -58,9 +58,9 @@ export function cascadeGeometry(source: Fall) {
   // A short leap has less air to sway in, so no strand folds back on itself.
   const sway = Math.min(1, source.reach / 30)
   const launch: number[] = []
-  // The shallow feeder hugs its bed. Water deepens over the last
-  // ledge, reaching the same launch height at the lip.
-  const deep = (z: number) => .48 + .97 * smooth(-24, 0, z)
+  // The shallow feeder hugs its bed and gathers a little toward the lip. Any deeper,
+  // and from the pool its open end would stand up over the edge of the rock.
+  const deep = (z: number) => .48 + .27 * smooth(-24, 0, z)
   function row(z: number, half: number, distance: number, wave: number, level = 0) {
     const start = positions.length / 3
     const split = smooth(-12, 1, distance) * (1 - .45 * smooth(.75, 1, wave))

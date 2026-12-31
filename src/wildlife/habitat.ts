@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { apron, bank, ice, noise, random, runway } from '../land'
+import { ecology } from '../env/ecology'
 import type { Season } from '../wilderness/seasons'
 import type { Obstacles } from '../world'
 import { Behavior, bird, type Species } from './behavior'
@@ -98,6 +99,8 @@ export function populate(
   const slope = Math.hypot(land.altitude(x + 6, z) - y, land.altitude(x, z + 6) - y) / 6
   const s = habitat(y, shore, slope, noise(x / 138, z / 138), hour, rng(), ice(x, z))
   if (!s) return []
+  // Bands keep to the open, where they can see a wolf coming.
+  if (s === 'sheep' && ecology(x, z).canopy > 0.2) return []
   const count =
     s === 'caribou'
       ? 9 + Math.floor(11 * rng())

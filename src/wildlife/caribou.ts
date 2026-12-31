@@ -26,18 +26,18 @@ const paint: Painter = (p, n, out) => {
   mix(c, dark, Math.exp(-(((p.y - 0.76 - 0.05 * blotch) / 0.09) ** 2)) * smooth(0.52, 0.3, p.z) * 0.75)
   const belly = smooth(0.72, 0.63, p.y + 0.05 * blotch) * smooth(0.45, 0.3, Math.abs(p.z + 0.02)) * smooth(0.3, -0.35, n.y)
   const rump = smooth(-0.6, -0.68, p.z + 0.06 * blotch) * smooth(0.6, 0.74, p.y)
-  const cape = smooth(0.02, 0.2, up + 0.1 * blotch) * smooth(0.45, 0.72, p.y) * smooth(0.36, 0.5, p.z + 0.16 * smooth(1.1, 0.85, p.y))
-  mix(c, white, Math.max(belly, rump))
-  mix(c, cream, cape * (0.82 + 0.4 * fine))
-  mix(c, umber, cape * smooth(0.5, 1, n.y) * 0.5)
+  const cape = smooth(-0.06, 0.26, up + 0.16 * blotch) * smooth(0.45, 0.72, p.y) * smooth(0.36, 0.5, p.z + 0.16 * smooth(1.1, 0.85, p.y))
+  mix(c, white, Math.max(belly, rump * 0.88))
+  mix(c, cream, cape * (0.74 + 0.4 * fine))
+  mix(c, umber, cape * smooth(0.2, 0.95, n.y) * 0.62)
   // Dark stockings with a pale ring above each hoof.
   const leg = smooth(0.7, 0.56, p.y)
   if (leg) {
     mix(c, dark, leg * (0.86 + 0.3 * blotch) * (1 - belly))
     mix(c, cream, leg * 0.4 * smooth(0.02, -0.05, n.x * Math.sign(p.x)) * (1 - 0.4 * smooth(0.45, 0.2, p.y)))
-    mix(c, white, smooth(0.1, 0.075, p.y) * smooth(0.03, 0.05, p.y))
+    mix(c, cream, 0.6 * smooth(0.095, 0.075, p.y) * smooth(0.03, 0.05, p.y))
   }
-  out.fur = 0.032 + 0.05 * cape * smooth(0.3, -0.6, n.y) * smooth(1.25, 0.95, p.y)
+  out.fur = 0.032 + 0.075 * cape * smooth(0.35, -0.5, n.y) * smooth(1.25, 0.95, p.y)
   if (leg) out.fur += (0.012 - out.fur) * leg
   out.density = 1 - 0.35 * leg
   if (head) {
@@ -61,8 +61,8 @@ const nostril = skull.at(0.03, 0.006, 0.352), socket = skull.at(0.064, 0.028, 0.
 function body(clay: Clay) {
   const { hips, chest, neck, nape, head, tail } = bone
   clay.tube([[-0.36, hips], [0.06, chest]], spine, [
-    [-0.71, 0.99, 0.02, 0.03, 0.03], [-0.67, 0.985, 0.1, 0.11, 0.13], [-0.56, 0.965, 0.168, 0.165, 0.2], [-0.4, 0.945, 0.198, 0.185, 0.215],
-    [-0.18, 0.9, 0.222, 0.215, 0.25], [0.08, 0.89, 0.226, 0.235, 0.275], [0.28, 0.9, 0.2, 0.275, 0.29], [0.45, 0.915, 0.16, 0.24, 0.26],
+    [-0.71, 0.99, 0.02, 0.03, 0.03], [-0.67, 0.985, 0.1, 0.11, 0.13], [-0.56, 0.965, 0.168, 0.165, 0.2], [-0.4, 0.945, 0.2, 0.19, 0.24],
+    [-0.18, 0.9, 0.232, 0.225, 0.28], [0.08, 0.89, 0.236, 0.245, 0.31], [0.28, 0.9, 0.206, 0.275, 0.315], [0.45, 0.915, 0.16, 0.24, 0.26],
     [0.58, 0.93, 0.11, 0.17, 0.19], [0.64, 0.93, 0.03, 0.05, 0.05],
   ])
   clay.tube([[-0.02, chest], [0.1, neck], [0.3, neck], [0.42, nape], [0.6, head]], throat, [

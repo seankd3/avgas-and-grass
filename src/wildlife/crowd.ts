@@ -71,7 +71,7 @@ function pelt(herd: T.IUniform, unit: number, grain: T.Texture) {
         float fuzz = texture2D(peltNoise, st*3.6).r;
         float keratin = smoothstep(.05,.28,coatFinish.x);
         float damp = coatFinish.y * (1.-keratin);
-        float fleck = (.48 + .72*strand + .32*fuzz) * (.78 + .44*clump);
+        float fleck = (.48 + .72*strand + .32*fuzz) * (.88 + .24*clump);
         diffuseColor.rgb *= coatColor.rgb * mix(fleck, .89+.22*fuzz, keratin) * (1.-.55*damp);
       `)
       .replace('#include <normal_fragment_begin>', `

@@ -226,8 +226,8 @@ export function perched(kind: Fowl, down: boolean) {
   const [sz, , sw] = shoulder, foot = lift + sz * tilt, thick = look.body[look.body.length - 4][2], r = look.head.r
   const reach = neck + 0.25, path: Point[] = down
     ? [[0, foot, sz - 0.2], [0, foot + 0.12, sz + 0.12 * reach], [0, foot * 0.62, sz + 0.42 * reach], [0, Math.max(r * 1.5, look.bill.long, foot - neck * 1.3), sz + 0.52 * reach]]
-    : [[0, foot - 0.17, sz - 0.26], [0, foot + 0.12 * neck, sz + 0.12], [0, foot + 0.55 * neck, sz + 0.05], [0, foot + neck, sz + 0.1]]
-  bird.sweep(path, neck < 1 ? [sw * 0.8, Math.max(thick, sw * 0.8), thick, Math.max(thick, r * 0.86)] : [sw * 0.85, Math.max(thick, sw * 0.62), thick, thick * 0.92], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
+    : [[0, foot - 0.2, sz - 0.3], [0, foot + 0.05 * neck, sz], [0, foot + 0.5 * neck, sz + 0.12], [0, foot + neck, sz + 0.07]]
+  bird.sweep(path, neck < 1 ? [sw * 0.8, Math.max(thick, sw * 0.8), thick, Math.max(thick, r * 0.86)] : [sw * 0.85, Math.max(thick, sw * 0.76), thick * 1.12, thick * 0.92], kind === 'gull' || kind === 'swan' ? look.belly : look.crown, 0, 0, undefined, 10, 12)
   const [, hy, hz] = path[3], lean = down ? 1.15 : 0.12
   bird.oval([0, hy + r * 0.1, hz + r * 0.35], [r * 0.92, r, r * 1.28], kind === 'crane' ? 0x94908a : look.crown, lean, 0, 0, [14, 10])
   if (kind === 'crane') bird.oval([0, hy + r * 0.62, hz + r * 0.85], [r * 0.6, r * 0.5, r * 0.7], 0x7c1f1a, lean, 0, 0, [8, 6])

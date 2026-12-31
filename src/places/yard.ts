@@ -312,6 +312,27 @@ export class Yard {
     dress(parent, this.pieces(), material, trim, cast)
   }
 
+  /** Finds the lamps that may reach a box. A town has hundreds, and tens of thousands of parts. */
+  private lampsBy() {
+    const cell = 12, near = new Map<string, Lamp[]>()
+    for (const l of this.lamps) {
+      const r = lampReach * Math.sqrt(l.power)
+      for (let i = Math.floor((l.at.x - r) / cell); i <= Math.floor((l.at.x + r) / cell); i++)
+        for (let j = Math.floor((l.at.z - r) / cell); j <= Math.floor((l.at.z + r) / cell); j++) {
+          const list = near.get(i + ',' + j)
+          if (list) list.push(l)
+          else near.set(i + ',' + j, [l])
+        }
+    }
+    return ({ min, max }: T.Box3) => {
+      const [a, b, c, d] = [min.x, max.x, min.z, max.z].map(n => Math.floor(n / cell))
+      if (a === b && c === d) return near.get(a + ',' + c) ?? []
+      const found = new Set<Lamp>()
+      for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) near.get(i + ',' + j)?.forEach(l => found.add(l))
+      return found
+    }
+  }
+
   /** Everything built here as bare numbers, which a worker can hand over. */
   pieces(): Pieces {
     const boxes = this.parts.filter((p) => !p.geo), out: Pieces = {}
@@ -324,6 +345,7 @@ export class Yard {
       })
       out.boxes = { matrices, colors }
     }
+    const lampsBy = this.lampsBy()
     const parts: T.BufferGeometry[] = [], panes: T.BufferGeometry[] = [], middle = new T.Vector3(), way = new T.Vector3()
     for (const { pose, color, geo, tile } of this.parts) {
       if (!geo) continue
@@ -347,9 +369,13 @@ export class Yard {
         geo.computeBoundingBox()
         geo.boundingBox!.getCenter(middle)
         const strength = ({ at, power, aim }: Lamp) => aim && way.subVectors(middle, at).dot(aim) < 0.3 ? 0 : power / at.distanceToSquared(middle)
-        const best = this.lamps.reduce((best, l) => { const own = strength(l); return own > best.own ? { l, own } : best }, { l: this.lamps[0], own: 0 })
-        const { at: lamp, power } = best.l
-        if (best.own && geo.boundingBox!.distanceToPoint(lamp) < lampReach * Math.sqrt(power))
+        let most = 0, best = this.lamps[0]
+        for (const l of lampsBy(geo.boundingBox!)) {
+          const own = strength(l)
+          if (own > most) [most, best] = [own, l]
+        }
+        const { at: lamp, power } = best
+        if (most && geo.boundingBox!.distanceToPoint(lamp) < lampReach * Math.sqrt(power))
           for (let i = 0; i < count; i++)
             reach.set([lamp.x - p.getX(i), lamp.y - p.getY(i), lamp.z - p.getZ(i), power].map(n => Math.round((32767 * Math.max(-lampSpan, Math.min(lampSpan, n))) / lampSpan)), 4 * i)
       }

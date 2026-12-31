@@ -451,7 +451,8 @@ function seine(shell: Yard, near: Yard, color: number, rng: () => number, ground
   }, []))
   web.computeVertexNormals()
   shell.shape(color, web, 0, 0, 0, f.net)
-  shell.solid(0, 0, 3.2, 0.8, 2.4, 0, false)
+  shell.solid(0, 0, 3.2, 0.5, 2.4, 0, false)
+  shell.solid(0, 0, 1.9, 0.35, 1.3, 0.5, false)
   // Untidy bunches: the line runs round and round while its middle wanders over the heap.
   const loops = (n: number, wide: number, lift: number) => {
     const [a, b, c] = [6.3 * rng(), 6.3 * rng(), 6.3 * rng()], points: T.Vector3[] = []

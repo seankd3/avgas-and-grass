@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { closeLib, closeLift, closeUniforms } from '../env/close/seat'
 import { groundRelief } from '../env/tundra'
+import { surfaces } from '../render/post/surface'
 import { mudLib } from '../weather/groundResponse'
 import { mirrorLib, standing, standingLib } from './mirror'
 
@@ -81,9 +82,13 @@ export function groundMarks(field: T.Texture) {
       float patchy=.45*(dirt.r-.5)+.3*(dirt.a-.5)+.3*(fleck.r-.5);
       diffuseColor.a=smoothstep(.36-.1*(1.-seen),.52+.1*(1.-seen),worn+patchy*(1.3-.7*worn)+seen*1.1*(grit.b-.5)*(1.-.6*worn))*smoothstep(0.,.12,worn);
       vec3 tone=diffuseColor.rgb*(1.+.42*(dirt.r-.5)+.3*(fleck.a-.5)+.22*(fleck.b-.5));
-      tone*=1.+.22*(grit.a-.5)+1.4*(grit.b-.5);
-      tone*=1.+vec3(.34,.12,-.18)*(grit.a-.5);
-      lean=(grit.rg-.5)*1.5;
+      // Wheels and boots press the stones into the fines, so they stand proud only here and there.
+      vec4 small=textureGrad(bed,vec3(vec2(dirtUV.x*.83-dirtUV.y*.56,dirtUV.x*.56+dirtUV.y*.83)*1.27,1.),dirtDx*1.27,dirtDy*1.27);
+      float loose=smoothstep(.38,.66,.5+.9*(dirt.b-.5)*.5+.7*(fleck.r-.5)+.6*(dirt.r-.5)+.35*(.75-worn));
+      float rise=mix(.34,.85,loose)*(grit.b-.5)+.55*(small.b-.5);
+      tone*=1.+.16*(grit.a-.5)+1.15*rise;
+      tone*=1.+vec3(.22,.07,-.12)*(grit.a-.5)*(.4+.6*loose);
+      lean=(grit.rg-.5)*mix(.5,1.3,loose)+vec2(.83*(small.r-.5)+.56*(small.g-.5),.83*(small.g-.5)-.56*(small.r-.5))*.8;
 
       // Water stands where the ground is low. Its level falls as the soil dries, and leaves a dark rim.
       float rained=0., frozen=0.;
@@ -91,11 +96,11 @@ export function groundMarks(field: T.Texture) {
         rained=max(wxHaze.z,.85*wxLying.y);
         frozen=step(1e-4,wxLain.w);
       #endif
-      vec2 bent=dirtUV+.5*(vec2(mudSwell(dirtUV*.9),mudSwell(dirtUV*.9+17.))-.5);
-      float low=.66*mudSwell(bent*.19)+.34*mudSwell(bent*.61+5.3)+.02*(fleck.r-.5);
-      float depth=low-mix(.77,.60,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
+      vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
+      float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
+      float depth=low-mix(.72,.58,smoothstep(0.,.7,rained))-.35*(1.-smoothstep(.52,.75,worn));
       float damp=smoothstep(-.15,-.015,depth+.05*(grit.b-.5));
-      float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.06*(.5-grit.b)*seen);
+      float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen);
       tone*=mix(1.,.5,damp);
       lean*=1.-.45*damp;
       if(puddle>0.){
@@ -151,7 +156,7 @@ export function groundMarks(field: T.Texture) {
  * blade keeps its own colour. What stands in the way throws its shadow outward.
  */
 export function lampPools(afterDark: T.IUniform<number>) {
-  return new T.ShaderMaterial({
+  const mat = new T.ShaderMaterial({
     lights: true,
     transparent: true,
     depthWrite: false,
@@ -212,10 +217,13 @@ export function lampPools(afterDark: T.IUniform<number>) {
         #if NUM_DIR_LIGHTS > 0
           sky+=.6*directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y);
         #endif
-        vec3 lamp=vec3(1.25,.68,.27)*PI*lit*(.12+.88*open/3.);
+        vec3 lamp=vec3(1.25,.68,.27)*4.*PI*lit*(.12+.88*open/3.);
         gl_FragColor=vec4(afterDark*lamp/sky,0.);
       }`,
   })
+  // It moves nothing, so the ground keeps its own word on that.
+  surfaces.set(mat, { reactive: 0 })
+  return mat
 }
 
 /** Glass to look through: a parked truck's cab. It mirrors the sky more the flatter it is seen, over a slight tint and road film. */

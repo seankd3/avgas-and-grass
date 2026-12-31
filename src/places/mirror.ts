@@ -3,6 +3,7 @@ import { sides, type Solid } from './solid'
 
 /** How many of the solid things standing nearest the eye show in puddles and throw a lamp's shadow. */
 const most = 10
+// Low heaps are no boxes, and hardly show.
 /** They are looked for this far off, m, and again once the eye has moved this far. */
 const reach = 45, step = 1.5
 /**
@@ -19,7 +20,7 @@ export function lookAbout(eye: T.Vector3, lists: Iterable<readonly Solid[]>) {
     met.length = 0
     for (const list of lists) for (const o of list) {
       const away = Math.hypot(Math.max(0, Math.abs(o.x - eye.x) - o.w / 2), Math.max(0, Math.abs(o.z - eye.z) - o.d / 2))
-      if (away < reach && o.h > 0.4 && Math.abs(o.y - eye.y) < 30) met.push({ o, away })
+      if (away < reach && o.h > 0.6 && Math.abs(o.y - eye.y) < 30) met.push({ o, away })
     }
     met.sort((a, b) => a.away - b.away)
     met.length = Math.min(met.length, most)

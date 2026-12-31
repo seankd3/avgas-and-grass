@@ -204,7 +204,7 @@ export function windowFrame(
   pane(trim, surround, 0, 0, width + 0.15, height + 0.14, 0.08, f.frame)
   const tint = Math.round(180 + 62 * Math.sin(3.73 * x + 1.63 * z))
   // Nobody is home behind one window in four. The others light the yard before them.
-  const bay = yard.s.type === 'base', lit = !bay && random(Math.imul(Math.round(x * 91 + z * 37), 2654435761))() > 0.24
+  const bay = yard.s.type === 'base', lit = !bay && (width > 2 || random(Math.imul(Math.round(x * 91 + z * 37), 2654435761))() > 0.24)
   if (lit && y < 3.2) {
     const aim: [number, number, number] = side ? [0, 0, side] : [1, 0, 0], at = [x + 0.14 * aim[0], y, z + 0.14 * aim[2]] as const, power = 0.42 * width * height
     for (const batch of [shell, yard]) batch.lamp(...at, power, aim)

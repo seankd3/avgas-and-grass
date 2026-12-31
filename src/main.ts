@@ -2567,15 +2567,37 @@ function saveField() {
 // The flight and the career are one save, so a reload of any length picks both up together. A live
 // session goes straight back to it; otherwise the title offers it.
 const reloadKey = 'gg-reload'
+let comeBack = !!live // whether the next page goes straight back to the flight
 on('pagehide', () => {
   if (mode === 'home') return
   saveField()
   try {
-    if (live) sessionStorage.setItem(reloadKey, career.model().state.stamp ?? '')
+    if (comeBack) sessionStorage.setItem(reloadKey, career.model().state.stamp ?? '')
   } catch {
     /* The title still offers to carry on. */
   }
 })
+// The graphics card can drop all it holds: short of memory, after its driver restarts, when a laptop
+// wakes. Much of that was drawn once, while loading. So load again, and wait on the pause page.
+const lostKey = 'gg-lost'
+function cardLost() {
+  let last = 0
+  try {
+    last = Number(sessionStorage.getItem(lostKey)) || 0
+    sessionStorage.setItem(lostKey, String(Date.now()))
+  } catch {
+    /* Without a note of the last time, better not to go round in circles. */
+    last = Date.now()
+  }
+  if (mode !== 'home' && !modal) pause()
+  comeBack = true
+  if (Date.now() - last > 120_000) return location.reload()
+  saveField()
+  $('loading').hidden = false
+  $('loading').textContent = 'The graphics card stopped twice. Your flight is saved. Close other programs, then reload.'
+}
+canvas.addEventListener('webglcontextlost', cardLost)
+off.push(() => canvas.removeEventListener('webglcontextlost', cardLost))
 function reloaded() {
   try {
     const stamp = sessionStorage.getItem(reloadKey)
@@ -2748,7 +2770,7 @@ if (import.meta.env.DEV)
     },
   }
 // ── end inspection handle ──
-const parked = live && (carried.career || reloaded()) ? (career.model().state.parked as Snapshot | undefined) : undefined
+const parked = carried.career || reloaded() ? (career.model().state.parked as Snapshot | undefined) : undefined
 await comeTo(parked)
 if (parked && goOn()) career.play(!!carried.career)
 else home()

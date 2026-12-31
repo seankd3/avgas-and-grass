@@ -97,7 +97,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         float up=smoothstep(-.05,.65,p.y/r);
         vec3 fog=light*air;
         fog=mix(fog,vec3(dot(fog,vec3(.3,.55,.15))),.6);
-        shade=(fog+flash*vec3(.36,.41,.5))*mix(2.3,mix(1.45,.5,up)*(.88+.24*own.z),frozen);
+        shade=(fog+flash*vec3(.36,.41,.5))*mix(2.3,mix(1.45,.5,up)*(.76+.48*own.z),frozen);
         vec2 along=normalize(trail+vec2(.00001,0.));
         eye.xy+=along*position.y*(reach+drawn)+vec2(-along.y,along.x)*position.x*drawn;
         xy=position.xy;

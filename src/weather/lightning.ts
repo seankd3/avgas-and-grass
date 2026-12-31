@@ -150,14 +150,20 @@ export function boltGeometry() {
 
 // The light a strike throws on the cloud around it, laid over the finished sky. Changing the
 // light the clouds are marched with would throw their history away on every stroke.
+// It reads wxField, which the air (fog.ts) declares.
 export const skyFlash = /* glsl */ `
   uniform vec4 wxStrike; // where the channel leaves the cloud, and how bright it is now
   vec3 wxFlashOn(vec3 d,float cloud){
     if(wxStrike.w<=0.) return vec3(0.);
     vec3 to=wxStrike.xyz-cameraPosition;
     float away=length(to), facing=max(0.,dot(d,to/away));
-    float core=pow(facing,24.)*.9+pow(facing,3.)*.35+.12;
-    return vec3(.72,.80,1.)*(wxStrike.w*cloud*core/(1.+away*away/3.6e7));
+    // The base of the cloud is lit in a pool round the channel, and every fold in it shows.
+    float t=abs(to.y)/max(.02,to.y>0. ? d.y : -d.y);
+    vec2 at=cameraPosition.xz+d.xz*t, out_=at-wxStrike.xz;
+    float lod=max(0.,log2(t*t/max(100.,abs(to.y))*1e-4));
+    float folds=.62*textureLod(wxField,at/5200.,lod).b+.38*textureLod(wxField,at/1700.,lod+1.6).b;
+    float pool=smoothstep(.25,.75,folds)*1.3/(1.+dot(out_,out_)/9e5);
+    return vec3(.72,.80,1.)*(wxStrike.w*cloud*(pool+pow(facing,3.)*.24+.1)/(1.+away*away/3.6e7));
   }
 `
 

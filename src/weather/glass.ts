@@ -89,7 +89,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
       float outline(vec2 p, float invLength, vec3 own){
         vec2 n=p*invLength;
         vec2 two=vec2(n.x*n.x-n.y*n.y,2.*n.x*n.y);
-        return 1.+.34*dot(own.xy-.5,two)+.3*(own.z-.5)*(n.x*two.x-n.y*two.y);
+        return 1.+.26*dot(own.xy-.5,two)+.17*(own.z-.5)*(n.x*two.x-n.y*two.y);
       }
       // Small pinned drops with no wake. Reject outside the cell's
       // maximum radius before computing phase, fade, sqrt, or drop optics.
@@ -172,7 +172,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         vec2 sill=min(pane,1.-pane);
         float border=min(sill.x,sill.y);
         float edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
-        vec3 tint=mix(vec3(.85,.88,.9),vec3(.97),fine.a);
+        vec3 tint=mix(vec3(.86,.88,.89),vec3(.97),fine.a);
         float crust=0., liquid=0.;
         if(wet.z>.001){
           // Frost fans out from the seals. Neighbouring patches lean in
@@ -191,7 +191,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           float frost=(1.-smoothstep(.55,1.15,front))*(.41+.58*smoothstep(.31,.7,feathers));
           float rime=(1.-smoothstep(.006,.022+.03*wet.z,border+.012*(fine.b-.5)))*(.62+.38*smoothstep(.3,.62,fine.a));
           crust=sqrt(wet.z)*max(rime,frost);
-          tint=mix(vec3(.77,.84,.89),vec3(.97,.98,1.),clamp(.35*feathers+.65*rime+.3*fine.a,0.,1.));
+          tint=mix(vec3(.8,.84,.87),vec3(.97,.98,1.),clamp(.35*feathers+.65*rime+.3*fine.a,0.,1.));
         }
         if(impact.y>.001){
           // Flakes break apart on contact. The frame catches fragments
@@ -236,24 +236,33 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           float runBase=smoothstep(.012,.42,speed);
           vec3 moving=movingBeads(path*moveScale,aaMove,axis,runBase,sky,strength*(.81+.19*ram),size*(1.+.12*ram));
           // A dark lip and a thin bright edge on the opposite bank.
+          vec2 across=vec2(3.8,.29), runX=dFdx(path), runY=dFdy(path);
+          if(side){ runX=runX.yx; runY=runY.yx; }
+          runX*=across; runY*=across;
           float gather=.7*coarse.b+.3*coarse.a;
           float bead=max(drops.y,moving.y);
           float rivulet=0.;
-          float streams=0.;
+          float streams=0., bank=0.;
           float width=(.008+.054*gather)*strength;
           bool needStreams=gather>.46 || ram>.1 || wet.y>.001 || (bead<.2 && (bead>0. || moving.z>0.));
           if(needStreams){
-            vec2 run=(side ? path.yx : path)*vec2(3.8,.29);
-            streams=texture2D(grain,run).b;
+            vec2 run=(side ? path.yx : path)*across;
+            streams=textureGrad(grain,run,runX,runY).b;
             if(gather>.46){
               rivulet=(1.-smoothstep(width*.32,width+.012,abs(streams-.61)))*smoothstep(.46,.68,gather);
               rivulet*=strength*(.2+.8*ram);
             }
             if(ram>.1){
               // Thin threads that part and join on their way back, each breaking up along its length.
-              vec2 fork=run*vec2(2.3,1.7)+vec2(.37,.11)+.06*(streams-.5);
-              float thread=abs(texture2D(grain,fork).b-.57), beaded=smoothstep(.3,.62,texture2D(grain,run*vec2(.9,5.)+.61).b);
-              rivulet=max(rivulet,ram*strength*beaded*(1.-smoothstep(.0,.014+.024*strength,thread))*.75);
+              const vec2 split=vec2(1.3,1.5), knots=vec2(.9,5.);
+              vec2 fork=run*split+vec2(.37,.11)+.05*(streams-.5);
+              float thread=(textureGrad(grain,fork,runX*split,runY*split).b-.56)/(.03+.05*strength);
+              float beaded=smoothstep(.3,.62,textureGrad(grain,run*knots+.61,runX*knots,runY*knots).b);
+              // Round like a rod of glass: one bank takes the sky and the other the ground.
+              float rod=max(0.,1.-thread*thread);
+              rod*=ram*strength*beaded;
+              bank=1.5*rod*clamp(thread*1.8,-1.,1.);
+              rivulet=max(rivulet,rod);
             }
           }
           if(wet.y>.001){
@@ -264,9 +273,9 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
             float milk=wet.y*low*(.35+.3*fine.a)*(1.-.4*ram);
             crust+=packed+slush+milk;
           }
-          float wake=.36*moving.z+.25*rivulet;
+          float wake=.36*moving.z+.27*rivulet;
           if(bead>0. || wake>0.){
-            float meniscus=mix(.06,.42,ram)+mix(.74,.5,ram)*smoothstep(-.002,.006+.5*width,streams-.61);
+            float meniscus=mix(.06,.42,ram)+mix(.74,.5,ram)*smoothstep(-.002,.006+.5*width,streams-.61)+.45*bank;
             float light=mix(meniscus,drops.y>moving.y ? drops.x : moving.x,smoothstep(0.,.2,bead));
             float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
             vec3 reflection=mix(vec3(.8,.87,.84),vec3(.95,.98,1.),min(light,1.))*light*mix(.82,1.,skyOpen);
@@ -292,7 +301,9 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         }
         // This layer blends after the world tone curve, in display space.
         if(opacity<=.0001) discard;
-        tint*=sqrt(clamp(incident,vec3(.0),vec3(1.)));
+        // Water and ice gather light from all round, so they are greyer than the blue of the sky.
+        vec3 day=sqrt(clamp(incident,vec3(.0),vec3(1.)));
+        tint*=mix(day,vec3(dot(day,vec3(.3,.55,.15))),.65);
         gl_FragColor=vec4(tint,clamp(opacity,0.,.96));
       }`,
   })

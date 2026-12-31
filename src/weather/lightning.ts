@@ -90,6 +90,15 @@ export class Lightning {
   }
 }
 
+/** Out from a corner between two legs run on the screen, so that neither is pinched. A fold gets no long spike. */
+export const cornerLib = /* glsl */ `
+  vec2 corner(vec2 a, vec2 b){
+    vec2 n=vec2(-a.y-b.y,a.x+b.x);
+    float l=length(n);
+    return l<1e-4 ? vec2(-a.y,a.x) : n/l*min(3.,2./l);
+  }
+`
+
 const channels = 5, trunk = 16, limbs = 5, twigs = 6
 /** How far below the top the channel comes out of the cloud, m. */
 const shrouded = 260
@@ -98,7 +107,7 @@ const shrouded = 260
  * A channel is as crooked close up as it is from afar, and the trunk glares: a wide ribbon follows it.
  */
 export function boltGeometry() {
-  const rng = random(9031), position: number[] = [], along: number[] = [], edge: number[] = [], index: number[] = []
+  const rng = random(9031), position: number[] = [], before: number[] = [], after: number[] = [], edge: number[] = [], index: number[] = []
   const starts: number[] = []
   const wander = () => rng() * 2 - 1
   /** Break every leg twice, each time by about the same share of its length. */
@@ -114,10 +123,12 @@ export function boltGeometry() {
   /** Neighbouring pieces share their corners, so the ribbon neither gaps nor doubles up at a bend. */
   function ribbon(path: T.Vector3[], bright: (share: number) => number, halo = 0) {
     path.forEach((p, i) => {
-      const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], n = position.length / 3
+      const leg = (j: number) => path[j + 1].clone().sub(path[j]).toArray()
+      const a = leg(Math.max(0, i - 1)), b = leg(Math.min(path.length - 2, i)), n = position.length / 3
       for (const side of [-1, 1]) {
         position.push(p.x, p.y, p.z)
-        along.push(b.x - a.x, b.y - a.y, b.z - a.z)
+        before.push(...a)
+        after.push(...b)
         edge.push(side, bright(i / (path.length - 1)), halo)
       }
       if (i) index.push(n - 2, n - 1, n + 1, n - 2, n + 1, n)
@@ -142,7 +153,8 @@ export function boltGeometry() {
   }
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
-  geometry.setAttribute('along', new T.Float32BufferAttribute(along, 3))
+  geometry.setAttribute('before', new T.Float32BufferAttribute(before, 3))
+  geometry.setAttribute('after', new T.Float32BufferAttribute(after, 3))
   geometry.setAttribute('edge', new T.Float32BufferAttribute(edge, 3))
   geometry.setIndex(index)
   return { geometry, starts: [...starts, index.length] }
@@ -175,19 +187,24 @@ export function lightningSky(scene: T.Scene, lightning: Lightning, ground: (x: n
     transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending,
     uniforms: { foot: { value: foot }, turn: { value: new T.Vector2() }, glow: { value: 0 }, hidden: { value: 0 } },
     vertexShader: /* glsl */ `
-      attribute vec3 along;
+      attribute vec3 before, after; // the legs that meet here
       attribute vec3 edge; // side, brightness, and 1 for the glare round it
       uniform vec4 foot;
       uniform vec2 turn;
       uniform float hidden;
       varying vec3 side;
       vec3 set(vec3 p){ return vec3(p.x*turn.x-p.z*turn.y,p.y,p.x*turn.y+p.z*turn.x)*foot.w; }
+      ${cornerLib}
+      // Which way a leg runs across the picture, as seen from here.
+      vec2 way(vec3 leg, vec3 eye){
+        vec3 run=mat3(viewMatrix)*set(leg);
+        return normalize(eye.xy*run.z-run.xy*eye.z+vec2(1e-5,0.));
+      }
       void main(){
         // It comes out of the cloud with no cut end.
         side=vec3(edge.x,edge.y*(1.-smoothstep(1.-hidden,1.,position.y)),edge.z);
         vec4 eye=viewMatrix*vec4(foot.xyz+set(position),1.);
-        vec3 run=mat3(viewMatrix)*set(along);
-        vec2 across=normalize(vec2(-run.y,run.x)+vec2(1e-5,0.));
+        vec2 across=corner(way(before,eye.xyz),way(after,eye.xyz));
         // The channel is a hand wide. What the eye sees is its glare, a pixel or two at any range.
         eye.xy+=across*edge.x*mix(max(1.2,-eye.z*.0013)*mix(.55,1.,edge.y),max(14.,-eye.z*.02),edge.z);
         gl_Position=projectionMatrix*eye;

@@ -321,7 +321,13 @@ function fuelDock(shell: Yard, near: Yard, set: Set, ground: (u: number, v: numb
     sign(a, f.fuel, 1.35, 2.23, -1.4, 2.5, 0.27)
     for (const [i, z] of [1, 2].entries()) {
       a.shape([0xb23a2c, 0xe0ddd2][i], block(0.55, 1.5, 0.75, 0.05), 3.4, 0.75, z, f.body)
-      b.box(0x22282a, 3.69, 1.18, z, 0.03, 0.3, 0.5, f.glass)
+      // The meter face: gallons above, dollars below, on number wheels behind small windows.
+      b.box(0xdcd8c8, 3.68, 1.18, z, 0.03, 0.36, 0.56, f.body)
+      for (const [j, sum] of [['0418', '1962'], ['0073', '0341']][i].entries()) {
+        const y = 1.27 - 0.17 * j
+        b.box(0x17191a, 3.698, y, z, 0.012, 0.115, 0.34, f.body)
+        for (const [[p, q], [r, s]] of written(sum)) b.rod(0xe6e2d4, [3.706, y + (q - 3) * 0.0125, z - p * 0.0125], [3.706, y + (s - 3) * 0.0125, z - r * 0.0125], 0.0035, 0.0035, 4, f.body)
+      }
       b.shape(0x1f1f20, new T.TorusGeometry(0.3, 0.035, 7, 20), 3.4, 0.62, z + 0.42 * (i ? 1 : -1))
       a.solid(3.4, z, 0.55, 1.5, 0.75, 0, false)
     }

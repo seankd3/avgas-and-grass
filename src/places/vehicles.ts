@@ -184,22 +184,21 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   near.box(black, x, 1.665, z + 0.67, 0.24, 0.065, 0.025)
   shell.box(0x7a6250, x, 1.135, z - 0.09, 1.72, 0.06, 0.5)
   shell.box(0x7a6250, x, 1.27, z - 0.3, 1.72, 0.3, 0.11).rotation.x = -0.16
-  // Back wall around the rear opening. Its pane faces out, so from inside
-  // the cab the bed and hangar show through it.
+  // Back wall around the rear opening. Its glass is clear, so the cab and
+  // the windscreen show through it from the bed.
   shell.box(paint, x, 1.149, z - 0.425, 1.85, 0.188, 0.09, finish)
   shell.box(paint, x, 1.721, z - 0.425, 1.85, 0.088, 0.09, finish)
   for (const k of sides) shell.box(paint, x + k * 0.838, 1.46, z - 0.425, 0.175, 0.435, 0.09, finish)
-  near.shape(0xb2c0ca, new T.PlaneGeometry(1.5, 0.435), x, 1.46, z - 0.4995, f.glass).rotation.y = Math.PI
   // Rubber gasket lip around it on the cab side.
   for (const k of sides) {
     near.box(black, x, 1.46 + k * 0.205, z - 0.376, 1.5, 0.026, 0.01)
     near.box(black, x + k * 0.737, 1.46, z - 0.376, 0.026, 0.436, 0.01)
   }
-  // A thinner film on the inside of the back glass, heavier along its foot.
-  dust(
+  // A thinner film on both sides of the back glass, heavier along its foot.
+  for (const k of sides) dust(
     near,
     (a, v) => new T.Vector3(x + a, 1.46 + v, z - 0.497),
-    new T.Vector3(0, 0, 1),
+    new T.Vector3(0, 0, k),
     [1.48, 0.42],
     (a, v) => 0.12 + 0.6 * Math.max(0, -v / 0.21) ** 2,
     Math.round(x * 11 + z * 5) + 1,
@@ -220,15 +219,16 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     near.box(0xe49136, x + 1.014 * k, 0.964, z + 2.367, 0.021, 0.067, 0.151)
     // Door sash above and below the pane, open between them.
     for (const v of [1.132, 1.729]) near.box(black, side - k * 0.051, v, z + 0.363, 0.051, 0.04, 0.721)
-    const quarter = new T.BoxGeometry(0.042, 0.569, 0.339)
-    const q = quarter.attributes.position
-    for (let i = 0; i < q.count; i++) if (q.getZ(i) > 0) q.setZ(i, 0.172 - (q.getY(i) + 0.284) * 0.47)
-    quarter.computeVertexNormals()
-    near.shape(0xaec3cb, quarter, side - k * 0.047, 1.432, z + 0.855, f.glass)
     near.shape(paint, block(0.15, 0.05, 2.06, 0.022, 2), side - k * 0.02, 1.165, z - 1.53, finish)
-    // The door pane faces out only: from inside the cab you see through it.
-    const pane = new T.PlaneGeometry(0.96, 0.562).rotateY((k * Math.PI) / 2)
-    shell.shape(0xaec3cb, pane, side - k * 0.0165, 1.433, z + 0.196, f.glass)
+    // Road dust along the foot and corners marks the door glass.
+    for (const face of sides) dust(
+      near,
+      (a, v) => new T.Vector3(side - k * 0.0165, 1.433 + v, z + 0.196 + a),
+      new T.Vector3(face, 0, 0),
+      [0.94, 0.55],
+      (a, v) => 0.04 + 0.5 * Math.max(0, -v / 0.275) ** 3 + 0.3 * Math.max(0, 1 - Math.min(0.47 - Math.abs(a), 0.275 - Math.abs(v)) / 0.06),
+      Math.round(x * 17 + z * 3) + k,
+    )
     near.box(cream, side - k * 0.038, 1.425, z + 0.89, 0.098, 0.741, 0.071).rotation.x = -0.445
     near.box(paint, side - k * 0.021, 1.43, z - 0.34, 0.099, 0.64, 0.18, finish)
     near.box(black, side - k * 0.025, 1.44, z + 0.679, 0.049, 0.62, 0.031)

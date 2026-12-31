@@ -793,7 +793,6 @@ export function hangar(shell: Yard, near: Yard) {
   }
 }
 
-/** Boards, corner trim and a tin roof over the bare walls of the air service office. */
 /** A yard lamp on a pole, reaching out along +X. */
 export function lampPost(shell: Yard, near: Yard, x: number, y: number, z: number) {
   shell.rod(timber, [x, y - 0.5, z], [x, y + 5.4, z], 0.11, 0.085, 8, f.bark)
@@ -804,6 +803,7 @@ export function lampPost(shell: Yard, near: Yard, x: number, y: number, z: numbe
   shell.solid(x, z, 0.22, 5.4, 0.22, y, false)
 }
 
+/** Boards, corner trim and a tin roof over the bare walls of the air service office. */
 export function officeWalls(shell: Yard, near: Yard) {
   // Its back wall is at -3.2 from its front, which stands at the place's own origin.
   const x = -24.5, z = 0.332 * shell.s.length, back = x - 3.2, half = 2.2, wall = 0x93835f, trim = 0xd8cfb8

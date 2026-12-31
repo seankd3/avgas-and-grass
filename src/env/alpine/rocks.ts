@@ -327,7 +327,8 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           }
           diffuseColor.rgb *= .58+.62*scan.a;
           // Soil and shade gather where the rock enters the ground.
-          diffuseColor.rgb *= mix(floured ? .7 : .38,1.,smoothstep(-.05,.36,rockSeat.x));
+          diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));
+          if(floured) diffuseColor.rgb *= mix(1.84,1.,smoothstep(-.05,.36,rockSeat.x));
         `)
         // The ground beside them takes a cool, dimmer light from the sky (terrain.ts).
         .replace('#include <lights_fragment_end>', `

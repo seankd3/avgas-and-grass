@@ -278,7 +278,7 @@ export function terrain(
         // Judged by single triangles it would cut the snow into a chequerboard.
         // Each point also tells whether it touches a wall (patch.ts), so a ledge keeps its snow back from the edge.
         float sheerFace = max(1.-smoothstep(.34,.52,slope+.16*(grain.b-.5)+.10*(rough.b-.5)),
-          smoothstep(.13,.55,-species.y+.35*(grain.b-.5)+.2*(rough.b-.5)))*(1.-smoothstep(500.,1300.,dist));
+          smoothstep(.13,.55,-species.y+.35*(grain.b-.5)+.2*(rough.b-.5)+.34*(landNoise(ground.xz*1.9+ground.y)-.5)*(1.-smoothstep(40.,130.,dist))))*(1.-smoothstep(500.,1300.,dist));
         float gravel = submerged ? 0. : 1.-smoothstep(-.45,2.15,boundary+2.6*(grain.b-.5)+.55*(grain.a-.5));
         float mineral = 0.;
         vec2 shiftNear = vec2(0.);
@@ -606,7 +606,7 @@ export function terrain(
                 vec4 clump = textureGrad(patterns,vec3(standUV/577.,0.),(turn*pDx+vec2(-.27,.36)*yDx)/577.,(turn*pDy+vec2(-.27,.36)*yDy)/577.);
                 // Break coarse vertex-interpolated forest edges into real stand
                 // clumps and shed canopy crisply off steep rocky ribs.
-                float rockRib = smoothstep(.52,.66,slope+.14*(clump.a-.43));
+                float rockRib = smoothstep(.45,.71,slope+.30*(clump.a-.43)+.16*(rough.b-.5)+.10*(grain.b-.5));
                 cover = smoothstep(.08,.68,land.z+.28*(clump.a-.43)+.18*(rough.b-.5))*rockRib;
                 moss *= 1.-cover*(.34+.42*clump.a);
                 // Real trees stand out to two kilometres, the small ones to one. Paint the
@@ -765,6 +765,7 @@ export function terrain(
                 float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
                 // The bank stays dark where waves and floods wet it.
                 soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);
+                float gully = 0.;
                 if(open>0.){
                   // Only a lake fills a quarter of a kilometre. It is deep and clear.
                   // A river carries silt, and thins to its bed along the banks.
@@ -775,13 +776,15 @@ export function terrain(
                   // A river that falls with its valley breaks white over the steps. The
                   // broad slope is read, since the two banks of a channel cancel out.
                   vec2 fall = textureLod(worldRelief,reliefUV,3.).rg*2.-1.;
+                  // Down a gully the stream leans with the slope and mirrors the walls beside it, not the open sky.
+                  gully = (1.-lake)*smoothstep(.06,.22,length(fall));
                   float broken = (1.-lake)*(1.-frozenWater)*smoothstep(.05,.16,length(fall))
                     *smoothstep(.52,.80,.7*grain.b+.3*rough.b+.3*(grain.a-.5));
-                  body = mix(body,vec3(.36,.43,.45),.75*broken);
+                  body = mix(body,vec3(.36,.43,.45),.75*broken*(1.-.35*gully));
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
-                  pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken));
+                  pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken)*(1.-.92*gully));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.
                   rough = mix(rough,vec4(.5),.8*open);
@@ -791,7 +794,7 @@ export function terrain(
                   closeAt *= 1.-open;
                   closeHollow *= 1.-open;
                 }
-                axis = normalize(mix(axis,vec3(0.,1.,0.),open));
+                axis = normalize(mix(axis,vec3(0.,1.,0.),open*(1.-.9*gully)));
                 crownWeight *= 1.-open;
                 rock *= 1.-open;
               }

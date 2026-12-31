@@ -183,6 +183,7 @@ export const cumulus = /* glsl */ `
           else open=mid;
         }
         edge=t;
+        seen=2.;
         continue;
       }
       inside*=1.6;

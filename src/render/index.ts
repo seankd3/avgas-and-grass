@@ -159,7 +159,7 @@ export function createPipeline(
   const lastWorldDir = new T.Vector3()
   const lastWorldPos = new T.Vector3(Infinity, 0, 0)
   const lastWorldQuat = new T.Quaternion()
-  let lastWorldStrength = -1, worldShadowAge = 0
+  let lastWorldStrength = -1, lastTurn = 0, worldShadowAge = 0
   const lastNearPos = new T.Vector3(Infinity, 0, 0)
   const lastNearDir = new T.Vector3()
   const lastNearQuat = new T.Quaternion()
@@ -215,8 +215,11 @@ export function createPipeline(
   const shadowCam = new T.PerspectiveCamera()
   shadowCam.layers.set(shadowLayer)
   let foreground: Foreground | undefined
-  function setViewModel(rig: Foreground) {
+  let figure: T.Object3D | undefined
+  /** What the pilot holds out before his eyes on foot, and his own body, which stands in the world. */
+  function setViewModel(rig: Foreground, body?: T.Object3D) {
     foreground = rig
+    figure = body
   }
 
   function render(
@@ -242,6 +245,8 @@ export function createPipeline(
       lastWorldPos.distanceToSquared(aircraft.position) > 1e-4 ||
       Math.abs(lastWorldQuat.dot(aircraft.quaternion)) < 0.999998 ||
       Math.abs(lastWorldStrength - strength) > 0.01 ||
+      // The pilot's own shadow turns with him.
+      (!!figure?.visible && Math.abs(figure.rotation.y - lastTurn) > 0.03) ||
       worldShadowAge >= 4
     const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty)
     shadow.autoUpdate = updateWorldShadow
@@ -274,7 +279,8 @@ export function createPipeline(
         // Includes instruments and weather glass attached after construction.
         aircraft.traverse(moveToCabin)
         camera.layers.disable(cabin)
-        camera.near = 0.45
+        // Upside down the ground is at the windshield, and must not be cut away before it.
+        camera.near = Math.min(0.45, Math.max(0.04, 0.4 * (camera.position.y - Math.max(0, altitude(camera.position.x, camera.position.z)))))
         camera.updateProjectionMatrix()
         nearSun.color.copy(sun.color)
         nearSun.intensity = sun.intensity
@@ -319,6 +325,7 @@ export function createPipeline(
           lastWorldPos.copy(aircraft.position)
           lastWorldQuat.copy(aircraft.quaternion)
           lastWorldStrength = strength
+          lastTurn = figure?.rotation.y ?? 0
           worldShadowAge = 0
         } else {
           worldShadowAge++
@@ -509,17 +516,19 @@ export function createPipeline(
       rehearse(renderer, scene, () => render(camera, true), cast)
       resize(full)
     }
-    const mine = foreground ? [aircraft, foreground] : [aircraft]
+    const mine = [aircraft, foreground, figure].filter(o => !!o)
     await sendTextures(renderer, mine)
     // The shadow maps were cleared for the rehearsal and never drawn.
     lastWorldFocus.x = lastNearPos.x = Infinity
-    // One frame for real, with the whole cabin in it and none of what the title will show.
+    // One frame for real from the seat and one on foot, with the whole cabin in them and none of what the title will show:
+    // the graphics card makes the last of a shader, and takes in what it draws, at the first use of it.
     camera.copy(view, false)
     camera.fov += 8
     camera.updateProjectionMatrix()
     const putBack = mine.map(bringOut)
     try {
       render(camera, true)
+      render(camera, false)
     } finally {
       for (const restore of putBack) restore()
     }

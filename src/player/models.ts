@@ -494,14 +494,14 @@ export function shovel(m: Materials) {
 }
 
 // A pair of bear paws, one on the other: steamed ash frames, rawhide lacing and a leather binding.
-export function snowshoes(m: Materials) {
+export function snowshoes(m: Materials, pair = true) {
   const root = new T.Group()
   const edge = (t: number) => {
     // Round at the toe (-z) and drawn in to a short tail.
     const a = t * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a)
     return [0.128 * s * (1 - 0.24 * Math.max(0, c) ** 1.5), 0.335 * c] as const
   }
-  for (const [side, y] of [[-1, -0.017], [1, 0.017]]) {
+  for (const [side, y] of pair ? [[-1, -0.017], [1, 0.017]] : [[1, 0]]) {
     const rim = Array.from({ length: 28 }, (_, i) => {
       const [x, z] = edge(i / 28)
       return new T.Vector3(x, y + 0.018 * Math.max(0, -z / 0.335) ** 4, z)

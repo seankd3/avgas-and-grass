@@ -27,13 +27,14 @@ import { firewood, itemModel, materials, modelOffset, shellModel, tarp as tarpMo
 import { oneShots } from './oneshots'
 import { moorings } from './moorings'
 import { fires, type Air, type FireView, type SavedFire } from './fires'
-import { flightSuit } from './pilot'
+import { come, flightSuit, gone } from './pilot'
 import type { Board } from '../fx/tracks'
-import { drift } from './push'
+import { drift, handholds } from './push'
 import { bed, boardAt, rescue, type Ground } from './rescue'
 import { spotter, type Sighting } from './spotter'
 import type { CockpitControls } from '../cockpit/interaction'
 import { asFreight, viewModel } from './viewmodel'
+import { stepLength, walker, type Hold } from './walker'
 
 // The on-foot game: walking, looking, carrying, shooting, fueling, loading the aircraft and
 // climbing in and out of it. main.ts creates one per module instance and disposes it on a live
@@ -84,6 +85,7 @@ export type Deps = {
   floats?: () => boolean // whether the career owns a set of floats
   skis?: () => boolean // and a pair of skis
   moved?: () => void // the airplane was towed somewhere else: put its model there
+  sun?: () => T.Vector3 // toward the sun or the moon, whichever casts the shadows
 }
 
 const stuck = 0.1 // skis frozen down harder than this are worth a kick
@@ -168,6 +170,7 @@ type Focus =
   | { kind: 'straps' }
 
 const fov = { base: 62, shotgun: 50, revolver: 46 }
+const arm = 0.62 // how near the feet come to where the hands push, m
 const move = { walk: 4.1, sprint: 6.6, crouch: 1.9, aim: 2.3, jump: 3.9, gravity: 9.81 }
 
 export async function onFoot(d: Deps) {
@@ -185,6 +188,7 @@ export async function onFoot(d: Deps) {
   let gathered = 0 // how far through an armful, 0 to 1
   let copse = { x: NaN, z: NaN, wood: false } // the last spot looked at for wood
   const pilot = flightSuit(d.root, d.cockpitControls, mats)
+  const figure = walker(d.scene, mats)
   const fx = particles(d.scene)
   const audio = oneShots(d.audio)
   const sfx = sounds(audio.context, d.muted, d.snowCold)
@@ -216,7 +220,6 @@ export async function onFoot(d: Deps) {
     tread: Tread | undefined,
     reach = 0,
     pourBlend = 0,
-    stride = 0,
     bob = 0,
     dip = 0,
     dipV = 0,
@@ -313,6 +316,19 @@ export async function onFoot(d: Deps) {
     },
   })
   const shod = () => !!inv.feet
+  // Where the hands go on the airplane, in its frame, and the same in the world.
+  let holds: ReturnType<typeof handholds> | undefined
+  const placed = [0, 1].map((): Hold => ({ pos: new T.Vector3(), quat: new T.Quaternion(), grasp: 'open' })) as [Hold, Hold]
+  function onto(airplane: ReturnType<typeof handholds>) {
+    d.root.updateWorldMatrix(true, false)
+    d.root.getWorldQuaternion(rootQ)
+    for (const [k, h] of airplane.entries()) {
+      d.root.localToWorld(placed[k].pos.copy(h.pos))
+      placed[k].quat.copy(rootQ).multiply(h.quat)
+      placed[k].grasp = h.grasp
+    }
+    return placed
+  }
   let braced = 0, // how far the hands are against the airplane, 0 to 1
     noseWas = 0
   let lastGlowId: string | null = null
@@ -803,6 +819,7 @@ export async function onFoot(d: Deps) {
       // The shop tows it to the water or back to the strip, and the pilot rides along.
       d.moved?.()
       phys.syncPlane(true)
+      phys.step(walkStep)
       stand(outsidePose(new T.Vector3()))
       say(d.plane.floats ? 'On floats, afloat off the beach' : 'Back on wheels, on the strip')
     } else if (f.kind === 'lay' || f.kind === 'fire') {
@@ -978,9 +995,20 @@ export async function onFoot(d: Deps) {
     setDoor(true)
     sfx.handle()
   }
+  // Where the pilot comes out: by the door if there is room, stooped if the wing has come down, or else clear of the wreck.
   function outsidePose(pos: T.Vector3) {
     d.root.updateWorldMatrix(true, false)
-    d.root.localToWorld(pos.set(...(d.plane.floats ? anchors.offFloat : anchors.outside)))
+    const by = d.plane.floats ? anchors.offFloat : anchors.outside
+    const spots = [by, ...anchors.wayOut]
+    for (const tall of [body.standing, body.crouching]) for (const spot of tall === body.standing ? [by] : spots) {
+      d.root.localToWorld(pos.set(...spot))
+      pos.y = altitude(pos.x, pos.z)
+      if (!phys.clear(pos, tall)) continue
+      crouched = tall === body.crouching
+      return pos
+    }
+    // Nowhere under it either: standing, out past everything.
+    d.root.localToWorld(pos.set(...anchors.wayOut[anchors.wayOut.length - 1]))
     pos.y = altitude(pos.x, pos.z)
     return pos
   }
@@ -1157,6 +1185,7 @@ export async function onFoot(d: Deps) {
       spot.release()
       dig.release()
       braced = 0
+      holds = undefined
       physLag = 0
       view.rig.visible = false
       // The latch worked from inside opens or shuts the door.
@@ -1276,7 +1305,9 @@ export async function onFoot(d: Deps) {
     if (dig.frame(dt, { eye: eyePos(rayOrigin), dir: lookDir(rayDir), kind: free ? undefined : (held()?.kind ?? null), fire: i.fire, held: i.fireHeld, pace: cue.pace * (1 - 0.35 * cue.stiffness) }) && ties.any())
       say('Untie it and pull the chocks first')
     braced += ((dig.grip ? 1 : 0) - braced) * Math.min(1, dt * 8)
+    if (dig.grip && !holds) holds = handholds(dig.grip, d.root.worldToLocal(eyePos(new T.Vector3())))
     if (braced < 0.01) braced = 0
+    if (!braced && !dig.grip) holds = undefined
     const h2 = held()
     // Hold to pour or fill.
     let pouring: number | null = null
@@ -1382,7 +1413,8 @@ export async function onFoot(d: Deps) {
       pour: pourBlend,
       hidden: hidden || !!transition,
       stroke: dig.stroke,
-      push: braced,
+      stride: pace(),
+      sun: d.sun?.(),
       fuel: h?.kind === 'jerrycan' ? h.fuel / canCapacity : 0,
     })
   }
@@ -1470,6 +1502,16 @@ export async function onFoot(d: Deps) {
     euler.setFromQuaternion(q, 'YXZ')
     yaw = -euler.y
     pitch = euler.x
+    // The airplane may have come down meanwhile: stoop under it, or get out from there.
+    phys.syncPlane(true)
+    phys.step(walkStep)
+    if (phys.clear(phys.feet, phys.height)) return
+    const at = outsidePose(new T.Vector3())
+    phys.resize(crouched ? body.crouching : body.standing)
+    if (at.distanceTo(phys.feet) > 0.2) {
+      eye = phys.height - body.eye
+      stand(at)
+    }
   }
   function skipTransition() {
     const tr = transition!
@@ -1519,6 +1561,13 @@ export async function onFoot(d: Deps) {
       // Hands on the airplane: the feet go where it goes.
       const v = drift(d.plane, phys.feet.x, phys.feet.z)
       vel.set(v.x, 0, v.z)
+      // And up to it, if it was taken hold of from further off than the arms are long.
+      if (holds) {
+        const [a, b] = onto(holds)
+        const x = (a.pos.x + b.pos.x) / 2 - phys.feet.x, z = (a.pos.z + b.pos.z) / 2 - phys.feet.z, off = Math.hypot(x, z)
+        const more = Math.min(1.2, Math.max(0, off - arm) * 4)
+        vel.addScaledVector(tmp.set(x / off, 0, z / off), more)
+      }
       jumpBuffer = 0
     }
     coyote = grounded ? 0.1 : coyote - stepDt
@@ -1554,13 +1603,12 @@ export async function onFoot(d: Deps) {
     // Footsteps.
     if (grounded) {
       const speed = horizontal.length()
-      stride += speed * stepDt
-      bob += stepDt * speed * (Math.PI / (sprinting ? 0.95 : 0.72))
-      const length = shod() ? 0.6 : sprinting ? 0.95 : crouched ? 0.55 : 0.72
-      if (stride > length) {
-        stride = 0
+      const steps = Math.floor(bob / Math.PI)
+      bob += (stepDt * speed * Math.PI) / pace()
+      // A boot comes down, a little ahead of the body.
+      if (Math.floor(bob / Math.PI) > steps) {
         sfx.step(surface(), Math.min(1.2, 0.35 + speed / 5) * (crouched ? 0.4 : 1))
-        d.footfall?.(phys.feet, forward(tmp), handLoad(), speed, shod())
+        d.footfall?.(tmp2.copy(phys.feet).addScaledVector(horizontal, 0.07), forward(tmp), handLoad(), speed, shod())
       }
     }
     // Eye height and the landing dip.
@@ -1571,6 +1619,7 @@ export async function onFoot(d: Deps) {
     const planted = grounded && wasGrounded
     walked.step(phys.feet, eye, dip, bob, planted ? result.moved.y : 0, planted ? slope : 0, stepDt)
   }
+  const pace = () => stepLength(horizontal.length(), crouched, shod())
   const surface = () => shod() && tread?.on === 'snow' ? 'snowshoe' : tread?.on ?? (runway(phys.feet.x, phys.feet.z) || apron(phys.feet.x, phys.feet.z) < 0 ? 'gravel' : 'grass')
 
   // The camera on foot.
@@ -1673,6 +1722,7 @@ export async function onFoot(d: Deps) {
     step,
     frame,
     viewRig: view.rig,
+    figure: figure.root,
     finishes: { glove: mats.glove, env: mats.env },
     /** The pilot's push on the airplane for one of its physics steps, if they are leaning on it. */
     shove(dt: number) {
@@ -1687,6 +1737,31 @@ export async function onFoot(d: Deps) {
     view: viewCamera,
     posePilot(seated: boolean, walking: boolean, dt: number) {
       pilot.pose(seated, walking ? transition : null, d.camera, dt)
+      // On the way through the door the pilot's body is the one in the airplane.
+      const climbing = transition && (transition.dir === 'out' ? transition.t < gone : transition.t > come)
+      if (!walking || climbing) return figure.hide()
+      const { position, quaternion } = d.camera, [left, right] = view.hands
+      euler.setFromQuaternion(quaternion, 'YXZ')
+      view.rig.updateMatrixWorld()
+      const drawn = (o: T.Object3D): Hold | undefined => view.rig.visible && o.visible
+        ? { pos: o.getWorldPosition(new T.Vector3()), quat: o.getWorldQuaternion(new T.Quaternion()), grasp: 'stick' } : undefined
+      figure.pose({
+        eye: position,
+        yaw: -euler.y,
+        pitch: euler.x,
+        ground: transition ? altitude(position.x, position.z) : drawnAt.y,
+        depth: grounded ? tread?.depth ?? 0 : 0,
+        grounded: grounded || !!transition,
+        vx: transition ? 0 : horizontal.x,
+        vz: transition ? 0 : horizontal.z,
+        phase: drawnAt.bob,
+        step: pace(),
+        shod: shod(),
+        busy: [drawn(left), drawn(right)],
+        brace: holds && onto(holds),
+        braced,
+        sun: d.sun?.(),
+      }, dt)
     },
     // Start a walk standing near the aircraft and the kit, facing them.
     spawn() {
@@ -1719,14 +1794,24 @@ export async function onFoot(d: Deps) {
         fromQ.copy(camera.quaternion)
       }
       phys.syncPlane(true)
-      stand(outsidePose(new T.Vector3()))
+      // The body stands or stoops at once; the eyes come after it.
+      phys.resize(body.crouching)
+      d.root.updateWorldMatrix(true, false)
+      phys.place(d.root.localToWorld(new T.Vector3(...anchors.wayOut[3])).setY(0))
+      phys.step(walkStep) // everything about is where it now stands
+      const at = outsidePose(new T.Vector3())
+      phys.place(at)
+      if (!crouched) phys.resize(body.standing)
+      eye = phys.height - body.eye
+      stand(at)
       if (!fit.opening) {
         setDoor(true)
         sfx.door(true)
       }
       vel.set(0, 0, 0)
       vy = 0
-      const keys = outKeys(localPose(from, fromQ), groundBelowDoor(), standingEye)
+      const spot = d.root.worldToLocal(tmp.copy(phys.feet))
+      const keys = outKeys(localPose(from, fromQ), spot.y, eye, spot.toArray())
       // Walking stands upright in world space. End at that eye and bank so
       // the steeper three-point attitude doesn't cause a jump on handoff.
       const last = keys[keys.length - 1]
@@ -1875,6 +1960,7 @@ export async function onFoot(d: Deps) {
       audio.dispose()
       fx.dispose()
       pilot.dispose()
+      figure.dispose()
       ties.dispose()
       camp.dispose()
       view.dispose()

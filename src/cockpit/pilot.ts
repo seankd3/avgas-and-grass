@@ -12,7 +12,7 @@ export function lapPose(board: T.Group, lift: number, side = 1) {
   board.rotation.set(-1.49 + lift * 0.92, side * (-0.08 - lift * 0.18), side * (0.025 - lift * 0.02))
 }
 
-function boot(leather: T.Material) {
+export function boot(leather: T.Material) {
   const shoe = new T.Group()
   // Origin on the heel brake. A rolled toe, doubled rand and a padded tongue.
   const profile = [
@@ -39,10 +39,10 @@ function boot(leather: T.Material) {
 
 const denim = 0x56697c, canvas = 0x938461, corduroy = 0x5c422d
 
-function trouserLeg(cloth: T.MeshStandardMaterial, side: number, hip: T.Vector3, knee: T.Vector3, ankle: T.Vector3) {
-  const seat = new T.Vector3(side * 0.095, 0.112, 0.15)
-  return limb(cloth, seat, [hip, knee, ankle], {
-    color: denim, up: new T.Vector3(0, 1, 0), seam: side > 0 ? 0.12 : Math.PI - 0.12, pleat: 0.052,
+/** `inside` is where the leg starts under the coat, and `front` the way its front faces there. */
+export function trouserLeg(cloth: T.MeshStandardMaterial, side: number, inside: T.Vector3, front: T.Vector3, hip: T.Vector3, knee: T.Vector3, ankle: T.Vector3) {
+  return limb(cloth, inside, [hip, knee, ankle], {
+    color: denim, up: front, seam: side > 0 ? 0.12 : Math.PI - 0.12, pleat: 0.052,
     hem: [-0.004, -0.02, -0.03, -0.034, -0.033, -0.02],
     shape(s, [top, bent, end]) {
       const thigh = smooth(0, bent, s), shin = smooth(bent - 0.05, end, s), hem = s > end + 0.031 ? 0.004 : 0
@@ -86,6 +86,8 @@ const coatRings: [number, number, number][] = [
   [0.488, 0.124, 0.086], [0.499, 0.105, 0.081], [0.509, 0.088, 0.077], [0.517, 0.076, 0.073], [0.524, 0.069, 0.07],
 ]
 const neck = coatRings[coatRings.length - 1]
+/** The same coat on a pilot who is standing, down over the hips. */
+export const hanging: typeof coatRings = [[-0.17, 0.203, 0.142], [-0.165, 0.207, 0.146], [-0.1, 0.203, 0.141], [-0.03, 0.196, 0.133], [0.05, 0.19, 0.126], ...coatRings.slice(3)]
 
 const p = new T.Vector3()
 /** A point on the coat, `a` radians round from the left hip through the front. */
@@ -96,7 +98,7 @@ function at(y: number, w: number, d: number, a: number, rise = 0) {
   return p.set(w * flat(cos, 0.88), y, 0.143 - (d + 0.008 * chest) * flat(sin, 0.9) - (sin > 0 ? rise * 0.001 : 0))
 }
 
-function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
+export function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material, outline = coatRings) {
   // The fly stands proud over the zip, so the front has a column at each of its edges.
   const fly: [mm: number, rise: number][] = [[-27, 0], [-24.5, 0], [-24, 1.4], [-12, 1.7], [0, 1.8], [12, 2.2], [24, 2.6], [24.6, 0], [28, 0]]
   const around: { a: number; mm?: number; rise: number }[] = []
@@ -108,8 +110,8 @@ function coat(parent: T.Group, m: T.MeshStandardMaterial, leather: T.Material) {
   const cols = around.length
   // Subdivide the outline so folds have somewhere to go.
   const rows: [number, number, number][] = []
-  coatRings.slice(1).forEach((b, i) => {
-    const a = coatRings[i], n = Math.ceil((b[0] - a[0]) / 0.0085)
+  outline.slice(1).forEach((b, i) => {
+    const a = outline[i], n = Math.ceil((b[0] - a[0]) / 0.0085)
     for (let k = 0; k < n; k++) rows.push([0, 1, 2].map(c => a[c] + (b[c] - a[c]) * k / n) as [number, number, number])
   })
   rows.push(neck)
@@ -257,7 +259,7 @@ export function pilot(body: T.Group, fabric = finish(true), leather = finish(fal
     shoe.position.set(side * 0.125, -0.238, -0.455)
     shoe.rotation.set(0.52, 0, 0)
     heel()
-    const leg = trouserLeg(cloth, side, hip, knee, ankle)
+    const leg = trouserLeg(cloth, side, new T.Vector3(side * 0.095, 0.112, 0.15), new T.Vector3(0, 1, 0), hip, knee, ankle)
     body.add(leg.part)
     function pose() {
       heel()

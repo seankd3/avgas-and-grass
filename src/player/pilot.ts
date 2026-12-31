@@ -9,6 +9,9 @@ import type { Grasp } from './glove'
 import { arm } from './hands'
 import type { Materials } from './models'
 
+/** Climbing out, when this body leaves the view, and climbing in, when it comes into it, s. */
+export const gone = 2.19, come = 0.36
+
 type Climb = { dir: 'in' | 'out'; t: number }
 
 // Every point below is in the aircraft frame. The control pivots survive
@@ -159,7 +162,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const turn = 1 - smooth(1.08, 1.98, t)
     const plant = smooth(0.36, 0.87, t)
     const stepUp = smooth(0.59, 1.14, t)
-    body.visible = t > 0.36
+    body.visible = t > come
     belt.visible = t > 2.39
     lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.64, eye.z), turn)
     lap.rotation.y = turn * Math.PI / 2
@@ -225,7 +228,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       hand.root.quaternion.slerp(first ? rotation : braceRotation, plant)
       elbow.lerp(tmp.set(eye.x + (first ? -0.16 : 0.22), eye.y - 0.39 - 0.22 * release, eye.z + side * (first ? 0.29 : 0.46)), plant)
     }
-    body.visible = t < 2.19
+    body.visible = t < gone
   }
 
   // Cut the coat to the pilot at the controls.

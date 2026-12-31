@@ -44,6 +44,8 @@ import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
 import { onFoot as walkAround } from './player/onfoot'
+import { slide } from './player/slide'
+import { roaming, strayed as offLand } from './roam'
 import { waveAt } from './env/water/seaWaves'
 import type { Swell } from './sim/floats'
 import { chaseView } from './player/chase'
@@ -388,6 +390,7 @@ let mode: Mode = 'home',
   from = 0,
   drag = false
 // ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
+const sunward = new T.Vector3()
 const onFoot = await walkAround({
   scene,
   root: aircraftModel.root,
@@ -423,6 +426,7 @@ const onFoot = await walkAround({
   floats: () => career.model().state.upgrades.includes('floats'),
   skis: () => career.model().state.upgrades.includes('skis'),
   moved: () => aircraftModel.place(p),
+  sun: () => sunward.subVectors(world.weather.sun.position, world.weather.sun.target.position).normalize(),
   snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
   ground: tracks,
   tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
@@ -449,7 +453,7 @@ const onFoot = await walkAround({
   timber: (x, z) => treesNear(x, z, 9) > 0,
   woodWet: () => world.weather.wetness,
 })
-pipeline.setViewModel(onFoot.viewRig)
+pipeline.setViewModel(onFoot.viewRig, onFoot.figure)
 rooms.lightAll(onFoot.viewRig)
 rooms.lightAll(dog.mesh)
 // Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
@@ -756,6 +760,7 @@ function setMode(next: Mode) {
   lag = 0
   mode = next
   modal = ''
+  veil(0)
   keys.clear()
   drag = false
   zoom = 1
@@ -795,7 +800,7 @@ function home() {
   career.resetFlight()
   p.floats &&= career.model().state.upgrades.includes('floats') // another career's airplane may have none
   p.skis &&= career.model().state.upgrades.includes('skis')
-  p.reset()
+  standHome()
   aircraftModel.place(p)
   dog.reset()
   syncLoad()
@@ -803,6 +808,8 @@ function home() {
   practice = false
   from = 0
   setMode('home')
+  landing = { since: performance.now(), lit: landComing() ? Infinity : 0, quiet: 0, drawn: 0, ground: altitude(p.x, p.z) }
+  veil(landing.lit ? 1 : 0)
   title()
   const news = career.news()
   if (strayed) news.push(`N72AK could not be set down where you left it. It is parked at ${strips[0].name}.`)
@@ -810,6 +817,43 @@ function home() {
   if (news.length)
     dialog('notice', 'Spruce Creek Air Service', 'Before you fly',
       news.map((line) => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>').join(''), [['Understood', resume]])
+}
+/** Whether the detailed land about the title's airplane has still to be brought back. */
+const landComing = () => roaming() || offLand(p.x, p.z)
+// The title goes on being drawn until the last of the land about it is in. It stays dark only while the detailed
+// land is another place's, and never for more than ten seconds.
+let landing = { since: 0, lit: 0, quiet: 0, drawn: 0, ground: 0 }
+function arrived(dt: number) {
+  const { render, memory } = renderer.info, drawn = render.triangles + memory.geometries, at = landing, ground = altitude(p.x, p.z)
+  const now = performance.now(), age = now - at.since
+  at.quiet = drawn === at.drawn && !landComing() ? at.quiet + dt : 0
+  at.drawn = drawn
+  // The airplane stands on whatever ground has come.
+  if (Math.abs(ground - at.ground) > 0.002) {
+    at.ground = ground
+    standHome()
+    aircraftModel.place(p)
+  }
+  if (at.lit === Infinity && (!landComing() || age > 10000)) at.lit = now
+  const dark = at.lit === Infinity ? 1 : clamp(1 - (now - at.lit) / 700)
+  veil(dark)
+  return (at.quiet > 3 && !dark) || age > 60000
+}
+/** Stands the airplane at home. A damaged one is let down onto what is left of its legs, and is hurt no further. */
+function standHome() {
+  p.reset()
+  const damage = p.damage = career.damage
+  if (!Damage.damaged(damage)) return
+  p.damage = structuredClone(damage)
+  const moving = () => Math.max(Math.abs(p.vy), Math.abs(p.rollRate), Math.abs(p.pitchRate)) > 0.02
+  for (let i = 0; i < 360 && (i < 30 || moving()); i++) p.tick({ ...neutral, rpm: 0, empty: true })
+  p.damage = damage
+  p.impacts.events.length = 0
+}
+let veiled = 0
+function veil(amount: number) {
+  if (amount !== veiled) canvas.style.opacity = amount ? String(1 - amount) : ''
+  veiled = amount
 }
 function title() {
   visible('resume', !!career.model().state.parked)
@@ -859,6 +903,7 @@ function launch(origin = 0, approach = false, how = start) {
   world.weather.resetAircraft()
   career.resetFlight()
   p.reset(from, practice)
+  if (!approach) resting = { ground: altitude(p.x, p.z), until: performance.now() + 20000 }
   dog.reset()
   syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
@@ -1507,14 +1552,18 @@ function fly(input: Controls) {
       : collision.hits(root.position, root.quaternion)
         ? 'cabin'
         : undefined
-  const struck = strike(), pressing = against.pressing
+  const struck = strike(), pressing = against.pressing || rubbing > 0
+  rubbing = Math.max(0, rubbing - step)
   if (against.stops(!!struck) && struck) {
-    const stop = pressing ? 0.7 : Damage.obstacle(p, struck, p.groundSpeed, p.mass)
+    const stop = pressing ? 0.02 : Damage.obstacle(p, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
     const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
     const lost = kept === undefined ? stop : 1 - kept
     if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
-    if (kept === undefined) Object.assign(p, was)
+    if (kept === undefined) {
+      giveWay(was, strike)
+      rubbing = 0.3
+    }
     p.vx *= 1 - lost
     p.vy *= 1 - lost
     p.vz *= 1 - lost
@@ -1532,6 +1581,41 @@ function fly(input: Controls) {
   }
   tracks.wheels(p, root)
   soil(world.weather, p, p.speed, step)
+}
+let rubbing = 0 // s for which another touch is the same blow going on
+// Up against a trunk or a wall, it loses only its way into it. It goes on falling, swings if the wing is free to, and
+// slides off along the side.
+function giveWay(was: Pick<Plane, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'bank'>, touching: () => Damage.Struck | undefined) {
+  const { x, y, z, heading, pitch, bank } = p, dx = x - was.x, dz = z - was.z
+  const free = (pose: Partial<typeof was>) => {
+    aircraftModel.place(Object.assign(p, pose))
+    return !touching()
+  }
+  const swung = { heading, pitch, bank, y }, square = { heading: was.heading, pitch: was.pitch, bank: was.bank, y }
+  // On its wheels it can be the give of the legs that lifts or lowers it into the tree. Then it keeps its height,
+  // and the legs gather no speed.
+  const held = p.ground ? [{ ...swung, y: was.y }, { ...square, y: was.y }] : []
+  for (const turn of [swung, square, ...held]) {
+    if (!free({ ...turn, x: was.x, z: was.z })) continue
+    const way = slide(dx, dz, (x, z) => free({ x: was.x + x, z: was.z + z }))
+    if (!way) free({ x: was.x, z: was.z })
+    const [sx, sz] = way ?? [0, 0], far = Math.hypot(sx, sz) || 1, along = Math.max(0, (p.vx * sx + p.vz * sz) / far)
+    p.vx = (along * sx) / far
+    p.vz = (along * sz) / far
+    if (held.includes(turn)) p.vy = 0
+    if (turn.heading !== heading) p.yawRate = p.pitchRate = p.rollRate = 0
+    return
+  }
+  p.vx = p.vz = p.yawRate = p.pitchRate = p.rollRate = 0
+  Object.assign(p, was)
+  if (collision.trunk?.(aircraftModel.root.position, aircraftModel.root.quaternion, touching() || 'cabin')) {
+    // No treetop holds an airplane up. It breaks its way down through the boughs, and is let go of at the foot.
+    // Nor does it gather speed upward against what holds it, off legs that are squashed under it.
+    p.vy = clamp(p.vy, -3, 0)
+    p.y = Math.min(was.y, y)
+    if (p.ground) against.settle(false, () => false)
+  } else p.vy = 0 // resting on a roof
+  aircraftModel.place(p)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
 // goes dark and the game returns to the menu. The career has already logged the accident.
@@ -2152,7 +2236,7 @@ function frame(now: number) {
     raf = requestAnimationFrame(frame)
     return
   }
-  frozen = freeze
+  frozen = freeze && (mode !== 'home' || arrived(dt))
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
     if (stageLock?.holdPlane) {
@@ -2459,14 +2543,19 @@ function setDown(s: Snapshot) {
 // The finest ground is worked out again after a reload. Until it is all there, an airplane parked on
 // it is kept standing on whatever has arrived, rather than dropped or thrown by the change.
 let resting: { ground: number; until: number } | undefined
+// Where it stood a frame ago. Finer ground can come in under it at any time, and carries it up or down.
+let footing: { x: number; z: number; ground: number } | undefined
 function rest() {
-  if (!resting || mode !== 'flight') return
-  if (p.groundSpeed > 0.5 || performance.now() > resting.until) return void (resting = undefined)
+  const rise = footing && p.ground && !p.floats ? altitude(footing.x, footing.z) - footing.ground : 0
   const ground = altitude(p.x, p.z)
-  if (Math.abs(ground - resting.ground) > 0.005) {
-    p.place(p.x, p.z, p.heading)
-    resting.ground = ground
-  } else if (!world.ready || world.ready().settled) resting = undefined
+  footing = { x: p.x, z: p.z, ground }
+  if (mode !== 'flight' || p.groundSpeed > 0.5 || (resting && performance.now() > resting.until)) resting = undefined
+  if (resting) {
+    if (Math.abs(ground - resting.ground) > 0.005) {
+      p.place(p.x, p.z, p.heading)
+      resting.ground = ground
+    }
+  } else if (Math.abs(rise) > 0.005) p.y += rise
 }
 function saveField() {
   if (mode === 'home') return
@@ -2670,8 +2759,8 @@ if (!carried.scene) {
   camera.position.set(p.x + 2, p.y + 1.5, p.z + 4)
   await stage('Laying out the land…')
   world.weather.update(camera, aircraftModel.root)
-  aircraftModel.illuminate(camera, world.weather, true, true)
   tapePlayers.update(0, tapeFrame, false) // puts the tapes in
+  aircraftModel.illuminate(camera, world.weather, true, true) // and what has come aboard takes the cabin's light
   // The first of the land is the longest of it, so the shaders are built meanwhile.
   await pipeline.prepare(camera, (done) => {
     world.update(camera, initialFocus)

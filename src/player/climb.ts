@@ -18,16 +18,17 @@ export const climbTime = { out: 2.85, in: 2.6 }
 export const seat: Pose = { p: [...anchors.seat.eye], yaw: 0, pitch: anchors.seat.pitch, roll: 0 }
 
 // `ground` is the ground's height in the aircraft frame below the door, `eye` the standing eye height.
-export function outKeys(start: Pose, ground: number, eye: number): Key[] {
+// `at` is where in it the pilot ends up standing, or crouching under a wing that has come down.
+export function outKeys(start: Pose, ground: number, eye: number, at: readonly [number, number, number] = anchors.outside): Key[] {
   // Move aft of the root sight tube before crossing the sill. The open
   // sash is just under the wing and the rear lift strut runs below the step.
-  const [ox, , oz] = anchors.outside
+  const [ox, , oz] = at, low = Math.min(0.55, ground + eye + 0.36)
   const keys: Key[] = [
     { t: 0, ...start },
     { t: 0.5, p: [0.05, 0.795, -0.07], yaw: 1.15, pitch: -0.3, roll: 0 }, // turn to the opening door
     { t: 0.95, p: [0.24, 0.68, 0.015], yaw: 1.35, pitch: -0.42, roll: 0.06 }, // shift across, legs out
     { t: 1.4, p: [0.52, 0.5, 0.06], yaw: 1.45, pitch: -0.55, roll: -0.05 }, // duck under wing and door
-    { t: 1.8, p: [0.82, 0.55, 0.14], yaw: 1.55, pitch: -0.6, roll: 0.03, cue: 'step' }, // on the step
+    { t: 1.8, p: [0.82, low, 0.14], yaw: 1.55, pitch: -0.6, roll: 0.03, cue: 'step' }, // on the step
     { t: 2.15, p: [1.06, ground + eye - 0.14, 0.32], yaw: 2.5, pitch: -0.35, roll: -0.02, cue: 'land' }, // gravel
     { t: climbTime.out, p: [ox, ground + eye, oz], yaw: 1.5 * Math.PI - 0.2, pitch: -0.08, roll: 0 }, // face it
   ]

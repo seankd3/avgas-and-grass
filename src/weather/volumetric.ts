@@ -41,8 +41,8 @@ const valley = /* glsl */ `
         if(here.b*below<=0.) continue;
         // Rain slants downwind from the part of the deck that dropped it.
         vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
-        float shower=wxShower(wxRank(source,1.+log2(1.+width/300.)));
         // A long step runs through many showers and streaks, and they even out.
+        float shower=wxShower(wxRank(source,1.+log2(1.+width/300.)));
         float streak=textureLod(wxField,source/850.,1.5+log2(1.+t/1500.)).b, seen=inversesqrt(1.+width/220.);
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y);
         float veil=.00064*here.b*(2.5*shower-1.5)*(.35+mix(.5,smoothstep(.32,.68,streak),seen))*ground*(1.-smoothstep(4500.,9600.,t));

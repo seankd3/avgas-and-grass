@@ -1,11 +1,12 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { altitude, bank, noise, random } from '../land'
+import { altitude, bank, ecology as soil, noise, random } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
 import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { trailGap } from '../wildlife/trails'
+import { pool } from './flora/pools'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
@@ -61,7 +62,11 @@ export function sampleStem(
   else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
   tint.multiplyScalar(0.76 + rng() * 0.47)
   const angle = rng() * 6.28
-  return worn ? undefined : { x, y, z, h, w, d: w, width, id, tint, angle }
+  if (worn) return
+  // Nothing alive stands out in a bog pond. A drowned trunk may.
+  const wet = kind !== species.snag && soil(x, z)
+  if (wet && pool(x, z, y, slope, { ...wet, canopy: site.canopy }) > 0.02) return
+  return { x, y, z, h, w, d: w, width, id, tint, angle }
 }
 
 // Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].

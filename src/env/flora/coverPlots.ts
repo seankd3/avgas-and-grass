@@ -227,7 +227,7 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
           const flower = group === plant.fireweed
           const bush = group === plant.dwarf || group === plant.berry
           const h = cushion
-            ? 0.075 + scale * 0.1
+            ? 0.065 + scale * 0.085
             : flower
               ? 0.58 + scale * 0.66
               : inner

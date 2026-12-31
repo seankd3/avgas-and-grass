@@ -624,7 +624,7 @@ export function treeModels() {
 function cushion(id: number) {
   const mound = new Branches(), rng = random(4177 + id), sides = 8
   // The scan of lichen is cold and pale. In the shade it would turn blue. Any warmer than this and snow leaves it bare (crowns.ts).
-  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.66, 0.63, 0.55)
+  const tint = id === tile.moss ? new T.Color(0.46, 0.56, 0.6) : new T.Color(0.6, 0.57, 0.46)
   // Lay the upper half of the scan over it, once for each side, so that its feathered edge
   // goes all round. `out` measures along the surface from the top, so nothing smears.
   const point = (x: number, y: number, z: number, light: number, turn: number, out: number) => {
@@ -636,13 +636,13 @@ function cushion(id: number) {
     mound.flex.push(0.5)
     return mound.flex.length - 1
   }
-  const dome = (rings: [number, number, number][], light: number, turn: number) => {
-    const top = point(0.04 * (rng() - 0.5), 0.97 * light, 0.04 * (rng() - 0.5), light, turn, 0)
+  const dome = (rings: [number, number, number, number][], tall: number, light: number, turn: number) => {
+    const top = point(0.04 * (rng() - 0.5), tall, 0.04 * (rng() - 0.5), light, turn, 0)
     let inner: number[] = []
-    for (const [out, up, along] of rings) {
+    for (const [out, up, along, shade] of rings) {
       const ring = Array.from({ length: sides }, (_, k) => {
         const a = (k + 0.5 * (rng() - 0.5)) * 2 * Math.PI / sides, d = out * (0.82 + 0.34 * rng())
-        return point(d * Math.cos(a), up + 0.12 * (rng() - 0.5), d * Math.sin(a), light, turn, along)
+        return point(d * Math.cos(a), up + 0.12 * (rng() - 0.5), d * Math.sin(a), light * shade, turn, along)
       })
       for (let k = 0; k < sides; k++) {
         const n = (k + 1) % sides
@@ -652,8 +652,10 @@ function cushion(id: number) {
       inner = ring
     }
   }
-  dome([[0.33, 0.74, 0.2], [0.62, -0.02, 0.43]], 1, 0)
-  dome([[0.38, -0.4, 0.3]], 0.66, 2.2)
+  // The ground shader darkens plants toward the foot. A cushion is open to the sky almost down to its
+  // rim, and in its gaps lie more sprigs, so give that light back or it looks like a speckled stone.
+  dome([[0.33, 0.74, 0.2, 1.05], [0.62, -0.02, 0.43, 2]], 0.97, 1, 0)
+  dome([[0.38, -0.4, 0.3, 2.4]], 0.64, 0.95, 2.2)
   for (let k = 0; k < 4; k++) {
     const a = k * 1.8 + rng(), out = new V(Math.cos(a), 0, Math.sin(a)), across = new V(-out.z, 0, out.x).multiplyScalar(0.15 + 0.05 * rng())
     const foot = out.clone().multiplyScalar(0.1 + 0.2 * rng()).setY(0.62), tip = foot.clone().addScaledVector(out, 0.1).setY(1.04 + 0.12 * rng())

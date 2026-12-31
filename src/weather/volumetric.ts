@@ -39,11 +39,12 @@ const valley = /* glsl */ `
         // Rain slants downwind from the part of the deck that dropped it.
         vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
         float shower=wxShower(wxRank(source,1.));
-        float streak=textureLod(wxField,source/850.,1.5).b;
+        // A long step runs through many streaks, and they even out.
+        float streak=textureLod(wxField,source/850.,1.5+log2(1.+t/1500.)).b, seen=inversesqrt(1.+width/220.);
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y);
-        float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
+        float veil=.00064*here.b*(2.5*shower-1.5)*(.35+mix(.5,smoothstep(.32,.68,streak),seen))*ground*(1.-smoothstep(4500.,9600.,t));
         // The air here is already hazed for the weather here. Add what stands ahead beyond it.
-        veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);
+        veil+=max(0.,here.a-wxHaze.x)*shower*(1.+.6*seen*(streak-.5));
         float more=width*below*smoothstep(50.,360.,t)*veil;
         // It stands behind the air between, and thick air here hides it.
         opacity+=exp(-tau-wxHaze.x*(t-span.x))*(1.-exp(-more));

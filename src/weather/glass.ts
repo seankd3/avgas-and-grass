@@ -172,7 +172,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
         vec2 sill=min(pane,1.-pane);
         float border=min(sill.x,sill.y);
         float edge=border+.21*(coarse.b-.5)+.085*(fine.b-.5);
-        vec3 tint=mix(vec3(.74,.85,.9),vec3(.98),fine.a);
+        vec3 tint=mix(vec3(.85,.88,.9),vec3(.97),fine.a);
         float crust=0., liquid=0.;
         if(wet.z>.001){
           // Frost fans out from the seals. Neighbouring patches lean in
@@ -253,7 +253,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
               // Thin threads that part and join on their way back, each breaking up along its length.
               vec2 fork=run*vec2(2.3,1.7)+vec2(.37,.11)+.06*(streams-.5);
               float thread=abs(texture2D(grain,fork).b-.57), beaded=smoothstep(.3,.62,texture2D(grain,run*vec2(.9,5.)+.61).b);
-              rivulet=max(rivulet,ram*strength*beaded*(1.-smoothstep(.004,.012+.022*strength,thread)));
+              rivulet=max(rivulet,ram*strength*beaded*(1.-smoothstep(.0,.014+.024*strength,thread))*.75);
             }
           }
           if(wet.y>.001){
@@ -266,7 +266,7 @@ export function windshield(field: T.Texture, weather: Atmosphere, incident = new
           }
           float wake=.36*moving.z+.25*rivulet;
           if(bead>0. || wake>0.){
-            float meniscus=.06+.74*smoothstep(-.002,.006+.5*width,streams-.61);
+            float meniscus=mix(.06,.42,ram)+mix(.74,.5,ram)*smoothstep(-.002,.006+.5*width,streams-.61);
             float light=mix(meniscus,drops.y>moving.y ? drops.x : moving.x,smoothstep(0.,.2,bead));
             float skyOpen=smoothstep(-.1,.18,normalize(world-cameraPosition).y);
             vec3 reflection=mix(vec3(.8,.87,.84),vec3(.95,.98,1.),min(light,1.))*light*mix(.82,1.,skyOpen);

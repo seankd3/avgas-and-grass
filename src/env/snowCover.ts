@@ -187,7 +187,8 @@ const loadOnto = /* glsl */ `
       vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*mat3(wxMudFrame);
       vec2 st=at.xz+vec2(.31,.57)*at.y;
       float lump=.6*textureLod(wxField,st*.61,0.).b+.4*textureLod(wxField,st*3.3,0.).b;
-      wxPowder=snowCap(wxUp.y,wxLoad,.5+1.5*(lump-.5));
+      // Smooth paint sheds what lies steep, however much falls.
+      wxPowder=snowCap(wxUp.y,min(wxLoad,.045),.5+1.5*(lump-.5));
       if(wxPowder>0.) wxPowder*=1.-wxRoofed(cameraPosition+wxRay);
       // Thin at its edges, where the paint shows through, and duller there than in the middle.
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.9)*(.86+.28*lump),wxPowder);

@@ -12,7 +12,7 @@ import { splashes } from './splashes'
 export function precipitation(scene: T.Scene, weather: Atmosphere) {
   // Two drops in five fill a small box close round the eye. The rest are spread through a wide one,
   // each standing for a handful, so the fall thickens with distance until the fog takes over.
-  const count = 64000,
+  const count = 80000,
     size = 90
   const rng = random(481)
   const geometry = new T.InstancedBufferGeometry()
@@ -80,7 +80,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         vec3 motion=mat3(viewMatrix)*(relative+drift);
         // What a sixtieth of a second smears.
         vec2 trail=(motion.xy-motion.z*eye.xy/eye.z)*mix(.016,.012,frozen)*(.75+.5*own.y);
-        float width=scale*mix(.0024,.0085,frozen)*(far ? 2.2 : 1.);
+        float width=scale*mix(.003,.0125,frozen)*(far ? 3.2 : 1.);
         float reach=length(trail)*.5;
         // A drop smeared along a long path covers each point for less of the
         // exposure, so fast streaks thin out instead of drawing bright lines.
@@ -88,7 +88,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         // Never thinner than a pixel, which would flicker. What is lost in width comes off the strength.
         float pixel=-eye.z*(invRes.y<.5 ? invRes.y : .001)/projectionMatrix[1][1];
         float drawn=max(width,1.2*pixel);
-        opacity*=smear*pow(width/drawn,.7);
+        opacity*=smear*sqrt(width/drawn);
         // Showers hang in sheets that travel with the wind.
         float sheet=sin(6.2832*(2.*seed.x+seed.y+.35*sin(18.85*seed.z)));
         if(far) opacity*=1.+.45*sheet;
@@ -97,7 +97,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         float up=smoothstep(-.05,.65,p.y/r);
         vec3 fog=light*air;
         fog=mix(fog,vec3(dot(fog,vec3(.3,.55,.15))),.6);
-        shade=(fog+flash*vec3(.36,.41,.5))*mix(1.5,mix(1.14,.66,up)*(.88+.24*own.z),frozen);
+        shade=(fog+flash*vec3(.36,.41,.5))*mix(2.3,mix(1.45,.5,up)*(.88+.24*own.z),frozen);
         vec2 along=normalize(trail+vec2(.00001,0.));
         eye.xy+=along*position.y*(reach+drawn)+vec2(-along.y,along.x)*position.x*drawn;
         xy=position.xy;
@@ -121,7 +121,7 @@ export function precipitation(scene: T.Scene, weather: Atmosphere) {
         vec2 n=xy/max(r,.001), two=vec2(n.x*n.x-n.y*n.y,2.*n.x*n.y);
         float rim=.72+dot(lumps.xy,two)+dot(lumps.zw,vec2(n.x*two.x-n.y*two.y,n.x*two.y+n.y*two.x));
         float clump=1.-smoothstep(rim*(.3+1.4*abs(lumps.x)),rim,r);
-        gl_FragColor=vec4(shade,opacity*mix(.55*line,.95*clump,frozen));
+        gl_FragColor=vec4(shade,opacity*mix(.8*line,.95*clump,frozen));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

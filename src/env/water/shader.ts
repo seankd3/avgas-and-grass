@@ -880,6 +880,9 @@ export const fragmentShader = /* glsl */ `
     float opacity = smoothstep(.0,edge,depth+min(1.,depth/.068)*ripple);
     if(creek>0.) opacity = mix(opacity,creekCoverage(depth-(depth<.12+depthPixel ? creekBars(p,pDx,pDy) : 0.),depthPixel),creek);
     opacity *= shoreFade(dist,min(depth,max(0.,channel.z)));
+    // Far off the ground wears the whole lake, right up to its shore (farWater.ts). These
+    // coarse cells would only lay a slab of another shine over the middle of it.
+    opacity *= 1.-lake*smoothstep(700.,1500.,dist)*(1.-smoothstep(9000.,12000.,dist));
     return vec4(water,opacity);
   }
 

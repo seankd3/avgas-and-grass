@@ -217,10 +217,10 @@ export function lampPools(afterDark: T.IUniform<number>) {
         lit*=power/(.16+gap)*(1.-smoothstep(.45,1.,length(way.xz)/reachM));
         if(lit<=0.) discard;
         vec3 side;
-        // The edge of a shadow softens with the size of the light.
-        float met=standingAlong(here,toLamp,side);
-        vec3 across=normalize(vec3(toLamp.z,.001,-toLamp.x))*.09;
-        float open=step(far,met)+step(far,standingAlong(here,normalize(way+across*far),side))+step(far,standingAlong(here,normalize(way-across*far),side));
+        // The edge of a shadow softens with the size of the light: a hand for a bulb, a yard for a window.
+        vec3 across=normalize(vec3(toLamp.z,.001,-toLamp.x))*(dot(aim.xyz,aim.xyz)>.01 ? .45 : .12);
+        float open=0., grain=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5;
+        for(int i=-2;i<=2;i++) open+=.2*step(far,standingAlong(here,normalize(way+across*(float(i)+grain)*.4),side));
         vec3 sky=vec3(1e-4);
         #if NUM_HEMI_LIGHTS > 0
           sky+=hemisphereLights[0].skyColor;
@@ -228,7 +228,7 @@ export function lampPools(afterDark: T.IUniform<number>) {
         #if NUM_DIR_LIGHTS > 0
           sky+=.6*directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y);
         #endif
-        vec3 lamp=${bulb}*3.*PI*lit*(.12+.88*open/3.);
+        vec3 lamp=${bulb}*3.*PI*lit*(.12+.88*open);
         gl_FragColor=vec4(afterDark*lamp/sky,0.);
       }`,
   })

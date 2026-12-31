@@ -2400,6 +2400,7 @@ function frame(now: number) {
     wildlifeEnv.dog = undefined
   }
   wildlifeEnv.sun = world.weather.clock.sun.y
+  wildlifeEnv.snow = world.weather.conditions.snow
   wildlifeEnv.day = career.time().minutes / 1440
   if (mode === 'walk') ways.update(freeze ? 0 : dt, onFoot.feet())
   wildlife.update(

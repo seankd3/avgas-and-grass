@@ -44,13 +44,13 @@ const skinning = /* glsl */ `
   }
 `
 
-function pelt(herd: T.IUniform, unit: number, grain: T.Texture) {
+function pelt(herd: T.IUniform, unit: number, grain: T.Texture, snow: T.IUniform) {
   const material = new T.MeshPhongMaterial({ side: T.DoubleSide })
   temporalSurface(material, { reactive: 1 })
   material.customProgramCacheKey = () => 'pelt'
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { herd, peltNoise: { value: grain }, unit: { value: unit } })
-    const varyings = 'varying vec3 localCoat; varying vec4 coatColor; varying vec3 coatFinish;\n'
+    Object.assign(shader.uniforms, { herd, peltNoise: { value: grain }, unit: { value: unit }, snow })
+    const varyings = 'varying vec3 localCoat, coatOut; varying vec4 coatColor; varying vec3 coatFinish;\n'
     shader.vertexShader = varyings + 'attribute vec4 pelt; uniform float unit;\n' + skinning + shader.vertexShader
       .replace('#include <beginnormal_vertex>', `
         stand();
@@ -59,21 +59,36 @@ function pelt(herd: T.IUniform, unit: number, grain: T.Texture) {
       .replace('#include <begin_vertex>', `
         vec3 transformed = placed(position);
         localCoat = position / unit;
+        coatOut = normal;
         coatColor = vec4(pelt.rgb * pelt.rgb * traits.z * vec3(1. + .16 * traits.y, 1., 1. - .2 * traits.y), pelt.a);
         coatFinish = vec3(surface.x, traits.w * (1. - smoothstep(.25, .8, localCoat.y)), surface.y);
       `)
-    shader.fragmentShader = varyings + 'uniform sampler2D peltNoise;\n' + shader.fragmentShader
+    shader.fragmentShader = varyings + 'uniform sampler2D peltNoise; uniform float snow;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
-        // Comb the fine grain along the lay of the coat, in the animal's own space so that it moves with it.
+        // Comb the fine grain along the lay of the coat, down and back, in the animal's own space so that it moves
+        // with it. Look at the hairs from the side, from above and end on, and take whichever faces this bit of
+        // skin, so that none is ever drawn out into a long line.
+        const mat2 lie = mat2(.79,-.61,.61,.79);
+        vec3 hair = vec3(localCoat.x, localCoat.yz*lie), facing = vec3(coatOut.x, coatOut.yz*lie);
+        facing = pow(abs(facing), vec3(5.));
+        facing /= facing.x+facing.y+facing.z+1.e-4;
         vec2 st = localCoat.xy + localCoat.z * vec2(-.69,.48);
         float clump = texture2D(peltNoise, st * .083).r;
-        vec2 lay = vec2(localCoat.x + localCoat.y*.74 - localCoat.z*.57, localCoat.y + localCoat.z);
-        float strand = texture2D(peltNoise, (lay+clump*.014)*vec2(3.25,.21)).r;
+        const vec2 comb = vec2(3.1,.42);
+        float part = clump*.008;
+        float strand = facing.x*texture2D(peltNoise, vec2(hair.y+part,hair.z)*comb).r
+          + facing.y*texture2D(peltNoise, vec2(hair.x+part,hair.z)*comb).r
+          + facing.z*texture2D(peltNoise, vec2(hair.x+part,hair.y)*comb*vec2(1.,2.)).r;
         float fuzz = texture2D(peltNoise, st*3.6).r;
         float keratin = smoothstep(.05,.28,coatFinish.x);
         float damp = coatFinish.y * (1.-keratin);
         float fleck = (.48 + .72*strand + .32*fuzz) * (.88 + .24*clump);
         diffuseColor.rgb *= coatColor.rgb * mix(fleck, .89+.22*fuzz, keratin) * (1.-.55*damp);
+        // Its coat keeps its warmth in so well that snow lies on it: along the back, on the neck and the brow, and
+        // between the hairs lower down. Horn and hoof carry only a dusting.
+        float upward = inverseTransformDirection(normalize(vNormal),viewMatrix).y;
+        float lying = snow * smoothstep(.95-.75*snow, 1.15-.3*snow, upward + .55*(clump-.5) + .5*(strand-.5) + .25*(fuzz-.5)) * (1.-.6*keratin) * (1.-damp);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.8,.84,.9), .93*lying);
       `)
       .replace('#include <normal_fragment_begin>', `
         #include <normal_fragment_begin>
@@ -175,11 +190,11 @@ function footing(herd: T.IUniform, species: Mammal) {
 
 type Level = { mesh: T.InstancedMesh; who: T.InstancedBufferAttribute }
 export function crowd(parent: T.Object3D) {
-  const grain = grainTexture(), kinds = new Map<Mammal, ReturnType<typeof kind>>()
+  const snow = { value: 0 }, grain = grainTexture(), kinds = new Map<Mammal, ReturnType<typeof kind>>()
   function kind(species: Mammal) {
     const { frame, forms } = designs[species], bones = new Float32Array(width * most * 4), texture = new T.DataTexture(bones, width, most, T.RGBAFormat, T.FloatType)
     texture.needsUpdate = true
-    const herd = { value: texture }, material = pelt(herd, frame.unit, grain), shadow = silhouette(herd), levels: (Level | undefined)[] = []
+    const herd = { value: texture }, material = pelt(herd, frame.unit, grain, snow), shadow = silhouette(herd), levels: (Level | undefined)[] = []
     const instanced = (g: T.BufferGeometry, m: T.Material): Level => {
       const mesh = new T.InstancedMesh(g, m, most), who = new T.InstancedBufferAttribute(new Float32Array(most * 2), 2).setUsage(T.DynamicDrawUsage)
       g.setAttribute('who', who)
@@ -298,7 +313,11 @@ export function crowd(parent: T.Object3D) {
       if (!kinds.has(species)) kinds.set(species, kind(species))
       kinds.get(species)!.add(level, mesh)
     },
-    begin() { for (const k of kinds.values()) k.begin() },
+    /** `lying` is how much snow lies on their backs, 0 to 1. */
+    begin(lying = 0) {
+      snow.value = lying
+      for (const k of kinds.values()) k.begin()
+    },
     draw(a: Animal, ...rest: [how: Carriage, matrix: T.Matrix4, time: number, level: number, hair: number, wet: number]) { kinds.get(a.brain.species as Mammal)?.draw(a, ...rest) },
     keep(a: Animal, ...rest: [x: number, y: number, z: number, level: number, hair: number]) { return kinds.get(a.brain.species as Mammal)?.keep(a, ...rest) ?? false },
     finish() { for (const k of kinds.values()) k.finish() },

@@ -11,6 +11,7 @@ import { grass } from '../fx/brush'
 import { rotation } from '../fx/engine'
 import { propeller } from '../sim/gear'
 import { weather } from '../env/weather'
+import { snowedOn } from '../player/models'
 
 it('binds each streamed surface material once and stops listening when the world is released', () => {
   const scene = new T.Scene()
@@ -99,6 +100,21 @@ function compile(material: T.Material, source: { vertexShader: string; fragmentS
   material.onBeforeCompile(shader, {} as T.WebGLRenderer)
   return shader
 }
+
+it('lets snow lie on kit only while it is out on the ground, wherever it was first drawn', () => {
+  const scene = new T.Scene(), { system } = weather(scene, new T.Texture())
+  const airplane = new T.Group(), ground = new T.Group()
+  airplane.userData.aircraft = true
+  scene.add(airplane, ground)
+  system.update(new T.PerspectiveCamera())
+  for (const first of [airplane, ground]) {
+    const open = { value: 1 }, paint = snowedOn(new T.MeshStandardMaterial(), open)
+    first.add(new T.Mesh(new T.PlaneGeometry(), paint))
+    const shader = compile(paint, T.ShaderLib.standard)
+    expect(shader.uniforms.inTheOpen).toBe(open)
+    expect(shader.fragmentShader).toMatch(/&& \(inTheOpen>\.5\)\)\{\s*vec4 cap=wxCap/)
+  }
+})
 
 it('keeps the wind and spinning disc inside the fog when effects restart on retained meshes', () => {
   const scene = new T.Scene()

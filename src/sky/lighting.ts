@@ -3,6 +3,7 @@ import { blend, clamp, smooth } from '../land'
 import type { SkyClock } from './clock'
 import { skyRadiance, sunlight } from './scattering'
 import { environment } from './environment'
+import { Below } from './below'
 
 // Display key relative to the original meter (a sunlit 18% card reads about
 // 130 in 8-bit sRGB at clear 14:00 when the key is 0.86), and the share of a deck's or fog's loss
@@ -17,11 +18,10 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
   const direction = new T.Vector3(), ground = new T.Color()
   // The sky's light is blue already. Bend it only a little further, or woods in shade turn navy.
   const blue = new T.Color(0.67, 0.75, 0.86), grey = new T.Color(0.73, 0.79, 0.84)
-  const soil = new T.Color(0.51, 0.36, 0.24), wet = new T.Color(0.18, 0.16, 0.13)
   const moonlight = new T.Color(0.47, 0.68, 1)
   // What lights the air and what lights the things standing in it.
   const light = new T.Color(), fill = new T.Color(), gain = { value: 1 }
-  const albedo = new T.Color(), incident = new T.Color()
+  const below = new Below(), incident = new T.Color()
   const uniforms = {
     skyView: { value: sky.map },
     solar: { value: new T.Vector3() },
@@ -130,9 +130,9 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // A deck lights from the whole dome, so the sill and footwell keep a
     // readable fill once the sun is gone.
     hemi.intensity = blend(1.25, 1.36 + 0.32 * snow, cloud)
-    // The ground returns the sun and sky that reach it. Bright sun on gravel
-    // lifts the yellow underside; a low, clouded or set sun leaves it and the
-    // wing shadow cool. Down-facing surfaces receive the hemisphere's ground
+    // The ground returns the sun and sky that reach it, in its own colour. Bright sun on gravel
+    // or snow lifts the yellow underside; dark water, or a low, clouded or set sun, leaves it and
+    // the wing shadow cool. Down-facing surfaces receive the hemisphere's ground
     // term plus the probe's lower half, which is this same colour at 0.44.
     const exposure = gain.value * transmission
     const beam = sun.intensity * Math.max(0, solar.y), zenith = Math.PI * 0.36 * exposure
@@ -141,8 +141,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
       beam * sun.color.g + hemi.intensity * hemi.color.g + zenith * sky.diffuse.g,
       beam * sun.color.b + hemi.intensity * hemi.color.b + zenith * sky.diffuse.b,
     )
-    albedo.copy(soil).lerp(wet, wetness).lerp(grey, snow * 0.8).multiplyScalar(0.52)
-    hemi.groundColor.copy(incident).multiply(albedo)
+    hemi.groundColor.copy(incident).multiply(below.update(camera.position, wetness, snow, dt))
       .multiplyScalar(1 / (hemi.intensity + Math.PI * 0.36 * 0.44))
     ground.copy(hemi.groundColor).multiplyScalar(0.44 / exposure)
     probe.update(clock.time, clock.sun, cloud, ground, exposure)

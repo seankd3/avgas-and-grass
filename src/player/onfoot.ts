@@ -23,7 +23,7 @@ import * as H from './health'
 import * as S from './survival'
 import { breath } from './breath'
 import { aimAssist, lookForward, shotDirection, pitchLimit, StickLook, mouse, zoomScale, type AimPoint } from './look'
-import { firewood, itemModel, materials, modelOffset, shellModel, tarp as tarpModel } from './models'
+import { firewood, itemModel, materials, modelOffset, shellModel, snowedOn, tarp as tarpModel } from './models'
 import { oneShots } from './oneshots'
 import { moorings } from './moorings'
 import { fires, type Air, type FireView, type SavedFire } from './fires'
@@ -370,11 +370,13 @@ export async function onFoot(d: Deps) {
     mesh.add(model)
     // Each placed item gets its own copy of its materials so it can glow when looked at.
     const copies = new Map<T.Material, T.MeshStandardMaterial>()
+    // Snow lies on it while it is out on the ground, not in the hands or aboard.
+    const open = { get value() { return item.place === 'world' ? 1 : 0 } }
     mesh.traverse((o) => {
       const m = o as T.Mesh
       if (!m.isMesh) return
       const src = m.material as T.MeshStandardMaterial
-      if (!copies.has(src)) copies.set(src, src.clone())
+      if (!copies.has(src)) copies.set(src, snowedOn(src.clone(), open))
       m.material = copies.get(src)!
       m.castShadow = m.receiveShadow = true
     })

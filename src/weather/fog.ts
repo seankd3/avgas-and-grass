@@ -72,9 +72,11 @@ const sharedUniforms = /* glsl */ `
     return smoothstep(.0,.09,wxSun.y)*(1.-smoothstep(.15,.36,wxSun.y))*(1.-wxHaze.w);
   }
   vec3 wxAirColor(float sunward){
-    vec3 warm=vec3(.15,.118,.08)+vec3(.60,.37,.18)*wxGrazing();
-    // Water droplets scatter every wavelength alike. Only clear air is blue.
-    return wxAir*mix(vec3(.75,.88,1.08),vec3(.955,.98,1.005),wxHaze.w)+warm*sunward;
+    // Under a deck or in falling snow the way to the sun is only a little paler, and grey.
+    vec3 warm=mix(vec3(.15,.118,.08)+vec3(.60,.37,.18)*wxGrazing(),vec3(.06),max(wxHaze.w,wxSnow));
+    // Water droplets and flakes scatter every wavelength alike. Only clear air is blue.
+    vec3 grey=mix(vec3(.955,.98,1.005),vec3(1.,.977,.99),wxSnow);
+    return wxAir*mix(vec3(.75,.88,1.08),grey,wxHaze.w)+warm*sunward;
   }
   // Exact overflow-free integral of exp(-y/scaleH) along a monotonic leg [ya, yb] >= 0.
   float wxExpLeg(float ya,float yb,float len,float scaleH){
@@ -198,7 +200,6 @@ export const airSurface = /* glsl */ `
     if(wxSnow>0. && lowLen>0.){
       vec3 at=eye+d*(low.x+68.*(1.-exp(-lowLen/136.)));
       float flurry=textureLod(wxVolume,at*vec3(.0016,.0038,.0016),1.65).r-.54;
-      haze*=1.+wxSnow*(.36*flurry+.075*d.y);
       tau*=1.+wxSnow*.42*flurry;
     }
     float lowTrans=exp(-tau);
@@ -298,6 +299,12 @@ export const air = /* glsl */ `
     float width=min(clamp(.16*wxRim()/max(.12,abs(d.y)),12.,140.),20.+.1*span.x);
     float start=span.x;
     float stop=min(span.y,limit);
+    // From inside there are no lit and shaded sides to see. The same grey comes from everywhere,
+    // most of all where snow is falling.
+    vec3 around=wxAirColor(sunward);
+    vec4 over=wxHere(cameraPosition.xz);
+    float up=cameraPosition.y-over.r;
+    float within=mix(.6,.97,wxSnow)*wxSheetWeight(over.g)*smoothstep(-20.,60.,min(up,wxDepthOver(over.r)-up));
     for(int i=0;i<22 && start<stop;i++){
       float end=min(stop,start+width);
       width*=1.17+.24*smoothstep(500.,1800.,start-span.x);
@@ -328,7 +335,7 @@ export const air = /* glsl */ `
       float light=clamp(.4+.08*top+1.4*(relief-shade)+.24*swell+.28*curl+.45*cell+.17*sunward,0.,1.);
       vec3 baseCol=mix(wxAir*vec3(.42,.46,.52),vec3(.27,.34,.44),top);
       vec3 litCol=mix(wxAir*1.38,vec3(.97,.95,.93),top);
-      vec3 color=mix(baseCol,litCol,light);
+      vec3 color=mix(mix(baseCol,litCol,light),around,within);
       // Rain ahead that is not falling here stands as a dark bank in lighter air. Its far end
       // dissolves with the ridges instead of stopping at the march range.
       float ahead=1.-wxDeck.w;
@@ -369,12 +376,12 @@ export const air = /* glsl */ `
     return vec4(lit*wxFill,sheet.a*broken.a);
   }
 
-  void wxApplySnow(vec3 eye,vec3 d,vec2 low,inout vec3 haze,inout float tau){
+  void wxApplySnow(vec3 eye,vec3 d,vec2 low,inout float tau){
     float lowLen=low.y-low.x;
     if(wxSnow>0. && lowLen>0.){
       vec3 at=eye+d*(low.x+68.*(1.-exp(-lowLen/136.)));
+      // A thicker flurry hides more. It is lit from all sides, so it is no brighter.
       float flurry=billows(at*vec3(.0016,.0038,.0016),.65)-.54;
-      haze*=1.+wxSnow*(.36*flurry+.075*d.y);
       tau*=1.+wxSnow*.42*flurry;
     }
   }
@@ -400,7 +407,7 @@ export const air = /* glsl */ `
     #endif
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);
-    wxApplySnow(eye,d,low,haze,tau);
+    wxApplySnow(eye,d,low,tau);
     float lowTrans=exp(-tau);
     float trans=aerial*cloud.a*lowTrans;
     return vec4(surface*trans+wxLight*mix(haze,scatter,lowTrans),trans);

@@ -166,6 +166,7 @@ const beam = '(4.4/12.566)'
 export const bows = /* glsl */ `
   ${table}
   uniform vec3 disc;
+  uniform float wxSolar;
   vec3 wxBow(vec3 d,vec2 span){
     float x=opticAngle(d,-wxSun);
     // Nothing is drawn inside the bow that the falling rain does not already show.
@@ -189,16 +190,24 @@ export const bows = /* glsl */ `
   }
   // Sunlit cloud below: faint rings about the place the airplane's own shadow falls, and a wide pale
   // bow. Only a thick bank of even drops shows them, and only while its top is close.
+  // They need the sun itself: an eye clear of the cloud's top, and no snow in the air, which is ice.
+  float wxBowSeen(float over,float snow,float sunY,float solar,float through,float far){
+    return smoothstep(15.,110.,over)*(1.-smoothstep(0.,.08,snow))*smoothstep(.03,.12,sunY)*smoothstep(.1,.5,solar)
+      *smoothstep(.2,.03,through)*(1.-smoothstep(500.,2200.,far));
+  }
   vec3 wxCloudBow(vec3 d,float through,float far){
-    float above=smoothstep(0.,90.,cameraPosition.y-wxDeck.x-.6*wxDeck.y)*smoothstep(.03,.12,wxSun.y);
-    above*=smoothstep(.2,.03,through)*(1.-smoothstep(500.,2200.,far));
-    if(above<=0. || d.y>=0.) return vec3(1.);
+    if(d.y>=0. || wxSnow>=.08) return vec3(1.);
+    float base=wxHere(cameraPosition.xz).r;
+    float above=wxBowSeen(cameraPosition.y-base-wxDepthOver(base),wxSnow,wxSun.y,wxSolar,through,far);
+    if(above<=0.) return vec3(1.);
     float x=opticAngle(d,-wxSun);
     if(x>62.) return vec3(1.);
+    // Cloud in the shadow of a mountain sends nothing back.
+    above*=wxLand(cameraPosition+far*d);
     vec3 rings=${read('glory')}, bow=${read('mist')};
     // The bow fades out below eye level, or it would end in a level line there.
     above*=smoothstep(0.,.12,-d.y);
-    return 1.+above*(.11*(rings-.16)*(1.-smoothstep(4.,9.,x))+.05*bow*smoothstep(20.,34.,x));
+    return 1.+above*(.18*(rings-.16)*(1.-smoothstep(4.,9.,x))+.05*bow*smoothstep(20.,34.,x));
   }
 `
 

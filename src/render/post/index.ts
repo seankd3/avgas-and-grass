@@ -108,6 +108,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
       shadeRecovery: { value: 0 },
+      dark: { value: 0 },
       // Read by three.js itself unless the picture goes to the upscaler.
       toneMappingExposure: { value: 1 },
       wxSnow: { value: 0 },
@@ -172,6 +173,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
     }
     const solar = clouds?.solarElevation
     finish.uniforms.shadeRecovery.value = Math.max(shadeLift(intensity, direction.y, solar), clouds ? deckRecovery(clouds, camera.position.y) : 0)
+    finish.uniforms.dark.value = 1 - T.MathUtils.smoothstep(solar ?? 1, -.16, .02)
     sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
     const facing = -sunUV.z
     if (cockpit && facing > 0) {

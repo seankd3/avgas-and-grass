@@ -487,8 +487,8 @@ float night=afterDark;
     #ifdef USE_COLOR
       light+=floor(vColor.r*255.+.5);
     #endif
-    vec2 tip=fract(sin(vec2(light,light+4.7))*vec2(437.58,227.13))-.5, lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.11).ra-.5;
-    tip=coat==${f.glass} ? .02*lay : .016*tip+.010*lay;
+    vec2 tip=fract(sin(vec2(light,light+4.7))*vec2(437.58,227.13))-.5, lay=texture2D(wear,vec2(pos.x+pos.z,pos.y)*.045).ra-.5;
+    tip=coat==${f.glass} ? .02*lay : .016*tip+.012*lay;
     r=normalize(r+vec3(tip.x,tip.y,-tip.x));
     float fresnel=pow(1.-abs(dot(ray,face)),4.);
     vec3 sky=mirrored(pos,r);

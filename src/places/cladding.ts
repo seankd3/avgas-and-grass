@@ -63,6 +63,33 @@ export function hangarWall(
   })
 }
 
+/** The tin of the hangar wall carried on up to the roof, behind a strip of flashing at the joint. */
+export function hangarGable(shell: Yard, x: number, y: number, z: number, side: number, span: number, rise: number) {
+  const rng = random(Math.round(x * 171 + z * 13)), count = Math.round(span / 0.78), width = span / count
+  const high = (u: number) => rise * Math.max(0, 1 - Math.abs(2 * u / span))
+  shell.place(x, y, z, side * Math.PI / 2, p => {
+    for (let i = 0; i < count; i++) {
+      const u = (i + 0.5) * width - span / 2, start = 1 + Math.floor(rng() * 4) * 7
+      const color = [0xbc5237, 0xba4c32, 0xc05940, 0xb34932, 0xc15c42][Math.floor(rng() * 5)]
+      // The front is pressed like the wall. The back is seen only from inside the bay.
+      for (const face of [0, 1]) {
+        const skin = new T.PlaneGeometry(width, 1, face ? 2 : 28), { position, uv } = skin.attributes
+        for (let j = 0; j < position.count; j++) {
+          const h = (position.getY(j) + 0.5) * high(u + position.getX(j))
+          position.setXYZ(j, position.getX(j), h, face ? -0.05 : 0.007 * (1 - Math.cos(uv.getX(j) * 14 * Math.PI)))
+          uv.setY(j, h / 6.48)
+        }
+        if (face) skin.setIndex([...skin.index!.array].reverse())
+        skin.computeVertexNormals()
+        sheetUV(skin, start)
+        p.shape(color, skin, u, 0, 0, f.tin)
+      }
+    }
+    p.box(0x8d3b29, 0, 0.02, 0.022, span + 0.2, 0.17, 0.03, f.paint)
+    p.box(0x6f3022, 0, -0.07, 0.034, span + 0.2, 0.02, 0.036, f.rust)
+  })
+}
+
 // Bypass track with a weather hood, end stops and paired roller straps.
 // Local +X faces the apron. Keep the moving hardware outside the opening.
 export function slidingGear(p: Parts, side: number) {

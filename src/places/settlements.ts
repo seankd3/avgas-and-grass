@@ -2,7 +2,8 @@ import * as T from 'three'
 import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
-import { cabin, drums, leanTo, sign, type Flue } from './buildings'
+import { churn, lay } from './airfield'
+import { cabin, drums, lampPost, leanTo, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { plankWalls } from './cladding'
 import { block, loft, plate, stone, vessel, type Spot } from './loft'
@@ -45,6 +46,10 @@ function walk(y: Yard, x: number, z: number, length: number, along: boolean) {
 
 export function village(shell: Yard, near: Yard, smoke: Flue[]) {
   const look = (kind: string, seed: number) => ({ ...lookOf({ kind, seed: 40503 * seed }, 'interior'), sign: true })
+  // Ground beside the walk and about each door is trodden to dirt, and a lane runs along the store fronts.
+  const dirt = [0.16, 0.13, 0.095] as const
+  lay(shell, [{ x: -40, z: -108 }, { x: -40.4, z: 0 }, { x: -40, z: 108 }], 6, 0.72, dirt)
+  lay(shell, [{ x: -24, z: -82 }, { x: -24.6, z: -30 }, { x: -24, z: 20 }, { x: -24.4, z: 68 }], 7.5, 0.8)
   for (let i = 0; i < 10; i++) {
     const z = i * 21 - 97,
       x = -51 + (i % 3), own = look('house', i + 1)
@@ -64,6 +69,8 @@ export function village(shell: Yard, near: Yard, smoke: Flue[]) {
     )
     const entry = x + (6 + (i % 3)) / 2 + 1.74 + 0.8
     walk(near, (entry - 40.83) / 2, z, -40.83 - entry, false)
+    lay(shell, [{ x: x + 1, z }, { x: -41, z }], 13, 0.74, dirt)
+    lay(shell, [{ x: entry - 1, z: z + 1 }, { x: x + 4.4, z: z + 5.6 }, { x: x - 1, z: z + 6.6 }, { x: x - 5, z: z + 3 }], 1.3, 0.75)
     const v = z + 2.15
     near.rod(cream, [x + 4.77, 0, v], [x + 4.77, 0.434, v], 0.135, 0.17, 12)
     near.rod(0x395678, [x + 4.77, 0.434, v], [x + 4.77, 0.471, v], 0.18)
@@ -132,8 +139,9 @@ function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number,
     return [x + (r + rough) * Math.cos(t), -0.5 + (h + 0.5) * v + (j < up ? 0 : 0.2 * Math.sin(3 * t + turn)), z + (r + rough) * Math.sin(t)]
   }))
   shell.shape(color, loft(rings), 0, 0, 0, f.spoil)
-  for (let i = 0; i < 90; i++) {
-    const t = rng() * 2 * Math.PI, low = rng() ** 2.2, size = (0.12 + 0.55 * rng() ** 3) * (1.15 - 0.6 * low), r = foot * swell(t) * (1.04 - 0.75 * low) + (rng() - 0.3) * 0.7 * (1 - low)
+  for (let i = 0; i < 260; i++) {
+    // Most lie about the foot. Smaller ones have lodged all the way up.
+    const t = rng() * 2 * Math.PI, low = i < 110 ? rng() ** 2.2 : rng() ** 0.8, size = (i < 110 ? 0.12 + 0.55 * rng() ** 3 : 0.07 + 0.2 * rng() ** 2) * (1.15 - 0.6 * low), r = foot * swell(t) * (1.04 - 0.75 * low) + (rng() - 0.3) * 0.7 * (1 - low)
     const rock = (size > 0.3 ? shell : near).shape(new T.Color(color).multiplyScalar(0.72 + 0.4 * rng()).getHex(), stone(rng),
       x + r * Math.cos(t), Math.max(0.02, (1 - r / (foot * swell(t))) * h * 1.04) + size * 0.12, z + r * Math.sin(t), f.rock)
     rock.scale.set(size, size * (0.55 + 0.4 * rng()), size * (0.7 + 0.5 * rng()))
@@ -146,6 +154,15 @@ function spoil(shell: Yard, near: Yard, rng: () => number, x: number, z: number,
 }
 
 export function mine(shell: Yard, near: Yard) {
+  // Tracks and boots have torn the whole camp down to grey muck, and trucks cut the way in from the strip.
+  const muck = [0.15, 0.128, 0.105] as const, rut = [0.083, 0.066, 0.05] as const
+  churn(shell, muck, 1.25)
+  for (const z of [-12, 13]) {
+    const haul = [[-12, z * 1.9], [-20, z * 1.5], [-27, z], [-37, z * 1.03], [-46, z * 1.15], [-50, z * 1.6]].map(([x, z]) => ({ x, z }))
+    lay(shell, haul, 6.5, 0.9, muck, 1.8)
+    for (const k of sides) lay(shell, haul.map(p => ({ x: p.x, z: p.z + k * 1.05 })), 0.9, 0.62, rut, 1.4)
+  }
+  lay(shell, [{ x: -25.5, z: -40 }, { x: -25, z: -10 }, { x: -25, z: 34 }], 4.4, 0.55, rut, 1.8)
   for (const z of [-36, -26, 22, 31]) {
     plankWalls(shell, -35, z, 13.45, 3.72, 0.34, 2.82, cream, f.clad)
     shell.box(iron, -35, 3.24, z, 13.75, 0.21, 3.91, f.tar)
@@ -157,7 +174,7 @@ export function mine(shell: Yard, near: Yard) {
       near.box(iron, -35, 0.244, z + side * 1.26, 13.4, 0.32, 0.25)
       for (const u of [-40, -37, -34, -31]) {
         near.box(iron, u, 1.91, z + side * 1.89, 1.51, 1.05, 0.092)
-        near.box(0xc6d2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
+        near.box((((170 + 9 * u + 7 * z + side) & 127) << 16) | 0xd2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
       }
     }
     near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)
@@ -245,6 +262,20 @@ export function mine(shell: Yard, near: Yard) {
   fuelLoad(near, -28, -6)
   fuelLoad(near, -28, -8, true)
   dozer(shell, near, -28, 5)
+  // Lamps on the bin and a pole for the night shift, and one over each bunkhouse door.
+  for (const k of sides) {
+    near.box(iron, -34.75, 7.75, k * 2.5, 0.2, 0.3, 0.4, f.paint).rotation.z = -0.5
+    shell.box(0xffe8c0, -34.62, 7.68, k * 2.5, 0.05, 0.24, 0.34, f.lamp).rotation.z = -0.5
+    for (const yard of [shell, near]) yard.lamp(-33.9, 7.6, k * 2.5)
+  }
+  lampPost(shell, near, -31.5, 0, 1)
+  shell.spill(-29.5, 2, 16, 16)
+  for (const z of [-36, -26, 22, 31]) {
+    near.box(iron, -28.1, 2.72, z, 0.24, 0.12, 0.16, f.paint)
+    shell.box(0xffe2b0, -28.08, 2.64, z, 0.13, 0.05, 0.11, f.lamp)
+    for (const yard of [shell, near]) yard.lamp(-27.7, 2.6, z)
+    shell.spill(-26.4, z, 5.5, 5.5)
+  }
 }
 
 export function lodge(shell: Yard, near: Yard, smoke: Flue[]) {

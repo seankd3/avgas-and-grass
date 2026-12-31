@@ -213,6 +213,8 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
   int coat=int(coating+.5);
   bool clad=coat==${f.clad};
   if(clad) coat=${f.tin};
+  bool dope=coat==${f.dope};
+  if(dope) coat=${f.body};
   float oxide=0., mossy=0., dull=0.;
   // Rot and moss belong to the wet coast and the forest, not to the far north.
   float mild=smoothstep(-175000.,-60000.,pos.z);
@@ -300,11 +302,11 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
     vec4 none=vec4(0.,0.,.5,.5);
     vec4 big=seenBig>0. ? lumps(st*4.3) : none, small=seenSmall>0. ? lumps(st*13.+7.) : none, tiny=seenTiny>0. ? lumps(st*36.+3.) : none;
     // Fines fill between the blocks in drifts, and the big stuff rolls to the foot.
-    float blocks=smoothstep(.0,.06,big.w)*step(.62-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
+    float blocks=smoothstep(.0,.06,big.w)*step(.7-.3*broad.r-.12*(1.-smoothstep(0.,2.5,laidAt.y)),big.z*.6)*seenBig;
     vec4 one=mix(small,big,blocks);
-    float seen=mix(seenSmall,seenBig,blocks);
+    float seen=mix(seenSmall*smoothstep(.3,.6,broad.b+.3*(grit.r-.5)),seenBig,blocks);
     stoneLean=vec3(one.x,0.,one.y)*2.4*seen+vec3(tiny.x,0.,tiny.y)*.5*seenTiny+vec3(grain.r-.5,0.,grain.a-.5)*1.1*seenTiny;
-    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.28,1.,smoothstep(.0,.15,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
+    diffuseColor.rgb*=(.82+.36*one.z)*mix(.86,mix(.42,1.04,smoothstep(.0,.3,one.w)),seen)*(1.+seenTiny*(.14*(tiny.z-.5)+.9*(grain.b-.5)));
     diffuseColor.rgb*=.86+.4*(grit.b-.5)+.3*broad.a;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.105,.05)*(.5+one.z),.55*smoothstep(.56,.72,broad.g+.2*(one.z-.5)));
   }
@@ -335,7 +337,7 @@ vec3 face=normalize((vec4(vNormal,0.)*viewMatrix).xyz);
       diffuseColor.rgb*=.95+.16*(grit.r-.5)+.08*close*(fine.b-.5);
       float worn=.42*grit.a+.3*chips.a+.28*mix(.5,fine.b,close);
       float chip=smoothstep(.665,.69,worn), rim=smoothstep(.62,.665,worn);
-      diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),vec3(.2,.085,.035)*(.5+chips.b),chip);
+      diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.25*rim),dope ? diffuseColor.rgb*.86+.02 : vec3(.2,.085,.035)*(.5+chips.b),chip);
       dull=min(.95,.36+.2*grit.b+.5*chip);
     }
     if(coat==${f.muddy}){
@@ -456,10 +458,20 @@ float night=afterDark;
     float dirty=(1.-smoothstep(.0,.095,min(d.x,d.y)))*(.35+.6*film.g);
     dirty+=(coat==${f.glass} ? .1 : .27)*smoothstep(.54,.86,film.g*.8+film.a*.2);
     vec3 room=vec3(.009,.012,.014);
+    float streaks=.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g;
     // Project the sightline along the actual pane tangent. Opposite
     // elevations have opposite parallax, even on rotated strips.
     vec2 view=vec2(dot(ray.xz,vec2(face.z,-face.x)),ray.y);
     vec2 back=pane+.21*view;
+    if(coat==${f.glass}){
+      // A cab is glazed all round. Look through it and out at the far side, past its pillars and sills.
+      streaks=.97+.06*film.b;
+      vec2 through=pane+view/max(.3,abs(dot(ray,face)))*vec2(1.5,2.4);
+      vec2 gap=min(through,1.-through);
+      float open=smoothstep(0.,.05,gap.x+.04)*smoothstep(-.12,-.06,gap.y);
+      vec3 beyond=mix(skyTint*vec3(.085,.09,.075),skyTint*vec3(.5,.56,.62),smoothstep(-.01,.05,ray.y-.06*texture2D(wear,ray.xz*2.).g));
+      room=mix(skyTint*.022,beyond*.72,open)*day;
+    }
     if(coat==${f.bayGlass}){
       float truss=step(.455,abs(fract(back.x*2.+back.y)-.5));
       float reflector=1.-smoothstep(.04,.43,length((back-vec2(.48,.61))*vec2(1.,1.6)));
@@ -467,26 +479,48 @@ float night=afterDark;
             +night*vec3(.62,.32,.12)*(.26+.74*reflector))*(1.-.76*truss);
     }
     if(coat==${f.curtain}){
-      float shelf=step(.24,back.y)*step(back.y,.263);
-      float books=step(.265,back.y)*step(back.y,.31+.12*fract(floor(back.x*21.)*.381));
-      room+=day*vec3(.032,.021,.013)*(shelf+books*.8);
-      // A different draw of the curtains and lamp position in each room.
-      float shift=0.;
+      // Everyone hangs something else. One number for each window picks what, how far it is drawn
+      // and whether a lamp is lit behind it.
+      float one=1.;
       #ifdef USE_COLOR
-        shift=.5-vColor.r;
+        one=floor(vColor.r*255.+.5)+3.*floor(vColor.g*255.+.5);
       #endif
-      float edge=abs(pane.x-.5+.055*view.x+.19*shift);
-      float fold=.65+.25*cos(edge*110.)+.1*sin(edge*188.);
-      float cloth=smoothstep(.27,.28,edge+.066*cos(pane.y*6.));
-      // Backlight the book silhouettes and let the curtain folds dim the lamp.
-      vec2 offset=back-vec2(.5+.54*shift,.66);
-      float bulb=.54+.76*exp(-12.*dot(offset,offset));
-      float stile=min(abs(back.x-.5),abs(back.y-.68));
-      float shade=(1.-.68*shelf-.49*books)*(.61+.39*smoothstep(.008,.041,stile));
-      room+=vec3(.106,.073,.046)*fold*cloth*day;
-      room+=vec3(1.,.49,.16)*night*mix(bulb*shade,fold*.38,cloth)*(.54+.69*pane.y)*(.92+shift);
+      vec4 pick=fract(sin(vec4(one,one+17.,one+31.,one+53.))*vec4(437.58,227.13,519.71,341.93));
+      vec4 more=fract(pick*vec4(17.3,23.7,13.9,29.3));
+      vec2 st=onSheet(laidAt,laidUp);
+      float kind=pick.x, slack=texture2D(wear,vec2(pane.y*.31,more.w)).b-.5;
+      // How much of the pane each side covers. Now and then one is tied back, or both are shut.
+      vec2 drawn=mix(vec2(.07),vec2(.31,.28),vec2(pick.y,pick.z));
+      if(kind<.2) drawn=vec2(-.1);
+      else if(kind<.36) drawn=vec2(mix(.3,.62,pick.y),-.1);
+      else if(kind<.46) drawn=vec2(.52);
+      if(kind>.86) drawn*=.42+.58*smoothstep(.02,.4,abs(pane.y-.36));
+      float here=pane.x<.5 ? drawn.x-pane.x : drawn.y-1.+pane.x;
+      if(kind>=.2 && kind<.36) here=drawn.x-pane.x;
+      float cloth=smoothstep(-.008,.008,here+.05*slack);
+      float pleat=st.x*(58.+34.*more.x), blur=1.-smoothstep(.8,2.6,fwidth(pleat));
+      float fold=.72+blur*(.2*cos(pleat+1.7*sin(pleat*.31+one)+3.*slack)+.09*sin(pleat*2.3+one))+.16*(film.r-.5);
+      vec3 dye=more.y<.35 ? vec3(.62,.58,.49) : more.y<.55 ? vec3(.3,.38,.45) : more.y<.72 ? vec3(.5,.36,.19) : more.y<.86 ? vec3(.44,.2,.17) : vec3(.34,.4,.3);
+      // A paper blind hangs in some instead, let down as far as someone liked.
+      if(kind<.12){
+        float hem=mix(.35,.85,pick.y);
+        cloth=smoothstep(-.006,.006,pane.y-hem);
+        fold=.92-.3*(1.-smoothstep(.0,.025,abs(pane.y-hem-.02)));
+        dye=vec3(.6,.55,.42);
+      }
+      // Behind it a dim room, with what stands on the sill or against the far wall.
+      float shelf=pick.w>.45 ? step(.22,back.y)*step(back.y,.24) : 0.;
+      float tall=pick.w>.45 ? .05+.13*fract(floor((back.x+more.z)*17.)*.381) : 0.;
+      float books=step(.24,back.y)*step(back.y,.24+tall);
+      float far=exp(-7.*dot(back-vec2(.2+.6*more.x,.62),back-vec2(.2+.6*more.x,.62)));
+      room+=day*(vec3(.034,.03,.025)*(.5+.7*back.y)+skyTint*.05*far+vec3(.032,.021,.013)*(shelf+books*.8));
+      vec2 offset=back-vec2(.25+.5*more.z,.66);
+      float bulb=(.5+.8*exp(-10.*dot(offset,offset)))*(1.-.6*shelf-.45*books);
+      float lamp=more.w<.24 ? .05 : .7+.5*pick.y;
+      room=mix(room,dye*fold*skyTint*.3*day,cloth);
+      room+=night*lamp*mix(vec3(1.,.52,.2)*bulb,vec3(1.05,.6,.27)*dye*fold*1.15,cloth)*(.6+.55*pane.y);
     }
-    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*(.84+.24*texture2D(wear,vec2(pos.x+pos.z,pos.y)).g);
+    outgoingLight=(room*(1.-fresnel)+sky*(.19+.68*fresnel))*streaks;
     outgoingLight=mix(outgoingLight,vec3(.125,.108,.082)*day,dirty*.72);
     outgoingLight*=.43+.57*smoothstep(0.,.042,min(d.x,d.y));
   }
@@ -523,14 +557,14 @@ float night=afterDark;
     }
     outgoingLight=.39*outgoingLight+reflection*(.6+.37*texture2D(wear,pos.xy*2.).b);
   }
-  if(night>.001 && lampAt.w>.001 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass}){
+  if(night>.001 && lampAt.w>.01 && coat!=${f.lamp} && coat!=${f.curtain} && coat!=${f.glass}){
     // A shaded porch bulb. Its reflector keeps the light off everything above it.
     vec3 way=lampAt.xyz*${lampSpan}.;
-    float gap=dot(way,way), far=sqrt(gap);
-    outgoingLight+=night*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
-      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(4.,9.,far))/(.16+gap);
+    float gap=dot(way,way), far=sqrt(gap), power=lampAt.w*${lampSpan}.;
+    outgoingLight+=night*power*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
+      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(2.,5.,far/sqrt(power)))/(.16+gap);
   }
-  if(coat==${f.diffuser}) outgoingLight=skyTint*1.6;
+  if(coat==${f.diffuser}) outgoingLight=skyTint*1.6*day*(1.-night)+night*vec3(.045,.028,.013);
   if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;
   if(coat==${f.porch}){
     float across=abs(fract(vMapUv.y*4.)-.5);

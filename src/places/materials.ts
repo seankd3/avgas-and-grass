@@ -57,6 +57,8 @@ export const finish = {
   // Blasted rock tipped in a heap, and one block of it.
   spoil: 47,
   rock: 48,
+  // Painted fabric and sheet of an airplane: chalked and oily, never rusted.
+  dope: 49,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
   if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
@@ -70,7 +72,7 @@ export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferA
   }
   if (id === finish.clad) id = finish.tin
   if (id === finish.bayGlass) id = finish.glass
-  if (id === finish.rubber) id = finish.plain
+  if (id === finish.rubber || id === finish.dope) id = finish.plain
   if (id >= finish.drum) {
     const wrap = id < finish.lid
     const x = wrap ? 4 : 4 + ((id - finish.lid) % 2)

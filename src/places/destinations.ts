@@ -3,12 +3,15 @@ import { outposts, random, strips, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
-import { cabin, drums, fuelShed, hangar, type Flue } from './buildings'
+import { padOf } from '../clearings'
+import { airfield, lay } from './airfield'
+import { cabin, drums, fuelShed, hangar, officeWalls, type Flue } from './buildings'
 import { turned } from './hardware'
 import { fuelLoad, fishingNet, salmon, tarp } from './gear'
 import { lighting, patina } from './light'
 import { block, loft, plate, type Spot } from './loft'
 import { finish as f, siding } from './materials'
+import { planeOf } from './parked'
 import { homestead, lodge, mine, supplies, village } from './settlements'
 import { pickup, wreck } from './vehicles'
 import { skiff } from './village/boats'
@@ -22,6 +25,8 @@ function beached(shell: Yard, near: Yard, x: number, z: number) {
 
 export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
   supplies(shell, near)
+  const pad = padOf({ ...shell.s, degrees: (Math.atan2(shell.s.sin, shell.s.cos) * 180) / Math.PI })
+  if (pad) airfield(shell, near, smoke, pad)
   switch (shell.s.type) {
     case 'base': {
       hangar(shell, near)
@@ -30,6 +35,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       shell.tracks(new T.CubicBezierCurve(truck, new T.Vector2(-19, 198),
         new T.Vector2(-22, 186), new T.Vector2(-14, 168)), .862, .66)
       fuelShed(shell, near, -30, 205)
+      officeWalls(shell, near)
       break
     }
     case 'outpost':
@@ -107,6 +113,7 @@ export function camp(shell: Yard, near: Yard, smoke: Flue[]) {
       }
       break
     default:
+      if (pad) break
       cabin(shell, near, smoke, -33, -7, red, iron, 4, 6, 'shed')
       drums(shell, near, -29, 1, 3)
       fuelLoad(near, -31, 1, true)
@@ -182,9 +189,28 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
-const perStack = 24
+const perStack = 72
+/** One torn scrap of smoke. Each puff turns it its own way, and thins it from the edges in. */
+function scrap() {
+  const n = 64, rng = random(311), data = new Uint8Array(n * n * 4), lumps = Array.from({ length: 26 }, () => {
+    const a = rng() * 6.283, r = 0.62 * rng() ** 0.7
+    return [r * Math.cos(a), r * Math.sin(a), 0.14 + 0.24 * rng(), 0.5 + 0.5 * rng()]
+  })
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (2 * i + 1) / n - 1, y = (2 * j + 1) / n - 1
+    let thick = 0
+    for (const [u, v, r, k] of lumps) thick += k * Math.exp(-((x - u) ** 2 + (y - v) ** 2) / (r * r))
+    data.set([255, 255, 255, 255 * Math.min(1, 0.34 * thick) * Math.max(0, 1 - Math.hypot(x, y) ** 3)], 4 * (j * n + i))
+  }
+  const map = new T.DataTexture(data, n, n)
+  map.magFilter = T.LinearFilter
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.generateMipmaps = true
+  map.needsUpdate = true
+  return map
+}
 /** Wood smoke. The graphics card moves it, so a whole town's chimneys cost no work each frame. */
-export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
+export function smokePlumes(parent: T.Group, stacks: Flue[]) {
   const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
   const order = new T.BufferAttribute(new Float32Array(puffs.count), 1)
   for (let i = 0; i < puffs.count; i++) {
@@ -194,56 +220,53 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', puffs)
   geo.setAttribute('order', order)
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 64
-  const c = canvas.getContext('2d')!,
-    g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
-  g.addColorStop(0, '#ebe7e2bf')
-  g.addColorStop(0.48, '#d1d2ce71')
-  g.addColorStop(1, '#cdcace00')
-  c.fillStyle = g
-  c.fillRect(0, 0, 64, 64)
-  const smoke = new T.Points(
-    geo,
-    new T.PointsMaterial({
-      map: new T.CanvasTexture(canvas),
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-      size: 1,
-    }),
-  )
+  const smoke = new T.Points(geo, new T.PointsMaterial({ map: scrap(), transparent: true, opacity: 0.3, depthWrite: false, size: 1 }))
   const drift = { value: new T.Vector3() }
   smoke.material.onBeforeCompile = (shader) => {
-    shader.uniforms.afterDark = afterDark
     shader.uniforms.drift = drift
     shader.vertexShader =
-      'attribute float order; uniform vec3 drift; varying float density, warmth; float age;\n' +
+      'attribute float order; uniform vec3 drift; varying float density; varying vec2 spin; float age;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-      // A coherent curl travels up the stack. Start vertically, then
-      // carry the thinning smoke downwind without a fixed compass bias.
-      age = fract(order/${perStack}.+drift.z*.069+position.x*.013);
-      float phase = drift.z*1.24-age*9.+position.x+position.z;
-      float carried = age*age*(11.-3.6*age);
-      transformed += vec3(drift.x*carried+age*(1.1*sin(phase)+.35*cos(order)),
-        .12+age*(8.5+age*(13.-9.5*age))+.4*age*cos(phase),
-        drift.y*carried+age*(.95*cos(phase)+.4*sin(order)));`,
+      // Every stove burns its own way: how hard it draws, how high its smoke stands, how it curls.
+      vec3 own=fract(sin(vec3(dot(position.xz,vec2(12.9,78.2)),dot(position.xz,vec2(39.3,11.1)),dot(position.xz,vec2(73.2,52.7))))*vec3(437.5,619.3,233.9));
+      float turn=order/${perStack}.+drift.z*(.042+.02*own.x)+own.y;
+      // Close together over the pipe, then drawn apart down the wind.
+      age=pow(fract(turn),1.4);
+      float each=fract(sin(order*7.13+floor(turn)*3.7)*91.7), phase=drift.z*(.5+.4*own.z)-age*(7.+6.*own.x)+6.283*own.y;
+      // It climbs while it is warm, levels off and lies out in a thin sheet.
+      float still=1./(1.+.22*length(drift.xy)), high=(5.+11.*own.x)*(.45+.55*still);
+      float run=age*(5.+15.*age), curl=age*(.5+1.6*age);
+      transformed+=vec3(drift.x*run+curl*(sin(phase)+.7*(each-.5)),
+        .02+high*(1.-exp(-3.2*age))+.35*curl*cos(phase*1.3),
+        drift.y*run+curl*(.9*cos(phase)+.7*(fract(each*7.)-.5)));`,
       ).replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(.62+10.4*age);
-      warmth = 1.-smoothstep(.015,.19,age);
-      density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.02,age);`,
+      // Each puff reaches well past the next, so the smoke leaves the pipe as one ribbon.
+      float wide=.62+(6.2+2.6*own.z)*pow(age,.72);
+      gl_PointSize = size*wide;
+      float a=6.283*each+(each-.5)*drift.z*.3;
+      spin=vec2(cos(a),sin(a));
+      density=(.55+.45*own.z)*(1.-smoothstep(.35,1.,age))/(1.+4.2*age)*smoothstep(0.,.006,age);`,
       )
     shader.fragmentShader =
-      'varying float density, warmth; uniform float afterDark;\n' +
+      'varying float density; varying vec2 spin;\n' +
       shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-         diffuseColor.rgb*=mix(vec3(1.),vec3(.13,.16,.21)+vec3(.49,.21,.05)*warmth,afterDark);
-         diffuseColor.a*=density;`,
+        '#include <map_particle_fragment>',
+        `vec2 at=gl_PointCoord-.5;
+      at=mat2(spin.x,spin.y,-spin.y,spin.x)*at;
+      float thick=texture2D(map,at+.5).a;
+      // It thins from its edges, so an old puff is ragged where a new one is whole.
+      diffuseColor.a*=density*smoothstep(.2*(1.-density),1.,thick);
+      diffuseColor.rgb*=vec3(.86,.88,.92)*mix(.8,1.06,thick);
+      #ifdef WX_CLOUD_LIGHT
+        // Lit by the sky about it, and brightest looking up at the sun through it.
+        // Once the sun is off the land only the blue of the sky is left on it.
+        vec3 dim=dot(wxLight,vec3(.3,.6,.1))*vec3(.36,.42,.52);
+        diffuseColor.rgb*=mix(dim,wxLight,smoothstep(.01,.16,wxSun.y))*(.82+.5*pow(max(0.,dot(normalize(wxRay),wxSun)),5.));
+      #endif`,
       )
   }
   smoke.frustumCulled = false
@@ -279,6 +302,17 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     shell.shade(root, field, near, updateLights.afterDark)
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
+    for (const { kind, x, y, z, turn } of shell.parked) {
+      const plane = planeOf(kind)
+      for (const [parent, geometry] of [[root, plane.shell], [details, plane.near]] as const) {
+        const mesh = new T.Mesh(geometry, material)
+        mesh.position.set(x, y, z)
+        mesh.rotation.y = turn
+        mesh.receiveShadow = true
+        mesh.castShadow = parent === root
+        parent.add(mesh)
+      }
+    }
     const sock = group(root, x, 6.92, z)
     // Cut both ends open and carry one fold pattern through all five gores.
     for (let i = 0; i < 5; i++) {
@@ -297,7 +331,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     near.shape(iron, new T.TorusGeometry(0.406, 0.015, 6, 24), 0, 0, 0).rotation.y = Math.PI / 2
     for (const k of sides) near.rod(iron, [0, 0, 0], [0, 0, k * 0.41], 0.012)
     near.bake(sock, material, trim, false)
-    const smoke = stacks.length ? smokePlumes(details, stacks, updateLights.afterDark) : null
+    const smoke = stacks.length ? smokePlumes(details, stacks) : null
     root.updateMatrixWorld(true)
     root.traverse((o) => {
       if (o !== sock && o.parent !== sock) {

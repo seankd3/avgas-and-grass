@@ -4,10 +4,12 @@ import { surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
 import { landAt, region, towns as settled } from '../worldsim'
 import { smokePlumes } from './destinations'
+import harbors from './harbors.json'
 import { solid, solidCells, type Solid } from './solid'
+import { berths, harborStreet, type Harbor } from './village/harbor'
 import { mix } from './village/site'
 import { open, patchOf, unpack, type Afloat, type Patch, type Raised } from './village/raise'
-import { dress, groundMarks } from './yard'
+import { dress, groundMarks, markMesh } from './yard'
 
 // Houses are raised while they are still smaller than a pixel, and kept a little longer.
 const seen = 8000, kept = 9200, joinery = 230
@@ -33,7 +35,7 @@ function moorings({ lots, site }: Street): Afloat[] {
 
 /** The towns of the simulated land. Their walls stand from the start; the meshes come as someone nears. */
 export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: { x: number; z: number }) {
-  const list = settled.flatMap(t => t.streets)
+  const list: (Street & { harbor?: Harbor })[] = [...settled.flatMap(t => t.streets), ...harbors.filter(h => settled.some(t => t.name === h.town)).map(harborStreet)]
   for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
   const worker = typeof Worker === 'undefined' || !list.length ? undefined
     : new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })
@@ -57,7 +59,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     root.name = site.street.site.name
     root.position.set(center.x, surveyAltitude(center.x, center.z), center.z)
     dress(root, open(built.shell), look.material, look.trim, true)
-    if (built.marks) ground.add(new T.Mesh(unpack(built.marks), marks ??= groundMarks(look.field, look.afterDark)))
+    if (built.marks) ground.add(markMesh(unpack(built.marks), marks ??= groundMarks(look.field, look.afterDark)))
     root.add(ground)
     site.details = built.clusters.map(({ x, z, radius, pieces }) => {
       const group = new T.Group()
@@ -66,7 +68,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
       root.add(group)
       return { x, z, radius, group }
     })
-    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke, look.afterDark)
+    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke)
     root.updateMatrixWorld(true)
     root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false })
     site.root = root
@@ -123,10 +125,10 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
         patch.heights[reading.row * patch.side + i] = surveyAltitude(patch.x + i * patch.cell, patch.z + reading.row * patch.cell)
     if (reading.row < patch.side) return
     site.state = 'asked'
-    const afloat = moorings(site.street)
+    const { harbor } = site.street, afloat = harbor ? berths(harbor) : moorings(site.street)
     site.met = afloat.map(b => b.kind === 'skiff' ? solid(b.x, b.y - 0.3, b.z, 4.7, 1, 1.6, b.heading) : solid(b.x, b.y - 0.9, b.z, 9.4, 3.4, 3, b.heading))
     settle()
-    worker.postMessage({ id: site.id, street: site.street, patch, afloat }, [patch.heights.buffer])
+    worker.postMessage({ id: site.id, street: site.street, patch, afloat, harbor }, [patch.heights.buffer])
     reading = undefined
   }, { firm: loose.near })
 }

@@ -1,10 +1,10 @@
 import * as T from 'three'
 import { localPoint, random } from '../land'
-import { gableEnd, hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
+import { gableEnd, hangarGable, hangarWall, louver, plankWalls, rainwater, serviceDrop, slidingGear } from './cladding'
 import { hangarBay, pendants, shopStations } from './hangar'
 import { emitShopMachine } from './machines'
 import { barrel, lid, turned } from './hardware'
-import { rack, fuelLoad, ground, splitLogs } from './gear'
+import { rack, fuelLoad, ground, splitLogs, woodpile } from './gear'
 import { finish as f } from './materials'
 import type { Look } from './village/look'
 import { black, cream, iron, red, sides, timber, type Parts, Yard } from './yard'
@@ -65,20 +65,7 @@ function gable(
   for (const side of sides) {
     const end = x + (side * depth) / 2
     if (!bay) gableEnd(yard, end, eave, z, side, width, rise, wall, siding)
-    else {
-      const tri = new T.BufferGeometry()
-      tri.setAttribute(
-        'position',
-        new T.Float32BufferAttribute([0, 0, side * half, 0, 0, -side * half, 0, rise, 0], 3),
-      )
-      tri.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2))
-      tri.setIndex([0, 1, 2])
-      tri.computeVertexNormals()
-      yard.shape(wall, tri, end, eave, z, f.ply)
-      const inside = tri.clone().setIndex([2, 1, 0])
-      inside.computeVertexNormals()
-      yard.shape(wall, inside, end - side * 0.05, eave, z, f.ply)
-    }
+    else hangarGable(yard, end, eave, z, side, width, rise)
     const y = eave + rise * (1 - over / width)
     const slope = over / Math.cos(pitch)
     if (bay) {
@@ -187,7 +174,7 @@ function eaves(
 }
 
 const surround = 0.065
-function windowFrame(
+export function windowFrame(
   shell: Yard,
   yard: Yard,
   x: number,
@@ -729,6 +716,8 @@ export function hangar(shell: Yard, near: Yard) {
     shell.solid(x - 8.8, z + side * 3.5, 1.2, 2.66, 5.4)
   }
   sign(near, f.warning, front + 0.158, 2.38, z + 4.02, 0.93, 0.169)
+  // After dark the open door throws its light out across the gravel.
+  shell.glow(front + 0.3, z, 17, hangarBay.doorWidth, 1.9, 0.3)
   shell.box(iron, front, 6.4, z, 0.4, 0.22, 23.46)
   near.box(0x8b8172, front + 0.238, 6.222, z, 0.154, 0.058, 23.49, f.rust)
   near.box(0x9fa19a, front + 0.221, 6.554, z, 0.397, 0.064, 23.56, f.paint).rotation.z = -0.125
@@ -802,6 +791,43 @@ export function hangar(shell: Yard, near: Yard) {
     for (let j = 0; j < 4; j++)
       near.box(iron, -45.13, 3.15, z + side * (1 + 2.68 * j), 0.126, 0.53, 0.046)
   }
+}
+
+/** A yard lamp on a pole, reaching out along +X. */
+export function lampPost(shell: Yard, near: Yard, x: number, y: number, z: number) {
+  shell.rod(timber, [x, y - 0.5, z], [x, y + 5.4, z], 0.11, 0.085, 8, f.bark)
+  near.rod(iron, [x, y + 5.1, z], [x + 0.8, y + 5.3, z], 0.025, 0.025, 6)
+  near.shape(0x59625f, turned([[0.17, 0], [0.15, 0.05], [0.05, 0.13], [0.03, 0.2]], 12), x + 0.8, y + 5.12, z, f.paint)
+  shell.shape(0xffe2b0, new T.SphereGeometry(0.075, 8, 6), x + 0.8, y + 5.1, z, f.lamp)
+  for (const yard of [shell, near]) yard.lamp(x + 0.8, y + 5, z, 9)
+  shell.solid(x, z, 0.22, 5.4, 0.22, y, false)
+}
+
+/** Boards, corner trim and a tin roof over the bare walls of the air service office. */
+export function officeWalls(shell: Yard, near: Yard) {
+  // Its back wall is at -3.2 from its front, which stands at the place's own origin.
+  const x = -24.5, z = 0.332 * shell.s.length, back = x - 3.2, half = 2.2, wall = 0x93835f, trim = 0xd8cfb8
+  const side = (span: number, p: Parts) => {
+    const n = Math.round(span / 1.2)
+    for (let i = 0; i < n; i++) p.shape(new T.Color(wall).multiplyScalar(0.96 + 0.05 * Math.sin(i * 5 + span)).getHex(), new T.BoxGeometry(span / n, 2.62, 0.04), (i + 0.5) * span / n - span / 2, 1.42, 0.02, f.battenOld)
+    p.box(0x5a4a36, 0, 0.2, 0.05, span + 0.08, 0.2, 0.035, f.boards)
+    for (const k of sides) p.box(trim, k * (span / 2 - 0.05), 1.42, 0.046, 0.13, 2.62, 0.03, f.frame)
+  }
+  shell.place(back, 0, z, -Math.PI / 2, p => side(2 * half, p))
+  for (const k of sides) shell.place(x - 1.6, 0, z + k * half, k > 0 ? 0 : Math.PI, p => side(3.2, p))
+  // The slab beneath falls a tenth toward the porch. Sheets lie over it with a hand's width of eave.
+  const tin = new T.BoxGeometry(5.62, 0.035, 5.12), { uv } = tin.attributes
+  for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i))
+  shell.shape(0xa9afad, tin, x - 0.75, 2.835, z, f.roof).rotation.z = -0.1
+  for (const k of sides) shell.box(trim, x - 0.75, 2.75, z + k * 2.52, 5.6, 0.16, 0.035, f.paint).rotation.z = -0.1
+  shell.box(trim, x - 3.55, 3.03, z, 0.035, 0.16, 5.06, f.paint)
+  shell.rod(iron, [x - 2.4, 2.9, z + 1.2], [x - 2.4, 3.85, z + 1.2], 0.075, 0.075, 12, f.rust)
+  near.rod(iron, [x - 2.4, 3.85, z + 1.2], [x - 2.4, 3.96, z + 1.2], 0.15, 0.03, 12, f.rust)
+  near.rod(0x8b9190, [x - 2.4, 2.98, z + 1.2], [x - 2.4, 3.1, z + 1.2], 0.17, 0.09, 12, f.paint)
+  near.place(x - 2.7, 0, z + half + 0.05, -Math.PI / 2, p => serviceDrop(p, 2.55))
+  near.place(back - 0.07, 0, z - 1.1, Math.PI, p => louver(p, 0, 2.2, 0, 0.55))
+  woodpile(near, back - 0.55, z + 0.9)
+  shell.mud(x - 1.4, z, 9, 9)
 }
 
 export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {

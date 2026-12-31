@@ -896,8 +896,10 @@ export function stream(
       // nest.
       const reach = Math.max(own, t.shoreline ? shoreRange * t.size : 0, t.alpine ? alpineRange * t.size : 0)
       const morphSize = reach / baseRange
-      const blend = t.size >= 64 ? transitionWeight(d, height, morphSize) : 0
-      const amount = t.size >= 256 ? blend : 0
+      // Where the coarse mesh misses much, even a small tile grows out of it, or a cliff would change its ledges at a stroke.
+      const least = (t.coarse ?? 0) > 0.012 * t.size ? 32 : 256
+      const blend = t.size >= Math.min(least, 64) ? transitionWeight(d, height, morphSize) : 0
+      const amount = t.size >= least ? blend : 0
       for (const child of t.children) {
         if (
           amount > 0 &&

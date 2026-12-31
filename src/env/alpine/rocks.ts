@@ -315,7 +315,9 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           // Keep the scan's lichen on sheltered old rock. Fresh fall is bare.
           vec3 bare = luma*mix(vec3(1.06,1.03,.99),vec3(1.22,1.02,.82),rockSeat.y);
           diffuseColor.rgb = mix(bare,scan.rgb,rockSeat.z*(.35+.65*clamp(rn.y,0.,1.)))*(.80+.62*rockSeat.y);
-          diffuseColor.rgb *= rockLook.rgb;
+          // The rubble of a glacier is fresh, dusted with its own flour, and as pale as the gravel it lies in.
+          bool floured = rockHeld>.5 && rockHeld<.9;
+          diffuseColor.rgb *= floured ? mix(rockLook.rgb,vec3(dot(rockLook.rgb,vec3(.33))),.5)*1.9 : rockLook.rgb;
           if(rockLook.w>0.){
             // Beds lie flat in the piece. Old rock is streaked along its cleavage.
             float grain = (rockLook.w>9. ? dot(rockAt,vec3(${cleavage.toArray().map(n => n.toFixed(3))})) : rockAt.y)*rockLook.w
@@ -325,7 +327,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
           }
           diffuseColor.rgb *= .58+.62*scan.a;
           // Soil and shade gather where the rock enters the ground.
-          diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));
+          diffuseColor.rgb *= mix(floured ? .7 : .38,1.,smoothstep(-.05,.36,rockSeat.x));
         `)
         // The ground beside them takes a cool, dimmer light from the sky (terrain.ts).
         .replace('#include <lights_fragment_end>', `

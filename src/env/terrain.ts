@@ -849,6 +849,8 @@ export function terrain(
             rutDepth = rut;
             if(kind==4.) iceCover = max(iceCover,runway);
             grain.r += .35*rut*paths.y;
+            // Sand lies smooth. Relief meant for turf and stones would shade it in blue veins.
+            if(kind==3.){ grain.rg = mix(grain.rg,vec2(.5),.8*runway); rough.rg = mix(rough.rg,vec2(.5),.8*runway); groundPbrNorm *= 1.-runway; }
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
             vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21)*(.84+.32*rough.b)*(.92+.16*grain.b) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;

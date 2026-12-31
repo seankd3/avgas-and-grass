@@ -230,7 +230,7 @@ export class Yard {
   // it lime. The rest is mud and shadow. The patch falls to zero before the edge of the quad.
   spill(x: number, z: number, w: number, d: number, y = 0.028) {
     // A wide one bends over the ground it falls on.
-    const patch = new T.PlaneGeometry(w, d, w > 6 ? 6 : 1, d > 6 ? 6 : 1)
+    const patch = new T.PlaneGeometry(w, d, w > 6 ? 10 : 1, d > 6 ? 10 : 1)
     patch.rotateX(-Math.PI / 2).translate(x, y, z)
     const { count } = patch.attributes.position, color = new T.BufferAttribute(new Float32Array(4 * count), 4)
     for (let i = 0; i < count; i++) color.setXYZW(i, 1, 0.48, 0.14, 0.24)

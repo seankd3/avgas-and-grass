@@ -562,7 +562,7 @@ float night=afterDark;
     vec3 way=lampAt.xyz*${lampSpan}.;
     float gap=dot(way,way), far=sqrt(gap), power=lampAt.w*${lampSpan}.;
     outgoingLight+=night*power*vec3(1.25,.68,.27)*diffuseColor.rgb*(.12+.88*max(0.,dot(normalize(laidUp),way)/far))
-      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(4.,9.,far/sqrt(power)))/(.16+gap);
+      *smoothstep(-.18,.12,way.y/far)*(1.-smoothstep(2.,5.,far/sqrt(power)))/(.16+gap);
   }
   if(coat==${f.diffuser}) outgoingLight=skyTint*1.6*day*(1.-night)+night*vec3(.045,.028,.013);
   if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;

@@ -140,9 +140,9 @@ export function buildHarbor(shell: Yard, near: Yard, smoke: Flue[], harbor: Harb
   yard(shell, near, set, ground, land, seed, rng)
 
   // Lamps on poles light the planks where people work.
-  for (const [u, v, y] of [[4.6, -25, deck], [12.9, 20.5, deck], [4.6, 36.8, deck], [-17, -14, ground(-17, -14)], [-23, 20.5, ground(-23, 20.5)]]) {
+  for (const [u, v, y] of [[7.5, 20.5, deck], [4.6, 31.4, deck], [-17, -14, ground(-17, -14)], [-23, 20.5, ground(-23, 20.5)]]) {
     lampPost(shell, near, u, y, v)
-    set(u + 0.8, y, v, 0, a => a.spill(0, 0, 13, 13, 0.02))
+    set(u + 0.8, y, v, 0, a => a.spill(0, 0, 13, 13, 0.05))
   }
 }
 

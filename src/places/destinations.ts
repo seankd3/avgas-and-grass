@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { outposts, strips, type Strip } from '../land'
+import { localPoint, outposts, strips, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
@@ -253,7 +253,7 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
   }
 }
 
-export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (strip: Strip) => { x: number; z: number }) {
+export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (mast: T.Vector3) => { x: number; z: number }) {
   const material = siding(),
     trim = new T.MeshStandardMaterial({ roughness: 0.74, userData: { snowCap: 'true' } })
   const field = patina(),
@@ -272,6 +272,8 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     const sock = group(root, x, 6.92, z)
+    const marker = localPoint(s, x, z)
+    const mast = new T.Vector3(marker.x, s.y + sock.position.y, marker.z)
     // Cut both ends open and carry one fold pattern through all five gores.
     for (let i = 0; i < 5; i++) {
       const panel = new T.CylinderGeometry(0.358 - i * 0.049, 0.407 - i * 0.049, 0.52, 16, 3, true)
@@ -304,7 +306,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
       if (!root.visible) return
       // Boards, tools and trim, of about this size. A lodge's logs are coarser.
       details.visible = worthDrawing(details.visible, s.type === 'lodge' ? 0.55 : 0.36, center.distanceTo(camera))
-      const wind = windAt(s)
+      const wind = windAt(mast)
       const dx = wind.x * s.cos + wind.z * s.sin,
         dz = wind.z * s.cos - wind.x * s.sin
       const speed = Math.hypot(dx, dz)

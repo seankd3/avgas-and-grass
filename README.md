@@ -18,6 +18,12 @@ Pull **RT** to increase power or **LT** to reduce it. Release to keep that setti
 
 The browser must expose the pad with its standard gamepad mapping. If audio stays silent, click the page or press a keyboard key to allow browser audio.
 
+## Joysticks, yokes, pedals and throttles
+
+In **Settings → Flight hardware**, select an axis. Press a button on the connected device so the browser exposes it. Capture center or idle, then hold each requested stop while confirming it. Only move one axis at a time. Roll, pitch, rudder, throttle and separate heel brakes can live on different devices. The browser must expose them as raw gamepads with distinct IDs. Standard Xbox pads keep their usual controls. Unassign an axis here to use it for a different control.
+
+The calibration stays in this browser. A disconnect pauses flight. After a launch, reconnect or rewind, move the throttle lever through the current cockpit setting to take control.
+
 ## First flight
 
 1. Choose **Start flight**. Hold **W** until the engine reaches full power. Throttle stays where you leave it.
@@ -25,7 +31,20 @@ The browser must expose the pad with its standard gamepad mapping. If audio stay
 3. At about 850 m out, hold **S** to idle. Use short pitch inputs to adjust the glide. Keep the wings level as you cross the white marks.
 4. Hold **Space** on the gravel to stop. If you stop short, use a little throttle to taxi onto the strip.
 
-**Landing practice** starts on final approach. Try holding **S** immediately and braking as you touch down. Use **Walk around** to try a different tire set. Standard tires cut drag. Tundra tires absorb harder touchdowns and brake faster.
+**Landing practice** opens a private copy of the airplane on final approach. Try holding **S** immediately and braking as you touch down. Practice fuel, freight, damage and time stay separate from your sandbox. Return to the main menu to leave the copy. Walking and field work are available in the sandbox.
+
+### Refly a landing
+
+* Press **Esc** or **Menu**. Open **Set up a final** to choose the field, approach direction, weather and ignition. One-way fields allow one heading. Floats use the home water.
+* **Refly approach** offers airborne checkpoints near 5, 15, 30 and 60 seconds back. The labels give the actual time back to a qualifying point. **R** restarts the approach. Retrying replaces later data. A finished attempt stays in the practice log.
+* **Flight review** steps through the last two minutes. After rewinding, compare speed, height and bank with the previous run at the same time. **Practice log** keeps the last 20 results in this browser. **Export flight data** saves a local JSON trace with the aircraft setup, units, weather, controls, loads and landing summary.
+* The first touchdown and subsequent surface travel count separately. A go-around after contact can add another contact. The nearest strip is never substituted for your chosen target.
+
+### Flight service
+
+In the cockpit, pause and open **Flight service**. Select a nearby strip to change the GPS waypoint, read its weather or check the direct leg. Time and fuel estimates hold current airspeed, wind and fuel flow constant. Terrain is sampled along a line and can miss narrow peaks, trees and obstructions. Job destinations stay unchanged. Freight actions require a parked aircraft and radio power.
+
+In the sandbox, **Beacon search** starts an optional radio exercise around a historic wreck. Fly toward the reported square. A faster pulse means a stronger signal. Ridges can hide the transmitter. Make a daylight pass within 350 m with radio power and sufficient visibility. Select a strip within 12 NM with a clear radio path to report the location. The exercise uses the fuel aboard and ends on restart or exit. Discoveries still require a visit on foot.
 
 | Action | Keys | Xbox |
 | --- | --- | --- |
@@ -49,7 +68,7 @@ A cassette player sits on the dash and another on the hangar workbench. Put the 
 
 ## Project
 
-Three.js draws the aircraft and procedural landscape. The flight model runs at 120 fixed steps per simulated second. It flies N72AK, a PA-18-150 Super Cub compiled from its parts list, by strip aerodynamics and a blade-element propeller, checked against the owner's handbook ([docs/FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md)). Rapier queries check the airframe and walking player against obstacles. Terrain contact uses a shared height function. Wheel changes last for the current session. Best times are stored in the browser per direction and practice mode.
+Three.js draws the aircraft and procedural landscape. The flight model runs at 120 fixed steps per simulated second. It flies N72AK, a PA-18-150 Super Cub compiled from its parts list, by strip aerodynamics and a blade-element propeller, checked against the owner's handbook ([docs/FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md)). Rapier queries check the airframe and walking player against obstacles. Terrain contact uses a shared height function. Wheel changes last for the current session. Best times are stored in the browser for each sandbox route direction. Practice has its own landing log.
 
 The sandbox has no scripted cast or spoken dialogue. With cockpit power on, press **N** to select a waypoint and **J** to read weather and strip conditions. Use **Shift+J** for a freight hold or diversion and **Shift+U** to return freight.
 
@@ -68,6 +87,7 @@ Set up this machine once: `uv venv -p 3.12 ~/.local/share/gg-live/.venv && uv pi
 ## Verify
 
 - `npm test` exercises the flight model, landing surfaces, tires, obstacle collisions, reset and the full route.
+- With the development server running, `PRACTICE=1 npm run playtest` checks flight service, the practice log, crash recovery, export, fuel isolation and beacon setup.
 - `npm run build` type-checks and makes the production build.
 - With the game running, set `CHROME` to a Chromium executable or install Playwright Chromium. Run `npm run playtest` to exercise keyboard and mouse actions, save dark-theme screenshots, and sample animation frame intervals under `artifacts/`. Set `ANGLE=vulkan` for a Vulkan headless GPU and `BASE_URL` for a different server. A short headless sample does not characterize an entire flight or native display performance.
 - Use `GAMEPAD=1 npm run playtest` for the Xbox path. The test supplies simulated Gamepad API values and uses the same rendering, collision checks and flight model as live play.

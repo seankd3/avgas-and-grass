@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { typeface } from '../../tests/type'
 import { Bindings, rows } from './bindings'
 import { createComfort, textSizes } from './comfort'
+import { FlightAxes } from './flightAxes'
 import { createSettings, type Choice } from './settings'
 
 const css: string = readFileSync('src/style.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -53,11 +54,28 @@ function pages() {
   const settings = createSettings((title, copy, choices) => {
     seen.set(title + '\n' + copy, { title, copy, choices: choices.map(([c]) => c) })
     last = choices
-  }, () => {}, b, createComfort())
+  }, () => {}, b, createComfort(), new FlightAxes())
   settings.open()
-  for (const top of last.slice(0, 4)) {
-    top[1]()
-    for (const row of last.slice(0, -1)) row[1]()
+  const root = last
+  // Test every action, even when two bindings use identical instructions.
+  for (const [i, [device, place]] of ([
+    ['pad', 'flight'], ['pad', 'foot'], ['keys', 'flight'], ['keys', 'foot'],
+  ] as const).entries()) {
+    root[i][1]()
+    const actions = last.slice(0, -1)
+    expect(actions).toHaveLength(rows[device][place].length)
+    for (const [j, row] of actions.entries()) {
+      row[1]()
+      expect(last[0][0]).toContain('Keep ')
+      expect(row[0]).toContain(rows[device][place][j][1])
+    }
+  }
+  root.find(([name]) => name === 'Flight hardware')![1]()
+  const axes = last.slice(0, -1)
+  expect(axes).toHaveLength(6)
+  for (const row of axes) {
+    row[1]()
+    expect(last[0][0]).toBe('Set start position')
   }
   // The longest thing it ever says: a swap between the two longest actions.
   for (const device of ['pad', 'keys'] as const) for (const place of ['flight', 'foot'] as const) {
@@ -72,9 +90,6 @@ describe.each(screens)('menus on %s', (_, s) => {
     const padding = 2 * px(rule('article', 'padding', book).split(' ')[1], s) + 2
     const row = size(rule('#options button', 'font', book)), detail = size(rule('#detail', 'font', book)), heading = size(rule('h2', 'font', book))
     const said = pages()
-    // The front page, four lists, a page for each of 86 actions less the four that read the same
-    // flying and on foot, and four swaps.
-    expect(said.size).toBe(91)
     const dialogs = [...main.matchAll(/^\s+\['([^'\\]+)', (?:help|resume|home|openSettings|startWalk|workOrders|\(\) =>)/gm)].map((m) => m[1])
     expect(dialogs).toContain('Settings')
     for (const [width, lists] of [

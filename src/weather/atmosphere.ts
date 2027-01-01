@@ -230,9 +230,9 @@ export class Atmosphere {
       duration: this.duration,
     }
   }
-  restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>) {
+  restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>, exact = false) {
     this.manual = saved.manual
-    if (saved.manual) {
+    if (saved.manual || exact) {
       Object.assign(this.conditions, saved.conditions)
       this.start = { ...presets.clear, ...saved.start }
       this.target = { ...presets.clear, ...saved.target }

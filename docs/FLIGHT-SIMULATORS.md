@@ -12,8 +12,9 @@ A pilot should be able to read the valley on the way in, feel why a landing is g
 | Cockpit and systems | [Electrical, engine, fuel and icing](../src/systems/index.ts), [GPS](../src/nav/gps.ts), [chart](../src/nav/chart.ts) | A complete controller-only flight from cold start through a diversion, including weather requests. |
 | Consequences | [Wear](../src/systems/wear.test.ts), [maintenance](../src/career/test/maintenance.test.ts), [survival on foot](../src/player/survival.ts), [optional freight](CAREER.md) | Demonstrate one continuous trip with field repair, weather delay and a save in the middle. |
 | Building | [Workshop and field trials](WORKSHOP.md) | Validate custom builds to the same standard as N72AK. The changes here apply to the Cub. |
-| Training | [Landing practice](../src/main.ts) and [developer replay](../src/record/tape.ts) | Safe player rewind, instruction and debrief with saved attempts. |
-| Platform | [Browser, keyboard, mouse and standard gamepad](../README.md) | Independently validate VR, hardware panels, network play, ATC and external integrations before counting any as supported. |
+| Training | [Disposable practice flights, airborne checkpoints, timed comparisons, landing log and JSON export](../src/record/practice.ts) | Compare live pilot technique and measured landing distances. The trace holds up to 1,200 samples and a separate touchdown summary. |
+| Navigation | [Direct leg estimates](../src/nav/leg.ts), [beacon exercise](../src/nav/search.ts), controller weather, freight and GPS diversion menus | Check real controller workload, radio masking, minimum visibility and fuel planning across the valley. The search is local and does not dispatch rescue traffic. |
+| Platform | [Browser controls](../README.md) and [calibration for six raw flight axes](../src/ui/flightAxes.ts) | Independently validate VR, hardware panels, network play, ATC and external integrations before counting any as supported. |
 
 ## Reference survey
 
@@ -45,7 +46,7 @@ These are documented features, not comparative flight tests. The right column se
 ## How to judge progress
 
 1. **Approach**. Read the field weather, choose an end, then fly through spatially varying air. A localized gust should change the actual forces before it affects the sound and controls. Exercise both headings, a bank, a reloaded flight, and the uniform-wind control case. See [flight dynamics](FLIGHT-DYNAMICS.md).
-2. **Practice**. Replay the same approach from before the gust. Record runway distance used, lateral error, touchdown speed, load on each wheel and remaining fuel. Keep practice separate from the owner's persistent airplane. The current exact flight tape is a developer tool, not a player rewind feature.
+2. **Practice**. Replay the same approach from before the gust. Record runway distance used, lateral error, touchdown speed, load on each wheel and remaining fuel. Keep practice separate from the owner's persistent airplane. The player can resume from an airborne checkpoint. The [exact flight tape](../src/record/tape.ts) remains a separate developer tool for finding changes at a single physics step.
 3. **Field work**. Repeat in a loaded airplane on gravel, snow, skis and floats. Follow fuel, damaged parts, carried tools and cargo through diversion, rest, repair, reload and departure. Confirm each consequence exactly once.
 4. **Shared valley**. Test radio range over a ridge, traffic separation, shared repairs and reconnecting halfway through a transfer. Networking, multiplayer crew and VR are separate engineering projects.
 

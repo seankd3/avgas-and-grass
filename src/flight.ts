@@ -30,6 +30,7 @@ export type { Load } from './sim/parts/compile'
 // at that speed; without either the flight model runs its own O-320 from the throttle, `mixture`
 // (1 full rich) and `carbHeat`.
 export type Controls = {
+  throttle?: number // absolute hardware position after pickup
   power: number
   pitch: number
   roll: number
@@ -373,11 +374,12 @@ export class Plane {
     this.rested = null
     this.sim.track.reset()
   }
-  reset(from = 0, approach = false) {
+  reset(from = 0, approach = false, final?: { field: number; reverse: boolean }) {
     const origin = strips[from] ? from : 0
     const s = strips[origin]
-    this.destination = origin === 0 ? 1 : 0
-    const sign = origin === 0 ? 1 : -1
+    const selected = approach && final && strips[final.field] ? final : undefined
+    this.destination = selected?.field ?? (origin === 0 ? 1 : 0)
+    const sign = selected ? (selected.reverse && !this.target.oneWay ? -1 : 1) : origin === 0 ? 1 : -1
     const start = localPoint(s, 0, sign * (s.length / 2 - 46))
     const port = this.floats ? harbor() : undefined
     this.x = start.x
@@ -409,7 +411,7 @@ export class Plane {
       // A stabilised approach: 55 kt on a 4° path toward the threshold, trimmed hands off. On
       // floats it is to the home water, out along its clear run and back in over it.
       const dest = port ? { ...port, length: 0 } : this.target
-      const out = 900
+      const out = selected && !port ? 700 + dest.length / 2 : 900
       const path = -4 * rad
       const ap = port ? offing(port, -out - port.length) : localPoint(this.target, 0, sign * out)
       this.x = ap.x
@@ -627,7 +629,7 @@ export class Plane {
     const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
     this.brakes = this.brakes.map((b, i) => toward(b, clamp(heels[i]), dt * (heels[i] > b ? 4 : 6)))
     const brakes = [...this.brakes, 0]
-    this.throttle = clamp(this.throttle + c.power * dt * 0.67)
+    this.throttle = clamp(c.throttle ?? this.throttle + c.power * dt * 0.67)
     if (this.groundSpeed > 0.1 || !this.ground) this.time += dt
     const stick = this.elevator, feet = this.pedal
     this.elevator = toward(this.elevator, clamp(c.pitch, -1, 1), dt * 6)

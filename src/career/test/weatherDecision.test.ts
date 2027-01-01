@@ -258,6 +258,8 @@ it('reports components on the windward heading and flags a forecast reversal', (
   expect(report(3, 4)).toContain('Now on 360°, 8 kt headwind, 6 kt crosswind from the left. In an hour, 8 kt tailwind')
   expect(report(3, -4)).toContain('Now on 180°, 8 kt headwind, 6 kt crosswind from the right.')
   expect(report(-4, 3, { ...home, heading: Math.PI / 2 })).toContain('Now on 090°, 8 kt headwind, 6 kt crosswind from the left.')
+  expect(report(3, -4, { ...home, oneWay: true })).toContain('360° only, 8 kt tailwind, 6 kt crosswind from the left.')
+  expect(report(3, 0, { ...home, oneWay: true })).toContain('360° only, 6 kt crosswind from the left.')
   expect(report(3, 0)).toContain('Crosswind 6 kt either way.')
   expect(report(0, 0)).toContain('Wind calm.')
   expect(report(0, 0)).not.toContain('headwind')

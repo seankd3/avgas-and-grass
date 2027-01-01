@@ -14,6 +14,7 @@ export interface StripLike {
   width: number
   type?: string
   surface?: string
+  oneWay?: boolean
   heading?: number // radians, 0 along -z like the airplane; strips without one run along z
 }
 
@@ -28,6 +29,7 @@ export interface Place {
   length: number
   width: number
   heading: number
+  oneWay?: boolean
   home: boolean
   fuelPrice: number | null // dollars per liter of avgas, null where none is sold
   clinic: boolean
@@ -88,6 +90,7 @@ export function placesFrom(strips: readonly StripLike[]): Place[] {
       length: s.length,
       width: s.width,
       heading: s.heading ?? 0,
+      oneWay: s.oneWay,
       home,
       fuelPrice: fuelByType[type] ?? null,
       clinic: type === 'base' || type === 'town' || type === 'village',

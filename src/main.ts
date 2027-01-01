@@ -9,6 +9,13 @@ import type { PostQuality } from './render/post'
 import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
 import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, stripsBy, worldBounds, worldReady } from './land'
+import { Practice, airState, restoreAir } from './record/practice'
+import { angle, course, degrees, nearestStrips, runwayHeadings } from './nav/course'
+import { browserStore } from './ui/store'
+import { FlightAxes } from './ui/flightAxes'
+import type { Choice } from './ui/settings'
+import { Search, beaconPulse } from './nav/search'
+import { legEstimate } from './nav/leg'
 import { createNavigation } from './nav'
 import { createEffects } from './fx'
 import { createTracks } from './fx/tracks'
@@ -54,7 +61,7 @@ import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
 import { hangarBay, hangarRoof, shopStations } from './places/hangar'
 import type { Live } from './live'
-import { presets, type Preset, type Regional } from './weather/atmosphere'
+import { presets, surfaceVisibility, type Preset, type Regional } from './weather/atmosphere'
 import { cloudOrigin } from './weather/fronts'
 import { ambience, type Ambience } from './weather/ambience'
 import { thunder } from './weather/thunder'
@@ -244,13 +251,27 @@ scene.getObjectByName('broken trees')?.removeFromParent()
 const timber = fallenTrees(scene, brokenStems, altitude, world.prototypes)
 const sky = carried.sky ?? { preset: 'clear', next: 0 }
 if (forecast !== 'auto') sky.preset = forecast
-world.weather.stripWind = (strip) => {
-  const w = career.model().weatherAt(strip)
-  return { x: w.windX, z: w.windZ }
+const windsockAir = new T.Vector3()
+world.weather.stripWind = (mast) => {
+  const d = Math.hypot(p.x - mast.x, p.z - mast.z)
+  // The near sock and its smoke feel the same gusts as the wings. Blend
+  // toward the distant valley's weather as our local air stops applying.
+  const far = smooth(1000, 2000, d)
+  if (far === 1) {
+    const w = career.model().weatherAt(mast)
+    return { x: w.windX, z: w.windZ }
+  }
+  const local = world.weather.windAt(mast.x, mast.y, mast.z, undefined, windsockAir)
+  if (!far) return local
+  const w = career.model().weatherAt(mast)
+  return { x: local.x + far * (w.windX - local.x), z: local.z + far * (w.windZ - local.z) }
 }
 // Sample twice a second and interpolate over the next half second. Gusts
 // and the aircraft's interaction with the air still run at the physics rate.
+let lesson: Practice | undefined
+let beforePractice: { origin: number; start: Start; air: ReturnType<typeof airState>; systems: ReturnType<typeof systems.snapshot>; read: typeof systems.read } | undefined
 function weatherDirector() {
+  if (lesson) return
   const now = world.weather.time
   if (!autoWeather() || now < sky.next) return
   const w = career.model().weatherAt({ x: p.x, z: p.z, y: Math.max(0, altitude(p.x, p.z)) })
@@ -293,6 +314,7 @@ function release(root: T.Object3D, physics?: { dispose(): void }) {
   }
   for (const texture of textures) texture.dispose()
 }
+const hardware = new FlightAxes(browserStore())
 const pad = carried.pad instanceof Xbox ? carried.pad : new Xbox()
 let usingPad = false
 if (carried.sound && !(carried.sound instanceof Sound)) (carried.sound as { stop?: () => void }).stop?.()
@@ -723,6 +745,8 @@ let interpolate = false,
   lag = 0
 function setMode(next: Mode) {
   jolts.clear()
+  hardware.releaseThrottle()
+  if (next === 'home') search = undefined
   world.resetReadiness?.()
   frozen = false
   interpolate = false
@@ -754,10 +778,30 @@ function footer() {
   const el = document.getElementById('when')
   if (el && text !== footerText) el.textContent = footerText = text
 }
+function endLesson() {
+  if (!beforePractice) return
+  career.leave()
+  restoreAir(world.weather, beforePractice.air)
+  systems.restore(beforePractice.systems)
+  Object.assign(systems.read, beforePractice.read)
+  p.damage = career.damage
+  start = beforePractice.start
+  footRudder = 0
+  loaded = undefined
+  beforePractice = lesson = undefined
+  practice = false
+}
+function beginLesson() {
+  const shifted = () => Object.values(career.model().state.cargo).filter(c => c.at === 'aboard' && c.shifted).map(c => c.spec.id)
+  lesson = new Practice(p, systems, world.weather, cockpitControls.state, shifted, browserStore())
+}
 function home() {
   // The workshop opens from the title, where pagehide skips the inactive career.
-  if (mode !== 'home') field.flush()
-  career.leave()
+  if (lesson) endLesson()
+  else {
+    if (mode !== 'home') field.flush()
+    career.leave()
+  }
   career.catchUp()
   onFoot.body.reset()
   effects.reset()
@@ -815,9 +859,22 @@ function resetSystems(how: Start, ensureFuel = false) {
       }
     }
   }
+  systems.read.fuelLeft = systems.fuel.left
+  systems.read.fuelRight = systems.fuel.right
+  syncLoad()
 }
 function launch(origin = 0, approach = false, how = start) {
-  career.play()
+  if (lesson && approach) return restoreApproach()
+  if (lesson) endLesson()
+  search = undefined
+  if (approach) {
+    career.practice()
+    beforePractice = { origin, start, air: airState(world.weather), systems: systems.snapshot(), read: structuredClone(systems.read) }
+    p.damage = career.damage
+    p.flaps = footRudder = 0
+    const w = career.model().weatherAt(strips[p.floats || origin !== 0 ? 0 : 1])
+    world.weather.followFront(w.conditions, !!stageLock, 0, w.altimeterInHg)
+  } else career.play()
   resting = undefined
   onFoot.body.reset()
   from = strips[origin] ? origin : 0
@@ -829,9 +886,9 @@ function launch(origin = 0, approach = false, how = start) {
   career.resetFlight()
   p.reset(from, practice)
   dog.reset()
-  syncLoad()
   Object.assign(cockpitControls.state, cockpitState(), configurations[start])
   resetSystems(start, approach)
+  if (approach) beginLesson()
   nav.setJob(from, p.destination)
   // The game is flown from the pilot's seat. C toggles chase view. Y stows the GPS.
   cockpit = true
@@ -840,6 +897,7 @@ function launch(origin = 0, approach = false, how = start) {
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
 function walk() {
   if (!p.parked) return
+  if (lesson) return pause()
   const seated = mode === 'flight' && cockpit
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
@@ -869,15 +927,15 @@ function dialog(
   at = 0, // the choice to select, or -1 for none
 ) {
   modal = name
-  if (name === 'orders' && document.pointerLockElement === canvas) document.exitPointerLock()
+  if ((name === 'orders' || name === 'flight-page' || name === 'pause') && document.pointerLockElement === canvas) document.exitPointerLock()
   $('overlay').classList.toggle('manual', name === 'help')
-  $('overlay').classList.toggle('orders', name === 'orders' || name === 'settings')
+  $('overlay').classList.toggle('orders', name === 'orders' || name === 'settings' || name === 'flight-page' || (name === 'pause' && !!lesson))
   keys.clear()
   drag = false
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  if (name === 'orders' || name === 'settings' || name === 'report') $('detail').textContent = detail
+  if (name === 'orders' || name === 'settings' || name === 'report' || name === 'flight-page') $('detail').textContent = detail
   else $('detail').innerHTML = detail
   $('options').replaceChildren(
     ...choices.map(([caption, action], i) => {
@@ -896,7 +954,7 @@ function dialog(
 }
 let backToPause = false
 function dismiss() {
-  if ((modal === 'orders' || modal === 'settings') && pageBack) return pageBack()
+  if ((modal === 'orders' || modal === 'settings' || modal === 'flight-page') && pageBack) return pageBack()
   const paused = modal === 'help' && backToPause
   resume()
   if (paused) pause()
@@ -950,9 +1008,9 @@ function help() {
       ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
       ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
       ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
-      ['Weather at GPS waypoint', f('KeyJ'), '—'],
-      ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), '—'],
-      ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), '—'],
+      ['Weather at GPS waypoint', f('KeyJ'), 'Menu → Flight service'],
+      ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), 'Menu → Flight service'],
+      ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), 'Menu → Flight service'],
       ['Controls', f('KeyH'), fx('view')],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
@@ -974,6 +1032,7 @@ const settings = createSettings(
   },
   bindings,
   comfortSettings,
+  hardware,
 )
 function openSettings() {
   backToPause = modal === 'pause'
@@ -990,20 +1049,220 @@ function workOrders() {
     resume,
   )
 }
+// All practice controls live in the existing pause menu. No new in-flight overlay.
+function page(title: string, text: string, choices: Choice[], back: () => void) {
+  dialog('flight-page', 'N72AK  /  ' + p.footing, title, text, choices)
+  pageBack = back
+}
+function backToFlightMenu() {
+  if (lesson && p.crash) return practiceResult()
+  resume()
+  pause()
+}
+function flightService(action: 'report' | 'hold' | 'return', back = resume) {
+  const report = career.flightService(nav.waypoint(), action)
+  const title = action === 'report' ? 'Weather' : 'Freight'
+  // The direct radio shortcut stays silent without power.
+  if (back === resume) {
+    if (report) dialog('report', 'N72AK', title, report, [['Back', resume]])
+    return
+  }
+  page(title, report ?? 'Check radio power and the selected waypoint.', [['Back', back]], back)
+}
+let search: Search | undefined
+function remainingFuel() {
+  return Math.max(0, systems.fuel.left - UNUSABLE_FUEL) + Math.max(0, systems.fuel.right - UNUSABLE_FUEL)
+}
+function searchMenu(note = '') {
+  const choices: Choice[] = []
+  const station = strips[nav.waypoint()]
+  const active = search
+  let message = 'Choose a practice beacon at a historic wreck. No marker or prize. The exercise ends when you leave this flight. The logbook still requires a visit on foot.'
+  if (!active) {
+    for (const site of world.sites) {
+      if (site.kind === 'survey') continue
+      const label = site.kind === 'woods' ? 'Forest' : site.kind === 'lake' ? 'Lake shore' : 'River bank'
+      choices.push([label, () => { search = new Search(site, altitude); searchMenu() }])
+    }
+  } else {
+    message = active.status(p, systems.read.busPowered)
+    if (active.acquired && !active.reported) choices.push(['Report to ' + station.name, () => {
+      const sent = active.report(p, station, systems.read.busPowered)
+      searchMenu(sent ? '' : 'No reply. Check power, distance and terrain.')
+    }])
+    if (!active.reported) choices.push(['Continue flying', resume])
+    choices.push([active.reported ? 'Finish' : 'End exercise', () => { search = undefined; dispatchMenu() }])
+  }
+  const light = world.weather.clock.sun.y > 0 ? 'Daylight' : 'Dark'
+  const stats = light + ' · ' + remainingFuel().toFixed(1) + ' L usable · ' + systems.read.fuelFlow.toFixed(1) + ' L/h'
+  page('Beacon search', [note, message, stats].filter(Boolean).join('\n'), [...choices, ['Back', dispatchMenu]], dispatchMenu)
+}
+function listenForBeacon(dt: number) {
+  if (!search || search.reported || lesson || mode !== 'flight' || modal) return
+  const w = world.weather
+  const sight = surfaceVisibility(w.conditions, p.x, p.y, p.z, w.driftX, w.driftZ)
+  const pulse = search.advance(dt, p, systems.read.busPowered, w.clock.sun.y > 0, sight.visibility)
+  if (!pulse || sound.muted) return
+  const bus = sound.bus('effects')
+  if (sound.context && bus) beaconPulse(sound.context, bus, pulse)
+}
+function dispatchMenu() {
+  const index = nav.waypoint(), target = strips[index]
+  const { distance, bearing } = course(p, target)
+  const planned = `${target.name} · ${distance.toFixed(1)} NM · ${angle(bearing)}. ${target.length} m ${target.surface}. ${runwayHeadings(target)}.`
+  const leg = legEstimate(p, target, world.weather.wind, remainingFuel(), systems.read.fuelFlow, altitude)
+  let estimate = 'Highest terrain sample ' + Math.round(leg.high * ft) + ' ft MSL.'
+  if ('blocked' in leg) estimate += ' Wind exceeds the speed available for this course.'
+  if ('minutes' in leg && leg.minutes !== undefined) {
+    estimate += ' At current airspeed and wind, ' + leg.minutes.toFixed(1) + ' min.'
+    if (leg.remaining !== undefined) estimate += ' At current burn, ' + Math.abs(leg.remaining).toFixed(1) +
+      (leg.remaining < 0 ? ' L short.' : ' L usable on arrival.')
+  }
+  const choices: Choice[] = [
+    ['Weather report', () => flightService('report', dispatchMenu)],
+    ['Nearest strips', nearestMenu],
+    ['Next waypoint', () => { nav.nextWaypoint(); dispatchMenu() }],
+  ]
+  if (!lesson) choices.push(['Beacon search', () => searchMenu()])
+  if (!lesson && p.parked) choices.push(
+    ['Hold or divert freight', () => flightService('hold', dispatchMenu)],
+    ['Return freight', () => flightService('return', dispatchMenu)],
+  )
+  page('Flight service', planned + '\n' + estimate, [...choices, ['Back', backToFlightMenu]], backToFlightMenu)
+}
+function nearestMenu() {
+  const choices: Choice[] = nearestStrips(p, strips, 6).map(({ field, bearing, distance }) =>
+    [`${field.name} · ${angle(bearing)} · ${distance.toFixed(1)} NM`, () => {
+      nav.setWaypoint(strips.indexOf(field))
+      dispatchMenu()
+    }])
+  page('Nearest strips', 'Choose a GPS waypoint. Check the wind and surface before diverting.',
+    [...choices, ['Back', dispatchMenu]], dispatchMenu)
+}
+
+function restoreApproach(mark?: Parameters<Practice['rewind']>[0]) {
+  if (!lesson || !beforePractice) return
+  from = beforePractice.origin
+  const state = lesson.rewind(mark)
+  footRudder = state.rudder
+  career.model().state.plane.damage = p.damage
+  for (const c of Object.values(career.model().state.cargo))
+    if (c.at === 'aboard' && c.secured === false) c.shifted = state.shifted.includes(c.spec.id)
+  loaded = p.load
+  against.stops(false)
+  injured = wreckRest = wreckTime = darkening = 0
+  blackout.style.opacity = '0'
+  effects.reset()
+  onFoot.body.reset()
+  practice = true
+  aircraftModel.place(p)
+  nav.setJob(from, p.destination)
+  setMode('flight')
+}
+function rewindMenu() {
+  if (!lesson) return
+  const choices: Choice[] = [...lesson.choices()].map(([age, mark]) =>
+    [`Back ${age} seconds`, () => restoreApproach(mark)])
+  page('Refly approach', 'Resume in the air with the original fuel, damage, controls and gusts. Later flight data will be replaced.',
+    [...choices, ['From the start', () => restoreApproach()], ['Back', backToFlightMenu]], backToFlightMenu)
+}
+function historyMenu(index = 0) {
+  const entries = lesson?.history() ?? []
+  const choices: Choice[] = []
+  if (index + 1 < entries.length) choices.push(['Older landing', () => historyMenu(index + 1)])
+  if (index > 0) choices.push(['Newer landing', () => historyMenu(index - 1)])
+  page('Practice log', entries[index] ?? 'Your last 20 practice landings will appear here on this device.',
+    [...choices, ['Back', backToFlightMenu]], backToFlightMenu)
+}
+function reviewMenu(index?: number, focus = 0) {
+  const sample = lesson?.review(index)
+  if (!sample) return page('Flight review', 'Fly for a moment to start recording.', [['Back', backToFlightMenu]], backToFlightMenu)
+  const { at, touch, last, text } = sample
+  const buttons: Choice[] = [
+    ['Earlier · 5 seconds', () => reviewMenu(at - 50, 0)],
+    ['Earlier · 0.5 seconds', () => reviewMenu(at - 5, 1)],
+    ['Later · 0.5 seconds', () => reviewMenu(at + 5, 2)],
+    ['Later · 5 seconds', () => reviewMenu(at + 50, 3)],
+    ['Latest', () => reviewMenu(last, 4)],
+  ]
+  if (touch >= 0) buttons.push(['Touchdown', () => reviewMenu(touch, 5)])
+  dialog('flight-page', 'N72AK  /  Recorder', 'Flight review', text, [...buttons, ['Back', backToFlightMenu]], focus)
+  pageBack = backToFlightMenu
+}
+function exportApproach() {
+  if (!lesson) return
+  const a = document.createElement('a')
+  a.download = 'N72AK-approach.json'
+  a.href = URL.createObjectURL(new Blob([lesson.export()], { type: 'application/json' }))
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+function practiceChoices(): Choice[] {
+  return [
+    ['Refly approach', rewindMenu],
+    ['Set up a final', () => practiceSetup()],
+    ['Flight review', () => reviewMenu()],
+    ['Practice log', () => historyMenu()],
+    ['Export flight data', exportApproach],
+  ]
+}
+function practiceResult() {
+  if (!lesson) return
+  lesson.record()
+  page(p.crash, lesson.detail(), [...practiceChoices(), ['Main menu', home]], home)
+}
+function practiceSetup(field = lesson?.destination ?? p.destination, reverse = false, preset?: Preset, deadStick = false) {
+  if (!lesson || !beforePractice) return
+  const { air } = beforePractice
+  const s = strips[field]
+  if (s.oneWay) reverse = false
+  const choices: Choice[] = [['Begin approach', () => {
+    restoreApproach()
+    restoreAir(world.weather, air)
+    if (preset) world.weather.set(preset, 0)
+    else {
+      world.weather.set('auto', 0)
+      const w = career.model().weatherAt(p.floats ? strips[0] : s)
+      world.weather.followFront(w.conditions, false, 0, w.altimeterInHg)
+    }
+    world.weather.resetAircraft()
+    p.flaps = 0
+    p.reset(from, true, { field, reverse })
+    Object.assign(cockpitControls.state, cockpitState(), configurations.running)
+    resetSystems('running', true)
+    if (deadStick) cockpitControls.state.mags = 'OFF'
+    nav.setJob(from, field)
+    aircraftModel.place(p)
+    beginLesson()
+  }]]
+  if (!p.floats) {
+    choices.push(['Next strip', () => practiceSetup((field + 1) % strips.length, false, preset, deadStick)])
+    if (!s.oneWay) choices.push(['Opposite end', () => practiceSetup(field, !reverse, preset, deadStick)])
+  }
+  const presetsList = Object.keys(presets) as Preset[]
+  choices.push(['Change weather', () => practiceSetup(field, reverse, preset ? presetsList[presetsList.indexOf(preset) + 1] : presetsList[0], deadStick)],
+    [deadStick ? 'Restore engine' : 'Cut ignition', () => practiceSetup(field, reverse, preset, !deadStick)], ['Back', backToFlightMenu])
+  const approach = p.floats ? 'Home water' : `${s.name} · ${angle(degrees(s.heading + (reverse ? Math.PI : 0)))}${s.oneWay ? ' only' : ''}`
+  page('Set up a final', `${approach}. ${preset ? skyNames[preset] : 'Local weather'}. ${deadStick ? 'Ignition off' : 'Engine running'}. Changes apply when you begin.`, choices, backToFlightMenu)
+}
 function pause() {
   if (modal || mode === 'home') return
   dialog(
     'pause',
     'N72AK  /  ' + p.footing,
     'Paused',
+    lesson && !practice ? lesson.detail() :
+    lesson ? 'Landing practice. Refly a section, try another strip or review the flight. Your sandbox save stays unchanged.' :
     'Land on the gravel and brake to a full stop. Walk up to the main gear to try a different set of tires.',
     [
       ['Resume', resume],
+      ...(mode === 'flight' && cockpit ? [['Flight service', dispatchMenu] as Choice] : []),
+      ...(lesson ? practiceChoices() : []),
       ...(mode === 'walk' ? [['Field workshop', workOrders] as [string, () => void]] : []),
       ['Controls', help],
       ['Settings', openSettings],
-      ['Restart', () => launch(from, practice)],
-      ['Restart cold and dark', () => launch(from, false, 'cold')],
+      ...(!lesson ? [['Restart', () => launch(from, practice)],
+        ['Restart cold and dark', () => launch(from, false, 'cold')]] as Choice[] : []),
       ['Main menu', home],
     ],
   )
@@ -1023,11 +1282,11 @@ function finish() {
     )
   } else {
     // Arrival is logged quietly and the flight carries on. Climb out and walk around, or fly on.
-    try {
-      const record = 'gg-time-' + from + '-' + practice
-      localStorage.setItem(record, String(Math.min(p.time, Number(localStorage.getItem(record)) || Infinity)))
-    } catch {
-      /* Persistence may be disabled. */
+    if (!lesson) {
+      try {
+        const record = 'gg-time-' + from + '-' + practice
+        localStorage.setItem(record, String(Math.min(p.time, Number(localStorage.getItem(record)) || Infinity)))
+      } catch { /* Persistence may be disabled. */ }
     }
     from = p.destination
     practice = false
@@ -1131,7 +1390,12 @@ let chord = false // Y has been used with the D-pad since it went down, so its r
 const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
 function pollController(dt: number) {
   pad.layout = bindings.layout(modal || mode === 'home' ? 'menu' : place())
-  pad.read(controllers())
+  const devices = controllers()
+  pad.read(devices)
+  if (hardware.read(devices) && mode === 'flight') {
+    pause()
+    return
+  }
   if (pad.disconnected && usingPad) {
     inputDevice(false)
     pause()
@@ -1211,6 +1475,7 @@ on('keydown', (e) => {
   if (k === 'KeyV' && live) return live.toggleMic()
   if (modal) {
     if (k === 'Escape') return modal === 'result' ? home() : dismiss()
+    if (k === 'KeyR' && lesson && (modal === 'pause' || modal === 'flight-page')) return restoreApproach()
     if (k === 'KeyR' && mode !== 'home' && (modal === 'pause' || modal === 'result'))
       return mode === 'walk' && modal === 'result' ? startWalk() : launch(from, practice)
     if (k === 'KeyH' && modal === 'help') dismiss()
@@ -1230,13 +1495,12 @@ on('keydown', (e) => {
     if (k === 'KeyZ') binoculars = !binoculars
     return
   }
-  if (k === 'KeyR') return launch(from, practice)
+  if (k === 'KeyR') return lesson ? restoreApproach() : launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
   if (mode === 'flight' && cockpit) {
     if (k === 'KeyJ' || (k === 'KeyU' && e.shiftKey)) {
       const action = k === 'KeyU' ? 'return' : e.shiftKey ? 'hold' : 'report'
-      const report = career.flightService(nav.waypoint(), action)
-      if (report) dialog('report', 'N72AK', action === 'report' ? 'Weather' : 'Freight', report, [['Back', resume]])
+      if (!lesson || action === 'report') flightService(action)
       return
     }
     if (k === 'KeyK') toggleChart()
@@ -1352,14 +1616,15 @@ function tick() {
     1,
   )
   const bumper = clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1)
+  const stick = hardware.input
   const input: Controls = {
     // Throttle friction: tight makes the lever slower to move; loose lets engine vibration creep
     // it back toward idle (unchanged at the default half turn).
     power:
       clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1) * (1.15 - 0.3 * cockpitControls.state.throttleFriction) -
       (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
-    pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
-    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + (adjustingLever ? 0 : pad.moveX), -1, 1),
+    pitch: clamp(axis('ArrowDown', 'ArrowUp') + (stick.pitch ?? 0) + (adjustingLever ? 0 : pad.moveY), -1, 1),
+    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + (stick.roll ?? 0) + (adjustingLever ? 0 : pad.moveX), -1, 1),
     rudder: (footRudder = easeRudder(footRudder, bumper, step)),
     brake: keys.has('Space') || pad.brake,
     engine: systems.power,
@@ -1367,9 +1632,22 @@ function tick() {
   }
   // Heel brakes: A alone brakes both wheels; with a bumper held, only that side's, and switching
   // bumpers while A is held switches wheels. Nothing latches: the brakes are on only while A is.
-  Object.assign(input, heelBrakes(Number(input.brake), bumper))
+  const heels = heelBrakes(Number(input.brake), bumper)
+  input.brakeLeft = Math.max(heels.brakeLeft, stick.brakeLeft ?? 0)
+  input.brakeRight = Math.max(heels.brakeRight, stick.brakeRight ?? 0)
+  if (stick.rudder) input.rudder = clamp(input.rudder + stick.rudder, -1, 1)
+  const throttle = hardware.throttle(p.throttle)
+  if (throttle !== undefined) input.throttle = throttle
   fly(input)
-  if (p.completed || p.crash === edgeOfMap) finish()
+  if (lesson) {
+    if (practice) lesson.advance(footRudder)
+    if (p.crash) return practiceResult()
+    if (practice && (p.completed || lesson.stopped)) {
+      lesson.record()
+      practice = false
+    }
+    if (p.completed) finish()
+  } else if (p.completed || p.crash === edgeOfMap) finish()
 }
 // One step of the airplane, flown or left to stand.
 function fly(input: Controls) {
@@ -1403,7 +1681,7 @@ function fly(input: Controls) {
   if (against.stops(!!struck) && struck) {
     const stop = pressing ? 0.7 : Damage.obstacle(p.damage, p.impacts, struck, p.groundSpeed, p.mass)
     // A stem it can snap gives way and the airplane goes on through; anything stouter stops it there.
-    const kept = pressing ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
+    const kept = pressing || lesson ? undefined : timber.hit(collision.trunk?.(root.position, root.quaternion, struck), struck, p)
     const lost = kept === undefined ? stop : 1 - kept
     if (!pressing && struck !== 'cabin') p.yawRate += (struck === 'right' ? 1 : -1) * lost * 1.2
     if (kept === undefined) Object.assign(p, was)
@@ -1416,13 +1694,13 @@ function fly(input: Controls) {
     against.settle(kept === undefined, () => !!strike())
   }
   // Into a moose or a caribou: it is thrown, and the airplane pays for it.
-  const met = wildlife.ram(root, p, p.mass)
+  const met = !lesson && wildlife.ram(root, p, p.mass)
   if (met) {
     if (met.wheel === undefined) Damage.obstacle(p.damage, p.impacts, met.what, met.speed, met.mass)
     else Damage.waterLoad(p.damage, met.wheel, met.impulse / 0.1, 0.1)
     if (met.what !== 'cabin') p.yawRate += ((met.what === 'right' ? 1 : -1) * met.impulse * 2.5) / (p.mass * 6)
   }
-  tracks.wheels(p, root)
+  if (!lesson) tracks.wheels(p, root)
   soil(world.weather, p, p.speed, step)
 }
 // A crash no one walks away from plays out: the wreck tumbles and slides to rest, then the view
@@ -2058,7 +2336,7 @@ function frame(now: number) {
       lag += dt
       const drawn = simStart / 1000
       while (lag >= step && !modal) {
-        seaTime = drawn - (lag - step)
+        seaTime = lesson ? world.weather.time : drawn - (lag - step)
         // Keep the last two physics poses; the drawn pose from the previous frame is interpolated.
         const before: Mode = mode
         prevRoot.position.copy(physRoot.position)
@@ -2095,11 +2373,12 @@ function frame(now: number) {
   }
   const seated = mode === 'flight' && cockpit
   // ── Career routing: the GPS, the chart and arrival follow the work in hand (career.leg). ──
-  const leg = practice ? undefined : career.leg(p.x, p.z)
+  const leg = lesson ? undefined : career.leg(p.x, p.z)
   const legStrip = leg ? strips.findIndex((s) => s.name === leg.name) : -1
   if (legStrip >= 0) p.destination = legStrip
   // ── end career routing ──
   nav.update(modal ? 0 : dt, p, from, seated)
+  listenForBeacon(dt)
   if (!modal && mode !== 'home') {
     const { hit } = jolts.update(dt, camera.position)
     if (comfort.reducedMotion) jolts.felt.pitch = jolts.felt.yaw = jolts.felt.roll = 0
@@ -2122,7 +2401,7 @@ function frame(now: number) {
   updateCamera()
   stageLock?.afterCamera?.(camera)
   // The title scene still animates. Leave production and fuel use frozen.
-  field.frame(modal ? 0 : dt, freeze ? 0 : dt)
+  field.frame(modal ? 0 : dt, freeze || lesson ? 0 : dt)
   const frostNow = mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
   if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
@@ -2245,10 +2524,10 @@ function frame(now: number) {
     freeze || sound.muted ? undefined : sound.bus('effects'),
   )
   impacts(freeze)
-  if (!modal) wreckStep(dt)
+  if (!modal && !lesson) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
     { eye: camera.position, sun: world.weather.clock.sun.y })
-  tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
+  if (!lesson) tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
   const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
   world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)
   world.weather.lain.set(crust, damp, glaze, tracks.exposure.frozen ? tracks.held() : 0)
@@ -2286,7 +2565,7 @@ function snapshot() {
     cockpit,
     practice,
     from,
-    paused: modal === 'pause' || modal === 'help' || modal === 'orders' || modal === 'settings',
+    paused: modal === 'pause' || modal === 'help' || modal === 'orders' || modal === 'settings' || modal === 'flight-page',
     plane: p.snapshot(),
     ground: altitude(p.x, p.z),
     air: world.weather.carry(),
@@ -2324,7 +2603,7 @@ function setDown(s: Snapshot) {
   onFoot.restore(s.onFoot)
   dog.restore(s.dog)
   from = strips[s.from] ? s.from : 0
-  practice = s.practice
+  practice = false // older saves could park a practice flight in the real career
   p.restore(s.plane)
   if (!strips[p.destination]) p.destination = from === 0 ? 1 : 0
   // Transient wheel-contact impact counters belong to the live session, not restored history.
@@ -2361,7 +2640,7 @@ function rest() {
   } else if (!world.ready || world.ready().settled) resting = undefined
 }
 function saveField() {
-  if (mode === 'home') return
+  if (mode === 'home' || lesson) return
   field.flush()
   career.model().state.tracks = tracks.serialize()
   career.model().state.brokenTrees = brokenStems.save()
@@ -2376,7 +2655,7 @@ on('pagehide', (event) => {
     renderer.dispose()
     renderer.forceContextLoss()
   }
-  if (mode === 'home') return
+  if (mode === 'home' || lesson) return
   saveField()
   try {
     if (live) sessionStorage.setItem(reloadKey, career.model().state.stamp ?? '')
@@ -2600,6 +2879,10 @@ if (live && import.meta.hot) {
     dog.dispose()
     wildlife.dispose()
     wild.dispose()
+    if (lesson) {
+      endLesson()
+      mode = 'home'
+    }
     systems.dispose()
     tapePlayers.dispose()
     release(nav.root)

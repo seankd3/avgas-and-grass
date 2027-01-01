@@ -21,14 +21,16 @@ function stripWind(place: Place, wx: number, wz: number, nextX: number, nextZ: n
   const knots = (v: number) => Math.round(v * 1.944)
   const along = knots(Math.abs(head)), across = knots(Math.abs(cross))
   if (!along && !across) return ''
-  if (!along) return ` Crosswind ${across} kt either way.`
-  const sign = head < 0 ? -1 : 1
+  if (!along && !place.oneWay) return ` Crosswind ${across} kt either way.`
+  const sign = head < 0 && !place.oneWay ? -1 : 1
   const heading = (Math.round(place.heading * 180 / Math.PI) + (sign < 0 ? 180 : 0) + 360) % 360 || 360
   const side = sign * cross > 0 ? 'left' : 'right'
   const change = knots(-sign * runwayWind(place.heading, nextX, nextZ).head)
-  return ` Now on ${String(heading).padStart(3, '0')}°, ${along} kt headwind` +
+  if (!along) return ` On ${String(heading).padStart(3, '0')}° only, ${across} kt crosswind from the ${side}.`
+  const tail = sign * head < 0
+  return ` Now on ${String(heading).padStart(3, '0')}°${place.oneWay ? ' only' : ''}, ${along} kt ${tail ? 'tailwind' : 'headwind'}` +
     (across ? `, ${across} kt crosswind from the ${side}.` : '.') +
-    (change > 0 ? ` In an hour, ${change} kt tailwind on that heading.` : '')
+    (change > 0 && !tail ? ` In an hour, ${change} kt tailwind on that heading.` : '')
 }
 
 export function weatherReport(place: Place, minutes: number, observe: Observe) {

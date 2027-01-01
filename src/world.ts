@@ -2,7 +2,7 @@ import { wilderness } from './wilderness/wrecks'
 import { baseline, seasonModifiers, type Season, type SeasonName } from './wilderness/seasons'
 import * as T from 'three'
 import { contact as waterContact } from './wilderness/water'
-import { altitude, surveyAltitude, type Strip } from './land'
+import { altitude, surveyAltitude } from './land'
 import { region, worldReady } from './worldsim'
 import { roam, roaming, settle } from './roam'
 import { pourer } from './render/pour'
@@ -41,7 +41,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const close = closeGround(renderer)
   const maps = pourer(renderer)
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
-  const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
+  const places = destinations(scene, obstacles, (mast) => light.system.stripWind?.(mast) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
   const settled = towns(scene, obstacles, places, light.system.wind)

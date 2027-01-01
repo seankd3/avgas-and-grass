@@ -1,5 +1,6 @@
 // The settings pages, reached from the pause menu and the title. Every page is a list of choices,
 // so a controller works all of it: a choice steps its setting to the next value and stays selected.
+import type { FlightAxes } from './flightAxes'
 import type { Xbox } from '../gamepad'
 import { button } from '../gamepad'
 import { printed, rows, type Bindings, type Device, type Place } from './bindings'
@@ -18,6 +19,7 @@ export function createSettings(
   close: () => void,
   bindings: Bindings,
   comfort: ReturnType<typeof createComfort>,
+  hardware?: FlightAxes,
 ) {
   // While waiting for a new button: takes the press, or undefined to keep what was there.
   let waiting: { device: Device; take: (code?: string) => void } | undefined
@@ -48,6 +50,10 @@ export function createSettings(
         line(volumeNames[v] + ' volume', c[v] ? Math.round(c[v] * 100) + '%' : 'Off'),
         step(8 + i, () => comfort.set({ [v]: steps.find((s) => s < c[v] - 0.01) ?? 1 })),
       ])
+    if (hardware) {
+      const at = choices.length
+      choices.push(['Flight hardware', () => hardware.menu(show, () => top('', at))])
+    }
     choices.push(['Back', close])
     show('Settings', note || 'Saved on this computer. The Menu button and Escape always pause.', choices, close, at)
   }

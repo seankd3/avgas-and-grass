@@ -381,6 +381,7 @@ export class Systems {
       indicatedSpeed: this.read.indicatedSpeed,
       altimeter: this.read.altimeter,
       climb: this.read.climb,
+      staticAltitude: this.staticAltitude,
       wear: maintenance.readWear(this.wear),
       celsius: this.celsius,
       pressure: this.pressure,
@@ -399,7 +400,7 @@ export class Systems {
     this.read.indicatedSpeed = s.indicatedSpeed ?? 0
     this.read.altimeter = s.altimeter ?? this.read.altimeter
     this.read.climb = s.climb ?? 0
-    this.staticAltitude = undefined
+    this.staticAltitude = finite(s.staticAltitude)
     // Snapshots from before wear was tracked restore a healthy machine.
     this.wear = maintenance.readWear(s.wear)
     // Saves from before the air was kept stood in standard air.

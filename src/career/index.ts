@@ -153,6 +153,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   }
   // Only the tab that is playing writes the career. Starting to play in another tab takes it over.
   let playing = false
+  let owner: Career | undefined // set only while flying a disposable practice copy
   let trouble: 'superseded' | 'unsaved' | undefined
   let letGo = () => {}
   const persist = () => {
@@ -362,7 +363,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
 
   function update(dt: number, world: WorldState) {
     plane = world.plane
-    if (world.mode !== 'home') {
+    if (!owner && world.mode !== 'home') {
       model.advance((dt * timeScale) / 60, weatherFactor())
       const sample = planeSample(world, deps.engineRunning?.())
       model.observe(sample, (dt * timeScale) / 60)
@@ -476,7 +477,18 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
      * first catches up with the save; a flight carried over a code swap may not, and is
      * `superseded` instead.
      */
+    practice() {
+      if (owner) return
+      if (playing) this.leave()
+      this.catchUp()
+      owner = model
+      // Even the airplane damage and freight must be private. No lock, save
+      // stamp or parked flight belongs to the training copy.
+      model = new Career(places, structuredClone({ ...owner.state, parked: undefined }), options)
+      dirty.pad = true
+    },
     play(carriedOn = false) {
+      if (owner) this.leave()
       if (playing) return
       if (!carriedOn) this.catchUp()
       playing = true
@@ -487,6 +499,14 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     },
     /** Back to the title: the career is another tab's to take. */
     leave() {
+      if (owner) {
+        model = owner
+        owner = undefined
+        push()
+        revision++
+        dirty.pad = true
+        return
+      }
       persist()
       playing = false
       trouble = undefined
@@ -498,7 +518,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     },
     /** While nobody plays here, open what is stored now. */
     catchUp(again = false) {
-      if (playing || !(again || saves.superseded(store, model.state, loaded.slot))) return
+      if (owner || playing || !(again || saves.superseded(store, model.state, loaded.slot))) return
       const { slot } = loaded
       loaded = saves.load(store, seed)
       if (loaded.slot !== slot) passedOver()
@@ -572,6 +592,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     leg: (x?: number, z?: number) => model.leg(x, z),
     resetFlight: () => model.resetFlight(),
     snapshot(): Snapshot {
+      if (owner) return { state: structuredClone(owner.state) }
       // Saved first, so what is carried is what is stored and its owner can go on writing it.
       if (!persist()) pull()
       const parked = deps.parked?.()

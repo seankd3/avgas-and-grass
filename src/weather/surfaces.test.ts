@@ -338,9 +338,8 @@ it('uses half-res cloud buffers, clipped grazing march steps, one ray for land a
 
   const skyShader = draws[0].shader.fragmentShader
   const sceneShader = draws[2].shader.fragmentShader
-  // Non-periodic integer hash grain, stride band-limiting, clipped marchEnd before step/stride, and raised grazing step budget.
+  // Non-periodic integer hash grain, clipped marchEnd before step/stride, and raised grazing step budget.
   expect(skyShader).toContain('0x7feb352du')
-  expect(skyShader).toContain('smoothstep(140.,480.,stride)')
   expect(skyShader).toContain('float marchEnd=min(end,limit);')
   expect(skyShader).not.toContain('wxHalfRate')
   const stepExpr = skyShader.match(/float steps=([^;]+);/)![1]

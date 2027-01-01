@@ -33,8 +33,8 @@ const mapFragment = /* glsl */ `
       float h=(float(i)+.5)/float(steps);
       vec2 at=world+wxSun.xz*(h*depth/slope)-wxDrift;
       float rank=wxRank(at,1.);
-      float a, b;
-      if(closed<1.) tau+=(1.-closed)*wxCumulus(at.x,h*depth,at.y,h,rank,here.g,1.4,a,b)*wxCumulusExtinction(rank);
+      float a, b, c, e;
+      if(closed<1.) tau+=(1.-closed)*wxCumulus(at.x,h*depth,at.y,h,rank,here.g,.8,a,b,c,e)*wxCumulusExtinction(rank);
       if(closed>0.) tau+=closed*wxSheet(at.x,h*depth,at.y,depth,rim,rank,here.g,1.4,a,b)*wxSheetExtinction(wxHaze.y);
     }
     gl_FragColor=vec4(${shadowFloor}+${1 - shadowFloor}*exp(-tau*depth/(slope*float(steps))),0.,0.,1.);

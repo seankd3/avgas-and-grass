@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { altitude, smooth } from '../land'
+import { altitude, blend, smooth } from '../land'
 import { visibility as viewVisibility } from '../render/post/occlusion'
 import { reflectLayer } from '../render/reflection'
 import type { SkyClock } from '../sky/clock'
@@ -12,6 +12,7 @@ import { cloudCellTexture, sheetWeight } from './cloudField'
 import { groundDusting, groundRipples, groundRain } from './groundResponse'
 import { air, airSurface, sunReached } from './fog'
 import { scattering } from '../sky/dome'
+import { sunlight } from '../sky/scattering'
 import { lightningSky, skyFlash } from './lightning'
 import { RainMap } from './rainMap'
 import { createVolumetricClouds } from './volumetric'
@@ -289,6 +290,7 @@ export function skyDome(
     wxSun: { value: clock.sun },
     wxSolar: { value: 0 },
     wxBeam: { value: new T.Vector4() },
+    wxGlow: { value: new T.Color() },
     wxFill: { value: 1 },
     wxAir: { value: tint },
     wxDeck: { value: new T.Vector4(base, depth, cover, 0) },
@@ -424,6 +426,16 @@ export function skyDome(
     dark = new T.Color(0x979fa6)
   const white = new T.Color(0xe3e9e9)
   let bound: ReturnType<typeof surfaces> | undefined
+  // Sunlight as it reaches the clouds, white at noon and red at dusk. After dark the moon's stands in.
+  function glow(sunUp: number, setting: number) {
+    const c = uniforms.wxGlow.value, light = uniforms.wxLight.value
+    let gain = uniforms.gain.value
+    if (sunUp <= 0) return void c.setRGB(1.42, 1.22, 1.01)
+    sunlight(3, clock.sun.y, c)
+    gain *= 1 + 0.9 * setting
+    const pale = blend(0.3, 0.13, setting), grey = pale * (0.3 * c.r + 0.6 * c.g + 0.1 * c.b)
+    c.setRGB(((1 - pale) * c.r + grey) * 1.55 * gain / light.r, ((1 - pale) * c.g + grey) * 1.72 * gain / light.g, ((1 - pale) * c.b + grey) * 2 * gain / light.b)
+  }
   function update(camera: T.Camera) {
     if (!bound) {
       bound = surfaces(scene, debug ? uniforms : surfaceUniforms, debug)
@@ -452,7 +464,11 @@ export function skyDome(
     const sunUp = smooth(-0.06, 0.01, clock.sun.y), night = smooth(-0.04, -0.16, clock.sun.y)
     const moonlit = night * smooth(0, 0.28, clock.moon.y) * (0.5 - 0.5 * clock.moon.dot(clock.sun)) ** 2
     const { x, y, z } = sunUp > 0 ? clock.sun : clock.moon
-    uniforms.wxBeam.value.set(x, y, z, Math.max(sunUp, moonlit))
+    // A setting sun reaches the clouds from below their own horizon, and so does the glow along the
+    // foot of the sky around it, which is what sets their undersides alight.
+    const setting = sunUp > 0 ? smooth(0.12, -0.01, y) : 0
+    uniforms.wxBeam.value.set(x, y - 0.16 * setting, z, Math.max(sunUp, moonlit))
+    glow(sunUp, setting)
     uniforms.wxFill.value = 1 - night * (0.72 - 0.4 * moonlit)
     uniforms.wxSolar.value = Math.min(1, sun.intensity * sun.color.r / 3)
     bound.update()

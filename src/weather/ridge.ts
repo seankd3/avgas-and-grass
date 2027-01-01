@@ -1,0 +1,85 @@
+import { blend, clamp, smooth, surveyAltitude } from '../land'
+import { inland, landAt } from '../worldsim'
+import { weatherHeight } from './landHeights'
+
+// The surface the air meets. Camera detail, lake beds and bathymetry
+// should never make their way into the pressure field.
+export function airFloor(x: number, z: number) {
+  const floor = surveyAltitude(x, z)
+  return floor > 0 ? floor + inland(x, z) : 0
+}
+
+// Sample the same water tops and broad relief that cast cloud shadows.
+// At the survey margin blend back to the chart through the normal terrain path.
+function relief(x: number, z: number) {
+  const data = landAt(x, z)
+  if (!data) return airFloor(x, z)
+  const edge = data.within(x, z)
+  if (edge <= 20) return airFloor(x, z)
+  const height = weatherHeight(data.head, (x - data.left) / 20, (z - data.top) / 20)
+  return edge >= 300 ? height : blend(airFloor(x, z), height, smooth(20, 300, edge))
+}
+
+export const windShear = (y: number, h: number, rise = 0) => {
+  const open = 0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
+  if (rise <= 12) return open
+  const shadow = smooth(12, 100, rise) * (1 - smooth(0, 1.5 * rise, h))
+  return open * (1 - 0.48 * shadow)
+}
+
+export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0 })
+
+/** Mean airflow over a section parallel to the incoming wind. Wind is
+ * in world axes, m/s. The gust field adds its own motion afterwards. */
+export function ridgeFlow(
+  x: number, y: number, z: number, ground: number, wx: number, wz: number,
+  out = flowSample(), height = relief,
+) {
+  const speed = Math.hypot(wx, wz)
+  if (!speed) {
+    out.x = out.y = out.z = out.lee = 0
+    return out
+  }
+  // Shorten the section in a lull. Its orientation must not jump
+  // the gust strength from a lee to an open face as wind passes zero.
+  const dx = wx / Math.max(1, speed), dz = wz / Math.max(1, speed)
+  const h = Math.max(0, y - ground)
+  const back = height(x - 220 * dx, z - 220 * dz)
+  const ahead = height(x + 220 * dx, z + 220 * dz)
+  const rise = back - ground
+
+  // Accelerate over a ridge with lower ground on both sides. On an
+  // oblique climb, turn part of the flow towards the lower shoulder.
+  const crest = smooth(10, 95, Math.min(-rise, ground - ahead))
+  const climb = smooth(12, 105, -rise) * smooth(8, 85, ahead - ground)
+  const low = Math.exp(-h / 210)
+  const along = windShear(y, h, rise) * (1 + .24 * crest * low)
+  let turn = 0
+  if (climb > 0) {
+    const left = height(x + 160 * dz, z - 160 * dx)
+    const right = height(x - 160 * dz, z + 160 * dx)
+    turn = .32 * low * climb * clamp((left - right) / 160, -1, 1)
+  }
+  const forward = along / Math.sqrt(1 + turn * turn)
+  out.x = forward * (wx - turn * wz)
+  out.z = forward * (wz + turn * wx)
+
+  // The short section resolves the crest. The broad one carries lift
+  // higher. Centred differences put the change from lift to sink over
+  // the summit, and integrate to zero across an isolated symmetric hill.
+  const near = (height(x + 90 * dx, z + 90 * dz) - height(x - 90 * dx, z - 90 * dz)) / 180
+  const broad = (ahead - back) / 440
+  const grade = blend(broad, near, .65 * Math.exp(-h / 115))
+  const primary = .65 * clamp(grade, -.7, .7) * Math.exp(-h / 530)
+
+  // A damped return lobe downstream of the ridge. A second pair of
+  // heights samples the displaced slope, so the wake stays over the land
+  // in steady air and reverses with the wind. No periodic gust is added.
+  const upstream = height(x - 440 * dx, z - 440 * dz)
+  const distant = height(x - 880 * dx, z - 880 * dz)
+  const rebound = .21 * clamp((upstream - distant) / 440, -.7, .7) *
+    smooth(2, 9, speed) * smooth(0, 110, h) * Math.exp(-h / 710)
+  out.y = speed * (primary + rebound)
+  out.lee = smooth(0, 1, speed) * Math.max(smooth(12, 100, rise), .55 * smooth(24, 170, upstream - ground)) * Math.exp(-h / 430)
+  return out
+}

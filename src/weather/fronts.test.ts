@@ -1,4 +1,4 @@
-import { surveyAltitude } from '../land'
+import { contactHeight } from '../land'
 import { expect, it } from 'vitest'
 import { createSystems } from '../systems'
 import { Atmosphere, presets, windShear } from './atmosphere'
@@ -122,8 +122,9 @@ it('shelters low approaches behind a ridge and reports the same mean surface win
   const z = -1200
   let tested = 0
   for (let x = -3300; x < 3300; x += 40) {
-    const y = surveyAltitude(x, z)
-    const rise = surveyAltitude(x - 220, z) - y
+    // A mast over a lake or river stands four metres above the water.
+    const y = contactHeight(x, z)
+    const rise = contactHeight(x - 220, z) - y
     if (y <= 0 || rise < 40) continue
     const low = air.windAt(x, y + 4, z)
     const station = sampleFront(1997, 0, x, z, y, undefined, conditions)
@@ -134,4 +135,21 @@ it('shelters low approaches behind a ridge and reports the same mean surface win
     tested++
   }
   expect(tested).toBeGreaterThan(0)
+})
+
+it('reports the same deflection towards a pass that the wings encounter at mast height', () => {
+  const air = new Atmosphere()
+  const conditions = { ...presets.clear, wx: 12, cover: 0 }
+  air.set(conditions, 0)
+  let turned = 0
+  for (let x = -3300; x <= 3300; x += 80) {
+    const z = -1200, y = contactHeight(x, z)
+    if (y < 10) continue
+    const wind = air.windAt(x, y + 4, z)
+    if (Math.abs(wind.z) < .15) continue
+    const station = sampleFront(1997, 0, x, z, y, undefined, conditions)
+    expect([station.windX, station.windZ]).toEqual([wind.x, wind.z])
+    turned++
+  }
+  expect(turned).toBeGreaterThan(0)
 })

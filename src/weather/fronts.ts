@@ -1,4 +1,5 @@
-import { presets, surfaceVisibility, upwindRise, windShear, type Preset, type Conditions } from './atmosphere'
+import { presets, surfaceVisibility, type Preset, type Conditions } from './atmosphere'
+import { ridgeFlow } from './ridge'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
@@ -69,15 +70,14 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
   const c = fixed ?? frontConditions(seed, minutes, x, z, elevationM, cue, temperatureBias, { ...presets.clear })
   const temperatureC = c.temp - 0.0065 * elevationM
-  const speed = Math.max(1, Math.hypot(c.wx, c.wz))
-  const shear = windShear(elevationM + 4, 4, upwindRise(x, elevationM, z, c.wx / speed, c.wz / speed))
+  const wind = ridgeFlow(x, elevationM + 4, z, elevationM, c.wx, c.wz)
   const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z, undefined, pooling?.(c))
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'
   return {
     conditions: c, drift, ceilingM: Math.max(0, c.base - elevationM), visibilityM: visibility,
     cover: c.cover, rain: c.rain, snow: c.snow, temperatureC,
-    windX: shear * c.wx, windZ: shear * c.wz, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
+    windX: wind.x, windZ: wind.z, gusts: c.gust, altimeterInHg: fixed ? 29.92 : 30.15 - 0.81 * f,
     icingRisk: clamp(-temperatureC / 2) * clamp((temperatureC + 28) / 17) * Math.max(c.rain, c.cover * (fixed ? c.mist : f)),
     preset, trend,
   }

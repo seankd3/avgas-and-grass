@@ -1,6 +1,7 @@
 import { Vector3, Vector4, type IUniform } from 'three'
-import { bank, blend, clamp, noise, smooth, surveyAltitude } from '../land'
+import { bank, blend, clamp, noise, smooth } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
+import { airFloor, flowSample, ridgeFlow, windShear } from './ridge'
 import { Thermals } from './thermals'
 import { basinDensity, mistExtinction, valleyMist } from './valley'
 import { Lightning } from './lightning'
@@ -129,20 +130,7 @@ export const standardAltimeter = 29.92
 export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =>
   101_325 * (1 - 2.25577e-5 * Math.max(0, y)) ** 5.25588 * (altimeterInHg / standardAltimeter)
 
-// Shared surface wind shear and cloud/mist visibility extinction so physics,
-// Flight Service reports and windsocks agree at every elevation.
-export const windShear = (y: number, h: number, rise = 0) => {
-  const open = 0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
-  // A wind shadow below the upwind crest. Fade back to open flow above
-  // the ridge. These are gameplay estimates, not a resolved flow field.
-  if (rise <= 12) return open
-  const shadow = smooth(12, 100, rise) * (1 - smooth(0, 1.5 * rise, h))
-  return open * (1 - 0.48 * shadow)
-}
-
-export function upwindRise(x: number, ground: number, z: number, dx: number, dz: number) {
-  return surveyAltitude(x - 220 * dx, z - 220 * dz) - ground
-}
+export { windShear } from './ridge'
 
 const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, visibility: 0 })
 export function surfaceVisibility(
@@ -173,6 +161,7 @@ export function surfaceVisibility(
 const airSample = () => ({ cloud: 0, above: 0, rain: 0, snow: 0, liquid: 0, visibility: 0, temp: 0 })
 
 export class Atmosphere {
+  private readonly ridge = flowSample()
   private readonly thermals = new Thermals()
   constructor(private readonly solarDirection?: Vector3) {}
 
@@ -339,16 +328,13 @@ export class Atmosphere {
     const cloud = immersion(cloudExtinction(c, x, y, z, this.driftX, this.driftZ))
     if (!v && !c.gust && !c.convection && !cloud && (!this.solarDirection || this.solarDirection.y <= .06)) return out.set(0, 0, 0)
     // Ridge flow must not change when a camera loads finer ground detail.
-    const ground = Math.max(0, surveyAltitude(x, z))
+    const ground = airFloor(x, z)
     const h = Math.max(0, y - ground)
     const dx = c.wx / Math.max(1, v),
       dz = c.wz / Math.max(1, v)
     const lift = this.solarDirection ? this.thermals.sample(this, this.solarDirection, x, y, z, h, v, t) : 0
     if (!v && !c.gust && !c.convection && !cloud) return out.set(0, lift * smooth(0, 17, h), 0)
-    const rise = upwindRise(x, ground, z, dx, dz)
-    const slope = clamp(-rise / 220, -0.7, 0.7)
-    const lee = smooth(12, 100, rise) * Math.exp(-h / 430)
-    const shear = windShear(y, h, rise)
+    const flow = ridgeFlow(x, y, z, ground, c.wx, c.wz, this.ridge)
     // The integrated drift prevents phase jumps as a front changes direction.
     const u = x - this.advectionX - c.wx * (t - this.time)
     const w = z - this.advectionZ - c.wz * (t - this.time)
@@ -357,13 +343,12 @@ export class Atmosphere {
       noise(u / 21 + y / 29 + offset, w / 21 + t * 0.7) +
       0.43 * noise(w / 7 - t * 1.3, u / 7 - y / 12 + offset) -
       0.715
-    const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + lee) + cloud * (0.5 + 3 * c.convection)
+    const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + flow.lee) + cloud * (0.5 + 3 * c.convection)
     const convection = (noise(u / 180, w / 180 + t * 0.04) - 0.46) * 7 * c.convection
-    const wave = slope * v * 0.59 * Math.exp(-h / 530) + lee * v * 0.24 * Math.sin(y / 61 + t * 0.32)
     return out.set(
-      shear * c.wx + c.gust * gust * dx + rough * eddy(3),
-      (wave + convection + lift + rough * eddy(7)) * smooth(0, 17, h),
-      shear * c.wz + c.gust * gust * dz + rough * eddy(11),
+      flow.x + c.gust * gust * dx + rough * eddy(3),
+      (flow.y + convection + lift + rough * eddy(7)) * smooth(0, 17, h),
+      flow.z + c.gust * gust * dz + rough * eddy(11),
     )
   }
 

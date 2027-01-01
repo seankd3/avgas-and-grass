@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, rad, step } from '../src/flight'
-import { setCloseRelief } from '../src/land'
+import { setCloseRelief, surveyAltitude } from '../src/land'
 import { Atmosphere } from '../src/weather/atmosphere'
 
 const still = { x: 0, y: 0, z: 0 }
@@ -98,4 +98,51 @@ describe('air across the Cub', () => {
     expect(peak).toBeLessThan(45)
     expect(p.crash).toBe('')
   })
+})
+
+it('rolls across a surveyed ridge without depending on how often the world draws', () => {
+  const air = new Atmosphere()
+  air.set({ wx: 12, gust: 0, convection: 0, cover: 0 }, 0)
+  // Fly north where the two tips cross the strongest change of lift.
+  const z = -1200
+  let x = 0, y = 0, difference = 0
+  for (let i = -3300; i < 3300; i += 20) {
+    const height = Math.max(0, surveyAltitude(i, z)) + 85
+    const spread = air.windAt(i + 5, height, z).y - air.windAt(i - 5, height, z).y
+    if (Math.abs(spread) > Math.abs(difference)) {
+      difference = spread
+      x = i
+      y = height
+    }
+  }
+  expect(Math.abs(difference)).toBeGreaterThan(.05)
+  const crossing = (frameSteps: number, flatten = false) => {
+    const p = approach()
+    const weather = new Atmosphere()
+    weather.set(air.conditions, 0)
+    const start = air.windAt(x, y, z)
+    Object.assign(p, { x, y, z, vx: start.x, vy: start.y, vz: start.z - 26 })
+    let initial = 0
+    for (let i = 0; i < 120; i++) {
+      weather.advance(step, p)
+      // Isolate the rolling moment from vertical shear. Leave the
+      // horizontal wind and the reference point identical on the first tick.
+      p.sampleWind(weather.wind, (a, b, c) => {
+        const wind = weather.windAt(a, b, c)
+        if (flatten) wind.y = weather.wind.y
+        return wind
+      })
+      p.tick(neutral)
+      if (!i) initial = p.rollRate / rad
+      // The renderer samples the air at other heights for water and smoke.
+      if (!(i % frameSteps)) weather.windAt(p.x + 220, 10, p.z - 220)
+    }
+    expect(p.crash).toBe('')
+    return { initial, bank: p.bank / rad, x: p.x, y: p.y, z: p.z, pitch: p.pitch, rpm: p.rpm }
+  }
+  const flight = crossing(1), flat = crossing(1, true)
+  expect(crossing(4)).toEqual(flight)
+  const roll = flight.initial - flat.initial
+  console.log('Surveyed crossing, spanwise updraft difference (m/s) and first roll change (deg/s)', x, z, difference, roll)
+  expect(roll * Math.sign(difference)).toBeLessThan(-.001)
 })

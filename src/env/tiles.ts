@@ -818,7 +818,9 @@ export function stream(
       if (t.size === 128 && d < 345 && t.brush === undefined && height < 340 && !exteriorTile(t.x, t.z, t.size)) {
         // A tile that was made far off comes without its brush. The worker sends that on.
         const ready = brushResults.get(t)
-        if (ready !== undefined) {
+        if (ready !== undefined && !initial && brushCommitted && performance.now() > budget) pendingTiles++
+        else if (ready !== undefined) {
+          brushCommitted++
           brushResults.delete(t)
           attachBrushPacked(t, ready)
         } else if (worker && !initial && !crownJobs!.hopeless(t)) {
@@ -840,7 +842,9 @@ export function stream(
       if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
         if (t.points === undefined && d < grovePrefetchRange) {
           const readyCrowns = crownResults.get(t)
-          if (readyCrowns) {
+          if (readyCrowns && !initial && crownsCommitted && performance.now() > budget) pendingGroves++
+          else if (readyCrowns) {
+            crownsCommitted++
             crownResults.delete(t)
             attachCrowns(t, readyCrowns, d < groveVisibleRange)
           } else if (worker && !initial) {

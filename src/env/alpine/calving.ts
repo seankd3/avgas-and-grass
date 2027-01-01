@@ -3,6 +3,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
+import { loads, moraine } from './flow'
 import { castStones, type Block } from '../shade'
 import { solidCells } from '../../places/solid'
 import type { Obstacle } from '../../world'
@@ -241,12 +242,14 @@ export function seracs(i: number, j: number) {
     const u = (x - x0) / plotSize, v = (z - z0) / plotSize
     return (corners[0] * (1 - u) + corners[1] * u) * (1 - v) + (corners[2] * (1 - u) + corners[3] * u) * v
   }
+  // Shoulder to shoulder in the worst of it, and never alone. None stands on ice that is buried in rock.
+  const crowd = (x: number, z: number) => torn(x, z) + 0.3 * (noise(x / 15 + 4, z / 15) - 0.5) - 1.2 * moraine(x, z, surveyAltitude(x, z))
   // They stand in ranks across the flow, a crack between each and the next.
-  const rank = 5.6, file = 3.7, half = plotSize * 0.75
+  const rank = 5, file = 3.1, half = plotSize * 0.75
   for (let a = -half; a < half; a += rank) for (let b = -half; b < half; b += file) {
     const p = a + (rng() - 0.5) * 2.4 + 1.6 * Math.sin(b * 0.31 + i + 2 * j), q = b + (rng() - 0.5) * 1.8
     const x = cx + ux * p - uz * q, z = cz + uz * p + ux * q, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
-    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || stay > 1.15 * torn(x, z) || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
+    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || crowd(x, z) < 0.34 + 0.3 * stay || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
     const size = 1 + 2.4 * pick ** 1.7, tall = size * (0.75 + 1.25 * tint) * (0.6 + 0.4 * torn(x, z))
     // Sunk far enough that the slope shows no gap under the low side.
     const y = surveyAltitude(x, z) - size * slope * 0.8 + 0.05 * tall
@@ -516,6 +519,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   const plots = new Map<number, Piece[]>()
   const solid = iceBlocks(), towers = iceBlocks()
   const last = new T.Vector3(Infinity, 0, 0)
+  let of = loads
 
   function clear() {
     for (const meshes of cliffs.values()) for (const mesh of meshes) {
@@ -579,7 +583,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       }
       settled = false
     } else if (work.length) work.shift()!()
-    if (settled && last.distanceToSquared(eye) < 36) return
+    if (settled && of === loads && last.distanceToSquared(eye) < 36) return
     last.copy(eye)
     for (const mesh of all) mesh.count = 0
     settled = !scan && !work.length
@@ -605,7 +609,8 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
     }
     // Seracs around the eye, nearest first.
     const a = Math.floor(eye.x / plotSize), b = Math.floor(eye.z / plotSize), until = performance.now() + 1.5
-    if (plots.size > 4000) {
+    if (plots.size > 4000 || of !== loads) {
+      of = loads
       plots.clear()
       towers.clear()
     }

@@ -47,6 +47,28 @@ export const iceLib = /* glsl */ `
     return sum;
   }
 
+  // Channels that meltwater has worn down the ice: lines of even height in a smooth relief drawn out
+  // along the flow, so each runs on for hundreds of metres and bends with the valley.
+  // x: how far into a channel, 0 on the crest between two and 1 in the bed. yz: lean of the banks.
+  vec3 iceDrains(vec2 p, float foot, float size, vec2 stretch, float lines){
+    vec2 cell[3];
+    vec3 share;
+    iceCells(p/size,cell,share);
+    share *= share;
+    share /= share.x+share.y+share.z;
+    vec3 sum = vec3(0.);
+    for(int k=0;k<3;k++){
+      vec2 c = iceCentre(cell[k])*size, way = iceFlow(c,2.).yz;
+      mat2 turn = mat2(way.y,way.x,-way.x,way.y);
+      // Only the broad swells of the noise. Its grain would chop the channels into strokes.
+      vec4 n = textureLod(field,turn*(p-c)/stretch+pbrHash(cell[k]).zx,max(4.,log2(foot*512./stretch.x)));
+      sum += share[k]*vec3(n.b,(n.rg-.5)*turn);
+    }
+    float level = lines*sum.x, off = abs(fract(level)-.5);
+    // Where the relief is flat there is no line to follow.
+    return vec3((1.-smoothstep(.0,.5,off))*smoothstep(.003,.018,length(sum.yz)),sum.yz*(fract(level)<.5 ? -1. : 1.));
+  }
+
   // Crevasses open square to the pull in lens-shaped cuts, and pinch out before
   // the edge of their cell. x: metres inside the nearest cut, negative outside.
   // y: half its width. z: which side of its middle this is. across: over the cut.
@@ -94,7 +116,7 @@ export const iceLib = /* glsl */ `
   // steps: metres down the wall from one pixel to the next.
   vec3 iceWall(float down, float wide, float side, float foot, float steps){
     // Little light gets into a narrow one.
-    float ink = 1.-exp(-(down+.08)/(.10+.8*wide));
+    float ink = 1.-exp(-(down+.25)/(.10+.6*wide));
     // Each winter's layer sags its own way, and slabs have come off the wall between them.
     vec4 broken = textureLod(field,vec2(side/23.,down/9.),max(0.,log2(foot*22.)));
     vec4 rough = textureLod(field,vec2(side/5.3,down/3.1+.37),max(0.,log2(foot*97.)));
@@ -153,7 +175,7 @@ export const iceLib = /* glsl */ `
 /** Runs where \`extent\`, the share of glacier, is above zero. */
 export const iceGround = /* glsl */ `
     // Fields hold the ice at 20 m. Break its edge along the relief instead of fading it.
-    iceBlend = mix(iceBlend,smoothstep(.40,.60,iceFray+.5*(iceBlend-extent)),(1.-smoothstep(2000.,7000.,dist)));
+    iceBlend = mix(iceBlend,smoothstep(.40,.60,iceFray+.5*(iceBlend-extent)),1.-smoothstep(12000.,30000.,dist));
     if(iceBlend>0.){
     // The floor's own relief is needles, sedge or gravel, and none of it lies on ice.
     grit = mix(grit,vec4(.5),iceBlend);
@@ -265,16 +287,18 @@ export const iceGround = /* glsl */ `
       float away = abs(wander)/max(rise,.0004);
       // Its bank is a slope of wet ice, a few hands wide, and no two reaches are as broad.
       stream = strand(away,(.35+.9*below)*(.55+.9*grain.b),max(foot,.3+.5*below))*smoothstep(.0002,.0007,rise)*(1.-smoothstep(.4,.8,turned))*(1.-neve)*iceVis*smoothstep(.08,.25,below);
+      // Where the ice is torn the first crack swallows it.
+      stream *= 1.-smoothstep(.44,.54,max(pull,torn));
     }
     #endif
 
     // Bare ice weathers to a white crust of loose crystals. Dense blue ice
     // shows in bands along the flow, on steep faces and where it broke lately.
-    float blue = smoothstep(.40,.78,flutes.b+.30*(flutes.a-.5)+.34*steep+.22*(rough.b-.5)+.12*(grain.b-.5));
+    float blue = smoothstep(.44,.90,flutes.b+.20*(flutes.a-.5)+.42*steep+.22*(rough.b-.5)+.12*(grain.b-.5));
     vec3 ice = mix(vec3(.56,.615,.645),vec3(.27,.415,.485),.82*blue);
     ice = mix(ice,vec3(.295,.292,.280),dust*(.42+.4*grain.b));
     ice = mix(ice,vec3(.40,.405,.395),.45*smoothstep(.35,1.,below)*(1.-.6*blue));
-    ice *= .90+.26*(rough.b-.5)+.30*(grain.b-.5)+.3*serac+.22*(flutes.b-.5);
+    ice *= .90+.26*(rough.b-.5)+.30*(grain.b-.5)+.3*serac+.10*(flutes.b-.5);
     vec3 firn = mix(vec3(.55,.605,.65),vec3(.60,.655,.715),smoothstep(ela-10.,ela+330.,ground.y));
     // Each winter ends in a dirty layer, which outcrops along the slope.
     float winters = .5+.5*sin(.21*ground.y+5.*(rough.b-.5)+3.*(flutes.b-.5));
@@ -282,22 +306,29 @@ export const iceGround = /* glsl */ `
     ice = mix(ice,firn,neve);
     ice = mix(ice,mix(vec3(.20,.37,.47),ice,.35+.4*neve),.72*iceCleft);
 
-    // What a pilot sees from low over it. Melt cuts runnels a few metres wide down the ice
-    // and leaves ribs between them. The ribs weather white and rough. The runnels are wet,
-    // blue and dirty. Every summer's dust melts out again in a band across the flow.
+    // What a pilot sees from low over it. Most of the ice is a quiet white crust. Here and there
+    // melt has worn long channels down it, wet, blue and dirty in the bed.
     vec2 ribs = vec2(0.);
     float runnel = 0., bared = (1.-neve)*(1.-debris)*(1.-crack)*smoothstep(.5,.78,slope);
     if(kind==4.) bared *= smoothstep(1.,16.,max(edge.x,edge.y)+8.*(grain.b-.5));
-    float carved = bared*(1.-smoothstep(700.,1700.,dist))*(.35+.65*smoothstep(0.,.2,below));
+    float carved = bared*(1.-smoothstep(900.,2200.,dist))*(.35+.65*smoothstep(0.,.2,below));
     // Some stretches are cut deep and others lie smooth.
-    carved *= .22+.78*smoothstep(.40,.62,.6*rough.b+.4*broad.b+.25*(flutes.a-.5));
+    carved *= smoothstep(.46,.62,.5*rough.b+.5*broad.b+.2*(flutes.a-.5));
     if(carved>.02){
-      vec4 comb = iceGrain(p+vec2(5.,-4.)*(rough.b-.5),pDx,pDy,137.,vec2(43.,310.));
-      float drain = .5+1.05*(comb.b-.5)+.30*(comb.a-.5)+.55*(grain.b-.5)-.30*(rough.b-.5);
-      runnel = carved*(1.-smoothstep(.36,.52,drain));
-      ribs = (comb.rg*1.9+(grain.rg-.5)*.55)*carved;
-      ice *= 1.+carved*(.40*(drain-.5)-.10*runnel);
-      ice = mix(ice,mix(vec3(.19,.31,.37),vec3(.150,.158,.155),smoothstep(.35,.7,rough.b)),.55*runnel);
+      vec2 drift = p+vec2(7.,-5.)*(rough.b-.5)+vec2(1.1,-.9)*(grain.b-.5);
+      vec3 wide = iceDrains(drift,foot,430.,vec2(150.,1500.),5.);
+      float bed = smoothstep(.84,.96,wide.x+.08*(grain.b-.5));
+      runnel = carved*bed;
+      ribs = wide.yz*1.5*carved*smoothstep(.45,.8,wide.x)*(1.-bed);
+      float rills = carved*(1.-smoothstep(90.,260.,dist));
+      if(rills>.02){
+        vec3 thin = iceDrains(drift+90.,foot,140.,vec2(34.,420.),4.);
+        float bed2 = smoothstep(.70,.95,thin.x+.16*(grain.b-.5));
+        runnel = max(runnel,.55*rills*bed2);
+        ribs += thin.yz*.9*rills*smoothstep(.4,.8,thin.x)*(1.-bed2);
+      }
+      ice *= 1.+.10*carved*(wide.x-.5);
+      ice = mix(ice,mix(vec3(.17,.35,.44),vec3(.19,.25,.275),smoothstep(.45,.75,rough.b)),.6*runnel);
     }
     // The bands lie level, so they cross a tongue in arcs, close together where it is steep.
     // Nor every year, nor everywhere, or the whole glacier would wear one fingerprint.
@@ -341,7 +372,7 @@ export const iceGround = /* glsl */ `
       if(dist<60.) ice += iceSparkle(p,-sight,dist)*max(0.,dot(axis,sunDir))*clear*(1.-pit)*(1.-smoothstep(35.,60.,dist))*step(.02,sunDir.y);
     }
     // A lip lets the light through before it lets go.
-    ice = mix(ice,vec3(.66,.82,.87),.34*lip);
+    ice = mix(ice,vec3(.60,.74,.79),.16*lip);
     vec3 wallTone = mix(iceWall(down,cut.y,cutRun,foot,foot/max(abs(run),.06)),vec3(.006,.030,.055),floorOf);
     // Snow still bridges the narrow ones above the snow line.
     ice = mix(ice,wallTone,crack);
@@ -350,7 +381,7 @@ export const iceGround = /* glsl */ `
 
     // The load itself: a hand of grit over ice, under boulders the size of cars.
     vec2 stonesLean = vec2(0.);
-    float rubble = clamp(.5+1.5*(flutes.b-.5)+1.5*(grain.b-.5)+.95*(grit.b-.5)+.6*(rough.b-.5),0.,1.);
+    float rubble = clamp(.5+.4*(flutes.b-.5)+1.5*(grain.b-.5)+.95*(grit.b-.5)+.6*(rough.b-.5),0.,1.);
     vec3 moraine = mix(vec3(.066,.068,.070),stones*.98,rubble);
     if(debris>.02 && dist<900.){
       // Blocks a few metres across, then the grit between them.
@@ -382,6 +413,8 @@ export const iceGround = /* glsl */ `
     // Meltwater keeps the last metre of ice dark and glassy.
     float rot = 4.*iceBlend*(1.-iceBlend)*(1.-smoothstep(300.,1200.,dist));
     ice *= 1.-.30*rot;
+    // From afar the gap between ice and rock still draws a dark line.
+    ice *= 1.-.9*iceBlend*(1.-iceBlend)*smoothstep(600.,2000.,dist);
     soil *= 1.-.34*smoothstep(.0,.5,iceBlend)*(1.-smoothstep(300.,1200.,dist));
 
     cavity = mix(cavity,max(max(.45*crack,.6*iceCleft),.7*pit)+.45*debris*(1.-rubble),iceBlend);
@@ -393,16 +426,16 @@ export const iceGround = /* glsl */ `
     iceRoughness = max(iceRoughness,mix(.16,.50,smoothstep(.02,.25,foot)));
     iceRoughness = mix(iceRoughness,max(.07,.5*smoothstep(.02,.4,foot)),max(smoothstep(.3,.6,stream),.8*pit));
     surfaceRoughness = mix(surfaceRoughness,mix(iceRoughness,.92,debris),iceBlend);
-    vec2 facets = (flutes.rg*.55*flatIce+(grain.rg-.5)*.46+(rough.rg-.5)*.34+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
+    vec2 facets = (flutes.rg*.14*flatIce+(grain.rg-.5)*.30+(rough.rg-.5)*.28+(grit.rg-.5)*.5*iceNear)*(1.-.30*neve)+cupLean+ribs;
     // Water over uneven ice shivers where it runs, and its banks lean in.
-    facets = mix(facets*(1.-.6*stream)+stream*(.30*(rough.rg-.5)+.42*(grain.rg-.5)),flutes.rg*.8*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*1.6+(grit.rg-.5)+1.1*stonesLean,debris);
+    facets = mix(facets*(1.-.6*stream)+stream*(.30*(rough.rg-.5)+.42*(grain.rg-.5)),flutes.rg*.2*flatIce+(rough.rg-.5)*.9+(grain.rg-.5)*.9+(grit.rg-.5)+1.1*stonesLean,debris);
     // Lips roll over into the cut, and its walls face each other.
     vec2 turnIn = across*cut.z;
     // Sun only reaches the top of a wall. Below that the light is what comes down between the two, the same on both.
     float lit = exp(-down/(.25+.7*cut.y));
     facets = mix(facets-turnIn*.75*lip,-across*(run>0. ? .85 : -.85)*lit,crack);
     fracture = mix(fracture,vec3(facets.x,0.,facets.y)+frost*1.05+crystal*(1.-crack),iceBlend);
-    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.07*crack*exp(-down/(.3+cut.y))+.14*lip+.10*blue+.18*stream+.25*iceCleft);
+    iceLight = iceBlend*(1.-debris)*(1.-.7*neve)*(.05+.07*crack*exp(-down/(.3+cut.y))+.05*lip+.10*blue+.18*stream+.25*iceCleft);
     snow = mix(snow,neve*(1.-debris)*(1.-crack),iceBlend);
     icy = iceBlend*(1.-debris);
     }

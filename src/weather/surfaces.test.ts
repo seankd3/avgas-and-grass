@@ -8,8 +8,7 @@ import { treeline } from '../env/treeline'
 import { cascades } from '../env/water/cascades'
 import { vertexShader as riverVert, fragmentShader as riverFrag } from '../env/water/shader'
 import { grass } from '../fx/brush'
-import { rotation } from '../fx/engine'
-import { propeller } from '../sim/gear'
+import { propellerMotion } from '../airframe/propeller'
 import { weather } from '../env/weather'
 
 it('binds each streamed surface material once and stops listening when the world is released', () => {
@@ -105,16 +104,18 @@ it('keeps the wind and spinning disc inside the fog when effects restart on reta
   const { system } = weather(scene, new T.Texture())
   shoulders(scene)
   const plot = scene.children.find(o => o.renderOrder === 2) as T.Mesh
-  const root = new T.Group(), hub = new T.Group()
-  const disc: T.Mesh = new T.Mesh(new T.CircleGeometry(propeller.radius), new T.MeshBasicMaterial())
-  hub.add(new T.Group())
-  root.add(hub, disc)
-  scene.add(root)
+  const hub = new T.Group(), blades = new T.Group()
+  const blade = new T.Mesh(new T.PlaneGeometry(.1, 1.8), new T.MeshStandardMaterial())
+  blades.add(blade)
+  hub.add(blades)
+  propellerMotion(hub, blades, blade)(1 / 60, 1900, false)
+  const disc = hub.getObjectByName('Propeller sweep') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  scene.add(hub)
   const original = plot.material
   const camera = new T.PerspectiveCamera()
   system.set('freezingFog', 0)
   for (let pass = 0; pass < 2; pass++) {
-    const blades = grass(scene)!, prop = rotation(root)!
+    const brushEffect = grass(scene)!
     system.update(camera)
     const brush = compile(plot.material as T.Material, T.ShaderLib.lambert)
     const spinning = compile(disc.material as T.Material, disc.material as T.ShaderMaterial)
@@ -127,8 +128,7 @@ it('keeps the wind and spinning disc inside the fog when effects restart on reta
     for (const shader of [brush, spinning]) {
       expect(shader.fragmentShader.match(/wxIntegrate\(gl_FragColor.rgb/g)).toHaveLength(1)
     }
-    prop.dispose()
-    blades.dispose()
+    brushEffect.dispose()
     expect(plot.material).toBe(original)
   }
 })

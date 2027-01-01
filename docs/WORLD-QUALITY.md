@@ -26,6 +26,7 @@ On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more ti
 - At G-apron check the wheel marks through the turn, loose gravel beside the doors and shadows along the raised sill.
 - At G-falls follow each jet into the water. Trace the feeder over the lip at G-crest and G-profile. Check G-spray at water level and G-pool overhead for a broken wash and sediment trailing away from the impact. Check the narrow fall from below at G-chute.
 - At G-pass inspect the skyline, snow line and the floor behind the strip. At G-back check for repeating bands of foam and abrupt forest boundaries.
+- Check the propeller from the seat and from outside as it starts and stops. The shaft should keep turning at the same speed when the pilot steps out. At 650 RPM, look for separate arcs from the two yellow tips. At 2,300 RPM the sweep should be faintest near the tips. The sweep follows a displaced hub and each bent blade separately. The fixed camera holds the simulation still, so use a running engine or set the RPM on the development readout for this check.
 - Compare G-cub, G-hangar and E-ramp for scale and contact shadows. Check instrument labels through clear glass and rain. Repeat with the battery and lights switched on at night.
 - Fly a route and turn the camera. Still frames miss shimmer, streaming pauses, control response and temporal smearing. Use the alternating benchmark on an idle GPU before drawing performance conclusions from short samples.
 

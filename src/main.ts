@@ -2307,7 +2307,7 @@ function frame(now: number) {
   )
   impacts(freeze)
   if (!modal) wreckStep(dt)
-  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated, mode === 'walk',
+  effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated,
     { eye: camera.position, sun: world.weather.clock.sun.y })
   tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
   const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure

@@ -7,6 +7,9 @@ import { along } from './tail'
 import { firewall } from './fuselage'
 import { baseRelief } from './finish'
 import { propeller } from '../sim/gear'
+import { propeller as design } from '../sim/parts/n72ak'
+import { bladePitch } from '../sim/parts/compile'
+import { propellerMotion } from './propeller'
 
 // The nose is one barrel. It leaves the firewall on the fuselage's own
 // outline, sheds the corners over the boot cowl and swells round the cylinders
@@ -412,14 +415,7 @@ function blades(prop: T.Group, m: Finishes) {
   const form = [
     [0.064, 0.039, 0.96, 0.18],
     [0.12, 0.035, 0.86, 0.3],
-    [0.2, 0.0376, 0.6, 0.449],
-    [0.3, 0.057, 0.386, 0.58],
-    [0.4, 0.0707, 0.228, 0.635],
-    [0.5, 0.076, 0.16, 0.63],
-    [0.6, 0.0727, 0.141, 0.63],
-    [0.7, 0.0624, 0.126, 0.631],
-    [0.8, 0.0521, 0.112, 0.633],
-    [0.9, 0.0424, 0.102, 0.638],
+    ...design.blades.slice(0, -1),
     [0.97, 0.036, 0.098, 0.645],
     [0.986, 0.032, 0.097, 0.647],
     [0.996, 0.022, 0.096, 0.648],
@@ -431,7 +427,7 @@ function blades(prop: T.Group, m: Finishes) {
         chord = w * propeller.radius * 2
       const a = (j * Math.PI) / 12,
         t = (1 + Math.cos(a)) * 0.5
-      const twist = Math.atan(pitch / (Math.PI * r)) + 0.049
+      const twist = bladePitch(design, r, pitch)
       const foil =
         5 * (0.2969 * Math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1036 * t ** 4)
       const f = Math.min(1, Math.max(0, (r - 0.12) / 0.23))
@@ -475,27 +471,5 @@ export function engine(body: T.Group, root: T.Group, m: Finishes) {
   }
   bake(flange, true)
   hub.rotation.z = 0.72
-  const blur = new T.MeshStandardMaterial({
-    color: 0x434038,
-    roughness: 0.55,
-    transparent: true,
-    side: T.DoubleSide,
-    depthWrite: false,
-    forceSinglePass: true,
-  })
-  const disc = mesh(root, new T.CircleGeometry(propeller.radius, 64), blur, 0, 0.034, -2.101)
-  disc.castShadow = false
-  // Cranking and idling, the blades turn at their real speed. Faster, they blur into the
-  // disc, turned slower than life so the frame rate never strobes them backwards.
-  return (dt: number, rpm: number, cockpit: boolean) => {
-    prop.visible = rpm < 900 || (!cockpit && rpm < 1300)
-    disc.visible = rpm > 500
-    blur.opacity = (cockpit ? 0.021 : 0.095) * Math.min(1, (rpm - 500) / 700)
-    // Inside the cockpit at cruise rpm, the blades are replaced by the blur disc
-    // and the nose flange sits occluded below the cowling brow; skip spinning
-    // the hub so its batched hardware and shadow caster stay clean.
-    if (rpm > 0 && (prop.visible || !cockpit)) {
-      hub.rotation.z -= dt * (rpm < 400 ? (rpm * Math.PI) / 30 : 41.9 + ((rpm - 400) / 2300) * 70)
-    }
-  }
+  return propellerMotion(hub, prop, prop.children[0] as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>)
 }

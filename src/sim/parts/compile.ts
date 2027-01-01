@@ -114,6 +114,12 @@ function undercarriage(doc: Doc, wheels: TyreName | 'Skis') {
   }
 }
 
+// Set the blade to the specified pitch at three quarters of its radius.
+export function bladePitch(p: Doc['propeller'], x: number, pd: number) {
+  const pitch = Math.atan(p.pitch / (Math.PI * 0.75 * p.diameter))
+  return Math.atan(pd / (Math.PI * x)) + pitch - Math.atan(0.631 / (Math.PI * 0.75))
+}
+
 export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
   const key = wheels
   const hit = doc === N72AK ? memo.get(key) : undefined
@@ -250,10 +256,9 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
 
   const p = doc.propeller
   const D = p.diameter * IN
-  const setting = Math.atan(p.pitch / (Math.PI * 0.75 * p.diameter))
-  const twist = (x: number, pd: number) => Math.atan(pd / (Math.PI * x))
-  const at75 = twist(0.75, 0.631)
-  const stations = p.blades.map(([x, b, t, pd]) => ({ r: (x * D) / 2, chord: b * D * p.chordFit, pitch: twist(x, pd) + setting - at75, t }))
+  const stations = p.blades.map(([x, b, t, pd]) => ({
+    r: (x * D) / 2, chord: b * D * p.chordFit, pitch: bladePitch(p, x, pd), t,
+  }))
   // The blade thickens toward the hub: its sections' skin drag grows by Hoerner's form factor
   // 1 + 2t + 60t⁴ (Fluid-Dynamic Drag ch. 6) over the Clark Y's own 11.7 %.
   const blade = sections[p.section]

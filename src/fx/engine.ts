@@ -1,85 +1,8 @@
 import * as T from 'three'
-import { setSurfaceMaterial } from '../weather/sky'
 import { clamp, smooth } from '../land'
-import { propeller } from '../sim/gear'
 
 // Outlet of the curved pipe in airframe/engine.ts.
 export const outlet = new T.Vector3(0.343, -0.56, -1.012)
-
-// Reuse the disc and hub authored by the airframe. Keep the original
-// material alive for the pose callback and restore it on a hot swap.
-export function rotation(root: T.Group) {
-  const disc = root.children.find(
-    (o): o is T.Mesh =>
-      o instanceof T.Mesh &&
-      o.geometry instanceof T.CircleGeometry &&
-      o.geometry.parameters.radius === propeller.radius,
-  )
-  const hub = disc && root.children.find((o) => o instanceof T.Group && o.position.equals(disc.position))
-  const blades = hub?.children[0]
-  if (!disc || !hub || !blades) return
-  const original = disc.material
-  const material = new T.ShaderMaterial({
-    fog: true,
-    side: T.DoubleSide,
-    forceSinglePass: true,
-    transparent: true,
-    depthWrite: false,
-    uniforms: { cabin: { value: 0 }, phase: { value: 0 }, speed: { value: 0 }, strength: { value: 0 }, glint: { value: 0 } },
-    vertexShader: `
-      varying vec2 disk;
-      void main(){
-        disk = uv*2.-1.;
-        vec4 mvPosition = modelViewMatrix*vec4(position,1.);
-        gl_Position = projectionMatrix*mvPosition;
-      }`,
-    fragmentShader: `
-      varying vec2 disk;
-      uniform float cabin, phase, speed, strength, glint;
-      void main(){
-        float r = length(disk);
-        float theta = atan(disk.y,disk.x)-phase+.075*r;
-        float passage = pow(abs(sin(theta)),mix(8.,2.,speed));
-        float chord = smoothstep(.06,.38,r)*(1.-smoothstep(.58,1.,r)*.47);
-        float exposure = mix(.06+.72*passage,.16+.11*passage,speed);
-        float opacity = exposure*(.16+.54*chord)/max(.34,r);
-        float tip = smoothstep(.908,.921,r);
-        float stripe = 1.-smoothstep(.003,.009,abs(r-.902));
-        vec3 paint = mix(vec3(.043,.047,.048),vec3(.89,.51,.046),tip);
-        paint = mix(paint,vec3(.76),stripe);
-        float shimmer = glint*pow(abs(cos(theta+.34)),24.)*r;
-        // From the seat, average the tip and stripe over the exposure.
-        // A hard disc silhouette reads as a halo against bright fog.
-        float edge = 1.-smoothstep(mix(.986,.34,cabin),1.,r);
-        gl_FragColor = vec4(paint+shimmer, strength*(opacity+.06*shimmer)*edge);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  })
-  setSurfaceMaterial(disc, material)
-  let phase = hub.rotation.z
-  function update(dt: number, rpm: number, seated: boolean, walking: boolean, starting: number) {
-    if (walking) hub!.rotation.z -= (dt * rpm * Math.PI) / 30
-    // Two passes per revolution. Limit apparent angular travel under
-    // undersampling, including the exact aliases at 30 and 60 fps.
-    if (rpm < 380) phase = hub!.rotation.z
-    else phase -= Math.min(1.04, dt * (12 + rpm * 0.009))
-    const speed = smooth(430, 1120, rpm)
-    const u = material.uniforms
-    u.speed.value = speed
-    u.phase.value = phase
-    u.cabin.value = seated ? speed : 0
-    u.strength.value = (seated ? 0.31 - 0.19 * speed : 1) * smooth(220, 470, rpm)
-    u.glint.value = Math.max(starting, 0.5 * (1 - speed))
-    disc!.visible = rpm > 220
-    blades!.visible = rpm < 455
-  }
-  function dispose() {
-    setSurfaceMaterial(disc!, original)
-    material.dispose()
-  }
-  return { update, dispose }
-}
 
 // Refraction is local to the exhaust jet. Copy only its neighbourhood,
 // never the reflection target or the second (camera-relative) cabin pass.

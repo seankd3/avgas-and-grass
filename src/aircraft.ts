@@ -69,7 +69,6 @@ export function aircraft(scene: T.Scene) {
   // `turning`: the propeller shows its speed, as it does with the pilot out beside a running engine.
   function pose(p: Plane, systems: Readout, dt: number, flying: boolean, cockpit: boolean, turning = flying) {
     place(p)
-    prop(dt, turning ? systems.rpm : 0, cockpit)
     // A paused view still refreshes gauges and hardware.
     if (dt > 0) {
       motion.update(p, dt, flying, cockpitControls.state.flaps)
@@ -80,6 +79,7 @@ export function aircraft(scene: T.Scene) {
     hulls(p)
     planks(p)
     wreckage.update(p, dt)
+    prop(dt, turning ? systems.rpm : 0, flying && cockpit)
     if (cockpit || !posedInterior) {
       instruments(p, motion, systems)
       posedInterior = true

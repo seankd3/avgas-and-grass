@@ -177,7 +177,7 @@ describe('surveyed valley', () => {
     for (let i = 0; i < 20; i++) p.tick(neutral)
     root.position.set(p.x, p.y, p.z)
     root.updateMatrixWorld(true)
-    fx.update(1 / 60, p, { rpm: 1200, running: true }, false, false)
+    fx.update(1 / 60, p, { rpm: 1200, running: true }, false)
     expect(p.wheelContacts[0].surface?.kind).toBe('ice')
     expect(p.wheelContacts[0].water).toBe(0)
     // Inspect the actual instanced particle pools on scene.children (non-vacuous).

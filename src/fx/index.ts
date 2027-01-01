@@ -7,7 +7,7 @@ import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
 import { flush, grass } from './brush'
 import { dustDevils } from './dust'
-import { heat, outlet, rotation } from './engine'
+import { heat, outlet } from './engine'
 import { bootMud, clods, mire } from './mud'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { powder } from './powder'
@@ -32,8 +32,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     breath = particles(root, 32, field)
   const lines = trails(scene, field),
     rain = puddles(scene, field)
-  const prop = rotation(root),
-    jet = heat(root, field),
+  const jet = heat(root, field),
     blades = grass(scene),
     devils = dustDevils(scene, field),
     flock = flush(scene),
@@ -159,7 +158,6 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     p: Plane,
     engine: { rpm: number; running: boolean },
     seated: boolean,
-    walking: boolean,
     // Where the player looks from and how high the sun stands, as the sine of its elevation.
     view?: { eye: T.Vector3; sun: number },
   ) {
@@ -179,7 +177,6 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     else if (frameDt) drift.lerp(weather.wind, 1 - Math.exp(-frameDt / 0.55))
     time += frameDt
     started = Math.max(0, started - frameDt)
-    prop?.update(frameDt, rpm, seated, walking, started)
     jet.update(time, running ? rpm : 0, seated)
     const power = smooth(420, 2450, rpm) * (0.36 + 0.64 * p.throttle)
     weather.sample(root.position, air)
@@ -572,7 +569,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   }
 
   function dispose() {
-    for (const effect of [prop, jet, blades, devils, flock, cloud, mud, spray, breath, rain, lines, field]) effect?.dispose()
+    for (const effect of [jet, blades, devils, flock, cloud, mud, spray, breath, rain, lines, field]) effect?.dispose()
   }
   return { update, reset, dispose, /** For captures. */ devil: devils.devil }
 }

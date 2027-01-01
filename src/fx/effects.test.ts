@@ -6,11 +6,9 @@ import { altitude, bank, strips } from '../land'
 import { inland } from '../worldsim'
 import { lake as lakeSpot, nearest, sea, stream } from '../../tests/spots'
 import { Atmosphere } from '../weather/atmosphere'
-import { propeller } from '../sim/gear'
 import { sampleSurface } from '../surface'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
-import { rotation } from './engine'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
 import { probe, wakeAngle, waterProbe } from './stream'
 import { puddles, trails } from './trails'
@@ -39,7 +37,7 @@ function rig(season?: Season) {
   function tick(rpm = 0, dt = 1 / 60) {
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
-    effects.update(dt, p, { running: rpm > 350, rpm }, false, false)
+    effects.update(dt, p, { running: rpm > 350, rpm }, false)
   }
   function instances() {
     return scene.children
@@ -480,30 +478,6 @@ it('shares rainwater locations with the splash test and removes dry puddles', ()
   rain.update(strips[0], 0)
   expect(rain.touches(start)).toBe(false)
   rain.dispose()
-})
-
-it('keeps the blade pass moving at aliased rpm and gives the disc back on hot reload', () => {
-  const root = new T.Group(),
-    hub = new T.Group(),
-    blades = new T.Group()
-  const disc = new T.Mesh(new T.CircleGeometry(propeller.radius), new T.MeshStandardMaterial())
-  const original = disc.material
-  hub.add(blades)
-  root.add(hub, disc)
-  const prop = rotation(root)!
-  for (const fps of [30, 60]) {
-    const phase = () => ((disc as T.Mesh).material as T.ShaderMaterial).uniforms.phase.value
-    prop.update(1 / fps, 1800, false, false, 0)
-    const a = phase()
-    prop.update(1 / fps, 1800, false, false, 0)
-    expect(Math.abs(Math.sin(phase() - a))).toBeGreaterThan(0.1)
-    expect(blades.visible).toBe(false)
-  }
-  prop.update(1 / 60, 0, false, false, 0)
-  expect(blades.visible).toBe(true)
-  expect(disc.visible).toBe(false)
-  prop.dispose()
-  expect(disc.material).toBe(original)
 })
 
 it('keeps standing water visible across takeoff without splashing in the air', () => {

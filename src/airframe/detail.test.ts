@@ -1,6 +1,10 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
+import { createEffects } from '../fx'
+import { Atmosphere } from '../weather/atmosphere'
+import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
+import { exposure } from './propeller'
 import { fairing } from './wing'
 import { liftStruts, section, span } from './planform'
 import { Plane } from '../flight'
@@ -296,3 +300,97 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
     }
   }
 }
+
+it('sweeps the actual propeller once on foot or in flight, following a strike and repair', () => {
+  canvasStub()
+  try {
+    const scene = new T.Scene(), model = aircraft(scene)
+    const p = new Plane(), panel = readout()
+    const blades = model.root.getObjectByName('Propeller blades')!, hub = blades.parent!
+    const sweep = model.root.getObjectByName('Propeller sweep') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+    const { phase } = sweep.material.uniforms
+    expect(sweep.parent).toBe(hub)
+    if (canCompile) {
+      validate(sweep.material.vertexShader, '', 'vert')
+      validate(sweep.material.fragmentShader)
+    }
+    for (const flying of [false, true]) {
+      const fx = createEffects(scene, model.root, new Atmosphere())
+      panel.rpm = 180
+      const start = hub.rotation.z
+      model.pose(p, panel, 1 / 60, flying, flying, true)
+      fx.update(1 / 60, p, panel, flying)
+      expect(hub.rotation.z - start).toBeCloseTo(-Math.PI / 10, 7)
+      expect(blades.visible && sweep.visible).toBe(true)
+      fx.dispose()
+      expect(sweep.parent).toBe(hub)
+    }
+    panel.rpm = 1800
+    const turns: number[] = []
+    for (const fps of [30, 60, 120]) {
+      let travel = 0
+      for (let i = 0; i < fps / 10; i++) {
+        const a = phase.value
+        model.pose(p, panel, 1 / fps, true, false)
+        const delta = a - phase.value
+        const step = Math.atan2(Math.sin(delta), Math.cos(delta))
+        expect(step).toBeGreaterThan(.1)
+        expect(step).toBeLessThan(Math.PI / 2)
+        travel += step
+      }
+      turns.push(travel)
+      expect(blades.visible).toBe(false)
+      expect(sweep.visible).toBe(true)
+      const paused = phase.value
+      model.pose(p, panel, 0, true, true)
+      expect(phase.value).toBe(paused)
+    }
+    console.log('Apparent turn over 100 ms at 30, 60, 120 fps (rad)', turns)
+    expect(Math.max(...turns) - Math.min(...turns)).toBeLessThan(1e-6)
+    const pos = sweep.geometry.getAttribute('position') as T.BufferAttribute
+    const arc = sweep.geometry.getAttribute('arc')
+    const outer = (sign: number) => {
+      let r = 0
+      for (let i = 0; i < pos.count; i++) if (arc.getW(i) === sign) r = Math.max(r, Math.hypot(pos.getX(i), pos.getY(i)))
+      return r
+    }
+    const radius = outer(1), built = pos.array.slice(), version = pos.version
+    expect(outer(-1)).toBeCloseTo(radius, 6)
+    expect(radius).toBeCloseTo(.94, 2)
+    model.pose(p, panel, 1 / 60, true, false)
+    expect(pos.version).toBe(version)
+    p.damage.parts.prop = .68
+    p.damage.dents.push({ at: [1.78, -.36, 0], dir: [-1, 0, 0], depth: .6, radius: .5 })
+    model.pose(p, panel, .2, true, false)
+    console.log('Propeller reach, intact and two struck blades (m)', radius, outer(1), outer(-1))
+    expect(hub.position.z).toBeGreaterThan(-2)
+    expect(outer(1)).toBeLessThan(outer(-1) - .1)
+    expect(outer(-1)).toBeLessThan(radius - .02)
+    expect(sweep.geometry.boundingSphere!.center.z).toBeGreaterThan(.05)
+    p.damage.parts.prop = 0
+    p.damage.dents.length = 0
+    model.pose(p, panel, .2, true, false)
+    expect(pos.array).toEqual(built)
+    expect(hub.position.z).toBeCloseTo(-2.101)
+    panel.rpm = 0
+    model.pose(p, panel, .1, false, false)
+    expect(sweep.visible).toBe(false)
+    expect(blades.visible).toBe(true)
+    expect((blades.children[0] as T.Mesh<T.BufferGeometry, T.Material>).material.opacity).toBe(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}, 60000)
+
+it('conserves the angular area of a blade while changing shutter time and speed', () => {
+  const coverage = shaderFunction(exposure, 'bladeCoverage')
+  for (const width of [.035, .09, .22]) for (const [sweep, average] of [[.13, 0], [1.4, .3], [2.51, .94]]) {
+    const n = 4096
+    let sum = 0
+    for (let i = 0; i < n; i++) {
+      const angle = Math.PI * (2 * (i + .5) / n - 1)
+      sum += coverage(angle, width, sweep, average)
+    }
+    expect(sum / n).toBeCloseTo(width / Math.PI, 5)
+  }
+})

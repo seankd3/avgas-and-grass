@@ -176,12 +176,17 @@ export const airSurface = /* glsl */ `
     // same air is lit by the grey field that also hides the sky.
     vec3 clearAir=wxClearAir(limit,d.y);
     vec3 backdrop=mix(wxAirBefore(d,lit)*gain,wxLight*haze,wxHaze.w);
-    vec3 airlight=backdrop*wxClearShare(clearAir,d.y);
+    vec3 share=wxClearShare(clearAir,d.y), luma=vec3(.25,.625,.125);
+    // Light that reaches the air at dusk has lost its blue on the way in, so what the air sends on
+    // is greyer than by day.
+    float dusk=(1.-smoothstep(.015,.12,solar.y))*smoothstep(-.24,-.12,solar.y);
+    share+=(dot(share,luma)-share)*(.6*dusk);
+    vec3 airlight=backdrop*share;
     #ifdef WX_TERRAIN
-      // At dusk no ridge may outshine the sky behind it. Limit only the
-      // terrain's own light: lamps and mirrored sky stay independent.
-      float dusk=(1.-smoothstep(.015,.12,solar.y))*smoothstep(-.24,-.12,solar.y)*smoothstep(2500.,4000.,limit);
-      surface=mix(surface,min(surface,max((backdrop-airlight)/clearAir,0.)),dusk);
+      // At dusk no ridge may outshine the sky behind it. Dim the land as a whole, so snow keeps its
+      // own colour before a yellow sky. Lamps and mirrored sky stay independent.
+      float most=dot(max((backdrop-airlight)/clearAir,0.),luma)/max(dot(surface,luma),1.e-5);
+      surface*=mix(1.,min(1.,most),dusk*smoothstep(2500.,4000.,limit));
     #endif
     airlight=mix(backdrop,airlight,land);
     vec3 scatter=wxLight*haze*(1.-aerial)+airlight*aerial;
@@ -372,7 +377,7 @@ export const air = /* glsl */ `
         color*=1.-.5*clamp(here.b-wxFall.z,0.,1.)*(1.-.6*top);
         color=mix(color,horizon,.6*ahead*wxFarCloud(t));
       }
-      float fade=1.-ahead*smoothstep(.6*wxReach,.97*wxReach,t);
+      float fade=1.-smoothstep(.4*wxReach,.97*wxReach,t);
       float opacity=1.-exp(-density*extinction*closed*fade*stride);
       float w=trans*opacity;
       scatter+=w*color;
@@ -431,7 +436,7 @@ export const air = /* glsl */ `
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(limit,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
-    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(max(deck.x,hitT),d.y));
     #ifndef WX_SKY
       // The only non-sky caller of the full march is transmission debug.
       aerial*=wxDrawnLand(limit)*dot(wxClearAir(limit,d.y),vec3(1./3.));

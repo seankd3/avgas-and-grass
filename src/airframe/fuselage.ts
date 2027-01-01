@@ -137,7 +137,7 @@ export function windshield(across: number, up: number): Point {
   return [across * 0.399, T.MathUtils.lerp(foot, 1.018, up) + bow * 0.03 * Math.sin(Math.PI * up), z]
 }
 
-// A sheet of acrylic sprung into its frame: outward by `bow` in the middle.
+// A sheet of acrylic sprung into its frame: outward by `bow` in the middle, and facing out.
 function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boolean, bow = 0.004) {
   const [a, b, c, d] = corners.map((p) => new T.Vector3(...p))
   const out = b.clone().sub(a).cross(d.clone().sub(a)).normalize().multiplyScalar(reverse ? 1 : -1)

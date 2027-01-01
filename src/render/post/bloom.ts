@@ -20,7 +20,8 @@ export const bloom = /* glsl */ `
       float y = dot(c, vec3(.2126,.7152,.0722));
       float soft = clamp(y - .65, 0., .7);
       c *= max(y - 1., soft * soft / 1.4) / max(.001, y);
-      c = min(c, vec3(12.));
+      // One very bright point may not flood the picture. Keep its colour.
+      c *= min(1., 12. / max(max(c.r, c.g), max(c.b, 1.)));
     #endif
     return c;
   }

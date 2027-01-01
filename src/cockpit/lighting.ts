@@ -57,6 +57,11 @@ const acrylic = /* glsl */ `
       float forward = max(0.,dot(-normalize(vViewPosition),directionalLights[0].direction));
       float haze = path * min(.95,length(vViewPosition)) * (.002+.009*pow(forward,8.))
                  * cabinBeam.x * directionalLights[0].color.g;
+      // The film and its sunlit haze hide what is behind them, but nothing so bright as the sun itself
+      // and the sky about it, whose own glare the camera draws.
+      float blaze = 1. - .9*min(1.,directionalLights[0].color.g)*pow(forward,90.);
+      diffuseColor.a *= blaze;
+      haze *= blaze;
       float alpha = diffuseColor.a + haze;
       outgoingLight = (outgoingLight*diffuseColor.a + vec3(1.,.91,.74)*haze)/max(.001,alpha);
       diffuseColor.a = min(1.,alpha);

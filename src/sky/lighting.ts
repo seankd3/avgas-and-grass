@@ -55,7 +55,8 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // Only the dome resolves point sources. Keep them out of the diffuse
     // table and fog, and let local cloud transmittance cut individual holes.
     const dark = smooth(-0.24, -0.32, y)
-    uniforms.starLight.value = dark * smooth(0.90, 0.32, cloud)
+    // The brightest stars are out long before the last of the twilight.
+    uniforms.starLight.value = smooth(-0.16, -0.30, y) * smooth(0.90, 0.32, cloud)
     uniforms.aurora.value = clock.aurora * dark * smooth(0.56, 0.08, cloud)
     const transmission = (1 - .42 * shade) * (1 - .34 * fog) * (1 - .17 * rain)
 
@@ -112,9 +113,9 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // snow from both. Cloud and haze keep less, so the sky stays night.
     const night = smooth(0.10, -0.02, y), stars = 1 + 0.6 * clock.aurora * night
     const dusk = smooth(-0.15, -0.04, y) * smooth(0.10, 0, y)
-    fill.r += (0.064 * stars + 0.026 * moon) * night + 0.08 * dusk
+    fill.r += (0.078 * stars + 0.032 * moon) * night + 0.125 * dusk
     fill.g += (0.115 * stars + 0.048 * moon) * night + 0.15 * dusk
-    fill.b += (0.150 * stars + 0.066 * moon) * night + 0.22 * dusk
+    fill.b += (0.145 * stars + 0.062 * moon) * night + 0.185 * dusk
     light.r += (0.018 * stars + 0.022 * moon) * night
     light.g += (0.030 * stars + 0.036 * moon) * night
     light.b += (0.048 * stars + 0.054 * moon) * night

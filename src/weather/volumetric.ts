@@ -30,7 +30,10 @@ const valley = /* glsl */ `
       float from=span.x;
       // Concentrate samples close to the observer in short visibility.
       for(int i=0;i<${curtainSteps};i++){
-        float to=span.x+len*pow(float(i+1)/${curtainSteps}.,1.8), width=to-from, t=.5*(from+to);
+        if(from>=span.y) break;
+        // The same places on every ray, wherever it ends. Steps that followed the land or the sea
+        // slid over the rain and drew it out into bands.
+        float to=min(span.y,span.x+23000.*pow(float(i+1)/${curtainSteps}.,1.8)), width=to-from, t=.5*(from+to);
         from=to;
         vec3 p=cameraPosition+t*d;
         vec4 here=wxHere(p.xz);
@@ -44,11 +47,11 @@ const valley = /* glsl */ `
         float shower=wxShower(wxRank(source,max(1.,log2(width/60.))));
         float near=1.-smoothstep(900.,2000.,t), far=smoothstep(2000.,3600.,t);
         float grey=textureLod(wxField,source/(t<2000. ? 850. : 5200.),1.5).b;
-        float streak=mix(.5,grey,near);
+        float streak=mix(.5,grey,near), seen=inversesqrt(1.+width/220.);
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y)*mix(1.,smoothstep(-.35,.55,clamp(p.y/here.r,0.,1.)+1.6*(grey-.5)),far);
-        float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
+        float veil=.00064*here.b*(2.5*shower-1.5)*(.35+mix(.5,smoothstep(.32,.68,streak),seen))*ground*(1.-smoothstep(4500.,9600.,t));
         // The air here is already hazed for the weather here. Add what stands ahead beyond it.
-        veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);
+        veil+=max(0.,here.a-wxHaze.x)*shower*(1.+.6*seen*(streak-.5));
         float more=width*below*smoothstep(50.,360.,t)*veil;
         // It stands behind the air between, and thick air here hides it.
         opacity+=exp(-tau-wxHaze.x*(t-span.x))*(1.-exp(-more));
@@ -110,7 +113,7 @@ const skyRay = /* glsl */ `
     vec3 haze=wxAirColor(sunward);
     float aerial=wxAerial(wxReach,d.y);
     vec3 scatter=haze*(1.-aerial)*cloud.a;
-    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(deck.x,d.y));
+    if(cloud.a<1.) scatter+=mix(haze*(1.-cloud.a),cloud.rgb,wxAerial(max(deck.x,hitT),d.y));
     vec2 low;
     float tau=wxLowTau(eye,d,base,rim,path,low);
     wxApplySnow(eye,d,low,tau);
@@ -304,7 +307,7 @@ const sceneFrag = /* glsl */ `
     float t0=exp(-tau0);
     float tFull=exp(-tauFull);
     float t1=clamp(t0>1e-6 ? tFull/t0 : 0.,0.,1.);
-    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(deck.x,d.y)) : vec3(0.);
+    vec3 cloudLit=cloud.a<1. ? mix(haze*(1.-cloud.a),cloud.rgb*wxCloudBow(d,cloud.a,hitT),wxAerial(max(deck.x,hitT),d.y)) : vec3(0.);
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+haze*(1.-tFull-(1.-t0)*trans));
     float blend=smoothstep(4.,9.,limit);

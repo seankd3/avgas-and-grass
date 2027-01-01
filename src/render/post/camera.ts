@@ -239,13 +239,28 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     vec2 r = fract(p) - (.25 + .5*h.xy);
     return h.z * h.z * (1. - smoothstep(.001,.045,dot(r,r)));
   }
+  // Four reads, each between two texels, that smooth a small map into round shapes. A plain read
+  // shows the squares it is made of.
+  vec3 smoothRead(sampler2D map, vec2 uv) {
+    vec2 size = vec2(textureSize(map, 0)), p = uv * size - .5, f = fract(p), k = 1. - f;
+    p -= f;
+    vec2 w0 = k * k * k, w1 = 4. - 3. * f * f * (2. - f), w3 = f * f * f, w2 = 6. - w0 - w1 - w3;
+    vec2 g0 = w0 + w1, g1 = w2 + w3, a = (p - .5 + w1 / g0) / size, b = (p + 1.5 + w3 / g1) / size;
+    return (g0.y * (g0.x * textureLod(map, a, 0.).rgb + g1.x * textureLod(map, vec2(b.x, a.y), 0.).rgb)
+          + g1.y * (g0.x * textureLod(map, vec2(a.x, b.y), 0.).rgb + g1.x * textureLod(map, b, 0.).rgb)) / 36.;
+  }
+  // Sunlight that scatters in the eye and on the pane, in the colour of the sun as it shows. It
+  // washes over whatever stands beside the sun.
   vec3 glare() {
     if (sunUV.z <= 0.) return vec3(0.);
     vec2 p = vec2(aspect,1.) * (vUv-sunUV.xy);
-    float energy = smoothstep(.09,.7,luma(texture2D(closeBloom,sunUV.xy).rgb));
+    vec3 sun = texture2D(closeBloom,sunUV.xy).rgb;
+    float energy = smoothstep(.09,.7,luma(sun));
+    sun /= max(.001, max(sun.r, max(sun.g, sun.b)));
     vec2 pane = vec2(aspect,1.) * (vUv-.5);
     float veil = .023 + .055*dust(pane*39.) + .026*dust(pane*13.);
-    return vec3(1.,.78,.48) * (sunUV.z * energy * veil / (1. + 14.*dot(p,p)));
+    float r2 = dot(p,p);
+    return mix(sun, vec3(1.,.78,.48), .5) * (sunUV.z * energy * (veil / (1. + 14.*r2) + .16 / (1. + 260.*r2) + .05 / (1. + 40.*r2)));
   }
   void main() {
     vec3 c = resolveImage(sharpness);
@@ -257,7 +272,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       c = c * (1. - fire.a) + fire.rgb;
     }
     vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
-    vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
+    vec3 spill = mix(smoothRead(closeBloom,sourceUV), texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain
     // neutral whites and keep the grade out of the instrument paint.

@@ -11,7 +11,7 @@ import { breakAmount, foamAfter, portableField, seaField } from './seaField'
 import {
   bandEnergy, bands, energy, energyScale, focus, focusScale, peakRate, seaSeeds, tiles, waves, type SeaState,
 } from './seaSpectrum'
-import { seaWaves, waveAt, waveHeight } from './seaWaves'
+import { seaSwell, seaWaves, waveAt, waveHeight, waveShare } from './seaWaves'
 import { spatialFrequency } from './sierraSpectrum'
 
 const n = 64, tau = 2 * Math.PI
@@ -221,6 +221,28 @@ function drawn(water: ReturnType<typeof seaWaves>, x: number, z: number) {
   return [0, 1, 2].map(c => gain[0] * long[c] + gain[1] * short[c])
 }
 
+// Evaluate the actual GLSL envelope separately from the float sampler.
+const depthBody = seaSwell.match(/float seaDepth\([^)]+\)\{([^}]+)\}/)![1]
+const renderedShare = new Function('depth', 'rms', 'smoothstep', 'max', depthBody.replace('length(sea.xy)', 'rms'))
+const surfaceShare = (depth: number, rms: number) =>
+  renderedShare(depth, rms, (a: number, b: number, t: number) => T.MathUtils.smoothstep(t, a, b), Math.max)
+
+it('lets small chop through the shallows and limits significant height over bars', () => {
+  for (const rms of [0, .005, .045, .13, .6, 1.2]) {
+    let last = 0
+    for (let i = 0; i <= 400; i++) {
+      const depth = i / 40, share = waveShare(depth, rms)
+      expect(surfaceShare(depth, rms)).toBeCloseTo(share, 10)
+      expect(share).toBeGreaterThanOrEqual(last)
+      expect(4 * rms * share).toBeLessThanOrEqual(.75 * Math.max(0, depth - .25) + 1e-9)
+      last = share
+    }
+    expect(last).toBe(1)
+  }
+  expect(waveShare(.5, .035)).toBe(1)
+  expect(waveShare(.5, .2)).toBeLessThan(.15)
+})
+
 it('answers physics with the surface on screen', () => {
   const at = exposed(Math.atan2(4, 9)), { water } = world(at, new T.Vector2(9, 4))
   const { renderer: r } = renderer()
@@ -231,7 +253,7 @@ it('answers physics with the surface on screen', () => {
     for (let i = 0; i < 25; i++) {
       const x = at.x + 7.3 * (i % 5) - 13, z = at.z + 6.1 * Math.floor(i / 5) - 11
       waveAt(x, z, time, wave)
-      const deep = T.MathUtils.smoothstep(-altitude(x, z), 0.25, 1.6 + 6 * Math.hypot(...gains(water, x, z)))
+      const deep = surfaceShare(-altitude(x, z), Math.hypot(...gains(water, x, z)))
       const [h, sx, sz] = drawn(water, x, z).map(v => v * deep)
       expect(wave.height).toBeCloseTo(h, 2)
       expect(wave.slopeX).toBeCloseTo(sx, 2)
@@ -245,6 +267,34 @@ it('answers physics with the surface on screen', () => {
   expect(waveHeight(at.x, at.z, 100)).toBe(0)
 })
 const gains = (water: ReturnType<typeof seaWaves>, x: number, z: number) => water.gain(x, z).slice(0, 2)
+
+it('starts with local wind after a long jump and keeps the tidal bar waterline still', () => {
+  const x = 788, z = 364, depth = -altitude(x, z)
+  const { water } = world({ x: 6700, z: 5450 }, new T.Vector2())
+  const { renderer: r } = renderer()
+  try {
+    water.update(100.1, new T.Vector3(x, 3, z), new T.Vector2(-10, -6))
+    const share = surfaceShare(depth, Math.hypot(...gains(water, x, z)))
+    expect(share).toBeGreaterThan(0)
+    expect(share).toBeLessThan(1)
+    const heights = []
+    for (let i = 0; i < 12; i++) {
+      const time = 100 + i * .3
+      water.render(r, time)
+      const wave = waveAt(x, z, time)
+      const expected = drawn(water, x, z).map(v => v * share)
+      expect(wave.height).toBeCloseTo(expected[0], 2)
+      expect(wave.slopeX).toBeCloseTo(expected[1], 2)
+      expect(wave.slopeZ).toBeCloseTo(expected[2], 2)
+      expect(wave.height).toBeGreaterThan(-depth)
+      expect(waveHeight(x, z - 4, time)).toBe(0)
+      heights.push(wave.height)
+    }
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(.10)
+  } finally {
+    water.dispose()
+  }
+})
 
 it('keeps rivers flat and gives open water more than sheltered water', () => {
   const wind = new T.Vector2(10, 0)

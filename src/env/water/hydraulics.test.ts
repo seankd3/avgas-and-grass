@@ -107,6 +107,24 @@ it('keeps ice and windless still shores quiet and animates the wet line with eit
   expect(vertexShader).toContain('if(sea.x+sea.y>0. && flow.w>=0. && response<=0.){')
 })
 
+it('runs the same crest onto wet shingle and breaks it over a shallow bed', () => {
+  const wash = scalar('seaWash').bind(null, 0)
+  const spill = scalar('spilling').bind(null, 0)
+  const wet = scalar('beachWetness').bind(null, 0)
+  expect(wash(0, 0, 0)).toBe(0)
+  expect(wash(0, 0, .8)).toBeGreaterThan(0)
+  const high = wash(.16, .11, 0), low = wash(-.16, .11, 1)
+  expect(high).toBe(wash(.16, .11, 1))
+  expect(high).toBeGreaterThan(low)
+  expect(wet(.36, .01, .5, high)).toBeGreaterThan(wet(.36, .01, .5, low))
+  expect(spill(-.16, .15, .02, .08)).toBe(0)
+  expect(spill(.16, .15, .02, .08)).toBe(1)
+  expect(spill(.16, .15, .02, 2)).toBe(0)
+  expect(spill(.16, .8, .02, .08)).toBe(0)
+  expect(spill(.44, .8, .02, .08)).toBeGreaterThan(.9)
+  expect(spill(.16, .65, .6, .08)).toBeGreaterThan(0)
+})
+
 it('keeps tributaries clear at equal speed while fast glacial water carries more flour', () => {
   const load = scalar('flourLoad').bind(null, 0)
   const scatter = scalar('flourScatter').bind(null, 0)

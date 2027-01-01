@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { blend, clamp, smooth } from '../../land'
-import terrain from '../terrain.ts?raw'
 import { muskegBog, muskegFloor, muskegPool } from './muskeg'
 
 type Vec2 = [number, number]
@@ -83,8 +82,18 @@ function evalMuskeg(survey: boolean, overrides: Partial<typeof baseSite & typeof
   return { ...out, soil: rgb as [number, number, number] }
 }
 
-it('keeps the weather pool-light hook intact in terrain.ts', () => {
-  expect(terrain).toContain('pool*vec3(')
+it('eases through the bank without a pinhole where the filtered shore first appears', () => {
+  const broad = v4(.5, .5, .71)
+  const p = Array.from({ length: 48 }, (_, i) => [100 + i * 1.1, 6280] as Vec2)
+    .find(p => evalMuskeg(true, { p, broad }).pool > .85)!
+  const at = (shore: number, wet = 0) => evalMuskeg(true, { p, broad, shore, wet }).pool
+  expect(at(0)).toBeGreaterThan(.85)
+  expect(at(.001)).toBeCloseTo(at(0), 3)
+  expect(at(0, .001)).toBeCloseTo(at(0), 3)
+  expect(at(.12)).toBeLessThan(at(0))
+  expect(at(.12)).toBeGreaterThan(0)
+  expect(at(.28)).toBe(0)
+  expect(at(0, .24)).toBe(0)
 })
 
 it('separates rust sedge strings, green moss margins and dark peat hollows across viewing distances', () => {

@@ -185,6 +185,24 @@ export const fragmentShader = /* glsl */ `
     return drive*(1.-smoothstep(0.,.5,ice))*(.54+.46*sin(2.65*time+noise*14.));
   }
 
+  // Where the spectrum resolves the sea, a crest wets the beach and a
+  // trough exposes it. Only sheltered wind ripples need the local clock.
+  float seaWash(float incoming, float rms, float ripple){
+    float drive = smoothstep(.0,.16,rms);
+    float phase = smoothstep(-.85,1.4,incoming/max(.012,rms));
+    float resolved = smoothstep(.0,.035,rms);
+    return (1.-resolved)*.46*ripple + resolved*(.32+.68*drive)*(.08+.92*phase);
+  }
+
+  // The tallest incoming crests spill first, in deeper water. Blend
+  // over the depth footprint so one distant pixel can span the breaker.
+  float spilling(float incoming, float depth, float pixel, float grade){
+    float breaker = min(1.8,2.6*max(0.,incoming));
+    float width = .04+.24*breaker+.5*pixel;
+    float front = 1.-smoothstep(breaker-width,breaker+width,depth);
+    return smoothstep(.015,.10,incoming)*front*(1.-smoothstep(.42,1.3,grade));
+  }
+
   // The same pebbles break through the last few centimetres of water
   // and then dry on shore. Use one lighting response across the contact.
   vec3 coatStone(vec3 stone, vec3 relief, vec3 view, float wet){
@@ -202,10 +220,14 @@ export const fragmentShader = /* glsl */ `
   // The last draining film picks up a broad, broken reflection between
   // exposed stones. Keep the relief in the glints as the bank dries out.
   vec4 wetGravel(vec3 view, float dist, float depthPixel, vec4 reach, vec2 dx, vec2 dy){
+    float band = beachCoverage(world.y-stage,dist);
+    if(band<=0.) return vec4(0.);
     float wash = swash(reach.b,length(wind)*1.94384,0.,frozen);
+    float incoming = sea.w>0. ? seaFace(world.xz,dx,dy,sea).w : 0.;
+    wash = seaWash(incoming,length(sea.xy),wash);
     float height = world.y-stage;
     float wet = beachWetness(height,depthPixel,reach.b,wash);
-    float coverage = wet*beachCoverage(height,dist);
+    float coverage = wet*band;
     if(coverage<=0.) return vec4(0.);
     // On a beach the shingle of the bed carries on up the bank.
     float ledge = smoothstep(.25,.75,channel.x);
@@ -356,12 +378,13 @@ export const fragmentShader = /* glsl */ `
     // reaches keep the short texture, and the two never add up.
     float open = sea.w*(1.-influence);
     vec2 swellTilt = vec2(0.);
-    float caps = 0.;
+    float caps = 0., incoming = 0.;
     if(open>0.){
       float reachable = seaDepth(depth,sea)*(1.-influence);
-      vec3 face = reachable*seaFace(p,pDx,pDy,sea);
-      swellTilt = -face.xy;
-      caps = face.z;
+      vec4 face = seaFace(p,pDx,pDy,sea);
+      swellTilt = -reachable*face.xy;
+      caps = reachable*face.z;
+      incoming = face.w;
     }
     float sheltered = energy*(1.-open);
     float white = blown*(1.-open);
@@ -555,12 +578,12 @@ export const fragmentShader = /* glsl */ `
     // The channel darkens where the current has scoured it deep.
     riverBody *= mix(1.,.66,smoothstep(1.1,3.4,depth));
     vec3 body = mix(pool,riverBody,load)*veil;
-    // Salt water lies at sea level. Its bed is grey shingle, and some swell
-    // always works at its edge, more on open coasts than in a sheltered arm.
+    // Salt water lies at sea level. Its bed is grey shingle.
     float salt = (1.-lake)*(1.-river)*(1.-influence)*(1.-smoothstep(.1,.6,abs(world.y-heave-stage)));
     float wash = depth<.65 ? swash(reach.b,knots,river*fast,frozen) : 0.;
     if(salt>0. && depth<.65)
-      wash = max(wash,salt*(.34+.36*open)*(1.-smoothstep(0.,.5,frozen))*(.58+.42*sin(.95*time+14.*reach.b+9.*shoal.b)));
+      wash = mix(wash,seaWash(incoming,length(sea.xy),wash),salt);
+    float surf = salt*spilling(incoming,depth,depthPixel,grade);
     float exposed = 0.;
     vec3 cobble = vec3(0.);
     // Light that gets back out through the surface.
@@ -648,7 +671,7 @@ export const fragmentShader = /* glsl */ `
     float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
     float bubbles = 0.;
-    if(dist<320. && (keels.z>0. || river>0. || blown>0. || caps>0. || bank>0. || (salt>0. && depth<1.2))){
+    if(dist<320. && (keels.z>0. || river>0. || blown>0. || caps>0. || bank>0. || surf>0.)){
       vec2 driftUV = (velocity+.05*wind)*(.87/.31);
       vec3 grain = drift(frothMap,p*.87+.06*tilt,pDx*.87,pDy*.87,driftUV,time*.31+reach.b*.48).rgb;
       bubbles = dot(grain,vec3(.42,.27,.16))*(1.-smoothstep(150.,320.,dist));
@@ -663,19 +686,9 @@ export const fragmentShader = /* glsl */ `
     float fringe = smoothstep(.035,.18,abs(stream))*(1.-smoothstep(.18,.34,abs(stream)));
     air += fringe*trail*river*fast*(.18*shear+.32*riffle)*(1.-smoothstep(140.,470.,dist));
     air += bank*smoothstep(-.14-far,.19+far,broken+bubbles+.35*(shoal.b-.5));
-    if(salt>0. && depth<1.2 && frozen<.5){
-      // Small waves run in, break along a ragged line and leave lace behind
-      // that slides back down. Each stretch of shore keeps its own time.
-      float beat = .14*time+1.7*reach.b+2.6*shoal.b;
-      vec2 run = fract(vec2(beat,beat+.5));
-      vec2 at = mix(vec2(.36),vec2(.015),run)+.10*(swell.b-.5);
-      vec2 crestline = 1.-smoothstep(vec2(.0),vec2(.028+.5*depthPixel)+.035*run,abs(depth-at));
-      crestline *= smoothstep(vec2(0.),vec2(.25),run)*(1.-smoothstep(vec2(.82),vec2(1.),run))*min(1.,.05/max(.05,.5*depthPixel));
-      float left = 1.-smoothstep(.0,.16+.5*depthPixel,depth);
+    if(surf>0.){
       float ragged = smoothstep(-.10-far,.24+far,broken+1.1*bubbles+.6*(shoal.r-.5));
-      // It breaks on the points and dies away in the coves between them.
-      float reachIn = smoothstep(.40,.62,.6*reach.b+.4*shoal.g)*mix(1.,.45,smoothstep(80.,500.,dist));
-      air += salt*(.32+.68*open)*reachIn*ragged*(1.25*(crestline.x+crestline.y)+.42*left);
+      air += surf*(.2+.8*ragged)*(1.-exposed);
     }
     // Foam left behind a breaking front is transported at a fraction
     // of its phase speed. Sample older crest positions in the moving

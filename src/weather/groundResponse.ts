@@ -205,10 +205,15 @@ export const groundMud = /* glsl */ `
 `
 /** Open water mirrors the sky it lies under, most of all at a glance. */
 export const mudSky = /* glsl */ `
-  if(standing>0.){
-    vec3 look = wxRay/max(dist,.001), away = reflect(look,wNorm);
+  if(standing>0. || peatPool>0.){
+    // The pool surface lies level even where the peat below it tilts.
+    // Keep the low ripples but lose the normals of individual grass clumps.
+    vec3 plane = normalize(mix(wNorm,vec3(.028*(grain.r-.5),1.,.028*(grain.g-.5)),peatPool));
+    vec3 look = wxRay/max(dist,.001), away = reflect(look,plane);
     away = normalize(vec3(away.x,max(away.y,.02),away.z));
-    float edge = 1.-clamp(-dot(look,wNorm),0.,1.), mirror = standing*(1.-.55*ice)*(.021+.979*edge*edge*edge*edge*edge);
+    float edge = 1.-clamp(-dot(look,plane),0.,1.);
+    float waterMirror = standing*(1.-.55*ice)+peatPool*(1.-.55*wxFrozen);
+    float mirror = min(1.,waterMirror)*(.021+.979*edge*edge*edge*edge*edge);
     vec3 above = mix(skyScatter(away)*gain,wxLight*wxAirColor(0.),wxHaze.w)*lightResponse.x*(1.-.7*skyCover);
     outgoingLight = mix(outgoingLight,above,mirror);
   }

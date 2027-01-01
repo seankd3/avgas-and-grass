@@ -147,12 +147,12 @@ export function seaWaves() {
     const first = Number.isNaN(last), dt = first ? 0 : clamp(time - last, 0, 1)
     last = time
     eye.set(at.x, at.z)
-    if (first) wind.copy(breeze)
-    else wind.lerp(breeze, 1 - Math.exp(-dt / response))
     const col = Math.floor((at.x - west) / cell), row = Math.floor((at.z - north) / cell)
     const gone = Math.max(Math.abs(col - built.col), Math.abs(row - built.row))
     // A new world or a jump across the map starts with its sea full grown.
     const fresh = first || gone > 20
+    if (fresh) wind.copy(breeze)
+    else wind.lerp(breeze, 1 - Math.exp(-dt / response))
     if (fresh || !job && (gone > 3 || wind.distanceTo(built.wind) > 0.04 * Math.max(2, built.wind.length())))
       job = measure(col, row)
     if (job) {
@@ -218,7 +218,7 @@ export function seaWaves() {
     gainAt(x, z, local)
     if (local[0] + local[1] < 1e-4) return out
     const { top, bed, ice } = contact(x, z, season)
-    const share = ice ? 0 : inDepth(top - bed, local)
+    const share = ice ? 0 : waveShare(top - bed, Math.hypot(local[0], local[1]))
     if (share <= 0) return out
     if (time !== moment || moved !== version) {
       motion(seeds, time, spectrum)
@@ -268,8 +268,12 @@ export function seaWaves() {
 const column = Uint8Array.from(halfWaves, w => 2 * (16 + w.x)), line = Uint8Array.from(halfWaves, w => 2 * (16 + w.z))
 const alongX = Float64Array.from(halfWaves, w => w.kx), alongZ = Float64Array.from(halfWaves, w => w.kz)
 const cosines = Float64Array.from({ length: n }, (_, i) => Math.cos(tau * i / n))
-// Waves shrink over the last of the water, so no trough bares the bed.
-const inDepth = (depth: number, gain: ArrayLike<number>) => smooth(0.25, 1.6 + 6 * Math.hypot(gain[0], gain[1]), depth)
+// Keep the contact strip still. Outside it, let small chop reach farther
+// in than big swells. For t in [0,1], smoothstep(t) <= 1.125 t, so the
+// significant wave height (4 RMS) stays within 3/4 of the remaining depth.
+const pinned = 0.25, transition = 0.16, depthPerRms = 6
+export const waveShare = (depth: number, rms: number) =>
+  smooth(pinned, pinned + Math.max(transition, depthPerRms * rms), depth)
 
 let current: ReturnType<typeof seaWaves> | undefined
 const scratch: Wave = { height: 0, slopeX: 0, slopeZ: 0 }
@@ -289,9 +293,9 @@ export const seaSwell = /* glsl */ `
   uniform sampler2D seaLong, seaShort;
   vec2 longAt(vec2 p){return p/${tiles[0].toFixed(1)}+.5/float(textureSize(seaLong,0).x);}
   vec2 shortAt(vec2 p){return p/${tiles[1].toFixed(1)}+${0.5 / n};}
-  // Waves shrink over the last of the water, so no trough bares the bed.
+  // Same shoaling envelope as waveShare on the floats.
   float seaDepth(float depth, vec4 sea){
-    return smoothstep(.25,1.6+6.*length(sea.xy),depth);
+    return smoothstep(${pinned},${pinned}+max(${transition},${depthPerRms.toFixed(1)}*length(sea.xy)),depth);
   }
 `
 export const seaVertex = /* glsl */ `
@@ -311,10 +315,12 @@ export const seaVertex = /* glsl */ `
 `
 export const seaFragment = /* glsl */ `
   ${seaSwell}
-  // Slope of the drawn waves, and the foam their crests have left.
-  vec3 seaFace(vec2 p, vec2 dx, vec2 dy, vec4 sea){
+  // Also keep the incoming height before the bed damps the wave. The
+  // shallows and exposed stones use that same crest for foam and run-up.
+  vec4 seaFace(vec2 p, vec2 dx, vec2 dy, vec4 sea){
     vec4 swell = textureGrad(seaLong,longAt(p),dx/${tiles[0].toFixed(1)},dy/${tiles[0].toFixed(1)});
-    vec2 chop = textureGrad(seaShort,shortAt(p),dx/${tiles[1].toFixed(1)},dy/${tiles[1].toFixed(1)}).gb;
-    return vec3(sea.x*swell.gb+sea.y*chop,sea.z*sea.w*swell.a);
+    vec3 chop = textureGrad(seaShort,shortAt(p),dx/${tiles[1].toFixed(1)},dy/${tiles[1].toFixed(1)}).rgb;
+    vec3 wave = sea.x*swell.rgb+sea.y*chop;
+    return vec4(wave.yz,sea.z*sea.w*swell.a,wave.x);
   }
 `

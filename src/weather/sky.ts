@@ -174,9 +174,7 @@ function surfaces(scene: T.Scene, uniforms: Record<string, T.IUniform>, debug: b
           ${solid ? `if(${solid}) wxLoad=0.;` : ''}
           if(wxLoad>0.) diffuseColor.rgb=foliageSnow(diffuseColor.rgb,wxLoad);`)
       }
-      // Puddles and river sediment use a fixed daylight palette.
       if (ground) shader.fragmentShader = shader.fragmentShader
-        .replace('pool*vec3(', 'pool*wxLight*vec3(')
         .replace('#include <normal_fragment_begin>', `
           ${groundDusting}
           ${groundRipples}

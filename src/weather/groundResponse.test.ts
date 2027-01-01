@@ -10,7 +10,7 @@ import { terrain } from '../env/terrain'
 import { weather } from '../env/weather'
 import { smooth, strips } from '../land'
 import { layingLib } from '../sim/lie'
-import { groundDusting, groundMud, groundRain, mudLib } from './groundResponse'
+import { groundDusting, groundMud, groundRain, mudLib, mudSky } from './groundResponse'
 
 // Stop at the streaming boundary. Keep both real onBeforeCompile hooks.
 vi.mock('../env/tiles', () => ({
@@ -45,7 +45,8 @@ it('patches Lambert terrain before normals and after lighting, preserving the po
   expect(source).toContain(groundRain)
   expect(source).toContain('directLight.color *= wxDirect(cameraPosition+wxRay);')
   expect(source).not.toContain('reflectedLight.indirectDiffuse *= wxBeam')
-  expect(source).toContain('pool*wxLight*vec3(')
+  expect(source).toContain(mudSky)
+  expect(source).toContain('(pool-peatPool)*wxLight')
   expect(source.indexOf(groundDusting)).toBeLessThan(source.indexOf('#include <normal_fragment_begin>'))
   expect(source.indexOf(groundRain)).toBeGreaterThan(source.indexOf('#include <opaque_fragment>'))
   expect(groundDusting + groundRain).not.toContain('texture')

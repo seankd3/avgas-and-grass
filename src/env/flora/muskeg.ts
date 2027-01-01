@@ -55,17 +55,26 @@ export const muskegFloor = /* glsl */ `
 `
 
 export const muskegPool = /* glsl */ `
-  if(bog > .44 && slope > .9945 && fieldGap > 30. && shore == 0. && wet == 0.){
+  if(bog > .44 && slope > .9945 && fieldGap > 30. && shore < .28 && wet < .24){
     // Confine shallow pools to flat, saturated peat hollows inside canopy gaps
     // so an ordinary damp clearing stays solid while true flarks glint at grazing angles.
-    float hollow = 1. - smoothstep(.18, .44, hummock);
-    float gap = smoothstep(.56, .82, bog + .22 * (grain.b - .52) + .16 * hollowGround);
+    float hollow = 1. - smoothstep(.10, .48, hummock);
+    float gap = smoothstep(.44, .60, bog) * smoothstep(.56, .82, bog + .22 * (grain.b - .52) + .16 * hollowGround);
     float clearing = 1. - smoothstep(.04, .21, land.z);
     float flatBed = smoothstep(.9945, .9997, slope);
     float away = smoothstep(18., 40., land.x) * smoothstep(18., 40., toe) * smoothstep(10., 24., boundary);
-    // Ponds gather where peat has sunk. Most of a bog is wet moss, not water.
-    float sunk = smoothstep(.52, .64, broad.b + .30 * (rough.b - .5) + .10 * (grain.b - .5));
-    pool = hollow * gap * clearing * flatBed * away * mix(.05, 1., sunk);
-    soil = mix(soil, vec3(.022, .044, .046), pool);
+    // Taper through the outer bank and the drainage around a strip. A
+    // trace of bank in a filtered texel must not empty the whole hollow.
+    away *= smoothstep(30., 54., fieldGap) * (1. - smoothstep(0., .28, shore)) * (1. - smoothstep(0., .24, wet));
+    float basin = gap * clearing * flatBed * away;
+    float level = broad.b + .30 * (rough.b - .5) + .10 * (grain.b - .5);
+    float sunk = smoothstep(.50, .69, level);
+    pool = hollow * basin * mix(.05, 1., sunk);
+    // Sedge and moss occupy the saturated shelf above the tea-coloured
+    // water. Individual tufts break up the rim, averaging away in flight.
+    float rim = basin * smoothstep(.50, .59, level) * (1. - smoothstep(.34, .66, hummock));
+    vec3 mat = mix(vec3(.036,.044,.019), vec3(.118,.096,.033), smoothstep(.31,.68,grit.b+.4*(grain.a-.5)));
+    soil = mix(soil, mat, .72 * rim);
+    soil = mix(soil, mix(vec3(.042,.034,.016),vec3(.013,.023,.022),sunk), pool);
   }
 `

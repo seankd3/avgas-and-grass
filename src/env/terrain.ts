@@ -382,7 +382,7 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
           gravel = heightSplat(gravel,edgeRise+.42*(grain.a-.5),contrast);
         }
-        float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
+        float pool = 0., peatPool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., icy = 0.;
         // Level ground that frost has broken into a sheet of loose stones.
         float rubble = 0.;
@@ -762,6 +762,7 @@ export function terrain(
               crownWeight *= 1.-shore;
             }
             ${muskegPool}
+            peatPool = pool;
             ${wedgePool}
             crownWeight *= 1.-pool;
             #ifdef TERRAIN_FIELDS
@@ -1065,12 +1066,18 @@ export function terrain(
           `
         outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
         #ifdef WX_CLOUD_LIGHT
+          // Roads and graded fields can drain a pool after it was formed.
+          peatPool = min(peatPool,pool);
           ${mudSky}
+          // The distant river and lake approximation still uses its own sky.
+          vec3 poolLight = (pool-peatPool)*wxLight;
+        #else
+          vec3 poolLight = vec3(pool);
         #endif
         if(pool>0.){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
-          outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
+          outgoingLight += poolLight*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
         }
         ${
           devAov

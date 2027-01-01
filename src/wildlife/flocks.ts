@@ -442,7 +442,8 @@ export function createFlocks(land: Partial<Land>) {
           // Gulls and cranes rest on their wings between bouts. The rest beat all the way.
           const bout = (kind === 'gull' || kind === 'crane') && b.run <= 0 ? smooth(-0.1, 0.5, Math.sin(time * 0.6 + b.nerve * 17) + Math.max(0, -b.pitch) * 3) : 1
           const cycle = time * hz * (0.96 + 0.08 * b.nerve) + b.nerve * 6.28, power = b.up ? bout * (kind === 'duck' ? 0.75 : 0.55) : 0
-          pose.flap = 0.09 + power * Math.sin(cycle)
+          // Beating along the water it keeps its wingtips out of it.
+          pose.flap = 0.09 + (afloat ? 0.35 * smooth(0, 3, b.run) : 0) + power * Math.sin(cycle)
           pose.bend = -0.03 + power * (0.5 * Math.cos(cycle - 0.2) + 0.22)
           pose.over = 1 - smooth(0, 1, b.open)
           // It is drawn about the middle of its body, and its feet are where it is.

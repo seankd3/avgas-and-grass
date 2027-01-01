@@ -77,12 +77,16 @@ const feathers = /* glsl */ `
     }
   }
 `
-/** Sunlight comes through an open wing, which is one feather thick. */
+/** Light comes through an open wing, which is hardly more than one feather thick: the sun's, and the sky's from its other side. */
 const vanes = T.ShaderChunk.lights_phong_pars_fragment.replace(
   'vec3 irradiance = dotNL * directLight.color;',
   `vec3 irradiance = dotNL * directLight.color;
-   reflectedLight.directDiffuse += vThin*.5*saturate(-dot(geometryNormal,directLight.direction)) * directLight.color * BRDF_Lambert(material.diffuseColor);`,
+   reflectedLight.directDiffuse += vThin*saturate(.15-.4*dot(geometryNormal,directLight.direction)) * directLight.color * BRDF_Lambert(material.diffuseColor);`,
 )
+const skyThrough = `#include <lights_fragment_end>
+  #if NUM_HEMI_LIGHTS > 0
+    reflectedLight.indirectDiffuse += vThin*.4*getHemisphereLightIrradiance(hemisphereLights[0], -normal) * BRDF_Lambert(material.diffuseColor);
+  #endif`
 // The shadow map is too coarse to tell the lit face of a feather from the other. An open wing asks for its shade
 // from a little nearer the sun, clear of itself.
 const row = [0, 1, 2].map((k) => `directionalShadowMatrix[ i ][ ${k} ].z`).join(', '), seat = 'directionalLightShadows[ i ].shadowNormalBias'
@@ -105,13 +109,14 @@ function plume(s: Bird, history: boolean) {
       .replace('#include <begin_vertex>', `
         vec3 transformed = poised(phase);
         vLay = lay.xyz;
-        vThin = lay.w == 1. && lay.z < 0. ? 1.-phase.z : 0.;
+        vThin = lay.w == 1. ? (1.-phase.z)*(lay.z < 0. ? 1. : .6) : 0.;
         ${history ? 'vec3 priorVertex = poised(priorPhase);' : ''}
       `)
       .replace('#include <shadowmap_vertex>', clearOfItself)
     shader.fragmentShader = 'varying vec3 vLay; varying float vThin;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>\n${feathers}`)
       .replace('#include <lights_phong_pars_fragment>', vanes)
+      .replace('#include <lights_fragment_end>', skyThrough)
   }
   const shadow = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide })
   shadow.customProgramCacheKey = () => 'wing-shadow'

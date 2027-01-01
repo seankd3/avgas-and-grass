@@ -87,7 +87,10 @@ function pelt(herd: T.IUniform, unit: number, grain: T.Texture, snow: T.IUniform
         // Its coat keeps its warmth in so well that snow lies on it: along the back, on the neck and the brow, and
         // between the hairs lower down. Horn and hoof carry only a dusting.
         float upward = inverseTransformDirection(normalize(vNormal),viewMatrix).y;
-        float lying = snow * smoothstep(.95-.75*snow, 1.15-.3*snow, upward + .32*(clump-.5) + .5*(strand-.5) + .25*(fuzz-.5)) * (1.-.6*keratin) * (1.-damp);
+        // It ends in drifts along the flank, whatever way the hair runs there.
+        vec2 along = vec2(localCoat.z, localCoat.y+localCoat.x);
+        float drift = .6*texture2D(peltNoise, along*vec2(.031,.07)).r + .4*texture2D(peltNoise, along*vec2(.13,.19)+.37).r;
+        float lying = snow * smoothstep(.95-.75*snow, 1.15-.3*snow, upward + .4*(drift-.5) + .3*(strand-.5) + .25*(fuzz-.5)) * (1.-.6*keratin) * (1.-damp);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.8,.84,.9), .93*lying);
       `)
       .replace('#include <normal_fragment_begin>', `

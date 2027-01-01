@@ -24,11 +24,13 @@ type Look = {
   scales: number; vanes: number
   /** The colour of the eye round its pupil, where it is pale. */
   iris?: number
+  /** The underside of the wing, where it is paler than the top. */
+  lining?: number
   back: number; wing: number; quill: number; tail_: number; belly: number; crown: number
   /** Markings laid over the plain colours of the body, as it lies in flight. */
   mark?(p: T.Vector3, n: T.Vector3, c: T.Color): void
 }
-const tint = new T.Color()
+const tint = new T.Color(), pale = new T.Color()
 const mix = (c: T.Color, hex: number, t: number) => void c.lerp(tint.set(hex), Math.max(0, Math.min(1, t)))
 const raptor: Station[] = [[-1, 0, 0.03, 0.04], [-0.73, 0, 0.21, 0.227], [-0.14, -0.023, 0.327, 0.367], [0.31, -0.023, 0.306, 0.345], [0.59, 0.012, 0.244, 0.249], [0.86, 0.066, 0.2, 0.2], [1.03, 0.064, 0.155, 0.146], [1.14, 0.044, 0.06, 0.06]]
 
@@ -60,7 +62,7 @@ export const looks: Record<Bird, Look> = {
   gull: {
     body: [[-1.0, 0.02, 0.03, 0.03], [-0.75, 0.01, 0.17, 0.16], [-0.2, -0.03, 0.29, 0.31], [0.3, -0.03, 0.3, 0.32], [0.65, 0.01, 0.22, 0.23], [0.9, 0.05, 0.18, 0.18], [1.05, 0.05, 0.14, 0.135], [1.14, 0.035, 0.05, 0.05]],
     head: { z: 0.95, y: 0.05, r: 0.17 }, bill: { long: 0.24, deep: 0.05, color: 0xcfa03a, hook: 0.03 }, tips: pointed, chord: 0.78,
-    tail: { long: 1.45, wide: 0.42, fork: 0 }, legs: { color: 0xc08a7c, trail: 0, long: 0.55 }, neck: 0.5, scales: 0.1, vanes: 0.22,
+    tail: { long: 1.45, wide: 0.42, fork: 0 }, legs: { color: 0xc08a7c, trail: 0, long: 0.55 }, neck: 0.5, scales: 0.1, vanes: 0.22, lining: 0xdededa,
     back: 0x9b9a96, wing: 0x9b9a96, quill: 0x83827f, tail_: 0xe8e8e4, belly: 0xe8e8e4, crown: 0xe8e8e4,
     mark: (p, n, c) => mix(c, 0xe8e8e4, Math.max(smooth(0.1, -0.2, n.y), smooth(0.45, 0.6, p.z), smooth(-0.65, -0.75, p.z))),
   },
@@ -123,7 +125,7 @@ class Plumage extends Coat {
   readonly flat = { position: [] as number[], normal: [] as number[], color: [] as number[], index: [] as number[], lay: [] as number[] }
   /** Runs of the round parts, and what moves them. */
   readonly runs: [from: number, to: number, by: number][] = []
-  constructor(private readonly vanes: number) {
+  constructor(private readonly vanes: number, private readonly lining?: number) {
     super()
   }
   moving(by: number, build: () => void) {
@@ -153,6 +155,7 @@ class Plumage extends Coat {
         p.copy(middle).addScaledVector(side, across * half).addScaledVector(out, high * wide)
         n.copy(out).multiplyScalar(face).addScaledVector(side, across * 0.28).normalize()
         c.set(color).lerp(last, smooth(0.6, 0.85, t)).multiplyScalar((across ? edge : 1) * (face < 0 ? 0.92 : 1))
+        if (face < 0 && motion === stroke && this.lining !== undefined) mix(c, this.lining, 0.75)
         this.point(p, n, c, (t * long) / wide, across, -this.vanes, motion)
       }
       if (!i) continue
@@ -163,6 +166,11 @@ class Plumage extends Coat {
   }
   finish() {
     const g = super.geometry(), { flat, runs } = this, base = this.vertexCount, whole = new T.BufferGeometry()
+    if (this.lining !== undefined) for (const [from, to, by] of runs) if (by === stroke) for (let i = from; i < to; i++) {
+      const under = smooth(0.1, -0.3, g.attributes.normal.getY(i)), { color } = g.attributes
+      pale.fromBufferAttribute(color, i).lerp(tint.set(this.lining), under)
+      color.setXYZ(i, pale.r, pale.g, pale.b)
+    }
     for (const key of ['position', 'normal', 'color'] as const) whole.setAttribute(key, new T.Float32BufferAttribute([...g.attributes[key].array, ...flat[key]], 3))
     const lay = new Float32Array(base * 4 + flat.lay.length)
     for (const [from, to, by] of runs) for (let i = from; i < to; i++) lay[i * 4 + 3] = by
@@ -356,7 +364,7 @@ function folded(bird: Plumage, kind: Fowl, stance: Stance) {
 }
 
 function build(kind: Bird, stance: Stance, wings: 'spread' | 'shut' | 'folded', fine: boolean) {
-  const look = looks[kind], bird = new Plumage(look.vanes), { tail, legs } = look, fowls = legs.long > 0 && kind !== 'eagle' && kind !== 'raven'
+  const look = looks[kind], bird = new Plumage(look.vanes, look.lining), { tail, legs } = look, fowls = legs.long > 0 && kind !== 'eagle' && kind !== 'raven'
   face(bird, look, trunk(bird, kind, stance, fine), fine)
   const fan = wings === 'folded' ? 2 : fine ? 5 : 2, high = legs.long + 0.36, tilt = stance === 'down' && kind === 'gull' ? -0.27 : level(kind), root = look.body[1][0]
   for (let i = -fan; i <= fan; i++) {

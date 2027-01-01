@@ -3,6 +3,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { altitude, bank, clamp, contactHeight, ice, noise, random, smooth, stripDistance, stripsBy, surveyAltitude } from '../../land'
 import { coverWidth, inland, region, surveyWidth, type Region } from '../../worldsim'
 import type { PbrTerrain } from '../pbrTerrain'
+import { loads, moraine } from './flow'
 import { castStones, type Block } from '../shade'
 import { solidCells } from '../../places/solid'
 import type { Obstacle } from '../../world'
@@ -22,53 +23,92 @@ const dry = -1e4
 
 /**
  * A tower of an icefall: a slab that split off along two sets of cracks, and split again higher up.
- * It has just let go, so its faces are flat and its edges sharp. Only the foot is ever hidden.
+ * Each side is the plane it broke along, stepped back where a shell has since dropped off, and the sun
+ * has hollowed it. Every layer is the same surface, only walked in longer steps.
  */
-function tower(shape: number) {
-  const rng = random(9127 + shape * 2069), points: number[] = [], v = new T.Vector3()
+function tower(shape: number, detail: number) {
+  const rng = random(9127 + shape * 2069), points: number[] = [], index: number[] = []
+  const close = detail > 9, fine = detail > 2
+  const across = close ? 15 : fine ? 7 : 2, rows = close ? 64 : fine ? 26 : 5, caps = close ? 13 : fine ? 6 : 2
   for (let k = 0; k < 3; k++) {
     // The tallest in the middle, with others leaning on it.
     const w = k ? 0.34 + 0.2 * rng() : 0.72, d = k ? 0.4 + 0.25 * rng() : 0.85, top = k ? 0.35 + 0.4 * rng() : 0.98
-    const x = k ? (k === 1 ? 0.45 : -0.42) : 0, z = k ? 0.5 * (rng() - 0.5) : 0
-    const lean = (k ? 0.22 : 0.1) * (rng() - 0.35), slant = 0.5 * (rng() - 0.5), slope = 0.5 * (rng() - 0.5), turn = 0.35 * (rng() - 0.5)
-    const chips = Array.from({ length: 5 }, () => {
-      const n = new T.Vector3(rng() < 0.5 ? -1 : 1, 0.25 + 0.9 * rng(), rng() < 0.5 ? -1 : 1)
-      n.x *= 0.3 + rng()
-      n.z *= 0.3 + rng()
-      n.normalize()
-      return { n, d: (Math.abs(n.x) * w + Math.abs(n.z) * d) / 2 + n.y * top * (0.55 + 0.3 * rng()) }
-    })
-    const box = new T.BoxGeometry(w, top + 0.95, d, 3, 5, 3).toNonIndexed(), p = box.getAttribute('position')
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i)
-      v.y += (top - 0.95) / 2
-      const up = Math.max(0, v.y) / top
-      // A little wider at the foot, and the top cut at a slant.
-      v.x *= 1.12 - 0.22 * up
-      v.z *= 1.1 - 0.18 * up
-      v.y += up * (slant * v.x + slope * v.z)
-      for (const { n, d } of chips) v.addScaledVector(n, -Math.max(0, v.dot(n) - d))
-      v.x += lean * up
-      v.applyAxisAngle(axis.set(0, 1, 0), turn)
-      // It broke rough. Points that touch move alike, or the faces would part.
-      const a = Math.round(p.getX(i) * 40), b = Math.round(p.getY(i) * 40), c = Math.round(p.getZ(i) * 40)
-      const rough = 0.13 * (0.4 + 0.6 * Math.min(1, up + 0.3))
-      v.x += rough * (noise(a * 0.37 + 5 * k, b * 0.29 + c * 0.41) - 0.5)
-      v.y += 0.8 * rough * (noise(c * 0.33 - 9, a * 0.43 + 7 * k) - 0.5)
-      v.z += rough * (noise(b * 0.31 + 3 * shape, c * 0.39 - a * 0.27) - 0.5)
-      points.push(v.x + x, v.y, v.z + z)
+    const x = k ? (k === 1 ? 0.45 : -0.42) : 0, z = k ? 0.5 * (rng() - 0.5) : 0, at = shape * 7.3 + k * 3.1
+    const lean = (k ? 0.22 : 0.1) * (rng() - 0.35), slant = 0.55 * (rng() - 0.5), slope = 0.55 * (rng() - 0.5), turned = 0.35 * (rng() - 0.5)
+    // Four sides along the two sets of cracks, and a corner or two knocked off.
+    const sides = [0, 1, 2, 3].map(q => ({ a: q * Math.PI / 2 + 0.3 * (rng() - 0.5), r: (q % 2 ? d : w) / 2 * (0.9 + 0.2 * rng()) }))
+    for (let q = 0; q < (k ? 1 : 2); q++) {
+      const c = Math.floor(4 * rng())
+      sides.push({ a: (c + 0.35 + 0.3 * rng()) * Math.PI / 2, r: Math.hypot(w, d) / 2 * (0.74 + 0.12 * rng()) })
     }
-    box.dispose()
+    sides.sort((p, q) => p.a - q.a)
+    const planes = sides.map(({ a, r }) => ({ a, r, batter: 0.05 + 0.1 * rng(),
+      // Where shells have dropped off: from some height up, the side stands further back.
+      steps: Array.from({ length: 2 }, () => ({ y: top * (0.15 + 0.8 * rng()), by: 0.02 + 0.07 * rng(), dip: 0.5 * (rng() - 0.5) })) }))
+    // A ledge is never narrower than the mesh can follow, or a slanting one would break into stairs.
+    const ledge = Math.max(0.02, 1.3 * (top + 0.95) / rows)
+    const reach = (a: number, y: number) => {
+      let sum = 0
+      for (const p of planes) {
+        const facing = Math.cos(a - p.a)
+        if (facing < 0.12) continue
+        const over = clamp(Math.sin(a - p.a) / facing * p.r, -0.45, 0.45)
+        let r = p.r * (1.06 - p.batter * y / top)
+        for (const t of p.steps) r -= t.by * smooth(-ledge, ledge, y - t.y - t.dip * over)
+        sum += Math.exp(-62 * r / facing)
+      }
+      return -Math.log(sum) / 62
+    }
+    // Points stand at the corners first and then between them, so no layer cuts a corner off.
+    const corners = planes.map((p, q) => {
+      const n = planes[(q + 1) % planes.length], e = n.a + (q + 1 === planes.length ? 2 * Math.PI : 0)
+      return p.a + Math.atan2(n.r - p.r * Math.cos(e - p.a), p.r * Math.sin(e - p.a))
+    })
+    const ring = corners.flatMap((c, q) => {
+      const e = corners[(q + 1) % corners.length] + (q + 1 === corners.length ? 2 * Math.PI : 0)
+      return Array.from({ length: across }, (_, i) => c + (e - c) * i / across)
+    })
+    const first = points.length / 3
+    for (let j = 0; j <= rows + caps; j++) {
+      // Up the side, then over the rim to the middle of the top.
+      const t = Math.min(1, j / rows), s = Math.max(0, j - rows) / caps, inward = s ** 1.5, rim = 0.045 * (1 - inward) ** 9
+      const y = -0.95 + (top - rim + 0.95) * t, up = Math.max(0, y) / top
+      for (const a of ring) {
+        const c = Math.cos(a), e = Math.sin(a)
+        let r = reach(a, y)
+        const px = c * r, pz = e * r
+        // Plates a hand to an arm across, each on a plane of its own with a crack between, then hollows the sun melted.
+        const u = px * 3.1 + pz * 2.3 + at, v = y * 2.7 + 0.6 * (px - pz), plate = blocks(u, v), chip = blocks(u * 2.7 - at, v * 2.3 + at)
+        const whole = 1 - smooth(0.9, 1, t) * 0.6
+        r += whole * (0.045 * (plate.id - 0.5) + 0.07 * plate.tilt - 0.02 * plate.crack + 0.014 * (chip.id - 0.5) + 0.025 * chip.tilt - 0.008 * chip.crack)
+        r += 0.03 * (noise(px * 5 + y * 3.3 + at, pz * 5 - y * 4.1) - 0.5) + 0.012 * (noise(px * 17 - y * 13, pz * 17 + y * 15 + at) - 0.5)
+        r *= 1 - inward
+        const qx = c * r, qz = e * r
+        // The top broke at a slant and carries what snow the wind left on it.
+        const h = y + up * (slant * qx + slope * qz) + up * up * (0.1 * (noise(qx * 3.1 + at, qz * 2.7 - at) - 0.5) + 0.035 * (noise(qx * 9.3 - at, qz * 8.7 + at) - 0.5))
+        const lx = qx + lean * up, ct = Math.cos(turned), st = Math.sin(turned)
+        points.push(lx * ct + qz * st + x, h, qz * ct - lx * st + z)
+      }
+    }
+    const n = ring.length
+    for (let j = 0; j < rows + caps; j++) for (let i = 0; i < n; i++) {
+      const p = first + j * n + i, q = first + j * n + (i + 1) % n
+      index.push(p, p + n, q)
+      if (j < rows + caps - 1) index.push(q, p + n, q + n)
+    }
   }
-  // Each face it broke along is one rough plane. Only the edges between them are sharp.
-  const g = toCreasedNormals(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3)), 0.6)
-  g.computeBoundingSphere()
-  return g
+  const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
+  g.setIndex(index)
+  if (fine) g.computeVertexNormals()
+  // In long steps the sides are flat and only the corners between them are sharp.
+  const made = fine ? g : toCreasedNormals(g, 0.6)
+  made.computeBoundingSphere()
+  return made
 }
 
 /** A block bounded by the planes it broke along, worn by sun and water. */
 export function iceBlock(shape: number, detail: number) {
-  if (shape >= floating) return tower(shape)
+  if (shape >= floating) return tower(shape, detail)
   const rng = random(6151 + shape * 1733), stands = false
   const cuts: { n: T.Vector3; d: number }[] = []
   const cut = (x: number, y: number, z: number, d: number) => cuts.push({ n: new T.Vector3(x, y, z).normalize(), d })
@@ -202,12 +242,14 @@ export function seracs(i: number, j: number) {
     const u = (x - x0) / plotSize, v = (z - z0) / plotSize
     return (corners[0] * (1 - u) + corners[1] * u) * (1 - v) + (corners[2] * (1 - u) + corners[3] * u) * v
   }
+  // Shoulder to shoulder in the worst of it, and never alone. None stands on ice that is buried in rock.
+  const crowd = (x: number, z: number) => torn(x, z) + 0.3 * (noise(x / 15 + 4, z / 15) - 0.5) - 1.2 * moraine(x, z, surveyAltitude(x, z))
   // They stand in ranks across the flow, a crack between each and the next.
-  const rank = 5.6, file = 3.7, half = plotSize * 0.75
+  const rank = 5, file = 3.1, half = plotSize * 0.75
   for (let a = -half; a < half; a += rank) for (let b = -half; b < half; b += file) {
     const p = a + (rng() - 0.5) * 2.4 + 1.6 * Math.sin(b * 0.31 + i + 2 * j), q = b + (rng() - 0.5) * 1.8
     const x = cx + ux * p - uz * q, z = cz + uz * p + ux * q, pick = rng(), yaw = rng(), lean = rng(), tint = rng(), cut = rng(), stay = rng()
-    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || stay > 1.15 * torn(x, z) || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
+    if (x < x0 || z < z0 || x >= x0 + plotSize || z >= z0 + plotSize || crowd(x, z) < 0.34 + 0.3 * stay || ice(x, z) < 0.85 || stripsBy(x, z).some(s => stripDistance(s, x, z) < 160)) continue
     const size = 1 + 2.4 * pick ** 1.7, tall = size * (0.75 + 1.25 * tint) * (0.6 + 0.4 * torn(x, z))
     // Sunk far enough that the slope shows no gap under the low side.
     const y = surveyAltitude(x, z) - size * slope * 0.8 + 0.05 * tall
@@ -365,7 +407,7 @@ export function iceBlocks() {
 
 // ---- How it looks
 
-function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
+export function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
   const material = new T.MeshLambertMaterial({ side: cliff ? T.DoubleSide : T.FrontSide })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.pbrNormal = pbr.normal
@@ -453,16 +495,16 @@ function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
   return material
 }
 
-const capacity = { near: 120, far: 1500 }, details = { near: 7, far: 2 }
+const capacity = { close: 40, near: 120, far: 1500 }, details = { close: 20, near: 7, far: 2 }
 const tile = 640, near2 = 7000
 
 export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   const loose = iceMaterial(pbr, false), face = iceMaterial(pbr, true)
-  const layers = (['near', 'far'] as const).map(layer => Array.from({ length: shapes }, (_, shape) => {
+  const layers = (['close', 'near', 'far'] as const).map(layer => Array.from({ length: shapes }, (_, shape) => {
     const mesh = new T.InstancedMesh(iceBlock(shape, details[layer]), loose, capacity[layer])
     mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(3 * capacity[layer]), 3)
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-    mesh.castShadow = layer === 'near'
+    mesh.castShadow = layer !== 'far'
     mesh.receiveShadow = true
     mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.visible = false
     mesh.count = 0
@@ -477,6 +519,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   const plots = new Map<number, Piece[]>()
   const solid = iceBlocks(), towers = iceBlocks()
   const last = new T.Vector3(Infinity, 0, 0)
+  let of = loads
 
   function clear() {
     for (const meshes of cliffs.values()) for (const mesh of meshes) {
@@ -510,8 +553,9 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
   }
   const seenTo = (piece: Piece) => 60 + 260 * piece.size
   function put(piece: Piece, d: number, end: number) {
-    const mesh = layers[d < 6 + 14 * piece.size ? 0 : 1][piece.shape]
-    if (mesh.count >= mesh.instanceMatrix.count) return
+    const layer = d < 3 + 2.6 * piece.size ? 0 : d < 6 + 14 * piece.size ? 1 : 2
+    const mesh = layers.slice(layer).map(l => l[piece.shape]).find(m => m.count < m.instanceMatrix.count)
+    if (!mesh) return
     piece.matrix.toArray(mesh.instanceMatrix.array, 16 * mesh.count)
     // Over the last stretch it sinks out of sight, never all at once.
     mesh.instanceMatrix.array[16 * mesh.count + 13] -= 2 * piece.size * smooth(0.8, 1, d / end)
@@ -539,7 +583,7 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
       }
       settled = false
     } else if (work.length) work.shift()!()
-    if (settled && last.distanceToSquared(eye) < 36) return
+    if (settled && of === loads && last.distanceToSquared(eye) < 36) return
     last.copy(eye)
     for (const mesh of all) mesh.count = 0
     settled = !scan && !work.length
@@ -565,7 +609,8 @@ export function calving(scene: T.Scene, pbr: Pick<PbrTerrain, 'normal'>) {
     }
     // Seracs around the eye, nearest first.
     const a = Math.floor(eye.x / plotSize), b = Math.floor(eye.z / plotSize), until = performance.now() + 1.5
-    if (plots.size > 4000) {
+    if (plots.size > 4000 || of !== loads) {
+      of = loads
       plots.clear()
       towers.clear()
     }

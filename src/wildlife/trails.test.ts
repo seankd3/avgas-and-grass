@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bake, berth, people, unfit, wade } from '../../tools/wildlife/trails.ts'
+import { bake, berth, hand, people, unfit, wade, type Done, type Job } from '../../tools/wildlife/trails.ts'
 import { altitude, bank, ice, stripDistance, strips } from '../land'
 import { inland } from '../worldsim'
 import { plant } from '../env/plant'
@@ -60,7 +60,14 @@ describe('the trails the game ships', () => {
 
 it('gives the same bytes from the same land', async () => {
   const west = -4000, north = -4000, box = { west, north, east: west + 4400, south: north + 4400 }
-  const one = await bake(box, async () => {}), two = await bake(box, async () => {})
+  const own = hand(box, async () => {})
+  // Threads finish in any order. The second time the last job is done first.
+  const inTurn = (order: (n: number) => number) => async (jobs: Job[]) => {
+    const done: Done[] = []
+    for (let n = 0; n < jobs.length; n++) done[order(n) < 0 ? jobs.length + order(n) : n] = await own(jobs[order(n) < 0 ? jobs.length + order(n) : n])
+    return done
+  }
+  const one = await bake(box, inTurn(n => n)), two = await bake(box, inTurn(n => -1 - n))
   expect(one.length).toBeGreaterThan(1000)
   expect(two).toEqual(one)
 }, 180000)

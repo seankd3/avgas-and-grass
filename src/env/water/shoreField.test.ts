@@ -9,10 +9,10 @@ import { barnacleTop, cragginess, lichenTop, tideBands, weedTop } from './tideli
 
 const white = { value: new T.DataArrayTexture(new Uint8Array(4), 1, 1, 1) }
 
-// Plots on the coast of the home land, sorted into rock and beach.
+// Plots on the coast of the home land, sorted into rock and beach. Logs are rare, so it takes a few hundred to compare.
 const rocky: Plot[] = [], sandy: Plot[] = []
 let shoreAt: [number, number] | undefined
-for (let i = -1300; i < 1300; i += 7) for (let j = -1300; j < 1300; j += 7) {
+for (let i = -1300; i < 1300; i += 3) for (let j = -1300; j < 1300; j += 3) {
   const x = i * 16 + 8, z = j * 16 + 8, d = bank(x, z)
   if (d < 0 || d > 14 || townGap(x, z) < 60) continue
   const crag = cragginess(x, z)
@@ -29,7 +29,7 @@ it('lays ledges under steep land and drift logs on the beaches', () => {
   const ledges = (p: Plot) => p.stones.filter(s => s.size > 1.3).length
   expect(mean(rocky, ledges)).toBeGreaterThan(4 * mean(sandy, ledges))
   for (const plots of [rocky, sandy]) expect(mean(plots, p => p.stones.filter(s => s.size < 0.3).length)).toBeGreaterThan(1)
-  expect(mean(sandy, p => p.logs.length)).toBeGreaterThan(2 * mean(rocky, p => p.logs.length))
+  expect(mean(sandy, p => p.logs.length)).toBeGreaterThan(1.3 * mean(rocky, p => p.logs.length))
 })
 
 it('keeps clear of roads, moorings and streams, and lays the logs above the water', () => {

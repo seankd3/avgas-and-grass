@@ -8,7 +8,7 @@ import { Companion } from './behavior'
 import { dogModel } from './model'
 import { strideLength } from './gait'
 
-it('clears both seatbacks, belts, cushion and cabin through the seated animation', () => {
+it('clears both seatbacks, belts, cushion, cabin and the hanging headset through the seated animation', () => {
   const fixed = new T.Group(), aircraft = new T.Group()
   aircraft.add(fixed)
   const finish = new T.MeshStandardMaterial()
@@ -35,7 +35,20 @@ it('clears both seatbacks, belts, cushion and cabin through the seated animation
   let floor = -Infinity
   for (const part of rear.children)
     if (part !== back(rear)) floor = Math.max(floor, new T.Box3().setFromObject(part).max.y)
+  // The hanging headset, in cells of a centimetre that one point of the dog would fill.
+  const cell = ({ x, y, z }: T.Vector3) => `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`
+  const phones = new Set<string>(), hung = aircraft.children.find(o => o.name === 'headset')!
   const dog = dogModel(), brain = new Companion(), p = new T.Vector3(), local = new T.Vector3()
+  hung.traverse(o => {
+    if (!(o instanceof T.Mesh)) return
+    const pos = o.geometry.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+      // Room to swing: three centimetres each way.
+      for (let k = 0; k < 343; k++) phones.add(cell(local.set(p.x + (k % 7 - 3) / 100, p.y + (Math.floor(k / 7) % 7 - 3) / 100, p.z + (Math.floor(k / 49) - 3) / 100)))
+    }
+  })
+  let touched = 0
   const { mesh } = dog
   aircraft.add(mesh)
   const bounds = new T.Box3()
@@ -47,6 +60,7 @@ it('clears both seatbacks, belts, cushion and cabin through the seated animation
     for (let j = 0; j < mesh.geometry.attributes.position.count; j++) {
       mesh.getVertexPosition(j, p).applyMatrix4(mesh.matrixWorld)
       bounds.expandByPoint(p)
+      if (phones.has(cell(p))) touched++
       if (p.y <= forward.top) ahead = Math.min(ahead, local.copy(p).applyMatrix4(forward.inverse).z - forward.edge)
       if (p.y <= aft.top) behind = Math.min(behind, -local.copy(p).applyMatrix4(aft.inverse).z - aft.edge)
     }
@@ -56,6 +70,8 @@ it('clears both seatbacks, belts, cushion and cabin through the seated animation
   expect(Math.max(-bounds.min.x, bounds.max.x)).toBeLessThan(jamb.x - 0.09)
   expect(ahead).toBeGreaterThan(0)
   expect(behind).toBeGreaterThan(0)
+  expect(phones.size).toBeGreaterThan(1000)
+  expect(touched).toBe(0)
   dog.dispose()
 })
 

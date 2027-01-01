@@ -244,6 +244,39 @@ export function fairing(
   })
 }
 
+/** Gives a turned piece one more ring of corners round its longest stretch, that share of the way up it. */
+function waist(g: T.BufferGeometry, share: number) {
+  const { position } = g.attributes, index = Array.from(g.index!.array), ends = new Map<string, number>()
+  g.computeBoundingBox()
+  const { min, max } = g.boundingBox!, height = min.y + share * (max.y - min.y), made: Record<string, number[]> = {}
+  for (const name in g.attributes) made[name] = Array.from(g.attributes[name].array)
+  const between = (a: number, b: number) => {
+    const key = a < b ? `${a},${b}` : `${b},${a}`
+    if (!ends.has(key)) {
+      ends.set(key, made.position.length / 3)
+      const f = (height - position.getY(a)) / (position.getY(b) - position.getY(a))
+      for (const name in made) {
+        const n = g.attributes[name].itemSize
+        for (let c = 0; c < n; c++) made[name].push(T.MathUtils.lerp(made[name][a * n + c], made[name][b * n + c], f))
+      }
+    }
+    return ends.get(key)!
+  }
+  const cut: number[] = []
+  for (let i = 0; i < index.length; i += 3) {
+    const t = index.slice(i, i + 3), above = t.map((k) => position.getY(k) > height)
+    // The corner that stands alone on its side of the cut comes first.
+    const lone = above.findIndex((up, k) => up !== above[(k + 1) % 3] && up !== above[(k + 2) % 3])
+    if (lone < 0) cut.push(...t)
+    else {
+      const [a, b, c] = [0, 1, 2].map((k) => t[(lone + k) % 3]), p = between(a, b), q = between(a, c)
+      cut.push(a, p, q, p, b, c, p, c, q)
+    }
+  }
+  for (const name in made) g.setAttribute(name, new T.Float32BufferAttribute(made[name], g.attributes[name].itemSize))
+  g.setIndex(cut)
+}
+
 // The front of a sealed-beam lamp: a shallow dish of glass pressed into vertical flutes over the
 // silvered bowl, with the filament's shield in the middle.
 export function sealedBeam() {
@@ -491,7 +524,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     // quarter-turn buttons and their pressed perimeter.
     for (const x of [1.44, 2.57, 3.75, 4.43]) {
       const { y, z } = section(x, 0.634, -1)
-      knob(body, m.yellow, [s * x, y + 0.009, z], [s * x, y - 0.004, z], 0.078, 0.076, 0.0035)
+      knob(body, m.yellow, [s * x, y + 0.009, z], [s * x, y - 0.004, z], 0.078, 0.076, 0.0035, 0.0007)
+      // Its bare back, seen through a tear.
+      mesh(body, new T.CircleGeometry(0.077, 12).rotateX(-Math.PI / 2), m.metal, s * x, y + 0.0095, z)
       for (const dx of [-0.052, 0.052])
         rod(body, m.metal, [s * x + dx, y - 0.004, z], [s * x + dx, y - 0.0065, z], 0.005, 0.004, 12)
     }
@@ -521,6 +556,8 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       const at = (f: number) => anchor.map((v, i) => v + (end[i] - v) * f)
       const spar = knob(body, m.yellow, at(0.022), at(0.975), 0.022, 0.023, 0.006)
       spar.scale.z = 1.92
+      // It can bend where the jury strut is clamped to it, so a crash leaves it in its collar.
+      waist(spar.geometry, (0.4855 - 0.022) / (0.975 - 0.022))
       rod(body, m.rim, at(0), at(0.033), 0.021)
       rod(body, m.metal, at(0.009), at(0.015), 0.026)
       // The upper end: a machined fork screwed into the tube, bolted to the lug that comes down from

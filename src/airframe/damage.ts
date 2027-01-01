@@ -6,7 +6,7 @@ import { mesh as drawn } from '../shapes'
 import { cloth } from './finish'
 import { windshield } from './fuselage'
 import { chord, leadingZ } from './planform'
-import { bones, flap as cutFlap, flapGeometry, showDents, showTear, splay, wreckUniforms } from './wreck'
+import { bones, flap as cutFlap, flapGeometry, mashed, showDents, showTear, wreckUniforms } from './wreck'
 import { propeller as disc } from '../sim/gear'
 import type { Dent, State } from '../sim/damage'
 
@@ -262,14 +262,15 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     }
     for (const frame of broken) {
       const own: Shape = { presses: next.presses.filter((p) => p.ball.intersectsBox(frame.box)), hard: 0 }
+      const before = frame.worst
       frame.worst = Math.max(0, ...own.presses.map((p) => p.depth))
-      if (frame.worst <= snaps) continue
+      if (!frame.worst && !before) continue
       const g = frame.mesh.geometry, position = g.getAttribute('position').array as Float32Array, normal = g.getAttribute('normal').array as Float32Array
       for (let i = 0; i < position.length; i += 3) {
         const x = frame.position[i], y = frame.position[i + 1], z = frame.position[i + 2]
         moved(own, x, y, z, v)
         faced(own, x, y, z, v, way.fromArray(frame.normal, i)).toArray(normal, i)
-        splay(x, y, z, frame.worst, v)
+        mashed(x, y, z, frame.worst, v)
         position[i] = x + v.x
         position[i + 1] = y + v.y
         position[i + 2] = z + v.z
@@ -286,16 +287,16 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
     carry()
   }
 
-  // The outer ends of the wings' own frames, seen once a crash has split the cloth over them. They are
-  // drawn with the moving parts, so a crash has no new shader to wait for.
+  // The wings' own frames, seen once a tear or a crash has opened the cloth over them: the outer ends,
+  // and the bays where the cloth tears. They are drawn with the moving parts, so a crash has no new shader to wait for.
   const snaps = 0.12, wreck = new T.Group()
   wreck.name = 'Damage: broken'
   root.add(wreck)
-  const broken = m.metal ? [-1, 1].map((side) => {
-    const g = bones(side), mesh = drawn(wreck, g, m.metal)
+  const broken = m.metal ? [-1, 1].flatMap((side) => [[5, 11], [12, 15]].map(([first, last]) => {
+    const g = bones(side, first, last), mesh = drawn(wreck, g, m.metal)
     g.computeBoundingBox()
-    return { mesh, worst: 0, box: g.boundingBox!.clone(), position: Float32Array.from(g.getAttribute('position').array), normal: Float32Array.from(g.getAttribute('normal').array) }
-  }) : []
+    return { mesh, side, worst: 0, box: g.boundingBox!.clone(), position: Float32Array.from(g.getAttribute('position').array), normal: Float32Array.from(g.getAttribute('normal').array) }
+  })) : []
 
   // Needles, switches, levers and what hangs in the cabin go where the cabin round them went. They are
   // posed every frame, so each then stands in a frame of its own that moves. The GPS is clamped to the
@@ -749,7 +750,7 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   function update(p: Plane, dt: number) {
     const d = p.damage
     time += dt
-    for (const f of broken) f.mesh.visible = f.worst > snaps
+    for (const f of broken) f.mesh.visible = f.worst > snaps || patches.some(({ flap }) => flap?.wing && flap.spot.position.x * f.side > 0)
     flaps.forEach((f, i) => (f.spot.visible = !!patches[i]?.flap))
     // A different damage object, as after a repair, is patched afresh.
     if (d !== applied) {

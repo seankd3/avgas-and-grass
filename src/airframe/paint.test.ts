@@ -3,8 +3,9 @@ import { expect, it } from 'vitest'
 import { canCompile, validate } from '../../tests/shaderProbe'
 import { weather } from '../env/weather'
 import { loaded } from '../env/snowCover'
-import { cloth, skinned } from './finish'
-import { flap, flapGeometry, outline, squat } from './wreck'
+import { cloth, mirrored, skinned } from './finish'
+import { section } from './planform'
+import { bones, flap, flapGeometry, mashed, outline, squat } from './wreck'
 
 const compile = (m: T.Material, lib: { fragmentShader: string; vertexShader: string } = T.ShaderLib.physical) => {
   const shader = { ...lib, uniforms: {} } as T.WebGLProgramParametersWithUniforms
@@ -13,9 +14,9 @@ const compile = (m: T.Material, lib: { fragmentShader: string; vertexShader: str
 }
 
 it('keeps the snow, the rain and the damage on every paint made from a skin, each once', () => {
-  const linen = loaded(new T.MeshPhysicalMaterial({ clearcoat: 1, side: T.DoubleSide }))
+  const linen = mirrored(loaded(new T.MeshPhysicalMaterial({ clearcoat: 1, side: T.DoubleSide })))
   linen.name = cloth
-  const wing = skinned(skinned(linen).clone()), side = skinned(linen.clone(), true), metal = skinned(loaded(new T.MeshPhysicalMaterial({ clearcoat: 1 })))
+  const wing = skinned(skinned(linen).clone()), side = skinned(linen.clone(), true), metal = skinned(mirrored(loaded(new T.MeshPhysicalMaterial({ clearcoat: 1 }))))
   for (const paint of [wing, side, side.clone(), metal]) {
     const { fragmentShader } = compile(paint)
     for (const once of ['uniform float wxLoad;', 'uniform float wxClock;', 'uniform int wreckDents'])
@@ -50,5 +51,19 @@ it('cuts the torn flap from the shape of its own hole', () => {
     }
     expect(outside).toBeLessThan(uv.count * 0.1)
     expect(widest).toBeGreaterThan(0.3 * size)
+  }
+})
+
+it('keeps the frame inside the cloth, built and mashed', () => {
+  const p = new T.Vector3(), by = new T.Vector3()
+  for (const [first, last] of [[5, 11], [12, 15]]) for (const depth of [0, 0.3]) {
+    const { position } = bones(1, first, last).attributes
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i)
+      p.add(mashed(p.x, p.y, p.z, depth, by.set(0, 0, 0)))
+      const a = section(p.x, 0, 1, false).z, t = (p.z - a) / (section(p.x, 1, 1, false).z - a)
+      expect(p.y).toBeLessThan(section(p.x, t, 1, false).y)
+      expect(p.y).toBeGreaterThan(section(p.x, t, -1, false).y)
+    }
   }
 })

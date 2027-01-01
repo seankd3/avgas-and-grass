@@ -47,6 +47,7 @@ export function screen(multiDraw = true) {
     },
   }
   const renderer = {
+    getRenderTarget: () => null,
     getContext: () => gl, extensions: { get: () => multiDraw ? multi : null }, info: { update() {} },
     getCurrentViewport: (v: T.Vector4) => v.set(0, 0, 1920, 1080),
   } as unknown as T.WebGLRenderer
@@ -69,7 +70,10 @@ export function screen(multiDraw = true) {
         current = object
         if (shadow) object.onBeforeShadow(renderer, scene, camera, camera, geometry, null as never, null as never)
         else object.onBeforeRender(renderer, scene, camera, geometry, null as never, null as never)
-        draw(geometry.drawRange.start, geometry.drawRange.count)
+        const { start, count } = geometry.drawRange
+        const available = geometry.index?.count ?? geometry.attributes.position?.count ?? 0
+        const first = Math.max(0, start)
+        draw(first, Math.max(0, Math.min(start + count, available) - first))
         if (shadow) object.onAfterShadow(renderer, scene, camera, camera, geometry, null as never, null as never)
         else object.onAfterRender(renderer, scene, camera, geometry, null as never, null as never)
       }

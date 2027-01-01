@@ -91,6 +91,7 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
       }
     }
     games.forEach(({ variant }, g) => {
+      expect(rows[g].every(row => row.every(Number.isFinite))).toBe(true)
       const pick = (column: number, share: number) => rows[g].map(r => r[column]).sort((p, q) => p - q)[Math.min(updates - 1, Math.floor(updates * share))]
       const mean = (column: number) => rows[g].reduce((n, r) => n + r[column], 0) / updates
       report.push(`${variant} ${name}, ${updates} updates

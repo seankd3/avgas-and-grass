@@ -331,17 +331,12 @@ export const air = /* glsl */ `
       if(!found){
         found=true;
         if(stride>30. && span.x>0.){
-          // Go back to the face that this step has jumped behind, and on in short steps from there.
-          float far=t;
-          for(int k=0;k<3;k++){
-            float mid=.5*(open+far), a, b;
-            vec3 m=eye+d*mid;
-            if(wxSheet(m.x,m.y-here.r,m.z,thickness,rim,rank,here.g,lod,a,b)>0.) far=mid;
-            else open=mid;
-          }
-          path-=trans*(end-far);
-          start=far;
-          width=max(14.,.008*far);
+          // Go back to the face that this step has jumped behind, as far as the depth under it says,
+          // and on in short steps from there.
+          float rise=p.y-.9*rim*cell, under=min(rise,thickness-rise)/rim+relief;
+          start=max(open,t-under*rim/max(.04,abs(d.y)));
+          path-=end-start;
+          width=max(30.,.016*start);
           continue;
         }
       }

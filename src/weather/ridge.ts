@@ -33,7 +33,7 @@ export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0, through: 1 })
  * in world axes, m/s. The gust field adds its own motion afterwards. */
 export function ridgeFlow(
   x: number, y: number, z: number, ground: number, wx: number, wz: number,
-  out = flowSample(), height = ridgeHeight,
+  out = flowSample(), height = ridgeHeight, vertical = true,
 ) {
   const speed = Math.hypot(wx, wz)
   out.through = 1
@@ -64,6 +64,13 @@ export function ridgeFlow(
   const forward = along / Math.sqrt(1 + turn * turn)
   out.x = forward * (wx - turn * wz)
   out.z = forward * (wz + turn * wx)
+  const upstream = height(x - 440 * dx, z - 440 * dz)
+  out.lee = smooth(0, 1, speed) * Math.max(smooth(12, 100, rise), .55 * smooth(24, 170, upstream - ground)) * Math.exp(-h / 430)
+  // The plant grid needs the lee turbulence but never the lift.
+  if (!vertical) {
+    out.y = 0
+    return out
+  }
 
   // The short section resolves the crest. The broad one carries lift
   // higher. Centred differences put the change from lift to sink over
@@ -76,11 +83,9 @@ export function ridgeFlow(
   // A damped return lobe downstream of the ridge. A second pair of
   // heights samples the displaced slope, so the wake stays over the land
   // in steady air and reverses with the wind. No periodic gust is added.
-  const upstream = height(x - 440 * dx, z - 440 * dz)
   const distant = height(x - 880 * dx, z - 880 * dz)
   const rebound = .21 * clamp((upstream - distant) / 440, -.7, .7) *
     smooth(2, 9, speed) * smooth(0, 110, h) * Math.exp(-h / 710)
   out.y = speed * (primary + rebound)
-  out.lee = smooth(0, 1, speed) * Math.max(smooth(12, 100, rise), .55 * smooth(24, 170, upstream - ground)) * Math.exp(-h / 430)
   return out
 }

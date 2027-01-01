@@ -4,6 +4,7 @@ import { glsl, matrix } from '../../../tests/glsl'
 import { Atmosphere } from '../../weather/atmosphere'
 import { airFloor } from '../../weather/ridge'
 import { localFlow } from '../../weather/woodwind'
+import { Exposure } from './exposure'
 import { PlantWind, plantMotion } from './wind'
 
 // Run the actual shader against the uploaded half floats. Sample the
@@ -24,6 +25,36 @@ function textureLod(texture: Data3DTexture, uv: number[]) {
 }
 
 const grove = { x: -160, z: -2600 }
+
+it('matches both freshly surveyed bearings after diagonal shifts, partial overlaps and jumps', () => {
+  const field = new Exposure()
+  const bearings = (map: Exposure, frame: number) => {
+    const data = map.texture.image.data!
+    const start = map.depths[frame - 1] < .5 ? 0 : data.length / 2
+    return data.subarray(start, start + data.length / 2)
+  }
+  let previous: Uint16Array | undefined
+  for (const [x, z, angle] of [
+    [0, 0, .01], [40, -80, .01], [-80, 40, -.01], [1200, 80, .01],
+    [-120, 0, .01], [-160, -1280, 3.14], [-120, -1240, -3.14], [0, 1200, -3.14],
+  ]) {
+    const eye = { x: grove.x + x, z: grove.z + z }
+    const wx = Math.cos(angle), wz = Math.sin(angle)
+    const frame = field.update(eye, wx, wz)
+    const fresh = new Exposure()
+    const exact = bearings(fresh, fresh.update(eye, wx, wz))
+    const current = bearings(field, frame)
+    expect(current.every((n, i) => n === exact[i])).toBe(true)
+    if (previous) {
+      const prior = bearings(field, 3 - frame)
+      expect(previous.every((n, i) => n === prior[i])).toBe(true)
+    }
+    previous = new Uint16Array(current)
+    fresh.texture.dispose()
+  }
+  field.texture.dispose()
+})
+
 function setup() {
   const air = new Atmosphere()
   air.set({ wx: 14, wz: 0, gust: 0, cover: 0, convection: 0 }, 0)

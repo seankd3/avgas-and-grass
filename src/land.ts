@@ -149,8 +149,8 @@ export function ice(x: number, z: number) {
 }
 
 /** Ground that feeds no plant and holds no loose thing: roads, town lots, ice and open water. */
-export function barren(x: number, z: number) {
-  if (wayGap(x, z) < 0.2 || townGap(x, z) < 0) return true
+export function barren(x: number, z: number, road = wayGap(x, z), town = townGap(x, z)) {
+  if (road < 0.2 || town < 0) return true
   // Forest beyond the detailed land is painted on the terrain instead of placing
   // individual obstacles, brush and transparent crown cards past the edge.
   return !landAt(x, z) || inland(x, z) > 0.05 || ice(x, z) > 0.21

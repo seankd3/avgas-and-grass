@@ -362,8 +362,8 @@ export function wayGap(x: number, z: number) {
   const u = (x - land.left) / broad, v = (z - land.top) / broad
   const a = Math.min(wide - 2, Math.floor(u)), b = Math.min(wide - 2, Math.floor(v))
   const i = b * wide + a, f = u - a, g = v - b
+  if (data[i] === 255 && data[i + 1] === 255 && data[i + wide] === 255 && data[i + wide + 1] === 255) return Infinity
   const near = [data[i], data[i + 1], data[i + wide], data[i + wide + 1]]
-  if (near.every(n => n === 255)) return Infinity
   const twisted = Math.max(...near) - Math.min(...near) > 60
   const [p, q, r, s] = near.map(n => twisted ? Math.abs(n - 128) / 2 : (n - 128) / 2)
   const half = Math.max(data[covers + i], data[covers + i + 1], data[covers + i + wide], data[covers + i + wide + 1]) / 50
@@ -771,7 +771,10 @@ export function runoff(x: number, z: number, followStream = false) {
 function density(data: Uint8Array, i: number, tx: number, tz: number, field: number) {
   const k = i + (field >> 1) * covers
   const shift = (field & 1) * 4
-  const nw = (data[k] >> shift) & 15, ne = (data[k + 1] >> shift) & 15
+  const nw = (data[k] >> shift) & 15
+  // The wind and terrain lattices often land directly on a survey node.
+  if (tx === 0 && tz === 0) return nw * nw / 225
+  const ne = (data[k + 1] >> shift) & 15
   const sw = (data[k + wide] >> shift) & 15, se = (data[k + wide + 1] >> shift) & 15
   return ((1 - tz) * ((1 - tx) * nw * nw + tx * ne * ne)
     + tz * ((1 - tx) * sw * sw + tx * se * se)) / 225

@@ -34,15 +34,18 @@ function node(nodes: Grid, i: number, j: number, ground: number) {
 function wood(nodes: Grid, ground: number, x: number, z: number) {
   const i = Math.floor(x / pitch), j = Math.floor(z / pitch)
   const u = smooth(0, 1, x / pitch - i), v = smooth(0, 1, z / pitch - j)
-  // The plant grid sits exactly on every second survey node.
-  if (!u && !v) return node(nodes, i, j, ground)
-  return blend(blend(node(nodes, i, j, ground), node(nodes, i + 1, j, ground), u),
-    blend(node(nodes, i, j + 1, ground), node(nodes, i + 1, j + 1, ground), u), v)
+  // Roots sit on survey nodes. With an axial wind their neighbours
+  // also lie on grid lines, so leave the unused stands unsurveyed.
+  const nw = node(nodes, i, j, ground)
+  if (!u) return v ? blend(nw, node(nodes, i, j + 1, ground), v) : nw
+  const north = blend(nw, node(nodes, i + 1, j, ground), u)
+  if (!v) return north
+  return blend(north, blend(node(nodes, i, j + 1, ground), node(nodes, i + 1, j + 1, ground), u), v)
 }
 
 /** Mean airflow at the plane, weather masts and moving vegetation. */
-export function localFlow(x: number, y: number, z: number, ground: number, wx: number, wz: number, out = flowSample()) {
-  ridgeFlow(x, y, z, ground, wx, wz, out)
+export function localFlow(x: number, y: number, z: number, ground: number, wx: number, wz: number, out = flowSample(), vertical = true) {
+  ridgeFlow(x, y, z, ground, wx, wz, out, ridgeHeight, vertical)
   const h = Math.max(0, y - ground)
   if (h >= 4 * height || !(wx || wz) || !region) return out
   let nodes = surveys.get(region)
@@ -66,7 +69,7 @@ export function localFlow(x: number, y: number, z: number, ground: number, wx: n
   out.x *= transmission
   out.z *= transmission
   const layer = 1 - smooth(1, 4, h / height)
-  out.y += .36 * speed * (ahead - back) / 60 * layer
+  if (vertical) out.y += .36 * speed * (ahead - back) / 60 * layer
   // Pass the shear to the existing moving gusts. No independent random
   // kicks, and no additional turbulent energy in prescribed steady air.
   const edge = Math.max(0, back - ahead) / height

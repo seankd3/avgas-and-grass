@@ -13,5 +13,7 @@ export function landShadeHeights({ head }: Region) {
 // The same 20 m survey samples as landShadeHeights, without half-float rounding.
 export function weatherHeight(head: Uint16Array, x: number, z: number) {
   const i = Math.floor(x), j = Math.floor(z), a = 2 * (j * surveyWidth + i), b = a + 2 * surveyWidth
+  if (i === x) return .1 * (j === z ? head[a] : blend(head[a], head[b], z - j))
+  if (j === z) return .1 * blend(head[a], head[a + 2], x - i)
   return .1 * blend(blend(head[a], head[a + 2], x - i), blend(head[b], head[b + 2], x - i), z - j)
 }

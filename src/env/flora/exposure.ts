@@ -63,16 +63,17 @@ export class Exposure {
     let k = layer * plane
     for (let j = -half; j <= half; j++) for (let i = -half; i <= half; i++) {
       if (old >= 0 && Math.abs(i + di) <= half && Math.abs(j + dj) <= half) {
-        // Keep every overlapping lattice point, including a shared
-        // bearing when the wind crosses into the next sector.
+        // Copy the entire overlap of this row from the previous layer.
         const from = old * plane + ((j + dj + half) * size + i + di + half) * 4
-        this.data.copyWithin(k, from, from + 4)
-        k += 4
+        const count = size - Math.abs(di)
+        this.data.copyWithin(k, from, from + 4 * count)
+        k += 4 * count
+        i += count - 1
         continue
       }
       const a = x + i * pitch, b = z + j * pitch
       const ground = ridgeHeight(a, b)
-      const flow = localFlow(a, ground + 4, b, ground, dx, dz, this.flow)
+      const flow = localFlow(a, ground + 4, b, ground, dx, dz, this.flow, false)
       // Store along and across the unit wind. The shader rotates and
       // scales them by the actual wind, including during a lull.
       this.data[k++] = DataUtils.toHalfFloat(dx * flow.x + dz * flow.z)

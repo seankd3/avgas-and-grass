@@ -40,6 +40,18 @@ it('carries shelter out onto the grass and reverses the flow over the trees', ()
   expect(Math.abs(air.windAt(x, ground, z).y)).toBe(0)
 })
 
+it('keeps horizontal flow and shelter identical when plants skip the lift calculation', () => {
+  const scratch = flowSample()
+  for (const m of [-120, -60, 0, 70]) for (const h of [4, 20, 75]) {
+    const { x, z, ground } = across(m, h)
+    for (const [u, v] of [[wx, wz], [-wx, -wz], [0, 1], [.25, 0], [0, 0]]) {
+      const args = [x, ground + h, z, ground, u, v] as const
+      scratch.y = 1
+      expect(localFlow(...args, scratch, false)).toEqual({ ...localFlow(...args), y: 0 })
+    }
+  }
+})
+
 it('keeps a crossing continuous through grid seams, camera relief and cache eviction', () => {
   let prior = across(-120, 22).wind
   let peak = 0

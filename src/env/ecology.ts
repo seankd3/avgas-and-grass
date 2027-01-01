@@ -75,11 +75,12 @@ export function ecology(
   south = 0,
 ): Ecology {
   const cleared = approach(x, z)
-  const habitat = apron(x, z) < 12 || barren(x, z)
+  const road = wayGap(x, z), town = townGap(x, z)
+  const habitat = apron(x, z) < 12 || barren(x, z, road, town)
     ? 0
     : smooth(5, 12, shore) * smooth(1.2, 4, y) * (1 - smooth(0.7, steepest, slope))
   // Trees and brush are cut back a little from a road or a yard.
-  const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(wayGap(x, z), townGap(x, z)))
+  const suitable = cleared ? 0 : habitat * smooth(1, 5, Math.min(road, town))
   const sim = simulated?.(x, z)
   if (sim) {
     const trees = sim.blackSpruce + sim.whiteSpruce + sim.birch + sim.aspen + sim.balsamPoplar

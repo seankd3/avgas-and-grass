@@ -6,6 +6,7 @@ import { screen } from './detail'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
 import { lampSlots } from './lamps'
+import { placeShown } from './placing'
 import { bringOut, buildShaders, rehearse, sendTextures, shadersReady } from './rehearsal'
 import { casterLayer, configureShadow, snapSun } from './shadows'
 
@@ -297,13 +298,14 @@ export function createPipeline(
           nearShadowAge >= 3
         nearSun.shadow.autoUpdate = nearDirty
       }
+      // Once is enough for every pass of the frame: nothing is moved or brought out between them.
+      if (update) placeShown(scene)
+      scene.matrixWorldAutoUpdate = false
       clouds?.volumetric.renderShadow(renderer, camera)
       if (prepareReflection) {
         onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
-        if (update) scene.updateMatrixWorld()
         camera.updateMatrixWorld()
-        scene.matrixWorldAutoUpdate = false
         prepareReflection(renderer, scene, camera)
       }
       if (frame) {

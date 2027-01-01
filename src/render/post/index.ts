@@ -256,6 +256,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
         renderer.setRenderTarget(target)
         await renderer.compileAsync(mesh, ortho)
       }
+      if (eye) await renderer.compileAsync(eye.points, ortho)
       await fires.warm(renderer)
     } finally {
       renderer.setRenderTarget(prevTarget)

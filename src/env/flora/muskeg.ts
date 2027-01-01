@@ -1,3 +1,5 @@
+import { shadeSpan } from '../shade'
+
 // Patterned Alaskan muskeg (string bog) and its shallow peat ponds, by the
 // survey's moisture (water.g from fields.ts) and by drainage where there is none.
 // Banks, dry scars and landing strips have neither.
@@ -69,7 +71,9 @@ export const muskegFloor = /* glsl */ `
       float far = smoothstep(.2, .8, foot);
       vec4 fine = far < 1. ? textureGrad(patterns, vec3(clump / 47., 0.), clumpDx / 47., clumpDy / 47.) : tuft;
       vec4 lumps = far > 0. ? textureGrad(patterns, vec3(clump / 131., 0.), clumpDx / 131., clumpDy / 131.) : tuft;
-      tuft = mix(tuft, mix(fine, lumps, far), mix(1., .55, far) * (1. - smoothstep(1., 3., foot)));
+      // They crowd on the strings and in patches, with trodden sedge between.
+      float crowd = smoothstep(.40, .62, grain.b + .5 * (rough.b - .5)) * mix(.5, 1., hummock);
+      tuft = mix(tuft, mix(fine, lumps, far), mix(1., .55, far) * mix(.2, 1.15, crowd) * (1. - smoothstep(1., 3., foot)));
     }
     float mottle = rough.b + .8 * (grain.b - .5) + .5 * (grit.b - .5);
     vec3 peat = mix(vec3(.030, .026, .018), vec3(.070, .060, .028), smoothstep(.42, .78, mottle + .35 * hummock));
@@ -115,8 +119,8 @@ export const muskegSky = /* glsl */ `
     float mirror = .021 + .979 * edge * edge * edge * edge * edge;
     vec3 above = mix(skyScatter(away) * gain, wxLight * wxAirColor(0.), wxHaze.w);
     // Low down it mirrors the land: hills as high as they stand round about, in the
-    // haze, and before them the wood on the far side. Both go by the ground out
-    // there, so they keep their place as one flies by.
+    // haze, and before them the wood on the far side. The crest goes by where one
+    // looks, and hardly by where the water is, or it breaks up into blots.
     vec2 heading = normalize(away.xz + 1e-5);
     float steep = away.y / max(length(away.xz), .05);
     float hills = .10;
@@ -124,10 +128,21 @@ export const muskegSky = /* glsl */ `
       float openSky = textureLod(worldRelief, reliefUV, 4.).a;
       hills = clamp(1.6 * sqrt(max(0., 1. - openSky) / max(openSky, .2)), .14, .7);
     #endif
-    hills *= .7 + .6 * textureLod(field, (p + 2600. * heading) / 9100., 0.).b;
-    above = mix(above, mix(above, wxLight * vec3(.050, .072, .080), .72), 1. - smoothstep(.88 * hills, 1.06 * hills, steep));
-    float skyline = .02 + .17 * smoothstep(.40, .66, textureLod(field, (p + 110. * heading) / 310., 1.).b);
-    above = mix(above, wxLight * vec3(.020, .030, .021), .8 * (1. - smoothstep(.4 * skyline, 1.3 * skyline, steep)));
+    hills *= .7 + .6 * textureLod(field, p / 9100. + .6 * heading, 3.).b;
+    above = mix(above, mix(above, wxLight * vec3(.050, .072, .080), .72), 1. - smoothstep(.75 * hills, 1.2 * hills, steep));
+    // A look that leaves the water passes below the treetops this far, and meets the
+    // trees that stand there: those of the shade map, and a few wherever that ends.
+    // Looked down on steeply, water mirrors too little to show them.
+    if(steep < .6){
+      float under = min(15. / max(steep, .01), 600.), wood = 0.;
+      for(float k = .12; k < 1.; k += .25){
+        vec2 there = p + k * under * heading;
+        float seen = 1. - smoothstep(470., 570., distance(there, cameraPosition.xz));
+        float crowns = 1. - textureLod(shadows, there / ${shadeSpan}., log2(max(1., .17 * under))).g;
+        wood += mix(.02, crowns, seen) * (1. - k);
+      }
+      above = mix(above, wxLight * vec3(.020, .030, .021), .8 * (1. - exp(-.11 * under * wood)) * (1. - smoothstep(.35, .6, steep)));
+    }
     outgoingLight = mix(outgoingLight, above * lightResponse.x, flark * mirror);
   }
 `

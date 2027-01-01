@@ -3,12 +3,14 @@ import { seat } from '../close/seat'
 import { castStones, type Block } from '../shade'
 import { bury, sunkStone } from '../snowCover'
 import { surveyAltitude as altitude, barren, clamp, clearOfFalls, ice, noise, random, smooth } from '../../land'
-import { ecology } from '../../worldsim'
+import { ecology, workerName } from '../../worldsim'
+import { discharge, enlist } from '../../roam'
+import { lanes } from '../lanes'
 import { rockDetailLib, type PbrTerrain } from '../pbrTerrain'
 import { clearFootprint } from './footprint'
 import { cliffFace } from './cliff'
 import { fabrics } from './strata'
-import { loads, moraine } from './flow'
+import { held as load, loads, moraine } from './flow'
 import { granite, kinds, rockKind, type Rock as Kind } from './bedrock'
 import { cleavage, fracturedRock, heldBlock, heldShapes, large, looks, rest, shapes, shapesHere } from './fracture'
 
@@ -104,10 +106,11 @@ export function wallPieces(i: number, j: number): Rock[] {
   for (let k = 0; k < 18; k++) {
     const x = left + rng() * cell, z = top + rng() * cell
     const pick = rng(), stay = rng(), turn = rng() - 0.5, tint = rng(), cut = rng(), lean = rng() - 0.5
+    // Blocks come in clusters, where the rock is most broken. Most sites fail on that alone, before any look at the land.
+    const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
+    if (stay > Math.max(0.05 + 0.5 * broken, 0.1 + 0.4 * broken)) continue
     const gx = (altitude(x + 2, z) - altitude(x - 2, z)) / 4, gz = (altitude(x, z + 2) - altitude(x, z - 2)) / 4
     const slope = Math.hypot(gx, gz), y = altitude(x, z)
-    // Blocks come in clusters, where the rock is most broken.
-    const broken = smooth(0.4, 0.66, 0.6 * noise(x / 21 + 9, z / 19) + 0.4 * noise(x / 7, z / 8 - 5))
     let size = 0.8 + 2.7 * pick ** 2.4
     if (slope > 1.1) {
       if (stay > 0.05 + 0.5 * broken) continue
@@ -351,10 +354,77 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   return bury(seat(material, 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
 }
 
-// Plots around the eye, nearest first. Building stops at the deadline, so a
+/** One plot to lay: of 8 m where it is fine, and of boulders alone where it is far. */
+export type Order = { i: number; j: number; fine: boolean; boulders: boolean }
+/** Everything that lies or holds in one plot. */
+export function layPlot({ i, j, fine, boulders }: Order) {
+  const plot = rockPlot(i, j, fine, boulders)
+  for (const piece of icePieces(i, j, fine)) if (!boulders || piece.size >= boulder) plot.push(piece)
+  if (!fine) for (const piece of wallPieces(i, j)) if (!boulders || piece.size >= boulder) plot.push(piece)
+  return plot
+}
+const packed = 25
+/** A plot as plain numbers, to hand from one thread to another. */
+export function packPlot(plot: readonly Rock[]) {
+  const out = new Float32Array(packed * plot.length)
+  plot.forEach((r, k) => {
+    out.set([r.x, r.y, r.z, r.size, r.kind, r.shape, r.tint, r.proud, (r.fast ? 1 : 0) + (r.fresh ? 2 : 0)], packed * k)
+    out.set(r.matrix.elements, packed * k + 9)
+  })
+  return out
+}
+export function unpackPlot(data: Float32Array): Rock[] {
+  return Array.from({ length: data.length / packed }, (_, k) => {
+    const o = packed * k, [x, y, z, size, kind, shape, tint, proud, kept] = data.subarray(o, o + 9)
+    return { x, y, z, size, kind: kind as Kind, shape, tint, proud, fast: !!(kept & 1), fresh: !!(kept & 2), matrix: new T.Matrix4().fromArray(data, o + 9) }
+  })
+}
+
+/** Plots a crew may have before it, about a twentieth of a second of work. */
+const backlog = 64
+/** A worker that lays plots, so that none is laid in a frame. Without one, the frame lays them itself. */
+function rockCrew() {
+  let worker = typeof Worker === 'undefined' ? undefined
+    : enlist(new Worker(new URL('./rocks.worker.ts', import.meta.url), { type: 'module', name: workerName() }))
+  const orders = worker && lanes<string>(worker, backlog), takers = new Map<string, (plot: Rock[]) => void>()
+  let told = -1, arrived = 0
+  if (worker) {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; failed?: boolean; plot: Float32Array }>) => {
+      const key = orders!.settle(data)
+      if (key === undefined) return
+      takers.get(key)?.(unpackPlot(data.plot))
+      takers.delete(key)
+      arrived++
+    }
+    worker.onerror = () => stop()
+  }
+  function stop() {
+    discharge(worker)?.terminate()
+    worker = undefined
+    takers.clear()
+    arrived++
+  }
+  return {
+    get works() { return !!worker },
+    get busy() { return orders!.size >= backlog },
+    /** Counts the plots that have come in. */
+    get arrived() { return arrived },
+    ask(key: string, order: Order, take: (plot: Rock[]) => void) {
+      if (told !== loads) {
+        told = loads
+        worker!.postMessage({ load: load() })
+      }
+      if (orders!.hopeless(key)) return take([])
+      if (orders!.send(key, order)) takers.set(key, take)
+    },
+    stop,
+  }
+}
+
+// Plots around the eye, nearest first. Without a crew, building stops at the deadline, so a
 // fast pass over a ridge fills in over a few frames instead of stalling one.
-function plots(radius: number, fine: boolean, inside = -1) {
-  const size = fine ? 8 : cell, boulders = inside >= 0
+function plots(crew: ReturnType<typeof rockCrew>, radius: number, fine: boolean, inside = -1) {
+  const size = fine ? 8 : cell, boulders = inside >= 0, name = `${radius} ${fine}`
   const offsets: [number, number][] = []
   for (let i = -radius; i <= radius; i++)
     for (let j = -radius; j <= radius; j++) {
@@ -362,29 +432,28 @@ function plots(radius: number, fine: boolean, inside = -1) {
       if (far2 <= (radius + 0.5) ** 2 && (!boulders || far2 > (inside + 0.5) ** 2)) offsets.push([i, j])
     }
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
-  const built = new Map<number, Rock[]>()
-  let of = loads
+  const built = new Map<number, { i: number; j: number; of: number; rocks: Rock[] }>()
   return (eye: T.Vector3, deadline: number, visit: (plot: Rock[]) => void) => {
-    if (of !== loads) built.clear()
-    of = loads
     const a = Math.floor(eye.x / size), b = Math.floor(eye.z / size)
-    if (built.size > offsets.length * 3) built.clear()
+    if (built.size > offsets.length * 3) for (const [key, { i, j }] of built) if (Math.hypot(i - a, j - b) > radius + 3) built.delete(key)
     let full = true, fresh = 0
-    for (const [i, j] of offsets) {
-      const key = (a + i) * 65536 + b + j
+    for (const [u, v] of offsets) {
+      const i = a + u, j = b + v, key = i * 65536 + j
       let plot = built.get(key)
-      if (!plot) {
-        if (fresh && performance.now() > deadline) {
+      if (plot?.of !== loads) {
+        const of = loads, order = { i, j, fine, boulders }
+        if (crew.works) {
           full = false
-          continue
+          if (!crew.busy) crew.ask(`${name} ${of} ${key}`, order, rocks => built.set(key, { i, j, of, rocks }))
+          plot = built.get(key)
+        } else if (fresh && performance.now() > deadline) full = false
+        else {
+          built.set(key, plot = { i, j, of, rocks: layPlot(order) })
+          fresh++
         }
-        plot = rockPlot(a + i, b + j, fine, boulders)
-        for (const piece of icePieces(a + i, b + j, fine)) if (!boulders || piece.size >= boulder) plot.push(piece)
-        if (!fine) for (const piece of wallPieces(a + i, b + j)) if (!boulders || piece.size >= boulder) plot.push(piece)
-        built.set(key, plot)
-        fresh++
       }
-      visit(plot)
+      // What lay there under the last map of the ice stays until the new is ready.
+      if (plot) visit(plot.rocks)
     }
     return full
   }
@@ -420,9 +489,9 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
   })
   const [near, far, scree, held, heldFar] = layers
   const all = layers.flatMap(layer => layer.meshes)
-  const coarse = plots(nearPlots, false), beyond = plots(farPlots, false, nearPlots), litter = plots(3, true)
+  const crew = rockCrew(), coarse = plots(crew, nearPlots, false), beyond = plots(crew, farPlots, false, nearPlots), litter = plots(crew, 3, true)
   const last = new T.Vector3(Infinity, 0, 0)
-  let complete = false, of = loads
+  let complete = false, of = loads, arrived = 0, rested = 0
   function put({ cuts, meshes }: (typeof layers)[number], rock: Rock) {
     const cut = cuts[rock.fast ? rock.shape : rock.kind * shapes + rock.shape]
     let mesh = meshes.find(m => m.geometry === cut)
@@ -440,7 +509,12 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     mesh.count++
   }
   function update(eye: T.Vector3) {
-    if (complete && of === loads && last.distanceToSquared(eye) < 9) return
+    const still = of === loads && last.distanceToSquared(eye) < 9
+    if (still && complete) return
+    // Laying out what has come in goes over every rock in sight, so a few plots are taken in at once.
+    if (still && crew.works && (crew.arrived === arrived || ++rested < 6)) return
+    arrived = crew.arrived
+    rested = 0
     last.copy(eye)
     of = loads
     for (const mesh of all) mesh.count = 0
@@ -478,6 +552,7 @@ export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'norm
     }
   }
   material.addEventListener('dispose', () => {
+    crew.stop()
     cast.dispose()
     for (const { cuts } of layers) for (const cut of cuts) cut.dispose()
     for (const mesh of all) {

@@ -538,6 +538,32 @@ function bed(data: Region, i: number) {
   return data.head[i] - depth(data.water[i])
 }
 
+/** What ruggedness() asks of a node, kept for the thousands of questions that fall about the same few. */
+const nodes = 1 << 13, heldNodes = new Int32Array(nodes).fill(-1), heldSteepness = new Float64Array(4 * nodes)
+let heldHeads: Region['head'] | undefined, heldReach = 0
+/** By node: how steep it is, how nearly a wall, how tall its mountainside is, and how far that stands over it. */
+function steepness(h: Region['head'], reach: number) {
+  if (h !== heldHeads || reach !== heldReach) {
+    heldNodes.fill(-1)
+    heldHeads = h
+    heldReach = reach
+  }
+  const ease = (t: number) => t * t * (3 - 2 * t), down = reach * width
+  return (k: number, what: 0 | 1 | 2 | 3) => {
+    const slot = k & (nodes - 1), o = 4 * slot
+    if (heldNodes[slot] !== k) {
+      heldNodes[slot] = k
+      const slope = Math.hypot(h[k + 1] - h[k - 1], h[k + width] - h[k - width]) / (20 * step)
+      heldSteepness[o] = ease(clip((slope - 0.42) / 0.5, 0, 1))
+      heldSteepness[o + 1] = ease(clip((slope - 1) / 0.35, 0, 1))
+      const high = Math.max(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down])
+      heldSteepness[o + 2] = ease(clip((high - Math.min(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - 200) / 400, 0, 1))
+      heldSteepness[o + 3] = high - h[k]
+    }
+    return heldSteepness[o + what]
+  }
+}
+
 // Round off the facets of dry land with a cubic through the same nodes, and
 // report how much bare rock to add, and where it is a wall past 45 degrees.
 // Zero over the whole of any cell that touches water.
@@ -566,21 +592,15 @@ export function ruggedness(data: Region, x: number, z: number) {
   const ease = (t: number) => t * t * (3 - 2 * t), ex = ease(tx), ez = ease(tz)
   const blend = (f: (k: number) => number) => (1 - ez) * ((1 - ex) * (c0 && f(i)) + ex * (c1 && f(i + 1))) +
     ez * ((1 - ex) * (c2 && f(i + width)) + ex * (c3 && f(i + width + 1)))
-  const past = (from: number, over: number) => (k: number) =>
-    ease(clip((Math.hypot(h[k + 1] - h[k - 1], h[k + width] - h[k - width]) / (20 * step) - from) / over, 0, 1))
-  let crag = blend(past(0.42, 0.5))
-  const wall = crag && blend(past(1, 0.35))
+  // Ribs and beds need a mountainside. On a short steep bank they would stand as fangs.
+  const at = steepness(h, Math.min(5, a, b, width - 3 - a, width - 3 - b))
+  let crag = blend(k => at(k, 0))
+  const wall = crag && blend(k => at(k, 1))
   /** Metres that the mountain stands over a place, within 50 m. */
   let room = 0
   if (crag) {
-    // Ribs and beds need a mountainside. On a short steep bank they would stand as fangs.
-    const reach = Math.min(5, a, b, width - 3 - a, width - 3 - b), down = reach * width
-    const tall = (k: number) => {
-      const high = Math.max(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down])
-      return ease(clip((high - Math.min(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - 200) / 400, 0, 1))
-    }
-    crag *= blend(tall)
-    room = blend(k => Math.max(h[k], h[k - reach], h[k + reach], h[k - down], h[k + down]) - h[k]) * 0.1
+    crag *= blend(k => at(k, 2))
+    room = blend(k => at(k, 3)) * 0.1
   }
   const across = (k: number) => cubic(h[k - 1], h[k], h[k + 1], h[k + 2], tx)
   const curved = cubic(across(i - width), across(i), across(i + width), across(i + 2 * width), tz)

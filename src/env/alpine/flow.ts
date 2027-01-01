@@ -168,6 +168,7 @@ export function loadOf(cover: Uint8Array, left: number, top: number): Load {
 let load: Load | undefined
 /** Counts the maps held so far. What was laid out by one map is stale under the next. */
 export let loads = 0
+export const held = () => load
 export const setLoad = (next: Load | undefined) => { load = next; loads++ }
 /** How much rock the ice at a place wears, 0 to 1. The ground shader judges alike (`debris` in ice.ts). */
 export function moraine(x: number, z: number, y: number) {

@@ -7,7 +7,7 @@ import { canCompile, validate } from '../../../tests/shaderProbe'
 import { patch, patchIndices } from '../patch'
 import { granite, layered, lava, metamorphic, rockKind, type Rock as Kind } from './bedrock'
 import { heldBlock, heldShapes, brokenStone, fracturedRock, large, rest, shapes, shapesHere } from './fracture'
-import { rockField, rockMaterial, rockPlot, runout, type Rock, seenTo, shedOn, wallPieces } from './rocks'
+import { rockField, rockMaterial, packPlot, rockPlot, runout, type Rock, seenTo, shedOn, unpackPlot, wallPieces } from './rocks'
 
 const each = [layered, granite, metamorphic, lava]
 
@@ -364,4 +364,21 @@ it('keeps the blocks of a wall flat faced and inside their bounds', () => {
     expect(square / n.count).toBeGreaterThan(0.5)
     g.dispose()
   }
+})
+
+it('hands a plot from thread to thread whole', () => {
+  let some = 0
+  for (let k = 0; k < 40; k++) {
+    const [i, j] = country[1][Math.floor((k * country[1].length) / 40)], plot = [...rockPlot(i, j, false), ...wallPieces(i, j)]
+    const back = unpackPlot(packPlot(plot))
+    expect(back.length).toBe(plot.length)
+    plot.forEach((r, n) => {
+      const b = back[n]
+      expect([b.kind, b.shape, !!b.fast, !!b.fresh]).toEqual([r.kind, r.shape, !!r.fast, !!r.fresh])
+      for (const key of ['x', 'y', 'z', 'size', 'tint', 'proud'] as const) expect(b[key]).toBe(Math.fround(r[key]))
+      expect(b.matrix.elements).toEqual(r.matrix.elements.map(Math.fround))
+      some++
+    })
+  }
+  expect(some).toBeGreaterThan(50)
 })

@@ -87,6 +87,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     plantWind,
     prototypes: trees.prototypes,
     soil: ground.material,
+    wheelWater: ground.wheelWater,
     waterControls: river.waterControls,
     hullWake: river.wake,
     prepareReflection(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) {

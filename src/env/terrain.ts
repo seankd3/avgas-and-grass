@@ -26,6 +26,7 @@ import { succession } from './flora/succession'
 import type { pourer } from '../render/pour'
 import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { layingLib } from '../sim/lie'
+import { maxSweeps, tyreWakeLib, type Sweep } from '../sim/tyreWake'
 import { stripWaterLib } from '../sim/stripWater'
 import { rainWaves } from '../weather/impacts'
 import { roofed } from '../weather/shelter'
@@ -67,6 +68,22 @@ export function terrain(
   const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
   const ridges = ridgeMap()
   const puddles = puddleView()
+  const sweepCount = { value: 0 }
+  const sweepLine = { value: new Float32Array(4 * maxSweeps) }, sweepState = { value: new Float32Array(4 * maxSweeps) }
+  function wheelWater(rows: readonly Sweep[]) {
+    sweepCount.value = rows.length
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], k = 4 * i
+      sweepLine.value[k] = r.x
+      sweepLine.value[k + 1] = r.z
+      sweepLine.value[k + 2] = r.dx
+      sweepLine.value[k + 3] = r.dz
+      sweepState.value[k] = r.age
+      sweepState.value[k + 1] = r.duration
+      sweepState.value[k + 2] = r.width
+      sweepState.value[k + 3] = r.strength
+    }
+  }
   const pbr = createPbrTerrain(fullDetail)
   const fields = providers['./fields.ts']?.createTerrainFields(pour)
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
@@ -86,7 +103,7 @@ export function terrain(
     shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
     shader.uniforms.ridges = { value: ridges.map }
-    Object.assign(shader.uniforms, trackUniforms, puddles.uniforms)
+    Object.assign(shader.uniforms, trackUniforms, puddles.uniforms, { sweepLine, sweepState, sweepCount })
     if (fields) {
       shader.uniforms.cover = fields.cover
       shader.uniforms.worldRelief = fields.relief
@@ -205,6 +222,7 @@ export function terrain(
         #endif
         ${roofed}
         ${rainWaves}
+        ${tyreWakeLib}
       #endif
       ${carpetLib}
       ${tideBands}
@@ -975,11 +993,18 @@ export function terrain(
           if(rainBed>0. && dist<480. && wxTemp>.0065*ground.y){
             float mm = stripWater(p,strip.xy,rim,kind,max(wxHaze.z,wxLying.y));
             float footprint = max(length(pDx),length(pDy));
+            vec3 trail = vec3(0.);
+            if(mm>0. && sweepCount>0 && dist<65.){
+              trail = tyreWake(p,mm)*(1.-smoothstep(40.,65.,dist));
+              mm *= 1.-trail.x;
+            }
             float sheet = smoothstep(0.,.85+min(5.,3.*footprint),mm)*(1.-smoothstep(240.,480.,dist));
             sheet *= (1.-max(snow,iceCover))*(1.-wxDust)*(1.-pool);
+            // The tops of the stones show in the hollow the tyre leaves.
+            sheet *= 1.-.87*max(0.,trail.x);
             standing = max(standing,sheet);
             diffuseColor.rgb *= 1.-.45*sheet;
-            axis = normalize(mix(axis,vec3(0.,1.,0.),.98*sheet));
+            axis = normalize(mix(axis,vec3(trail.y,1.,trail.z),.98*sheet));
           }
         #endif
         float groundShare = (1.-crownWeight)*(1.-pool);
@@ -1146,6 +1171,7 @@ export function terrain(
     /** What the ground is drawn with, for whatever is heaped on it. */
     material,
     preparePuddles: puddles.prepare,
+    wheelWater,
     firm: fronts.firm,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() || strewn.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),

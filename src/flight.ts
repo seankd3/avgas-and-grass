@@ -2,6 +2,7 @@ import { baseline, type Season } from './wilderness/seasons'
 import { contact } from './wilderness/water'
 import { clamp, localPoint, runway, smooth, strips, surveyAltitude, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
+import { remainingWater, settleWater, sweepWater, type Sweep } from './sim/tyreWake'
 import * as Gear from './sim/gear'
 import { g, type Fitted, type Wheels } from './sim/gear'
 import { Aero, type AeroOutput, type Surfaces, type WindOffsets } from './sim/aero'
@@ -177,6 +178,7 @@ export class Plane {
   stalled = 0 // share of the wing past its stall, 0 attached to 1 fully stalled
   stallMargin = -1 // the most-stalled wing strip's angle past its stall, rad
   surfaceWetness = 0
+  puddleRuns: Sweep[] = []
   /** The snow and mud each wheel is about to roll through, and how far it has sunk in, m. */
   going = [Soft.firm(), Soft.firm(), Soft.firm()]
   sunk = [0, 0, 0]
@@ -347,6 +349,7 @@ export class Plane {
     this.anchor = null
     this.sim.hulls.forget()
     this.sim.track.clearSpray()
+    this.puddleRuns = []
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)
@@ -378,6 +381,7 @@ export class Plane {
     return sim.mass
   }
   private resetContacts() {
+    this.puddleRuns = []
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
     this.sunk.fill(0)
@@ -831,6 +835,7 @@ export class Plane {
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.fitted).map((s, i) => Damage.strut(s, i, this.damage, !this.skis))
+    settleWater(this.puddleRuns, dt)
     for (const spray of track.spray) {
       spray.rush = spray.rush > .001 ? spray.rush * Math.exp(-step / .08) : 0
       spray.vx = spray.vz = 0
@@ -877,6 +882,7 @@ export class Plane {
         wheel.water = waterDepth
         wheel.snow = waterDepth > 0 ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
         if (this.celsius <= 0 || wheel.snow > .02 || this.boarded[i] || this.skis) surface.puddle = undefined
+        else if (surface.puddle) surface.puddle = remainingWater(this.puddleRuns, wx, wz, surface.puddle)
         wheel.waterLevel = top
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
@@ -1016,6 +1022,8 @@ export class Plane {
       contact.brake = ski ? 0 : brakes[wheel]
       const pool = surface.puddle
         ? Damage.puddleForce(surface.puddle, contact.speed, craft.gear.contacts[wheel].width, load, this.fitted) : undefined
+      // All three depths were sampled before this step moves any water.
+      if (pool) sweepWater(this.puddleRuns, wheel, spray, load, craft.gear.contacts[wheel].width, dt)
       // The ear can still hear a brief crossing between two rendered frames.
       // Map drag power to amplitude, saturating at about 4 kW per tyre.
       if (pool) spray.rush = Math.max(spray.rush, Math.sqrt(clamp(pool.drag * contact.speed / 4000)))

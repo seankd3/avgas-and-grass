@@ -7,6 +7,7 @@ import { temporalAA } from './render/post/surface'
 import { fsrUpscale } from './render/post/fsr'
 import type { PostQuality } from './render/post'
 import { createFrameClock, createGpuTimer, createPerfTelemetry } from './render/telemetry'
+import { settleWater } from './sim/tyreWake'
 import { Plane, heelBrakes, neutral, step, kt, ft, rad, type Controls, type Load } from './flight'
 import { altitude, bank, clamp, ecology, localPoint, runway, smooth, strips, stripsBy, worldBounds, worldReady } from './land'
 import { angle, course, nearestStrips, runwayHeadings } from './nav/course'
@@ -1396,7 +1397,10 @@ function tick() {
     onFoot.step(step)
     // Parked, the airplane still stands in the wind and on its wheels; in a calm it sleeps.
     const shove = onFoot.shove(step)
-    if (!systems.rpm && p.asleep && !shove) return
+    if (!systems.rpm && p.asleep && !shove) {
+      settleWater(p.puddleRuns, step)
+      return
+    }
     fly({ ...neutral, engine: systems.power, rpm: systems.rpm, empty: true, ...(shove && { shove }) })
     return
   }
@@ -2314,6 +2318,7 @@ function frame(now: number) {
   if (!modal) wreckStep(dt)
   effects.update(freeze && !p.crash ? 0 : dt, p, mode === 'home' ? { rpm: 0, running: false } : systems, seated,
     { eye: camera.position, sun: world.weather.clock.sun.y })
+  world.wheelWater(p.puddleRuns)
   tracks.update(career.time().minutes, trackAir, Math.max(world.weather.wetness, tracks.soak()), camera.position)
   const { fresh, blowX, blowZ, crust, damp, glaze } = tracks.exposure
   world.weather.lying.set(fresh, tracks.soak(), blowX, blowZ)

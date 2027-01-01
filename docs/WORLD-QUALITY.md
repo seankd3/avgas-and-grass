@@ -4,13 +4,15 @@ Use the same camera, weather, survey and render scale on both builds. Start a de
 
 ```sh
 node tools/capture/scorecard.mjs --url http://127.0.0.1:5177/ --out artifacts/valley \
-  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-crest,G-profile,G-spray,G-pool,G-chute,G-back,G-dawn,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
+  --views G-trees,G-close,G-low,G-grove,G-boughs,G-canopy,G-wrack,G-strand,G-erratic,G-erratic-low,G-shingle,G-bend,G-bench,G-slope,G-overhead,G-shore,G-gravel,G-road,G-cub,G-store,G-hangar,G-apron,G-pass,G-falls,G-crest,G-profile,G-spray,G-pool,G-chute,G-back,G-dawn,G-copper-dawn,G-copper-day,G-otter-dawn,G-otter-day,G-needle-dawn,G-needle-day,G-sunset,G-night,B-exterior,A-cockpit,A-rain,E-ramp,L-lake,N-twilight,S-snow
 ```
 
 The G views leave the aircraft parked at Spruce Creek and move the eye after the game positions the camera. Ground views follow the terrain at 1.65 metres. The lookouts use fixed elevations. The original flight benchmark selection remains the default. On builds with a readiness signal, each shot waits for the terrain, trees and textures to settle. See `scorecard.json` alongside the dark-theme PNGs for errors, raw timing samples and geometry counts.
 
 On a heavily loaded machine, set `GG_CAPTURE_TIMEOUT_MS=480000` to allow more time for startup and streaming. If a shot fails, compare the captured keys in `report` with `opts.views` before using a partial scorecard.
 
+- Compare G-copper-dawn with G-copper-day, then the matching G-otter and G-needle pairs. Each camera follows its surveyed strip. Wind and moisture stay fixed as the sun rises. Look for low banks in sheltered depressions, clear high ridges and fewer banks in the afternoon. Watch for light leaking through mountains and mist smearing across nearby slopes in motion.
+- In blowing snow, compare opposite sides of a crest. New powder should favour the sheltered side. A change in wind should leave existing drifts where they were until the weather redistributes them. Long-term alpine snow has its own prevailing aspect.
 - Compare the same stand at G-trees and G-low. Follow the shadows as the sun moves. The patch of needles at each trunk should stay put. Check for legible bark in shade, ground contact on slopes, doubled trunks and bright cutout edges.
 - At G-road look along the edge of the strip for black spikes on the gravel. Walk from the verge through G-trees. Watch individual tufts as the fine blades thin out at 9 metres and the taller clumps fade by 22 metres. Check that roots stay planted and that propeller wash bends the tips along the runway.
 - Check the same grove from the forest floor at G-grove, looking up at G-boughs and from above at G-canopy. Ground cameras use walk mode so the local shadow follows the pilot. In the raw samples, `shadowToEyeM` on foot and `shadowToPlaneM` in flight should each be less than one shadow texel in their respective modes.

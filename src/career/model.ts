@@ -166,6 +166,7 @@ export interface Options {
   temperatureBias?: () => number
   /** How far the wind has carried the clouds the pilot is flying among. */
   cloudDrift?: () => { x: number; z: number }
+  pooling?: (conditions: Conditions) => number
 }
 type ParkedPlane = Pick<Sample, 'ground' | 'groundSpeed' | 'speed' | 'x' | 'z' | 'crash'>
 const ordinaryFreight = (job: Job) => !job.circuit && !job.cargo.some(c => c.passenger)
@@ -385,6 +386,9 @@ export class Career {
       this.cueAt(minutes + 60),
       this.opts.temperatureBias?.(),
       this.opts.cloudDrift?.(),
+      // A present observation can use actual sunshine and ground moisture.
+      // Keep today's fog out of forecasts and the history of older storms.
+      minutes === this.state.minutes ? this.opts.pooling : undefined,
     )
   }
   /** The same front over any ground, written into `out`, for drawing the weather still to come. */

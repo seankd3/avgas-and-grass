@@ -79,6 +79,30 @@ it('keeps dry clear air clean and traces falling rain upwind to the dense column
   sky.material.dispose()
 })
 
+it('keeps basin mist below a clear sky, then skips the terrain pass in dry air', () => {
+  const { system, sky, volume, camera, renderer, draws } = setup()
+  const depth = new T.DepthTexture(800, 600)
+  system.set({ cover: 0, mist: .18, wx: 0, wz: 0 }, 0)
+  system.clock.setTime(8.3)
+  system.update(camera)
+  const u = sky.material.uniforms
+  expect(u.wxPooling.value).toBeGreaterThan(.5)
+  volume.renderSky(renderer, camera, 800, 600)
+  const start = draws.length
+  expect(volume.renderScene(renderer, camera, depth, 800, 600)).toBe(true)
+  const scene = draws[start].material.uniforms
+  expect(scene.wxMinBound.value).toBe(0)
+  expect(scene.wxHeight.value).toBeInstanceOf(T.DataTexture)
+  expect(scene.wxHeight).toBe(u.wxHeight)
+  expect(scene.wxHeightMiddle).toBe(u.wxHeightMiddle)
+  system.clock.setTime(14)
+  system.update(camera)
+  expect(u.wxPooling.value).toBe(0)
+  expect(volume.renderScene(renderer, camera, depth, 800, 600)).toBe(false)
+  depth.dispose()
+  sky.material.dispose()
+})
+
 it('reuses snapped map texels and releases the target, material and shared quad with the dome', () => {
   const { render, camera, renderer, sky, draws, system } = setup()
   const { target, material, geometry } = draws[0]

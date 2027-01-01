@@ -40,11 +40,16 @@ const shadeFragment = /* glsl */ `
   }
 `
 
+// The survey and the shadow can be centred on different squares while the
+// next shadow is being drawn. Move each origin with its own texture.
+export const landUV = (point: string, middle: string) =>
+  `((${point}-${middle}+${size * 10}.)/${size * 20}.)`
+
 export const landShadeLib = /* glsl */ `
   uniform sampler2D wxLandShade;
   uniform vec2 wxLandMiddle;
   float wxLand(vec3 world){
-    vec2 uv=(world.xz-wxLandMiddle+${size * 10}.)/${size * 20}.;
+    vec2 uv=${landUV('world.xz', 'wxLandMiddle')};
     vec2 edge=abs(uv-.5);
     float inside=1.-smoothstep(.488,.497,max(edge.x,edge.y));
     #ifdef WX_TERRAIN
@@ -65,6 +70,10 @@ function openSky() {
 export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreenQuad, direction: () => T.Vector3) {
   const blank = openSky()
   uniforms.wxLandShade.value = blank
+  // The cloud passes reuse the shadow caster's existing height texture.
+  const relief = uniforms.wxHeight = { value: blank }
+  const centre = new T.Vector2()
+  uniforms.wxHeightMiddle = { value: centre }
   if (!region) return { render() {}, dispose: () => blank.dispose() }
   const { left, top } = region
   const landMap = (heights: Uint16Array | null) => {
@@ -86,6 +95,8 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
   let land = landMap(landShadeHeights(region)), target = shadeMap()
   const middle = new T.Vector2(left + heldSize / 2, top + heldSize / 2)
   uniforms.wxLandMiddle.value.copy(middle)
+  relief.value = land
+  centre.copy(middle)
   // Other land gets a map of its own. The old one serves until it is drawn.
   let old: T.WebGLRenderTarget | undefined
   let sent: ReturnType<typeof pourer> | undefined, coming: Painted | undefined
@@ -97,6 +108,8 @@ export function landShade(uniforms: Record<string, T.IUniform>, quad: FullScreen
     old = target
     target = shadeMap()
     middle.set(x + heldSize / 2, z + heldSize / 2)
+    relief.value = next
+    centre.copy(middle)
     aim.copy(direction())
     strip = 0
   }

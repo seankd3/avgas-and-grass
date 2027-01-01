@@ -49,14 +49,14 @@ export const shadowSampling = landShadeLib + /* glsl */ `
   // Distance along the sun's ground track, per unit of its horizontal, up to the cloud base. The
   // beam has faded out by the lowest elevation this follows.
   float wxRise(float height,float sunY){ return max(0.,height)/max(${lowSun},sunY); }
-  // The light shafts march through open air, where only clouds matter.
+  // Project a point in the air onto the moving cloud shadow.
   float wxThroughCloud(vec3 world){
     float height=wxDeck.x-world.y;
     vec2 projected=world.xz+wxSun.xz*wxRise(height,wxSun.y);
     float below=1.-smoothstep(0.,wxDeck.y,-height);
     return mix(1.,wxColumn(projected),below*smoothstep(0.,.06,wxSun.y));
   }
-  // Direct light on a surface, clear of both the ridges and the clouds.
+  // Direct light at a surface or airborne sample, clear of ridges and clouds.
   float wxDirect(vec3 world){ return wxLand(world)*wxThroughCloud(world); }
 `
 

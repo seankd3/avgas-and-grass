@@ -54,6 +54,7 @@ export interface CareerDeps {
   season?: (name?: SeasonName, lowWater?: boolean) => Season
   fixedWeather?: () => Conditions | undefined
   cloudDrift?: () => { x: number; z: number }
+  pooling?: (conditions: Conditions) => number
   weather?: () => Weather
   legs?: boolean // draw the pilot's legs under the kneeboard (default true)
 }
@@ -121,6 +122,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     pad: (p: (typeof places)[number], n: number) => (p.home ? home.pad(n) : awayLayout(p).pad(n)),
     fixedWeather: deps.fixedWeather,
     cloudDrift: deps.cloudDrift,
+    pooling: deps.pooling,
     temperatureBias: () => deps.season?.().seasonalTempBiasC ?? 0,
   }
   // What the player should be told before flying: read once through news().

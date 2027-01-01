@@ -1,5 +1,5 @@
 // Both inserts run in terrain's main(). Positive grove curvature is a hollow.
-// Reuse the drainage colours and the westerly lee aspect from highCountry.
+// Persistent alpine snow retains the prevailing aspect in highCountry.
 export const groundDusting = /* glsl */ `
   float wxDust = 0.;
   // The wind has sorted the snow, and the water has found the low ground.
@@ -13,21 +13,25 @@ export const groundDusting = /* glsl */ `
   if((wxSnow>0. || wxDeep>0.) && wet<.4 && pool==0. && ground.y>.1){
     float pocket = smoothstep(.025,.72,species.z);
     float crest = smoothstep(.05,.82,-species.z);
-    float lee = smoothstep(-.14,.47,axis.x+.23*axis.z);
-    float lip = crest*lee*rock;
+    // Fresh powder follows the squall. Older drifts keep the direction
+    // accumulated by Exposure until wind or thaw actually moves them.
+    float lip = crest*rock*smoothstep(0.,.4,axis.x*wxFall.x+axis.z*wxFall.y);
+    float driftLip = crest*rock*smoothstep(0.,.4,axis.x*wxLying.z+axis.z*wxLying.w);
     float sun = exposure*max(0.,dot(axis,wxSun));
     float seams = .68*rough.b+.32*broad.b+.18*(grain.b-.5);
-    float shelter = seams+.28*pocket+.19*lip-.22*(crest-lip)-.14*sun;
+    float shelter = seams+.28*pocket-.22*crest-.14*sun;
     // Only narrow gullies hold powder on the steeper faces. The leading
     // edge moves through the relief as the squall builds.
     float bench = smoothstep(.56,.94,slope+.09*pocket+.06*lip);
-    float catchment = smoothstep(.53,.78,shelter+.37*wxSnow-.18*rock*(1.-bench));
+    float catchment = smoothstep(.53,.78,shelter+.41*lip+.37*wxSnow-.18*rock*(1.-bench));
     wxDust = .62*wxSnow*bench*catchment*(1.-max(snow,land.w));
     // What has fallen stays. A few centimetres fill the hollows first, and a
     // hand's depth covers all but the steep faces and the knobs of the relief.
-    float lain = smoothstep(.12,.62,10.*wxDeep+min(1.,40.*wxDeep)*.5*(shelter-.45));
+    float lain = smoothstep(.12,.62,10.*wxDeep+min(1.,40.*wxDeep)*.5*(shelter+.41*driftLip-.45));
     // It falls on old snow too, but the wind keeps glacier ice clean.
-    float covered = max(wxDust,.97*lain*smoothstep(.5,.8,slope)*(1.-land.w));
+    float settled = .97*lain*smoothstep(.5,.8,slope)*(1.-land.w);
+    float covered = max(wxDust,settled);
+    float rim = (wxDust*lip+settled*driftLip)/max(.001,wxDust+settled);
     // Half a cover is patches, not a film: full in the cracks and hollows and
     // gone from what stands out. Far off the patches are too small to tell apart.
     float lodged = 1.3*(grain.b-.5)+.6*(rough.b-.5)+.8*(cavity-.25)*rock-.45*(grit.b-.5);
@@ -38,7 +42,7 @@ export const groundDusting = /* glsl */ `
     // Nor does any stay on a wall. How snow lies is known only at the corners of the mesh, and drawn
     // out from a ledge to the wall over it, it would stand there as a row of white spikes.
     wxDust *= 1.-sheerFace;
-    vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*lip);
+    vec3 powder = vec3(.67,.74,.82)*mix(1.,exposure,.55)*(1.+.065*rim);
     // Drifts stand bright and full. Wet snow is grey, and a glaze shows blue where the wind has polished it.
     powder *= (1.-.2*wxLain.y)*mix(vec3(1.),vec3(.84,.93,1.02),.7*wxLain.z)*(1.+.05*clamp(wxHere.x-1.,-1.,1.));
     // Isolate the non-crown ground contribution so autumn canopy keeps its exact

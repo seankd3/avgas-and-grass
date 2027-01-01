@@ -54,7 +54,7 @@ function cellAt(u: number, v: number, channel: 0 | 1) {
   return blend(blend(at(i, j), at(i + 1, j), fx), blend(at(i, j + 1), at(i + 1, j + 1), fx), fy) / 255
 }
 export const cloudRank = (x: number, z: number) => cellAt(x / period, z / period, 0)
-const cloudGrain = (x: number, z: number) => cellAt(x, z, 1)
+export const cloudGrain = (x: number, z: number) => cellAt(x, z, 1)
 
 /** How far a cover fraction has closed from separate cumulus into one sheet. */
 export const sheetWeight = (cover: number) => smooth(0.56, 0.91, cover)
@@ -79,7 +79,12 @@ function cumulus(x: number, y: number, z: number, h: number, rank: number, cover
   const shell = 1 - smooth(0.16, 0.3, density)
   if (shell > 0)
     density -= 0.21 * shell * Math.max(0, 0.62 - billowAt(qx * 1.83 + 0.41, qz * 1.83 + 0.13, qy * 1.83 + 0.77))
-  return Math.max(0, density * smooth(0, blend(0.11, 0.035, tower), h) * (1 - smooth(blend(0.58, 0.8, tower), 1, h)))
+  // Flat condensation bases under the cores, rising skirts at torn edges.
+  // Only the strongest towers reach the top of the weather layer.
+  const edge = 1 - smooth(.02, .42, density)
+  const foot = edge * (.065 + .11 * twist)
+  const cap = 1 - .22 * edge - .14 * (.5 - twist) * (1 - tower)
+  return Math.max(0, density * smooth(foot, foot + blend(.11, .035, tower), h) * (1 - smooth(.68 * cap, cap, h)))
 }
 
 function sheet(x: number, y: number, z: number, depth: number, rim: number, rank: number, cover: number) {
@@ -162,7 +167,10 @@ export const cloudField = /* glsl */ `
     // and draws vertical streaks along its sides. The dense heart is opaque either way.
     float shell=1.-smoothstep(.16,.3,density);
     if(shell>0.) density-=.21*shell*max(0.,.62-wxBillow(qx*1.83+.41,qz*1.83+.13,qy*1.83+.77,clamp(lod+.6,0.,4.)));
-    return max(0.,density*smoothstep(0.,mix(.11,.035,tower),h)*(1.-smoothstep(mix(.58,.8,tower),1.,h)));
+    float edge=1.-smoothstep(.02,.42,density);
+    float foot=edge*(.065+.11*twist);
+    float cap=1.-.22*edge-.14*(.5-twist)*(1.-tower);
+    return max(0.,density*smoothstep(foot,foot+mix(.11,.035,tower),h)*(1.-smoothstep(.68*cap,cap,h)));
   }
   float wxCumulusExtinction(float rank){ return mix(.055,.08,wxTower(rank)); }
 

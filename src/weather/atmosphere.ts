@@ -1,6 +1,8 @@
 import { Vector3, Vector4, type IUniform } from 'three'
 import { bank, blend, clamp, noise, smooth, surveyAltitude } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
+import { Thermals } from './thermals'
+import { basinDensity, mistExtinction, valleyMist } from './valley'
 import { Lightning } from './lightning'
 import { Shelters } from './shelter'
 import type { SoftLayers } from './soft'
@@ -144,7 +146,7 @@ export function upwindRise(x: number, ground: number, z: number, dx: number, dz:
 
 const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, visibility: 0 })
 export function surfaceVisibility(
-  c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0, out = visibilitySample(),
+  c: Conditions, x: number, y: number, z: number, driftX = 0, driftZ = 0, out = visibilitySample(), pooling = 0,
 ) {
   const u = x - driftX,
     w = z - driftZ
@@ -159,14 +161,21 @@ export function surfaceVisibility(
   out.cloud = cloud
   out.above = above
   out.valley = valley
-  out.mist = mist
-  out.visibility = 1 / (1 / range + cloud / 76 + mist / 275)
+  const local = pooling > 0 ? pooling * basinDensity(x, y, z, driftX, driftZ) : 0
+  // Convert the bank's additional extinction to the same contrast range
+  // as the low coastal mist, for both flight and station observations.
+  const loss = local * mistExtinction / Math.log(50)
+  out.mist = Math.max(mist, 275 * loss)
+  out.visibility = 1 / (1 / range + cloud / 76 + mist / 275 + loss)
   return out
 }
 
 const airSample = () => ({ cloud: 0, above: 0, rain: 0, snow: 0, liquid: 0, visibility: 0, temp: 0 })
 
 export class Atmosphere {
+  private readonly thermals = new Thermals()
+  constructor(private readonly solarDirection?: Vector3) {}
+
   private readonly visibilitySample = visibilitySample()
   private readonly aircraftAir = airSample()
   get localRain() { return this.aircraftAir.rain }
@@ -316,6 +325,11 @@ export class Atmosphere {
     this.mudWheels = this.mudBody = this.mudGlass = this.mudBoots = 0
   }
 
+  pooling(c = this.conditions) {
+    if (!this.solarDirection) return 0
+    return valleyMist(this.solarDirection.y, c.mist, Math.max(this.wetness, this.lying.y), Math.hypot(c.wx, c.wz), c.cover)
+  }
+
   // Sample a continuous, advecting field. Turbulent energy decays away
   // from the surface except in the lee of high ground and in rising cells.
   windAt(x: number, y: number, z: number, t = this.time, out = new Vector3()) {
@@ -323,12 +337,14 @@ export class Atmosphere {
     const v = Math.hypot(c.wx, c.wz)
     // Air tumbles inside cloud, gently in fair cumulus and hard in a storm cell.
     const cloud = immersion(cloudExtinction(c, x, y, z, this.driftX, this.driftZ))
-    if (!v && !c.gust && !c.convection && !cloud) return out.set(0, 0, 0)
+    if (!v && !c.gust && !c.convection && !cloud && (!this.solarDirection || this.solarDirection.y <= .06)) return out.set(0, 0, 0)
     // Ridge flow must not change when a camera loads finer ground detail.
     const ground = Math.max(0, surveyAltitude(x, z))
     const h = Math.max(0, y - ground)
     const dx = c.wx / Math.max(1, v),
       dz = c.wz / Math.max(1, v)
+    const lift = this.solarDirection ? this.thermals.sample(this, this.solarDirection, x, y, z, h, v, t) : 0
+    if (!v && !c.gust && !c.convection && !cloud) return out.set(0, lift * smooth(0, 17, h), 0)
     const rise = upwindRise(x, ground, z, dx, dz)
     const slope = clamp(-rise / 220, -0.7, 0.7)
     const lee = smooth(12, 100, rise) * Math.exp(-h / 430)
@@ -342,11 +358,11 @@ export class Atmosphere {
       0.43 * noise(w / 7 - t * 1.3, u / 7 - y / 12 + offset) -
       0.715
     const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + lee) + cloud * (0.5 + 3 * c.convection)
-    const thermal = (noise(u / 180, w / 180 + t * 0.04) - 0.46) * 7 * c.convection
+    const convection = (noise(u / 180, w / 180 + t * 0.04) - 0.46) * 7 * c.convection
     const wave = slope * v * 0.59 * Math.exp(-h / 530) + lee * v * 0.24 * Math.sin(y / 61 + t * 0.32)
     return out.set(
       shear * c.wx + c.gust * gust * dx + rough * eddy(3),
-      (wave + thermal + rough * eddy(7)) * smooth(0, 17, h),
+      (wave + convection + lift + rough * eddy(7)) * smooth(0, 17, h),
       shear * c.wz + c.gust * gust * dz + rough * eddy(11),
     )
   }
@@ -354,7 +370,7 @@ export class Atmosphere {
   sample({ x, y, z }: Position, out = airSample()) {
     const c = this.conditions
     const { cloud, above, valley, mist, visibility } = surfaceVisibility(
-      c, x, y, z, this.driftX, this.driftZ, this.visibilitySample,
+      c, x, y, z, this.driftX, this.driftZ, this.visibilitySample, this.pooling(),
     )
     // Heavier under the heavier parts of the deck, slanting down with the wind.
     const fall = Math.max(0, c.base - y) / 12

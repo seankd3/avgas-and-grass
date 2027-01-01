@@ -63,7 +63,7 @@ export const frontDepth = { at0: 480 + (1060 / 1630) * 1740, perBase: -1060 / 16
 // ceiling and temperature at station elevation for pilots and windsocks.
 export function sampleFront(seed: number, minutes: number, x: number, z: number, elevationM: number,
   cue?: FrontCue, fixed?: Conditions, nextCue: FrontCue | undefined = cue, temperatureBias = 0,
-  drift = cloudOrigin(seed, minutes)) {
+  drift = cloudOrigin(seed, minutes), pooling?: (conditions: Conditions) => number) {
   const f = field(seed, minutes, x, z, cue).intensity
   const delta = fixed ? 0 : field(seed, minutes + 60, x, z, nextCue).intensity - f
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
@@ -71,7 +71,7 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   const temperatureC = c.temp - 0.0065 * elevationM
   const speed = Math.max(1, Math.hypot(c.wx, c.wz))
   const shear = windShear(elevationM + 4, 4, upwindRise(x, elevationM, z, c.wx / speed, c.wz / speed))
-  const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z)
+  const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z, undefined, pooling?.(c))
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'
   return {

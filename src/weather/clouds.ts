@@ -122,7 +122,12 @@ export const cumulus = /* glsl */ `
     float reachOut=spanLen/(exp(bend)-1.);
     float g=fract(fineGrain(gl_FragCoord.xy)+wxJitter);
     vec3 eye=vec3(cameraPosition.x-wxDrift.x,cameraPosition.y,cameraPosition.z-wxDrift.y);
-    float backlight=pow(mu,12.);
+    float twilight=smoothstep(-.12,.0,wxSun.y);
+    float backlight=pow(mu,12.)*twilight;
+    // Low sunlight has travelled through more air than the blue skylight
+    // filling the underside. Keep the midday lining nearly neutral.
+    float lowSun=twilight*(1.-smoothstep(.05,.45,wxSun.y));
+    vec3 beamTint=mix(vec3(1.,.97,.91),vec3(1.,.66,.36),lowSun);
     float shade=wxHaze.w;
     float next=start;
     for(int i=0;i<61;i++){
@@ -174,9 +179,9 @@ export const cumulus = /* glsl */ `
         float rim=exp(-density*9.)*direct;
         float under=(1.-smoothstep(.0,.45,h))*core;
         vec3 base=mix(vec3(.18,.245,.36)*(1.+.6*h-.28*under),wxAir*.53,shade);
-        vec3 lit=mix(vec3(1.42,1.22,1.01),wxAir*1.24,shade);
+        vec3 lit=mix(1.34*beamTint,wxAir*1.24,shade);
         vec3 light=mix(base,lit,direct*(.8+.2*h-.38*under));
-        light+=vec3(1.,.78,.56)*backlight*(.22+1.85*rim)*(1.-shade);
+        light+=beamTint*backlight*(.1+.12*direct+1.85*rim)*(1.-shade);
         // Fragments stay thin enough to show the light through their ends.
         // The last partial ray used to draw a flat line at the march
         // range. Dissolve those distant fragments into the actual dome.

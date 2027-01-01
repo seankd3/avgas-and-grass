@@ -37,6 +37,19 @@ function reload(c: Career) {
   return new Career(places, load(store, 999).state, { altitude: flat })
 }
 
+it('uses observed ground conditions only for present visibility', () => {
+  let samples = 0
+  const c = new Career(places, freshState(1997), {
+    altitude: flat, pooling: () => { samples++; return 1 },
+  })
+  samples = 0
+  c.weatherAt(home, c.state.minutes - 60)
+  c.weatherAt(home, c.state.minutes + 60)
+  expect(samples).toBe(0)
+  c.weatherAt(home)
+  expect(samples).toBe(1)
+})
+
 it('uses the named station, all four local time digits and real wind, pressure and hour forecast', () => {
   const c = setup()
   const pass = { ...dest, name: 'Needle Pass', x: 2950, z: -9400, y: 857 }

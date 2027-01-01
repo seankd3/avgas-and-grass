@@ -70,7 +70,7 @@ export function weather(scene: T.Scene, field: T.Texture) {
   const sun = new T.DirectionalLight(0xffdcaa, 4.1)
   const hemi = new T.HemisphereLight(0xc3deff, 0xc0a591, 1.45)
   scene.add(sun, sun.target, hemi)
-  const atmosphere = new Atmosphere()
+  const atmosphere = new Atmosphere(clock.sun)
   const dome = skyDome(scene, field, sun, hemi, clock, atmosphere)
   const system = Object.assign(atmosphere, {
     sun,

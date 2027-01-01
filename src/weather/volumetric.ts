@@ -5,7 +5,8 @@ import { depth } from '../render/post/occlusion'
 import { air } from './fog'
 import { cloudShadow, shadowSampling } from './cloudShadow'
 import { bows } from '../sky/optics'
-import { landShade } from './landShade'
+import { mistExtinction } from './valley'
+import { landShade, landUV } from './landShade'
 
 // Samples of falling rain along one view ray.
 const curtainSteps = 10
@@ -15,9 +16,34 @@ const curtainSteps = 10
 const valley = /* glsl */ `
   ${shadowSampling}
   ${bows}
-  vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans){
+  uniform sampler2D wxHeight;
+  uniform vec2 wxHeightMiddle;
+  uniform float wxPooling;
+  // The high-resolution survey defines the floor. Its low mip describes
+  // surrounding slopes. Mist stays in depressions and thins above their rims.
+  float wxBasin(vec3 p, float width){
+    vec2 uv=${landUV('p.xz', 'wxHeightMiddle')};
+    vec2 edge=abs(uv-.5);
+    float inside=1.-smoothstep(.445,.485,max(edge.x,edge.y));
+    if(inside<=0.) return 0.;
+    float floorM=textureLod(wxHeight,uv,clamp(log2(width/100.),0.,2.5)).r;
+    float height=p.y-floorM;
+    float blur=.06*width;
+    if(height>109.+blur || height< -blur-12.) return 0.;
+    float hills=textureLod(wxHeight,uv,6.).r;
+    float catchment=smoothstep(6.,85.,hills-floorM);
+    if(catchment<=0.) return 0.;
+    vec2 pattern=(p.xz-.24*wxDrift)/1360.;
+    float billow=wxGrain(pattern.x,pattern.y,0.);
+    float thick=16.+55.*catchment+38.*billow;
+    // Broaden the edge for wide intervals instead of slicing distant banks.
+    return inside*catchment*smoothstep(.18,.72,billow) *
+      (1.-smoothstep(.15*thick,thick+blur,height))*thick/(thick+blur);
+  }
+  vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans,inout float hitT){
     float forwardLight=wxFall.w*smoothstep(.50,.97,mu);
-    if(max(wxFall.z,wxSpan.w)+forwardLight<=0.) return background;
+    float pool=wxPooling*smoothstep(60.,500.,limit);
+    if(max(wxFall.z,wxSpan.w)+forwardLight+pool<=0.) return background;
     vec2 span=wxInterval(-20.,wxSpan.z+100.,d.y,min(limit,23000.));
     float len=span.y-span.x;
     if(len<1.) return background;
@@ -49,21 +75,51 @@ const valley = /* glsl */ `
         tau+=more;
       }
     }
-    if(forwardLight>0.){
+    vec3 fog=vec3(0.);
+    float clear=1., fogDepth=0.;
+    if(forwardLight+pool>0.){
       float reach=min(len,9600.);
-      for(int i=0;i<4;i++){
-        float t=span.x+reach*(float(i)+.5)*.25;
-        light+=smoothstep(50.,360.,t)*(1.-smoothstep(4500.,9600.,t))*smoothstep(.42,.99,wxThroughCloud(cameraPosition+t*d));
+      // Integrate near to far. Block the beam at the height of each air
+      // sample, not at the ground underneath or the distant hit point.
+      float start=span.x;
+      int count=pool>0. ? 10 : 6;
+      float daylight=smoothstep(.005,.15,wxSun.y);
+      for(int i=0;i<count;i++){
+        float u=float(i+1)/float(count);
+        float end=span.x+reach*u*(.42+.58*u);
+        float width=end-start, t=.5*(start+end);
+        start=end;
+        vec3 p=cameraPosition+t*d;
+        float fade=smoothstep(50.,360.,t)*(1.-smoothstep(4500.,9600.,t));
+        float visibleAir=fade*exp(-wxHaze.x*t);
+        float density=pool>0. ? wxBasin(p,width)*pool*visibleAir : 0.;
+        if(density+forwardLight<=0.) continue;
+        float beam=daylight>0. ? wxDirect(p) : 0.;
+        if(density>0.){
+          float absorbed=clear*(1.-exp(-${mistExtinction}*density*width));
+          vec3 ambient=wxAir*vec3(.53,.64,.79);
+          vec3 sun=vec3(1.,.76,.48)*(.24+.64*mu*mu)*beam*daylight;
+          fog+=wxLight*(ambient+sun)*absorbed;
+          fogDepth+=absorbed*t;
+          clear-=absorbed;
+        }
+        light+=clear*visibleAir*smoothstep(.42,.99,beam)*width;
       }
-      light*=reach;
     }
     opacity*=visible;
     vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxThick.z);
     float dawnShaft=1.+1.35*wxGrazing()*pow(mu,4.);
     vec3 shaftTint=mix(vec3(1.,.82,.58),vec3(1.,.74,.44),wxGrazing());
-    vec3 shaft=wxLight*shaftTint*visible*forwardLight*light*.0000019*dawnShaft;
+    vec3 shaft=wxLight*shaftTint*visible*forwardLight*light*.0000076*dawnShaft;
     if(max(wxFall.z,wxSpan.w)>0.) shaft+=visible*wxBow(d,span);
-    return vec4(mix(background.rgb,veil,opacity)+shaft,background.a*(1.-opacity));
+    float through=mix(1.,clear,visible);
+    // Carry the bank forward at its optical centre instead of smearing it
+    // across a nearby slope as the camera flies past.
+    if(through<.985){
+      float fraction=(1.-through)/(1.-cloudTrans*through);
+      hitT=mix(hitT,fogDepth/(1.-clear),fraction);
+    }
+    return vec4(mix(background.rgb,veil,opacity)*through+visible*fog+shaft,background.a*(1.-opacity)*through);
   }
 `
 
@@ -111,7 +167,7 @@ const skyRay = /* glsl */ `
     float lowTrans=exp(-tau);
     float trans=aerial*cloud.a*lowTrans;
     vec4 curr=vec4(wxLight*mix(haze,scatter,lowTrans),trans);
-    curr=wxValley(curr,d,path,mu,cloud.a);
+    curr=wxValley(curr,d,path,mu,cloud.a,hitT);
     return curr;
   }
 `
@@ -254,8 +310,10 @@ const sceneFrag = /* glsl */ `
     vec2 dt=wxSlabRel/sdy;
     vec2 bound=clamp(vec2(min(dt.x,dt.y),max(dt.x,dt.y)),0.,wxReach);
     float mu=max(0.,dot(d,wxSun));
-    if(min(limit,bound.y)<=bound.x){
-      gl_FragColor=wxValley(vec4(0.,0.,0.,1.),d,limit,mu,1.);
+    if((wxDeck.z<=.001 && wxDeck.w<=.001) || min(limit,bound.y)<=bound.x){
+      float bank=-1.;
+      gl_FragColor=wxValley(vec4(0.,0.,0.,1.),d,limit,mu,1.,bank);
+      wxWhere.r=bank;
       return;
     }
     float base=wxDeck.x;
@@ -267,7 +325,7 @@ const sceneFrag = /* glsl */ `
     float tau0=wxLowTau(eye,d,base,rim,bound.x,low0);
     // Terrain completely beyond the cloud slab exit reuses the temporally
     // accumulated sky cloud buffer directly instead of re-marching unjittered.
-    if(wxHasSky>.5 && limit>=bound.y && wxSnow<=.001 && (wxSpan.w<=0. || d.y>=0. || limit>=23000.)){
+    if(wxHasSky>.5 && wxPooling<=0. && limit>=bound.y && wxSnow<=.001 && (wxSpan.w<=0. || d.y>=0. || limit>=23000.)){
       vec2 skyUv=clamp(vUv+wxSceneJitter,vec2(0.),vec2(1.));
       vec4 sc=textureLod(wxSkyCloud,skyUv,0.);
       float denom=wxAerial(wxReach,d.y)*exp(-tau0);
@@ -282,7 +340,6 @@ const sceneFrag = /* glsl */ `
     vec2 deck;
     float path, hitT;
     vec4 cloud=wxMarch(eye,d,limit,mu,sunward,deck,path,hitT);
-    wxWhere.r=min(hitT,limit);
     vec2 lowFull;
     float tauFull=wxLowTau(eye,d,base,rim,path,lowFull);
     vec3 haze0=haze, hazeFull=haze;
@@ -295,7 +352,8 @@ const sceneFrag = /* glsl */ `
     float trans=cloud.a*t1;
     vec3 inscatter=wxLight*(cloudLit*tFull+hazeFull*(1.-tFull)-haze0*(1.-t0)*trans);
     float blend=smoothstep(4.,9.,limit);
-    gl_FragColor=wxValley(vec4(inscatter*blend,mix(1.,trans,blend)),d,path,mu,cloud.a);
+    gl_FragColor=wxValley(vec4(inscatter*blend,mix(1.,trans,blend)),d,path,mu,cloud.a,hitT);
+    wxWhere.r=min(hitT,limit);
   }
 `
 
@@ -447,7 +505,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   })
 
   let qW = 0, qH = 0, frame = 0, hasHistory = false
-  let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevLightG = 0
+  let prevBase = 0, prevCover = 0, prevStratus = 0, prevSnow = 0, prevPool = 0, prevLightG = 0
 
   function ensureSize(worldW: number, worldH: number) {
     const w = Math.max(1, worldW), h = Math.max(1, worldH)
@@ -478,17 +536,17 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       frustum.w += jitter.y * frustum.y
     }
     clipPlanes.set(camera.near, camera.far)
-    const deck = uniforms.wxDeck.value as T.Vector4
     const bounds = uniforms.wxSpan.value as T.Vector4
     slabRel.set(bounds.x - camPos.y, bounds.y - camPos.y)
     const maxX = Math.max(Math.abs(frustum.z), Math.abs(frustum.x + frustum.z))
     const maxY = Math.max(Math.abs(frustum.w), Math.abs(frustum.y + frustum.w))
     const maxRayLen = Math.hypot(maxX, maxY, 1)
     // Keep the actual march slab intact. Only widen the composite bounds
-    // so terrain rays that never enter cloud can still see falling rain.
+    // so rays below the cloud layer can see rain, mist and sunbeams.
     compositeSlab.copy(slabRel)
     const fall = uniforms.wxFall.value as T.Vector4
-    if (camPos.y < Math.max(deck.x, bounds.z) && bounds.w + fall.w > 0) compositeSlab.x = Math.min(slabRel.x, -20 - camPos.y)
+    if (bounds.w + fall.w + uniforms.wxPooling.value > 0)
+      compositeSlab.x = Math.min(slabRel.x, -20 - camPos.y)
     const gap = compositeSlab.x > 0 ? compositeSlab.x : compositeSlab.y < 0 ? -compositeSlab.y : 0
     minBound = gap > 0 ? (gap / maxRayLen) * 0.98 : 0
     sceneMat.uniforms.wxMinBound.value = minBound
@@ -507,6 +565,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     const deck = uniforms.wxDeck.value as T.Vector4
     const drift = uniforms.wxDrift.value as T.Vector2
     const snow = uniforms.wxSnow.value as number
+    const pool = uniforms.wxPooling.value as number
     const lightG = (uniforms.wxLight.value as T.Color).g
     const valid =
       hasHistory &&
@@ -515,6 +574,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
       Math.abs(deck.z - prevCover) < 0.06 &&
       Math.abs(deck.w - prevStratus) < 0.06 &&
       Math.abs(snow - prevSnow) < 0.05 &&
+      Math.abs(pool - prevPool) < 0.05 &&
       Math.abs(lightG - prevLightG) < 0.05 &&
       Math.abs(frustum.y - prevFrustum.y) < 0.08
     if (valid) {
@@ -557,6 +617,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
     prevCover = deck.z
     prevStratus = deck.w
     prevSnow = snow
+    prevPool = pool
     prevLightG = lightG
     hasHistory = true
 
@@ -577,7 +638,7 @@ export function createVolumetricClouds(uniforms: Record<string, T.IUniform>, dis
   ) {
     if (disabled) return false
     const deck = uniforms.wxDeck.value as T.Vector4
-    if (deck.z <= 0.001 && deck.w <= 0.001) return false
+    if (deck.z <= 0.001 && deck.w <= 0.001 && uniforms.wxPooling.value <= 0) return false
     ensureSize(worldW, worldH)
     loadCamera(camera, jitter)
     sceneJitter.set(jitter?.x ?? 0, jitter?.y ?? 0)

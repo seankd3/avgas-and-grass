@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runAbba } from './scorecard.mjs'
+import { runAbba, VIEWS } from './scorecard.mjs'
 
 function mockBrowser(script) {
   let pageCount = 0
@@ -153,4 +153,12 @@ describe('scorecard runAbba retry and failure handling', () => {
     expect(disk.valid).toBe(false)
     expect(disk.failedLegs[0].completedViews).toEqual(['A-cockpit'])
   })
+})
+
+it.each(['copper', 'otter', 'needle'])('holds the %s camera and air mass fixed as the sun rises', key => {
+  const dawn = VIEWS[`G-${key}-dawn`], day = VIEWS[`G-${key}-day`]
+  expect(dawn.hour).toBeLessThan(day.hour)
+  expect(dawn.eye.every(Number.isFinite)).toBe(true)
+  expect(dawn.weather.mist).toBeGreaterThan(.1)
+  expect({ ...dawn, hour: day.hour }).toEqual(day)
 })

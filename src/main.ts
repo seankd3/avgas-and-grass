@@ -225,6 +225,7 @@ const career = createCareer(scene, {
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
+  pooling: conditions => world.weather.pooling(conditions),
   // The weather the pilot is flying in: fares read it.
   weather: () => {
     const c = world.weather.conditions

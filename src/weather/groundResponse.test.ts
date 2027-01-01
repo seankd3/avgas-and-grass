@@ -108,6 +108,7 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
 
 // Execute the actual groundDusting GLSL composite over a terrain pixel with moss, crown, barShore and rock.
 function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock = 0, shore = 0,
+  east = 0, south = 0, wx = 0, wz = 0, blowX = 0, blowZ = 0,
   barMoss = 0, wxSnow = 0, lying = 0, sheerFace = 0, curvature = 0.8, slope = 1, exposure = 1, grain = 0.5, dist = 100 } = {}) {
   const shadeScale = exposure
   const mixedMoss = moss + (tree - moss) * canopy
@@ -122,7 +123,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     's', 'clamp', 'smoothstep', 'mix', 'vec3', 'dot',
     `const { max, min } = Math;
      const laying = () => ({ x: 1, y: .4, z: 0 }), lying = 0;
-     let { diffuse, wxSnow, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope, sheerFace,
+     let { diffuse, wxSnow, wxFall, wxLying, wxLain, wet, pool, ground, species, axis, rock, wxSun, rough, broad, grain, grit, cavity, dist, slope, sheerFace,
            snow, land, exposure, crownWeight, crown, shadeScale } = s;
      ${body}
      return { diffuse, wxDust };`,
@@ -131,14 +132,15 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     {
       diffuse: soil * shadeScale,
       wxSnow,
-      wxLying: { x: lying, y: 0 },
+      wxFall: { x: wx / 12, y: wz / 12 },
+      wxLying: { x: lying, y: 0, z: blowX, w: blowZ },
       sheerFace,
       wxLain: { x: 0, y: 0, z: 0, w: 0 },
       wet: 0,
       pool: 0,
       ground: { y: 100 },
       species: { z: curvature },
-      axis: { x: 0, y: slope, z: 0 },
+      axis: { x: east, y: slope, z: south },
       rock,
       wxSun: { x: 0, y: 1, z: 0 },
       rough: { b: 0.5 },
@@ -170,7 +172,7 @@ function response({ rain = 0, flurry = 0, gravel = 0, curvature = 0, rough = .5,
   rock = 0, slope = 1, east = 0, canopy = 0, pool = 0, wet = 0, height = 100,
   snow = 0, ice = 0, exposure = 1 } = {}) {
   const pocket = smooth(.025, .72, curvature), crest = smooth(.05, .82, -curvature)
-  const lip = crest * smooth(-.14, .47, east) * rock
+  const lip = crest * smooth(0, .4, east) * rock
   const shelter = .68 * rough + .16 + .28 * pocket + .19 * lip - .22 * (crest - lip) - .14 * exposure * slope
   const bench = smooth(.56, .94, slope + .09 * pocket + .06 * lip)
   const catchment = smooth(.53, .78, shelter + .37 * flurry - .18 * rock * (1 - bench))
@@ -222,6 +224,21 @@ it('keeps water, old snow, ice and autumn crowns clear while preserving dry rock
     expect(a.wxDust).toBeGreaterThan(0.5)
     expect((b.diffuse - a.diffuse) / 0.7).toBeCloseTo(expected, 5)
   }
+})
+
+it('deposits powder downwind and keeps old snow in place when the wind turns', () => {
+  const ridge = { rock: 1, curvature: -.9, slope: .86, dist: 5100 }
+  const fall = { ...ridge, wxSnow: 1, wx: 12 }
+  const lee = compositeShader({ ...fall, east: .5 }).wxDust
+  const bare = compositeShader({ ...fall, east: -.5 }).wxDust
+  expect(lee).toBeGreaterThan(bare + .1)
+  expect(compositeShader({ ...fall, east: -.5, wx: -12 }).wxDust).toBeCloseTo(lee)
+  expect(compositeShader({ ...fall, south: .5, wx: 0, wz: 12 }).wxDust).toBeCloseTo(lee)
+  expect(compositeShader({ ...fall, east: .5, wx: 0 }).wxDust).toBeCloseTo(bare)
+  const old = { ...ridge, lying: .035, blowX: 1, east: .5 }
+  const drift = compositeShader({ ...old, wx: 12 })
+  expect(compositeShader({ ...old, wx: -12 })).toEqual(drift)
+  expect(drift.wxDust).toBeGreaterThan(compositeShader({ ...old, blowX: -1 }).wxDust)
 })
 
 it('loads sheltered benches gradually, scours ribs and lights the lee lip', () => {

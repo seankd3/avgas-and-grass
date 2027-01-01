@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import survey from '../../src/survey.json' with { type: 'json' }
 import { captureTimeout, waitForScene } from './readiness.mjs'
 
 const DEG = Math.PI / 180
@@ -173,6 +174,22 @@ for (const [name, eye, hour] of [
   ['H-wall', [1850, 520, -420, 85, -8], 14],
 ]) VIEWS[name] = { ...VIEWS['E-ramp'], eye, hour, cockpit: false, mode: eye[1] === null ? 'walk' : 'flight' }
 
+// Fly the same sightline with the same air mass before and after the sun
+// clears the mountains. Keep the lookouts tied to the surveyed strips.
+for (const [key, name, height, yaw, pitch, dawn] of [
+  ['copper', 'Copper Jack', 270, 87, -8, 8.3],
+  ['otter', 'Otter Bar', 297, 110, -5, 8.3],
+  ['needle', 'Needle Pass', 252, 83, -8, 8.55],
+]) {
+  const { x, y, z } = survey.strips.find(strip => strip.name === name)
+  for (const [light, hour] of [['dawn', dawn], ['day', 14]]) {
+    VIEWS[`G-${key}-${light}`] = {
+      ...VIEWS['E-ramp'], eye: [x, y + height, z, yaw, pitch], hour, cockpit: false,
+      weather: { wx: 1.5, wz: 1, mist: .18 },
+    }
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     mode: 'shots',
@@ -331,6 +348,7 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
           p.crash = false
         },
       })
+      if (view.weather) gg.world.weather.set(view.weather, 0)
     },
     { view, scale, aov },
   )

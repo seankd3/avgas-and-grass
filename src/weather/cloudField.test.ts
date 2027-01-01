@@ -8,23 +8,74 @@ import { billowAt } from './clouds'
 // The drawn density at a point: the march's own shader text, reading the same textures the way the
 // GPU does close to the eye, including 8 bit texels.
 const cells = cloudCells()
-function grain(u: number, v: number) {
+function channel(u: number, v: number, index: number) {
   const x = u * 256 - 0.5, y = v * 256 - 0.5, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j
-  const at = (a: number, b: number) => cells[2 * ((b & 255) * 256 + (a & 255)) + 1] / 255
+  const at = (a: number, b: number) => cells[4 * ((b & 255) * 256 + (a & 255)) + index] / 255
   return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy
 }
 const plain = (name: string, globals = {}) => shaderFunction(cloudField, name, globals)
-const wxTower = plain('wxTower')
-const fetches = { wxTower, wxGrain: grain, wxBillow: billowAt }
+const wxTower = plain('wxTower'), wxCrown = plain('wxCrown')
+const fetches = { wxTower, wxCrown, wxGrain: (u: number, v: number) => channel(u, v, 1), wxBillow: billowAt }
+const drawnRank = plain('wxRank', {
+  wxCells: cells,
+  textureLod(data: Uint8Array, { x, y }: { x: number; y: number }, lod: number) {
+    if (data !== cells || lod !== 0) throw new Error('Expected the near cloud field')
+    const r = channel(x, y, 0)
+    return { r, rba: { x: r, y: channel(x, y, 2), z: channel(x, y, 3) } }
+  },
+})
 const drawnCumulus = plain('wxCumulus', fetches), drawnSheet = plain('wxSheet', fetches)
 const drawnCumulusExtinction = plain('wxCumulusExtinction', { wxTower }), drawnSheetExtinction = plain('wxSheetExtinction')
 const drawnRim = plain('wxDeckRim'), drawnWeight = plain('wxSheetWeight'), drawnShower = plain('wxShower')
 
 function drawn(c: CloudDeck, x: number, y: number, z: number) {
-  const up = y - c.base, w = drawnWeight(c.cover), rank = cloudRank(x, z)
+  const up = y - c.base, w = drawnWeight(c.cover), rank = drawnRank({ x, y: z }, 0)
   return (1 - w) * drawnCumulus(x, up, z, clamp(up / c.depth), rank, c.cover, -2) * drawnCumulusExtinction(rank) +
     w * drawnSheet(x, up, z, c.depth, drawnRim(c.base, c.depth, c.mist), rank, c.cover, 0) * drawnSheetExtinction(c.mist)
 }
+
+it('breaks up repeating rows of cloud without biasing the weather report', () => {
+  const rng = random(782), n = 8192
+  const bins = new Uint16Array(10)
+  const offsets = [[1, 0], [0, 1], [1, -1], [2, 0], [0, 3], [4, 4], [5, -1]]
+  const delta = offsets.map(() => 0)
+  for (let i = 0; i < n; i++) {
+    const x = (rng() - .5) * 120000, z = (rng() - .5) * 120000
+    const rank = cloudRank(x, z)
+    bins[Math.min(9, Math.floor(rank * 10))]++
+    if (i < 512) expect(drawnRank({ x, y: z }, 0)).toBeCloseTo(rank, 10)
+    // A texture seam should be no more visible than a step inside a cell.
+    expect(Math.abs(rank - cloudRank(x + .01, z - .01))).toBeLessThan(.001)
+    offsets.forEach(([dx, dz], j) => {
+      delta[j] += Math.abs(rank - cloudRank(x + dx * 10085, z + dz * 10085)) / n
+    })
+  }
+  console.log('cloud rank by decile', Array.from(bins), 'mean change across old tiles', delta)
+  for (const count of bins) expect(Math.abs(count / n - .1)).toBeLessThan(.02)
+  for (const change of delta) expect(change).toBeGreaterThan(.22)
+})
+
+it('leaves air above the smaller cells before reaching the developed towers', () => {
+  const c = { ...presets.clear, cover: .54 }, rng = random(401)
+  let short = 0, developed = 0, tall = 0
+  for (let i = 0; i < 4000; i++) {
+    const x = rng() * 20000, z = rng() * 20000
+    if (!cloudExtinction(c, x, c.base + .28 * c.depth, z)) continue
+    const rank = cloudRank(x, z)
+    const upper = cloudExtinction(c, x, c.base + .73 * c.depth, z)
+    if (rank < .72) {
+      short++
+      expect(upper).toBe(0)
+    }
+    if (rank > .96) {
+      developed++
+      if (upper > .005) tall++
+    }
+  }
+  expect(short).toBeGreaterThan(200)
+  expect(developed).toBeGreaterThan(60)
+  expect(tall / developed).toBeGreaterThan(.5)
+})
 
 it.each(['clear', 'overcast', 'drizzle', 'rain'] as const)('flies in the cloud that is drawn: %s', preset => {
   const c = presets[preset], rng = random(preset.length * 91)

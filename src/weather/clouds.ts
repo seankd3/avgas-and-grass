@@ -115,7 +115,7 @@ export const cumulus = /* glsl */ `
     float spanLen=marchEnd-start;
     // Spend more samples on long grazing paths towards the horizon, and shorten the first ones
     // when the eye is close to the deck. A pilot in cloud has to see the cloud they are in.
-    // Most samples meet open air, which costs two reads, so steps are cheap.
+    // Empty cells skip the more expensive volume reads.
     float steps=mix(22.,60.,smoothstep(660.,6500.,spanLen));
     float crowd=max(0.,log(spanLen/(steps*max(36.,.018*start))));
     float bend=max(.01,crowd*(2.-.17*crowd));
@@ -168,13 +168,19 @@ export const cumulus = /* glsl */ `
         // Probe the same two shape octaves along the light path. A thin
         // fringe facing the sun transmits a bright rim while a second lobe
         // above it keeps even a sparse edge in shade.
-        float reach=min(280.,(1.-h)*depth/max(.14,wxSun.y));
+        // A short cell has open sky overhead well before the top of
+        // the weather layer. End the light probe at this cell's crown.
+        float crown=wxCrown(core,twist,0.);
+        float reach=min(280.,max(0.,crown-h)*depth/max(.14,wxSun.y));
         vec3 beam=wxSun*(reach/4740.);
         float closeN=billows(p+beam*.27,max(0.,lod-1.35));
         float closeD=billows(q+beam.zxy*.856,max(0.,lod-.24));
         float farN=billows(p+beam,max(.6,lod-.5));
         float nearMass=max(0.,body+nWeight*(closeN-.54)+erode*(closeD-.54));
         float farMass=max(0.,body+nWeight*(farN-.54)-.08);
+        float rise=reach*max(0.,wxSun.y)/depth;
+        nearMass*=1.-smoothstep(.68*crown,crown,h+.27*rise);
+        farMass*=1.-smoothstep(.68*crown,crown,h+rise);
         float direct=exp(-reach*(.027*nearMass+.015*farMass));
         float rim=exp(-density*9.)*direct;
         float under=(1.-smoothstep(.0,.45,h))*core;

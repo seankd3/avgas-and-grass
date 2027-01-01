@@ -109,6 +109,9 @@ export class Xbox {
     this.held = 0
   }
 
+  get deviceIndex() {
+    return this.index
+  }
   down(id: number) {
     return !!(this.held & (1 << id))
   }

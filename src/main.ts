@@ -2,7 +2,17 @@ import { sizeDrawingBuffer } from './render/drawingBuffer'
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
 import { cabinLayer, createPipeline, defaultQuality, quality } from './render'
-import { createVRInput, createVRSession, createVRUI, isStandaloneVR, readDomMenu } from './vr'
+import {
+  createVRInput,
+  createVRPacer,
+  createVRSession,
+  createVRUI,
+  isStandaloneVR,
+  readDomMenu,
+  VR_PAD_INDEX,
+  type Handedness,
+  type VRHoldSource,
+} from './vr'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
 import { fsrUpscale } from './render/post/fsr'
@@ -704,7 +714,13 @@ function timedRender() {
       mode === 'flight' && cockpit,
       active ? gpuTimer.phase : undefined,
       presenting
-        ? { rig: vr.rig, camera: vr.camera, overlay: vrUI.overlay, reflectionCadence: vr.profile.reflectionCadence }
+        ? {
+            rig: vr.rig,
+            camera: vr.camera,
+            overlay: vrUI.overlay,
+            reflectionCadence: vrPacer.tier.reflectionCadence,
+            shadowStride: vrPacer.tier.shadowStride,
+          }
         : undefined,
     )
   } finally {
@@ -731,20 +747,37 @@ function resize() {
 }
 // ── WebXR / Quest 3 standalone VR subsystem (src/vr) ──
 const vrBtn = document.getElementById('vr') as HTMLButtonElement | null
+let vrHeldHand: Handedness | null = null
+function cancelVROwnedHold(source: VRHoldSource, hand?: Handedness) {
+  if (source === 'vr') {
+    if (hand !== undefined && vrHeldHand !== hand) return
+    vrHeldHand = null
+    cockpitControls.release('vr', true)
+    return
+  }
+  // Cancel synthetic VR pad holds ('a' / 'stick') ONLY when Xbox is currently
+  // driven by our synthetic VR pad, preserving real Xbox, mouse, and keyboard holds.
+  if (pad.deviceIndex === VR_PAD_INDEX) cockpitControls.release(source, true)
+}
 const vr = createVRSession(renderer, scene, {
   getScale: () => comfort.vrScale,
   onSupportChange(supported) {
     if (vrBtn) vrBtn.hidden = !supported
   },
-  onStart(profile) {
+  onStart() {
     sound.start()
     vrInput.reset(false)
     vrUI.hide()
+    vrHeldHand = null
     cockpitControls.release('vr', true)
-    lastVRUiHover = false
-    lastVRCockpitHover = false
+    if (pad.deviceIndex === VR_PAD_INDEX) {
+      cockpitControls.release('a', true)
+      cockpitControls.release('stick', true)
+    }
+    vrPacer.reset(vr.frameRate)
+    vr.setFoveation(vrPacer.tier.foveation)
     fires.marching = false
-    world.weather.setCloudBudget(profile.cloudBudget)
+    world.weather.setCloudBudget(vrPacer.tier.cloudBudget)
     binoculars = false
     spot = 1
     if (mode === 'flight') cockpit = true
@@ -764,13 +797,16 @@ const vr = createVRSession(renderer, scene, {
     world.weather.setCloudBudget(1)
     vrInput.reset(true)
     vrUI.hide()
+    vrHeldHand = null
     cockpitControls.release('vr', true)
-    // Clear any synthetic VR gamepad ownership without disturbing a real Xbox controller
+    if (pad.deviceIndex === VR_PAD_INDEX) {
+      cockpitControls.release('a', true)
+      cockpitControls.release('stick', true)
+    }
+    // Clear synthetic VR gamepad ownership without disturbing a real Xbox controller
     // or triggering a spurious disconnect pause on desktop.
     pad.read(controllers())
     if (pad.disconnected && usingPad) inputDevice(false)
-    lastVRUiHover = false
-    lastVRCockpitHover = false
     if (vrBtn) {
       vrBtn.title = 'Enter VR'
       vrBtn.setAttribute('aria-label', 'Enter VR')
@@ -778,19 +814,21 @@ const vr = createVRSession(renderer, scene, {
     resize()
   },
 })
+const vrPacer = createVRPacer(vr.standalone, vr.profile.targetFrameRate)
 const vrInput = createVRInput(vr.controllers, vr.grips, vr.rig, {
-  onPointerCancel: () => cockpitControls.release('vr', true),
+  onCancelHold: (source, hand) => cancelVROwnedHold(source, hand),
 })
 const vrUI = createVRUI(scene, vr.camera, {
   recenter: () => vr.recenter(),
   exitVR: () => void vr.exit(),
 })
-let lastVRUiHover = false
-let lastVRCockpitHover = false
+const vrPadList: (Gamepad | null)[] = []
 const vrTargetPos = new T.Vector3()
 const vrTargetQuat = new T.Quaternion()
 const vrLookMatrix = new T.Matrix4()
 const vrWorldUp = new T.Vector3(0, 1, 0)
+const vrLayerNow = () =>
+  (mode === 'flight' && cockpit) || (mode === 'walk' && onFoot.viewRig.visible) ? cabinLayer : 0
 const toggleVR = () => {
   void (vr.presenting ? vr.exit() : vr.enter()).catch((err) => console.warn('VR session failed', err))
 }
@@ -1223,23 +1261,102 @@ function toggleChart() {
 let chord = false // Y has been used with the D-pad since it went down, so its release isn't a GPS tap
 // Whose buttons count now. Menus keep the printed ones.
 const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
-function pollController(dt: number) {
+function pollController(dt: number, xrFrame?: XRFrame) {
   pad.layout = bindings.layout(modal || mode === 'home' ? 'menu' : place())
-  const vrPad = vr.presenting
-    ? vrInput.update(vr.session, {
-        mode,
-        modal: !!modal,
-        cockpit,
-        turnMode: comfort.vrTurn,
-        uiHover: lastVRUiHover,
-        cockpitHover: lastVRCockpitHover,
-        aircraftRoot: aircraftModel.root,
-        currentThrottle: p.throttle,
-        dt,
-      })
-    : null
+  let vrPad: ReturnType<typeof vrInput.update> = null
+  if (vr.presenting) {
+    // 1. Place the VR rig from this frame's exact pose BEFORE evaluating rays or triggers.
+    updateCamera(xrFrame)
+    vrInput.syncSources(vr.session)
+    const leftRay = vrInput.readHandRay('left')
+    const rightRay = vrInput.readHandRay('right')
+    const layer = vrLayerNow()
+    const menuOpen = Boolean(modal || mode === 'home')
+    const leftUiHit = menuOpen && vrUI.hitTest(leftRay, layer)
+    const rightUiHit = menuOpen && vrUI.hitTest(rightRay, layer)
+    const uiHoverNow = leftUiHit || rightUiHit
+    const allowCockpit = canInteract() && !menuOpen
+    const leftHit =
+      allowCockpit && !leftUiHit && leftRay.active
+        ? cockpitControls.pickRay(leftRay.origin, leftRay.direction)
+        : undefined
+    const rightHit =
+      allowCockpit && !rightUiHit && rightRay.active
+        ? cockpitControls.pickRay(rightRay.origin, rightRay.direction)
+        : undefined
+    const suppressLeftTrigger = leftUiHit || Boolean(leftHit) || vrHeldHand === 'left'
+    const suppressRightTrigger = rightUiHit || Boolean(rightHit) || vrHeldHand === 'right'
+
+    // 2. Update per-hand trigger edges (with neutral rearm) and synthesize the VR gamepad.
+    vrPad = vrInput.update(vr.session, {
+      mode,
+      modal: !!modal,
+      cockpit,
+      turnMode: comfort.vrTurn,
+      uiHover: uiHoverNow,
+      suppressLeftTrigger,
+      suppressRightTrigger,
+      aircraftRoot: aircraftModel.root,
+      currentThrottle: p.throttle,
+      dt,
+    })
+
+    // 3. Apply per-hand cockpit trigger ownership against this frame's current target.
+    if (allowCockpit && !uiHoverNow) {
+      if (vrHeldHand !== null) {
+        const heldTrig = vrHeldHand === 'left' ? vrInput.leftTrigger : vrInput.rightTrigger
+        if (heldTrig.released) {
+          vrHeldHand = null
+          cockpitControls.release('vr', false)
+        } else if (!heldTrig.down) {
+          vrHeldHand = null
+          cockpitControls.release('vr', true)
+        }
+      } else {
+        if (vrInput.leftTrigger.pressed && leftHit) {
+          vrInput.setActiveHand('left')
+          cockpitControls.lookRay(leftRay.origin, leftRay.direction)
+          if (cockpitControls.press('vr')) {
+            vrHeldHand = 'left'
+            vrInput.pulse('left', 0.35, 25)
+          }
+        } else if (vrInput.rightTrigger.pressed && rightHit) {
+          vrInput.setActiveHand('right')
+          cockpitControls.lookRay(rightRay.origin, rightRay.direction)
+          if (cockpitControls.press('vr')) {
+            vrHeldHand = 'right'
+            vrInput.pulse('right', 0.35, 25)
+          }
+        } else if (leftHit && !rightHit) {
+          vrInput.setActiveHand('left')
+          cockpitControls.lookRay(leftRay.origin, leftRay.direction)
+        } else if (rightHit && !leftHit) {
+          vrInput.setActiveHand('right')
+          cockpitControls.lookRay(rightRay.origin, rightRay.direction)
+        } else if (leftHit && rightHit) {
+          const chosen = vrInput.activeHand === 'left' ? leftRay : rightRay
+          cockpitControls.lookRay(chosen.origin, chosen.direction)
+        } else if (leftRay.active || rightRay.active) {
+          const chosen = rightRay.active ? rightRay : leftRay
+          cockpitControls.lookRay(chosen.origin, chosen.direction)
+        } else {
+          cockpitControls.look(camera)
+        }
+      }
+    } else if (vrHeldHand !== null) {
+      vrHeldHand = null
+      cockpitControls.release('vr', true)
+    }
+  }
   const rawPads = controllers()
-  pad.read(vrPad ? [...rawPads, vrPad] : rawPads)
+  if (vrPad) {
+    vrPadList.length = rawPads.length + 1
+    for (let i = 0; i < rawPads.length; i++) vrPadList[i] = rawPads[i]
+    vrPadList[rawPads.length] = vrPad as unknown as Gamepad
+    pad.read(vrPadList)
+  } else {
+    pad.read(rawPads)
+  }
   if (vr.presenting) {
     if (vrInput.recenterRequested) vr.recenter()
     if (vrInput.pauseRequested) {
@@ -1250,14 +1367,6 @@ function pollController(dt: number) {
     if (mode === 'walk' && !modal && vrInput.snapTurnDelta !== 0) {
       onFoot.turnYaw(vrInput.snapTurnDelta)
       vrUI.triggerSnapBlink()
-    }
-    if (canInteract() && !lastVRUiHover) {
-      if (vrInput.triggerPressed && cockpitControls.target && cockpitControls.press('vr')) {
-        vrInput.pulse(vrInput.activeHand, 0.35, 25)
-      }
-      if (vrInput.triggerReleased) cockpitControls.release('vr', !canInteract())
-    } else if (vrInput.triggerReleased) {
-      cockpitControls.release('vr', true)
     }
   }
   if (pad.disconnected && usingPad) {
@@ -2177,7 +2286,7 @@ function frame(now: number, xrFrame?: XRFrame) {
   if (dt > 0) fps += (1 / dt - fps) * 0.05
   if (!document.hidden && !modal && mode !== 'home') adaptResolution(dt)
   if (mode !== 'home') saveTrouble()
-  pollController(dt)
+  pollController(dt, xrFrame)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
   if (freeze && frozen && !live?.wantsShot && !vr.presenting) {
@@ -2294,16 +2403,23 @@ function frame(now: number, xrFrame?: XRFrame) {
   }
   if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })
   if (vr.presenting) {
-    const ray = vrInput.readPointerRay()
-    const vrLayer = (mode === 'flight' && cockpit) || (mode === 'walk' && onFoot.viewRig.visible) ? cabinLayer : 0
+    const vrLayer = vrLayerNow()
     const menuSnap = readDomMenu(document, mode, modal)
+    const leftRay = vrInput.readHandRay('left')
+    const rightRay = vrInput.readHandRay('right')
+    const menuRay =
+      menuSnap.open && leftRay.active && (!rightRay.active || vrInput.leftTrigger.pressed || vrInput.activeHand === 'left')
+        ? leftRay
+        : vrInput.readPointerRay()
+    const menuTrigPressed =
+      menuRay.hand === 'left' ? vrInput.leftTrigger.pressed : vrInput.rightTrigger.pressed
     const scroll = menuSnap.open ? pad.moveY + Number(pad.down(button.down)) - Number(pad.down(button.up)) : 0
     const uiRes = vrUI.update({
       presenting: true,
       snapshot: menuSnap,
       worldCamera: camera,
-      ray,
-      triggerPressed: vrInput.triggerPressed,
+      ray: menuRay,
+      triggerPressed: menuTrigPressed,
       scrollDelta: scroll,
       hintText: words,
       blackout: clamp(darkening / 2.5),
@@ -2311,16 +2427,12 @@ function frame(now: number, xrFrame?: XRFrame) {
       layer: vrLayer,
       dt,
     })
-    lastVRUiHover = uiRes.hovered
-    if (!uiRes.hovered && canInteract()) {
-      if (ray.active) cockpitControls.lookRay(ray.origin, ray.direction)
-      else cockpitControls.look(camera)
-    }
-    lastVRCockpitHover = !uiRes.hovered && canInteract() && Boolean(cockpitControls.target)
-    const showBeam = menuSnap.open || lastVRCockpitHover
+    const cockpitHover = !uiRes.hovered && canInteract() && Boolean(cockpitControls.target)
+    const showBeam = menuSnap.open || cockpitHover
+    const beamHand = menuSnap.open ? menuRay.hand : vrHeldHand ?? vrInput.activeHand
     const beamLength = uiRes.hovered
       ? uiRes.distance
-      : lastVRCockpitHover && Number.isFinite(cockpitControls.hitDistance)
+      : cockpitHover && Number.isFinite(cockpitControls.hitDistance)
         ? cockpitControls.hitDistance
         : menuSnap.open
           ? 1.8
@@ -2330,6 +2442,7 @@ function frame(now: number, xrFrame?: XRFrame) {
       beamLength,
       showMarkers: menuSnap.open || vrInput.grab.stickActive || vrInput.grab.throttleActive,
       layer: vrLayer,
+      hand: beamHand,
     })
   } else {
     if (canInteract()) cockpitControls.look(camera)
@@ -2455,6 +2568,13 @@ function frame(now: number, xrFrame?: XRFrame) {
   const frameEnd = performance.now()
   const liveMs = frameEnd - liveStart
   const rawCpuMs = frameEnd - frameStart
+  if (vr.presenting) {
+    const nextTier = vrPacer.observe(rawRafMs, rawCpuMs)
+    if (nextTier) {
+      vr.setFoveation(nextTier.foveation)
+      world.weather.setCloudBudget(nextTier.cloudBudget)
+    }
+  }
   if (stageRecording) stageCpu.push(rawCpuMs)
   cpuMs += (rawCpuMs - cpuMs) * 0.05
   perfTelemetry.recordFrame({

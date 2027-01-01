@@ -53,10 +53,18 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return result
 }
 
+const CLOSED_MENU: VRMenuSnapshot = {
+  open: false,
+  eyebrow: '',
+  title: '',
+  detailLines: [],
+  items: [],
+}
+
 /** Read the currently visible DOM menu (#home or #overlay) into a structured VR snapshot. */
 export function readDomMenu(doc: Document, mode: 'home' | 'flight' | 'walk', modal: string): VRMenuSnapshot {
   const open = Boolean(modal || mode === 'home')
-  if (!open) return { open: false, eyebrow: '', title: '', detailLines: [], items: [] }
+  if (!open) return CLOSED_MENU
 
   if (modal) {
     const eyebrow = doc.getElementById('eyebrow')?.textContent?.trim() ?? ''
@@ -515,5 +523,13 @@ export function createVRUI(
     fadeMat.dispose()
   }
 
-  return { overlay: slate, update, hide, triggerSnapBlink, dispose }
+  function hitTest(ray: VRPointerRay, layer: number): boolean {
+    if (!slate.visible || !ray.active) return false
+    slate.layers.set(layer)
+    raycaster.layers.set(layer)
+    raycaster.set(ray.origin, ray.direction)
+    return raycaster.intersectObject(slate, false).length > 0
+  }
+
+  return { overlay: slate, update, hitTest, hide, triggerSnapBlink, dispose }
 }

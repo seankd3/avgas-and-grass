@@ -346,26 +346,25 @@ export class CockpitControls {
     this.select(next)
   }
 
-  /** Select a cockpit control along an arbitrary world-space 6DOF hand ray (VR). */
-  lookRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
-    if (this.held) return
+  private resolveRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4): {
+    target: Target
+    distance: number
+    point: T.Vector3
+  } | undefined {
     this.eye.copy(origin)
     this.ray.copy(direction).normalize()
-    this.hitDistance = Infinity
     if (this.aimed(this.stow, this.stowBox)) {
       this.stow!.part.localToWorld(this.hitPoint.copy(this.stow!.center))
-      this.hitDistance = this.eye.distanceTo(this.hitPoint)
-      return this.select(this.stow)
+      return { target: this.stow!, distance: this.eye.distanceTo(this.hitPoint), point: this.hitPoint }
     }
     if (this.aimed(this.chart, this.chartBox)) {
       this.chart!.part.localToWorld(this.hitPoint.copy(this.chart!.center))
-      this.hitDistance = this.eye.distanceTo(this.hitPoint)
-      return this.select(this.chart)
+      return { target: this.chart!, distance: this.eye.distanceTo(this.hitPoint), point: this.hitPoint }
     }
     let best = Infinity
     let next: Target | undefined
+    let bestDist = Infinity
     for (const t of this.targets) {
-      t.aim.set(Infinity, Infinity)
       if (t.part.parent?.visible === false) continue
       const worldCenter = t.part.localToWorld(this.offset.copy(t.center))
       const rel = this.rayLocal.subVectors(worldCenter, this.eye)
@@ -379,12 +378,27 @@ export class CockpitControls {
         if (score < best) {
           best = score
           next = t
+          bestDist = along
           this.hitPoint.copy(worldCenter)
-          this.hitDistance = along
         }
       }
     }
-    this.select(next)
+    return next ? { target: next, distance: bestDist, point: this.hitPoint } : undefined
+  }
+
+  /** Side-effect-free query of which cockpit control a world-space ray hits, without changing selection. */
+  pickRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
+    const hit = this.resolveRay(origin, direction, maxDistance)
+    return hit ? { key: hit.target.key, distance: hit.distance } : undefined
+  }
+
+  /** Select a cockpit control along an arbitrary world-space 6DOF hand ray (VR). */
+  lookRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
+    if (this.held) return
+    for (const t of this.targets) t.aim.set(Infinity, Infinity)
+    const hit = this.resolveRay(origin, direction, maxDistance)
+    this.hitDistance = hit ? hit.distance : Infinity
+    this.select(hit?.target)
   }
 
   private aimed(target: Target | undefined, box: T.Box3) {

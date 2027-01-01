@@ -12,13 +12,14 @@ import { chooseTargetFrameRate, isStandaloneVR, vrProfile, type VRProfile } from
 
 const UP = new T.Vector3(0, 1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
+const tmpFwd = new T.Vector3()
 
 /** Extract heading (rotation around +Y, radians) from a local headset quaternion. */
 export function extractYaw(q: T.Quaternion): number {
-  const fwd = FORWARD.clone().applyQuaternion(q)
-  const len = Math.hypot(fwd.x, fwd.z)
+  tmpFwd.copy(FORWARD).applyQuaternion(q)
+  const len = Math.hypot(tmpFwd.x, tmpFwd.z)
   if (len < 1e-4) return 0
-  return Math.atan2(-fwd.x, -fwd.z)
+  return Math.atan2(-tmpFwd.x, -tmpFwd.z)
 }
 
 export type VRSessionCallbacks = {
@@ -54,6 +55,7 @@ export function createVRSession(
   let session: XRSession | null = null
   let calibrated = false
   let enteredAt = 0
+  let activeFrameRate = profile.targetFrameRate
   const headOffset = new T.Vector3()
   let yawOffset = 0
 
@@ -207,12 +209,16 @@ export function createVRSession(
     // onSessionEnd runs first (clearing isPresenting) before our cleanup runs.
     session.addEventListener('end', onSessionEnd)
 
-    // Request 72 Hz on Quest 3 standalone for consistent 13.88 ms frame pacing.
+    // Request the highest smooth display refresh rate supported by the headset
+    // (up to the profile target, or max available on Quest 3).
     const rateSession = session as XRSession & {
+      frameRate?: number
       supportedFrameRates?: Float32Array
       updateTargetFrameRate?: (rate: number) => Promise<void>
     }
-    const rate = chooseTargetFrameRate(rateSession.supportedFrameRates, profile.targetFrameRate)
+    const maxSupported = chooseTargetFrameRate(rateSession.supportedFrameRates, Infinity)
+    const rate = maxSupported ?? chooseTargetFrameRate(rateSession.supportedFrameRates, profile.targetFrameRate)
+    activeFrameRate = rate ?? rateSession.frameRate ?? profile.targetFrameRate
     if (rate && typeof rateSession.updateTargetFrameRate === 'function') {
       void rateSession.updateTargetFrameRate(rate).catch(() => {})
     }
@@ -307,10 +313,16 @@ export function createVRSession(
 
   /** World-space horizontal look direction of the headset, for walking in the look direction. */
   function worldHeadYaw(worldCamera: T.PerspectiveCamera): number {
-    const fwd = FORWARD.clone().applyQuaternion(worldCamera.quaternion)
-    const len = Math.hypot(fwd.x, fwd.z)
+    tmpFwd.copy(FORWARD).applyQuaternion(worldCamera.quaternion)
+    const len = Math.hypot(tmpFwd.x, tmpFwd.z)
     if (len < 1e-4) return 0
-    return Math.atan2(fwd.x, -fwd.z)
+    return Math.atan2(tmpFwd.x, -tmpFwd.z)
+  }
+
+  function setFoveation(value: number) {
+    if (typeof renderer.xr.setFoveation === 'function') {
+      renderer.xr.setFoveation(Math.max(0, Math.min(1, value)))
+    }
   }
 
   function dispose() {
@@ -347,6 +359,9 @@ export function createVRSession(
     get enteredAt() {
       return enteredAt
     },
+    get frameRate() {
+      return activeFrameRate
+    },
     probeSupport,
     enter,
     exit,
@@ -354,6 +369,7 @@ export function createVRSession(
     placeRig,
     syncWorldCamera,
     worldHeadYaw,
+    setFoveation,
     dispose,
   }
 }

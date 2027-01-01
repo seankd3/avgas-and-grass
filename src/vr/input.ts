@@ -1,10 +1,14 @@
-// Quest 3 Touch Plus controller bridge, 6DOF laser pointer, physical cockpit
-// stick/throttle grab, comfort snap-turning, and haptic actuator forwarding.
+// Quest 3 Touch Plus controller bridge, per-hand 6DOF laser pointers, physical
+// cockpit stick/throttle grab, neutral rearm on connect/reconnect, comfort
+// snap-turning, and haptic actuator forwarding.
 import * as T from 'three'
 import { button } from '../gamepad'
 import { clamp } from '../land'
 
+export const VR_PAD_INDEX = 3
+
 export type Handedness = 'left' | 'right'
+export type VRHoldSource = 'vr' | 'a' | 'stick'
 
 type XRButton = { readonly pressed: boolean; readonly touched?: boolean; readonly value: number }
 type XRHaptic = { pulse?(value: number, duration: number): Promise<boolean> | void }
@@ -13,9 +17,12 @@ export type XRControllerGamepad = {
   readonly buttons: readonly XRButton[]
   readonly hapticActuators?: readonly XRHaptic[]
 }
-export type XRInputSnapshot = {
-  readonly handedness: Handedness
-  readonly gamepad: XRControllerGamepad
+
+export type VRTriggerState = {
+  readonly down: boolean
+  readonly pressed: boolean
+  readonly released: boolean
+  readonly value: number
 }
 
 export type VRGrabState = {
@@ -39,12 +46,15 @@ export type VRInputConfig = {
   readonly cockpit: boolean
   readonly turnMode: 'Snap' | 'Smooth'
   readonly uiHover: boolean
-  readonly cockpitHover: boolean
+  readonly cockpitHover?: boolean
+  readonly suppressLeftTrigger?: boolean
+  readonly suppressRightTrigger?: boolean
   readonly aircraftRoot: T.Object3D
   readonly currentThrottle: number
   readonly dt: number
 }
 
+type MutableButton = { pressed: boolean; touched: boolean; value: number }
 type SyntheticPad = Pick<Gamepad, 'index' | 'connected' | 'mapping' | 'axes' | 'buttons'> & {
   vibrationActuator?: Pick<GamepadHapticActuator, 'playEffect'>
 }
@@ -55,8 +65,99 @@ function deadzone(v: number, dz = 0.14) {
   return Math.sign(v) * ((a - dz) / (1 - dz))
 }
 
-function makeButton(pressed = false, value = 0): GamepadButton {
-  return { pressed, touched: pressed || value > 0.05, value: value > 0 ? value : pressed ? 1 : 0 }
+function setButton(target: MutableButton, pressed = false, value = 0) {
+  target.pressed = pressed
+  target.touched = pressed || value > 0.05
+  target.value = value > 0 ? value : pressed ? 1 : 0
+}
+
+function rawButtonMask(gp: XRControllerGamepad | undefined): number {
+  if (!gp) return 0
+  let mask = 0
+  const n = Math.min(gp.buttons.length, 16)
+  for (let i = 0; i < n; i++) {
+    const b = gp.buttons[i]
+    if (b?.pressed || (b?.value ?? 0) > 0.15) mask |= 1 << i
+  }
+  return mask
+}
+
+function writeStandardPad(
+  outButtons: MutableButton[],
+  outAxes: number[],
+  left: XRControllerGamepad | undefined,
+  right: XRControllerGamepad | undefined,
+  leftStaleMask: number,
+  rightStaleMask: number,
+  opts: {
+    mode: 'home' | 'flight' | 'walk'
+    modal: boolean
+    cockpit: boolean
+    suppressLeftTrigger: boolean
+    suppressRightTrigger: boolean
+    suppressLeftGrip: boolean
+    suppressRightGrip: boolean
+    suppressRightStickY: boolean
+    smoothTurn: boolean
+  },
+) {
+  const lb = left?.buttons
+  const rb = right?.buttons
+  const la = left?.axes
+  const ra = right?.axes
+
+  const lx = la ? (la.length >= 4 ? (la[2] ?? 0) : (la[0] ?? 0)) : 0
+  const ly = la ? (la.length >= 4 ? (la[3] ?? 0) : (la[1] ?? 0)) : 0
+  const rx = ra ? (ra.length >= 4 ? (ra[2] ?? 0) : (ra[0] ?? 0)) : 0
+  const ry = ra ? (ra.length >= 4 ? (ra[3] ?? 0) : (ra[1] ?? 0)) : 0
+
+  const lBtn = (i: number) => (leftStaleMask & (1 << i) ? undefined : lb?.[i])
+  const rBtn = (i: number) => (rightStaleMask & (1 << i) ? undefined : rb?.[i])
+
+  const lTrigVal = lBtn(0)?.value ?? 0
+  const rTrigVal = rBtn(0)?.value ?? 0
+  const lTrig = Boolean(lBtn(0)?.pressed || lTrigVal > 0.55)
+  const rTrig = Boolean(rBtn(0)?.pressed || rTrigVal > 0.55)
+  const lGrip = Boolean(lBtn(1)?.pressed || (lBtn(1)?.value ?? 0) > 0.65)
+  const rGrip = Boolean(rBtn(1)?.pressed || (rBtn(1)?.value ?? 0) > 0.65)
+  const lStickClick = Boolean(lBtn(3)?.pressed)
+  const xBtn = Boolean(lBtn(4)?.pressed)
+  const yBtn = Boolean(lBtn(5)?.pressed)
+  const aBtn = Boolean(rBtn(4)?.pressed)
+  const bBtn = Boolean(rBtn(5)?.pressed)
+
+  const inMenu = opts.modal || opts.mode === 'home'
+  const walking = !inMenu && opts.mode === 'walk'
+  const flying = !inMenu && opts.mode === 'flight'
+
+  const trimUp = flying && !opts.suppressRightStickY && ry > 0.45
+  const trimDown = flying && !opts.suppressRightStickY && ry < -0.45
+
+  for (let i = 0; i < 16; i++) setButton(outButtons[i], false, 0)
+
+  setButton(outButtons[button.a], aBtn)
+  setButton(outButtons[button.b], bBtn)
+  setButton(outButtons[button.x], xBtn)
+  setButton(outButtons[button.y], yBtn)
+
+  setButton(outButtons[button.lb], (flying && !opts.suppressLeftGrip && lGrip) || (walking && lGrip))
+  setButton(outButtons[button.rb], flying && !opts.suppressRightGrip && rGrip)
+
+  const useLeftTrig = !inMenu && !opts.suppressLeftTrigger
+  const useRightTrig = !inMenu && !opts.suppressRightTrigger
+  setButton(outButtons[button.lt], useLeftTrig && lTrig, useLeftTrig ? lTrigVal : 0)
+  setButton(outButtons[button.rt], useRightTrig && rTrig, useRightTrig ? rTrigVal : 0)
+
+  setButton(outButtons[button.leftStick], lStickClick)
+  setButton(outButtons[button.rightStick], false)
+
+  setButton(outButtons[button.up], trimDown)
+  setButton(outButtons[button.down], trimUp || (walking && rGrip))
+
+  outAxes[0] = lx
+  outAxes[1] = ly
+  outAxes[2] = walking && opts.smoothTurn ? rx : 0
+  outAxes[3] = 0
 }
 
 /**
@@ -71,7 +172,9 @@ export function synthesizeStandardPad(
     mode: 'home' | 'flight' | 'walk'
     modal: boolean
     cockpit: boolean
-    suppressTriggers: boolean
+    suppressTriggers?: boolean
+    suppressLeftTrigger?: boolean
+    suppressRightTrigger?: boolean
     suppressLeftGrip: boolean
     suppressRightGrip: boolean
     suppressRightStickY: boolean
@@ -80,75 +183,15 @@ export function synthesizeStandardPad(
   haptic?: (strong: number, weak: number, duration: number) => void,
 ): SyntheticPad | null {
   if (!left && !right) return null
-  const lb = left?.buttons ?? []
-  const rb = right?.buttons ?? []
-  const la = left?.axes ?? []
-  const ra = right?.axes ?? []
-
-  // Quest Touch Plus uses axes[2], axes[3] for the thumbstick (0,1 are touchpad).
-  const lx = la.length >= 4 ? (la[2] ?? 0) : (la[0] ?? 0)
-  const ly = la.length >= 4 ? (la[3] ?? 0) : (la[1] ?? 0)
-  const rx = ra.length >= 4 ? (ra[2] ?? 0) : (ra[0] ?? 0)
-  const ry = ra.length >= 4 ? (ra[3] ?? 0) : (ra[1] ?? 0)
-
-  const lTrigVal = lb[0]?.value ?? 0
-  const rTrigVal = rb[0]?.value ?? 0
-  const lTrig = Boolean(lb[0]?.pressed || lTrigVal > 0.55)
-  const rTrig = Boolean(rb[0]?.pressed || rTrigVal > 0.55)
-  const lGrip = Boolean(lb[1]?.pressed || (lb[1]?.value ?? 0) > 0.65)
-  const rGrip = Boolean(rb[1]?.pressed || (rb[1]?.value ?? 0) > 0.65)
-  const lStickClick = Boolean(lb[3]?.pressed)
-  const xBtn = Boolean(lb[4]?.pressed)
-  const yBtn = Boolean(lb[5]?.pressed)
-  const aBtn = Boolean(rb[4]?.pressed)
-  const bBtn = Boolean(rb[5]?.pressed)
-
-  const inMenu = opts.modal || opts.mode === 'home'
-  const walking = !inMenu && opts.mode === 'walk'
-  const flying = !inMenu && opts.mode === 'flight'
-
-  // Right stick Y acts as trim in flight (mapped to D-pad up/down) and menu scroll.
-  const trimUp = flying && !opts.suppressRightStickY && ry > 0.45
-  const trimDown = flying && !opts.suppressRightStickY && ry < -0.45
-
-  const buttons: GamepadButton[] = new Array(16)
-  for (let i = 0; i < 16; i++) buttons[i] = makeButton(false, 0)
-
-  buttons[button.a] = makeButton(aBtn)
-  buttons[button.b] = makeButton(bBtn)
-  buttons[button.x] = makeButton(xBtn)
-  buttons[button.y] = makeButton(yBtn)
-
-  // Bumpers: Left/Right grip act as rudder in flight (when not grabbing stick/throttle),
-  // and Left grip acts as Jump on foot.
-  buttons[button.lb] = makeButton((flying && !opts.suppressLeftGrip && lGrip) || (walking && lGrip))
-  buttons[button.rb] = makeButton(flying && !opts.suppressRightGrip && rGrip)
-
-  // Triggers: LT/RT throttle in flight (unless pointing at a switch/menu) or aim/fire on foot.
-  const useTriggers = !inMenu && !opts.suppressTriggers
-  buttons[button.lt] = makeButton(useTriggers && lTrig, useTriggers ? lTrigVal : 0)
-  buttons[button.rt] = makeButton(useTriggers && rTrig, useTriggers ? rTrigVal : 0)
-
-  buttons[button.leftStick] = makeButton(lStickClick)
-  // Right stick click is owned by VR pause (short tap) / recenter (hold), not binoculars.
-  buttons[button.rightStick] = makeButton(false)
-
-  // D-pad mapping:
-  // - Flight: right stick Y trims nose up (down) / nose down (up).
-  // - Walk: right grip drops held item (d-pad down).
-  // - Menu: either thumbstick navigates; triggers do not hijack menu buttons.
-  buttons[button.up] = makeButton(trimDown)
-  buttons[button.down] = makeButton(trimUp || (walking && rGrip))
-
-  const axes = [
-    lx,
-    ly,
-    walking && opts.smoothTurn ? rx : 0,
-    0,
-  ]
-
+  const buttons: MutableButton[] = Array.from({ length: 16 }, () => ({ pressed: false, touched: false, value: 0 }))
+  const axes = [0, 0, 0, 0]
+  writeStandardPad(buttons, axes, left, right, 0, 0, {
+    ...opts,
+    suppressLeftTrigger: Boolean(opts.suppressLeftTrigger ?? opts.suppressTriggers),
+    suppressRightTrigger: Boolean(opts.suppressRightTrigger ?? opts.suppressTriggers),
+  })
   return {
-    index: 3, // High slot unlikely to collide with a Bluetooth Xbox pad at index 0.
+    index: VR_PAD_INDEX,
     connected: true,
     mapping: 'standard',
     axes,
@@ -168,7 +211,10 @@ export function createVRInput(
   controllers: readonly [T.Object3D, T.Object3D],
   grips: readonly [T.Object3D, T.Object3D],
   rig: T.Group,
-  callbacks: { readonly onPointerCancel?: () => void } = {},
+  callbacks: {
+    readonly onPointerCancel?: () => void
+    readonly onCancelHold?: (source: VRHoldSource, hand: Handedness) => void
+  } = {},
 ) {
   // Bind each Three.js controller/grip slot (0 or 1) strictly to the XRInputSource
   // identity that Three.js WebXRManager connects to that slot. Never index slots
@@ -176,6 +222,8 @@ export function createVRInput(
   const slotSources: [XRInputSource | null, XRInputSource | null] = [null, null]
   let leftSlot: 0 | 1 | -1 = -1
   let rightSlot: 0 | 1 | -1 = -1
+  let leftSource: XRInputSource | null = null
+  let rightSource: XRInputSource | null = null
   const slotObj = (slot: 0 | 1 | -1) => (slot === 0 ? controllers[0] : slot === 1 ? controllers[1] : undefined)
   const slotGripObj = (slot: 0 | 1 | -1) => (slot === 0 ? grips[0] : slot === 1 ? grips[1] : undefined)
 
@@ -226,18 +274,49 @@ export function createVRInput(
   visuals.add(beam, tip, leftMarker, rightMarker)
   rig.add(visuals)
 
-  const rayOrigin = new T.Vector3()
-  const rayDir = new T.Vector3()
+  const leftRayOrigin = new T.Vector3()
+  const leftRayDir = new T.Vector3(0, 0, -1)
+  const rightRayOrigin = new T.Vector3()
+  const rightRayDir = new T.Vector3(0, 0, -1)
+  const leftRayObj: VRPointerRay = { hand: 'left', origin: leftRayOrigin, direction: leftRayDir, active: false }
+  const rightRayObj: VRPointerRay = { hand: 'right', origin: rightRayOrigin, direction: rightRayDir, active: false }
   const rayQuat = new T.Quaternion()
   const tmpA = new T.Vector3()
   const tmpB = new T.Vector3()
   const handLocal = new T.Vector3()
   const stickAnchor = new T.Vector3()
   const throttleAnchor = new T.Vector3()
+  const activeSources = new Set<XRInputSource>()
+
+  // Reusable synthetic Gamepad (zero per-frame allocations on the VR hot path).
+  const padButtons: MutableButton[] = Array.from({ length: 16 }, () => ({ pressed: false, touched: false, value: 0 }))
+  const padAxes = [0, 0, 0, 0]
+  const reusablePad: SyntheticPad = {
+    index: VR_PAD_INDEX,
+    connected: true,
+    mapping: 'standard',
+    axes: padAxes,
+    buttons: padButtons,
+    vibrationActuator: {
+      playEffect: async (_type, params) => {
+        const strong = params?.strongMagnitude ?? 0
+        const weak = params?.weakMagnitude ?? 0
+        pulse('both', Math.max(strong, weak * 0.7), params?.duration ?? 60)
+        return 'complete' as GamepadHapticsResult
+      },
+    },
+  }
 
   let activeHand: Handedness = 'right'
   let leftPad: XRControllerGamepad | undefined
   let rightPad: XRControllerGamepad | undefined
+
+  // Neutral-rearm masks per hand: any button/trigger already pressed when a
+  // controller connects/reconnects is ignored until physically released to neutral.
+  let leftStaleButtons = 0
+  let rightStaleButtons = 0
+  let leftRearmTrigger = false
+  let rightRearmTrigger = false
 
   let prevRightTrig = false
   let prevLeftTrig = false
@@ -255,17 +334,11 @@ export function createVRInput(
   let pauseRequested = false
   let snapTurnDelta = 0
   let analogRudder = 0
-  let triggerDown = false
-  let triggerPressed = false
-  let triggerReleased = false
 
-  const grab: {
-    stickActive: boolean
-    pitch: number
-    roll: number
-    throttleActive: boolean
-    throttleTarget: number
-  } = {
+  const leftTrigger = { down: false, pressed: false, released: false, value: 0 }
+  const rightTrigger = { down: false, pressed: false, released: false, value: 0 }
+
+  const grab = {
     stickActive: false,
     pitch: 0,
     roll: 0,
@@ -289,16 +362,51 @@ export function createVRInput(
     if (hand === 'right' || hand === 'both') fire(rightPad)
   }
 
+  function armRearmForSource(hand: Handedness, src: XRInputSource) {
+    const gp = src.gamepad as unknown as XRControllerGamepad | undefined
+    const mask = rawButtonMask(gp)
+    const trigDown = Boolean((mask & 1) !== 0)
+    if (hand === 'left') {
+      leftSource = src
+      leftStaleButtons = mask
+      leftRearmTrigger = trigDown
+      prevLeftTrig = false
+      leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
+      leftTrigger.value = 0
+    } else {
+      rightSource = src
+      rightStaleButtons = mask
+      rightRearmTrigger = trigDown
+      prevRightTrig = false
+      rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
+      rightTrigger.value = 0
+      rightStickHeldSec = 0
+      rightStickRecentered = false
+    }
+  }
+
   function clearHandState(hand: Handedness) {
     if (hand === 'left') {
       leftPad = undefined
+      leftSource = null
+      leftStaleButtons = 0
+      leftRearmTrigger = false
       prevLeftTrig = false
+      leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
+      leftTrigger.value = 0
       grabbingThrottle = false
       grab.throttleActive = false
       grab.throttleTarget = 0
+      callbacks.onCancelHold?.('stick', 'left')
+      callbacks.onCancelHold?.('vr', 'left')
     } else {
       rightPad = undefined
+      rightSource = null
+      rightStaleButtons = 0
+      rightRearmTrigger = false
       prevRightTrig = false
+      rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
+      rightTrigger.value = 0
       rightStickHeldSec = 0
       rightStickRecentered = false
       snapArmed = true
@@ -306,21 +414,20 @@ export function createVRInput(
       grab.stickActive = false
       grab.pitch = 0
       grab.roll = 0
+      callbacks.onCancelHold?.('a', 'right')
+      callbacks.onCancelHold?.('vr', 'right')
     }
-    if (activeHand === hand) {
-      triggerDown = false
-      triggerPressed = false
-      triggerReleased = false
-      callbacks.onPointerCancel?.()
-    }
+    if (activeHand === hand) callbacks.onPointerCancel?.()
   }
 
   function handleSlotConnected(slot: 0 | 1, event: { data?: XRInputSource }) {
     const src = event.data ?? null
-    // If this inputSource was somehow recorded on the other slot, clear the stale entry first.
     const other: 0 | 1 = slot === 0 ? 1 : 0
     if (src && slotSources[other] === src) slotSources[other] = null
     slotSources[slot] = src
+    if (src?.handedness === 'left' || src?.handedness === 'right') {
+      armRearmForSource(src.handedness, src)
+    }
   }
 
   function handleSlotDisconnected(slot: 0 | 1, event: { data?: XRInputSource }) {
@@ -346,7 +453,7 @@ export function createVRInput(
     return { obj, onConnect, onDisconnect }
   })
 
-  function readInputSources(session: XRSession | null) {
+  function syncSources(session: XRSession | null) {
     const hadLeft = Boolean(leftPad)
     const hadRight = Boolean(rightPad)
     leftPad = undefined
@@ -358,7 +465,7 @@ export function createVRInput(
       if (hadRight) clearHandState('right')
       return
     }
-    const activeSources = new Set<XRInputSource>()
+    activeSources.clear()
     const sources = session.inputSources
     for (let i = 0; i < sources.length; i++) activeSources.add(sources[i])
 
@@ -378,16 +485,18 @@ export function createVRInput(
       const bound = slotSources[s]
       if (!bound?.gamepad) continue
       if (bound.handedness === 'left') {
+        if (leftSource !== bound) armRearmForSource('left', bound)
         leftSlot = s
         leftPad = bound.gamepad as unknown as XRControllerGamepad
       } else if (bound.handedness === 'right') {
+        if (rightSource !== bound) armRearmForSource('right', bound)
         rightSlot = s
         rightPad = bound.gamepad as unknown as XRControllerGamepad
       }
     }
 
     // Fallback only if a test/runtime populated session.inputSources without firing
-    // Three.js 'connected' events on any slot: assign each unbound source to a free slot.
+    // Three.js 'connected' events: assign each unbound source to a free slot.
     for (let i = 0; i < sources.length; i++) {
       const src = sources[i]
       if (!src.gamepad) continue
@@ -396,9 +505,11 @@ export function createVRInput(
       if (freeSlot === -1) break
       slotSources[freeSlot] = src
       if (src.handedness === 'left' && leftSlot === -1) {
+        armRearmForSource('left', src)
         leftSlot = freeSlot
         leftPad = src.gamepad as unknown as XRControllerGamepad
       } else if (src.handedness === 'right' && rightSlot === -1) {
+        armRearmForSource('right', src)
         rightSlot = freeSlot
         rightPad = src.gamepad as unknown as XRControllerGamepad
       }
@@ -408,22 +519,33 @@ export function createVRInput(
     if (hadRight && !rightPad) clearHandState('right')
   }
 
-  function readPointerRay(): VRPointerRay {
-    const slot = activeHand === 'right' ? rightSlot : leftSlot
+  function readHandRay(hand: Handedness): VRPointerRay {
+    const isRight = hand === 'right'
+    const slot = isRight ? rightSlot : leftSlot
+    const pad = isRight ? rightPad : leftPad
+    const out = (isRight ? rightRayObj : leftRayObj) as {
+      hand: Handedness
+      origin: T.Vector3
+      direction: T.Vector3
+      active: boolean
+    }
     const srcObj = slotObj(slot)
-    const active = Boolean(srcObj && (activeHand === 'right' ? rightPad : leftPad))
-    if (srcObj && active) {
+    out.active = Boolean(srcObj && pad)
+    if (srcObj && out.active) {
       srcObj.updateWorldMatrix(true, false)
-      srcObj.getWorldPosition(rayOrigin)
+      srcObj.getWorldPosition(out.origin)
       srcObj.getWorldQuaternion(rayQuat)
-      rayDir.set(0, 0, -1).applyQuaternion(rayQuat).normalize()
+      out.direction.set(0, 0, -1).applyQuaternion(rayQuat).normalize()
     }
-    return {
-      hand: activeHand,
-      origin: rayOrigin,
-      direction: rayDir,
-      active,
-    }
+    return out
+  }
+
+  function readPointerRay(): VRPointerRay {
+    return readHandRay(activeHand)
+  }
+
+  function setActiveHand(hand: Handedness) {
+    activeHand = hand
   }
 
   function updateVirtualGrabs(cfg: VRInputConfig) {
@@ -432,8 +554,10 @@ export function createVRInput(
       grab.stickActive = grab.throttleActive = false
       return
     }
-    const rGrip = Boolean(rightPad?.buttons[1]?.pressed || (rightPad?.buttons[1]?.value ?? 0) > 0.65)
-    const lGrip = Boolean(leftPad?.buttons[1]?.pressed || (leftPad?.buttons[1]?.value ?? 0) > 0.65)
+    const rGripBtn = rightStaleButtons & (1 << 1) ? undefined : rightPad?.buttons[1]
+    const lGripBtn = leftStaleButtons & (1 << 1) ? undefined : leftPad?.buttons[1]
+    const rGrip = Boolean(rGripBtn?.pressed || (rGripBtn?.value ?? 0) > 0.65)
+    const lGrip = Boolean(lGripBtn?.pressed || (lGripBtn?.value ?? 0) > 0.65)
 
     // Right hand -> PA-18 control stick grab (within 22 cm of the stick grip).
     const stick = cfg.aircraftRoot.getObjectByName('Stick')
@@ -442,7 +566,6 @@ export function createVRInput(
       rGripObj.updateWorldMatrix(true, false)
       rGripObj.getWorldPosition(tmpA)
       cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
-      // Stick grip top is ~0.62 m above the stick pivot along local +Y.
       stickAnchor.set(0, 0.58, 0).applyQuaternion(stick.quaternion).add(stick.position)
       if (!grabbingStick && rGrip && handLocal.distanceTo(stickAnchor) < 0.22) {
         grabbingStick = true
@@ -456,7 +579,6 @@ export function createVRInput(
         const dz = handLocal.z - stickGrabOrigin.z
         grab.stickActive = true
         grab.roll = clamp(dx / 0.14, -1, 1)
-        // Pulling back (+z in aircraft local) pitches nose up (+1).
         grab.pitch = clamp(dz / 0.14, -1, 1)
       } else {
         grab.stickActive = false
@@ -485,7 +607,6 @@ export function createVRInput(
         grabbingThrottle = false
       }
       if (grabbingThrottle) {
-        // Forward (-z) increases throttle; 16 cm travel covers idle -> full power.
         const delta = (throttleGrabOriginZ - handLocal.z) / 0.16
         grab.throttleActive = true
         grab.throttleTarget = clamp(throttleGrabStart + delta, 0, 1)
@@ -498,40 +619,68 @@ export function createVRInput(
     }
   }
 
+  function stepHandTrigger(
+    gp: XRControllerGamepad | undefined,
+    rearm: boolean,
+    prevDown: boolean,
+    out: { down: boolean; pressed: boolean; released: boolean; value: number },
+  ): { rearm: boolean; down: boolean } {
+    if (!gp) {
+      out.down = out.pressed = out.released = false
+      out.value = 0
+      return { rearm: false, down: false }
+    }
+    const btn = gp.buttons[0]
+    const rawVal = btn?.value ?? 0
+    const rawActive = Boolean(btn?.pressed || rawVal > 0.15)
+    if (rearm) {
+      out.down = out.pressed = out.released = false
+      out.value = 0
+      return { rearm: rawActive, down: false }
+    }
+    const down = Boolean(btn?.pressed || rawVal > 0.55)
+    out.down = down
+    out.pressed = down && !prevDown
+    out.released = !down && prevDown
+    out.value = rawVal
+    return { rearm: false, down }
+  }
+
   function update(session: XRSession | null, cfg: VRInputConfig): SyntheticPad | null {
-    readInputSources(session)
+    syncSources(session)
     recenterRequested = false
     pauseRequested = false
     snapTurnDelta = 0
     analogRudder = 0
 
-    // Let either hand become the active pointer when its trigger is pulled in menus/cockpit.
-    const rTrig = Boolean(rightPad?.buttons[0]?.pressed || (rightPad?.buttons[0]?.value ?? 0) > 0.55)
-    const lTrig = Boolean(leftPad?.buttons[0]?.pressed || (leftPad?.buttons[0]?.value ?? 0) > 0.55)
-    const prevHand = activeHand
+    // Release any stale-on-connect button bit once the physical button returns to neutral.
+    leftStaleButtons &= rawButtonMask(leftPad)
+    rightStaleButtons &= rawButtonMask(rightPad)
+
+    // Independent per-hand triggers with neutral rearm on connect/reconnect.
+    const lRes = stepHandTrigger(leftPad, leftRearmTrigger, prevLeftTrig, leftTrigger)
+    leftRearmTrigger = lRes.rearm
+    prevLeftTrig = lRes.down
+
+    const rRes = stepHandTrigger(rightPad, rightRearmTrigger, prevRightTrig, rightTrigger)
+    rightRearmTrigger = rRes.rearm
+    prevRightTrig = rRes.down
+
+    // Keep activeHand pointed at whichever hand is in use (or the only connected hand).
     if (cfg.modal || cfg.mode === 'home') {
-      if (rTrig && !prevRightTrig && rightPad) activeHand = 'right'
-      else if (lTrig && !prevLeftTrig && leftPad) activeHand = 'left'
+      if (rightTrigger.pressed && rightPad) activeHand = 'right'
+      else if (leftTrigger.pressed && leftPad) activeHand = 'left'
       else if (activeHand === 'right' && !rightPad && leftPad) activeHand = 'left'
       else if (activeHand === 'left' && !leftPad && rightPad) activeHand = 'right'
-    } else {
-      activeHand = rightPad ? 'right' : leftPad ? 'left' : activeHand
-    }
-    if (activeHand !== prevHand && (prevHand === 'right' ? prevRightTrig : prevLeftTrig)) {
-      callbacks.onPointerCancel?.()
+    } else if (activeHand === 'right' && !rightPad && leftPad) {
+      activeHand = 'left'
+    } else if (activeHand === 'left' && !leftPad && rightPad) {
+      activeHand = 'right'
     }
 
-    const activePad = activeHand === 'right' ? rightPad : leftPad
-    const activeTrig = activeHand === 'right' ? rTrig : lTrig
-    const prevActiveTrig = activeHand === 'right' ? prevRightTrig : prevLeftTrig
-    triggerDown = Boolean(activePad && activeTrig)
-    triggerPressed = Boolean(activePad && activeTrig && !prevActiveTrig)
-    triggerReleased = Boolean(activePad && !activeTrig && prevActiveTrig)
-    prevRightTrig = Boolean(rightPad && rTrig)
-    prevLeftTrig = Boolean(leftPad && lTrig)
-
-    // Right thumbstick click: short tap (<0.38s) toggles Pause/Menu; hold (>=0.42s) recenters VR view.
-    const rStickClick = Boolean(rightPad?.buttons[3]?.pressed)
+    // Right thumbstick click (masked if stale on connect): short tap pauses, hold recenters.
+    const rStickBtn = rightStaleButtons & (1 << 3) ? undefined : rightPad?.buttons[3]
+    const rStickClick = Boolean(rStickBtn?.pressed)
     if (rStickClick) {
       rightStickHeldSec += cfg.dt
       if (rightStickHeldSec >= 0.42 && !rightStickRecentered) {
@@ -549,12 +698,12 @@ export function createVRInput(
     }
 
     // Comfort snap-turn on foot (30 deg per flick) or analog rudder in flight.
-    const ra = rightPad?.axes ?? []
-    const rx = ra.length >= 4 ? (ra[2] ?? 0) : (ra[0] ?? 0)
+    const ra = rightPad?.axes
+    const rx = ra ? (ra.length >= 4 ? (ra[2] ?? 0) : (ra[0] ?? 0)) : 0
     if (cfg.mode === 'walk' && !cfg.modal && cfg.turnMode === 'Snap') {
       if (Math.abs(rx) > 0.65) {
         if (snapArmed) {
-          snapTurnDelta = Math.sign(rx) * (Math.PI / 6) // 30 degrees
+          snapTurnDelta = Math.sign(rx) * (Math.PI / 6)
           snapArmed = false
           pulse('right', 0.16, 18)
         }
@@ -571,21 +720,25 @@ export function createVRInput(
 
     updateVirtualGrabs(cfg)
 
-    return synthesizeStandardPad(
-      leftPad,
-      rightPad,
-      {
-        mode: cfg.mode,
-        modal: cfg.modal,
-        cockpit: cfg.cockpit,
-        suppressTriggers: cfg.uiHover || cfg.cockpitHover,
-        suppressLeftGrip: grab.throttleActive,
-        suppressRightGrip: grab.stickActive,
-        suppressRightStickY: cfg.uiHover,
-        smoothTurn: cfg.turnMode === 'Smooth',
-      },
-      (strong, weak, duration) => pulse('both', Math.max(strong, weak * 0.7), duration),
+    if (!leftPad && !rightPad) return null
+    const suppressLeftTrigger = Boolean(
+      cfg.uiHover || cfg.suppressLeftTrigger || (cfg.cockpitHover && activeHand === 'left'),
     )
+    const suppressRightTrigger = Boolean(
+      cfg.uiHover || cfg.suppressRightTrigger || (cfg.cockpitHover && activeHand === 'right'),
+    )
+    writeStandardPad(padButtons, padAxes, leftPad, rightPad, leftStaleButtons, rightStaleButtons, {
+      mode: cfg.mode,
+      modal: cfg.modal,
+      cockpit: cfg.cockpit,
+      suppressLeftTrigger,
+      suppressRightTrigger,
+      suppressLeftGrip: grab.throttleActive,
+      suppressRightGrip: grab.stickActive,
+      suppressRightStickY: cfg.uiHover,
+      smoothTurn: cfg.turnMode === 'Smooth',
+    })
+    return reusablePad
   }
 
   /** Position the subtle laser beam and hand markers in rig-local space. */
@@ -594,14 +747,16 @@ export function createVRInput(
     beamLength: number
     showMarkers: boolean
     layer: number
+    hand?: Handedness
   }) {
     beam.layers.set(opts.layer)
     tip.layers.set(opts.layer)
     leftMarker.layers.set(opts.layer)
     rightMarker.layers.set(opts.layer)
 
-    const src = slotObj(activeHand === 'right' ? rightSlot : leftSlot)
-    beam.visible = opts.showBeam && Boolean(src && (activeHand === 'right' ? rightPad : leftPad))
+    const beamHand = opts.hand ?? activeHand
+    const src = slotObj(beamHand === 'right' ? rightSlot : leftSlot)
+    beam.visible = opts.showBeam && Boolean(src && (beamHand === 'right' ? rightPad : leftPad))
     tip.visible = beam.visible
     if (beam.visible && src) {
       const len = clamp(opts.beamLength, 0.08, 4.0)
@@ -630,12 +785,22 @@ export function createVRInput(
       slotSources[1] = null
       leftSlot = -1
       rightSlot = -1
+      leftSource = null
+      rightSource = null
     }
     leftPad = undefined
     rightPad = undefined
+    leftStaleButtons = 0
+    rightStaleButtons = 0
+    leftRearmTrigger = false
+    rightRearmTrigger = false
     activeHand = 'right'
     prevRightTrig = false
     prevLeftTrig = false
+    leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
+    leftTrigger.value = 0
+    rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
+    rightTrigger.value = 0
     rightStickHeldSec = 0
     rightStickRecentered = false
     snapArmed = true
@@ -650,14 +815,11 @@ export function createVRInput(
     pauseRequested = false
     snapTurnDelta = 0
     analogRudder = 0
-    triggerDown = false
-    triggerPressed = false
-    triggerReleased = false
     hideVisuals()
   }
 
   function dispose() {
-    reset()
+    reset(true)
     for (const { obj, onConnect, onDisconnect } of slotListeners) {
       obj.removeEventListener('connected' as never, onConnect as never)
       obj.removeEventListener('disconnected' as never, onDisconnect as never)
@@ -673,8 +835,11 @@ export function createVRInput(
   }
 
   return {
+    syncSources,
     update,
+    readHandRay,
     readPointerRay,
+    setActiveHand,
     poseVisuals,
     hideVisuals,
     reset,
@@ -695,14 +860,20 @@ export function createVRInput(
     get analogRudder() {
       return analogRudder
     },
+    get leftTrigger(): Readonly<VRTriggerState> {
+      return leftTrigger
+    },
+    get rightTrigger(): Readonly<VRTriggerState> {
+      return rightTrigger
+    },
     get triggerDown() {
-      return triggerDown
+      return activeHand === 'right' ? rightTrigger.down : leftTrigger.down
     },
     get triggerPressed() {
-      return triggerPressed
+      return activeHand === 'right' ? rightTrigger.pressed : leftTrigger.pressed
     },
     get triggerReleased() {
-      return triggerReleased
+      return activeHand === 'right' ? rightTrigger.released : leftTrigger.released
     },
     get activeHand() {
       return activeHand

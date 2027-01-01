@@ -28,6 +28,7 @@ export type XRRenderContext = {
   readonly camera: T.PerspectiveCamera
   readonly overlay?: T.Object3D
   readonly reflectionCadence?: number
+  readonly shadowStride?: number
 }
 
 export type QualitySettings = {
@@ -166,6 +167,7 @@ export function createPipeline(
   const lastNearQuat = new T.Quaternion()
   let lastNearAirborne: boolean | undefined, nearShadowAge = 0
   let xrReflectionAge = Infinity
+  let xrFrameCount = 0
   function moveToCabin(o: T.Object3D) {
     masks.push(o.layers.mask)
     nodes.push(o)
@@ -248,6 +250,8 @@ export function createPipeline(
     const strength = cockpit ? 1 - smooth(48, 80, height) : 1
     const shadow = sun.shadow
     shadow.intensity = strength
+    const xrStride = presenting ? Math.max(1, Math.round(xr!.shadowStride ?? 2)) : 1
+    const xrSlot = presenting ? xrFrameCount++ % xrStride : 0
     const worldShadowPeriod = presenting ? 8 : 4
     const nearShadowPeriod = presenting ? 5 : 3
     const worldDirty =
@@ -258,7 +262,10 @@ export function createPipeline(
       Math.abs(lastWorldQuat.dot(aircraft.quaternion)) < 0.999998 ||
       Math.abs(lastWorldStrength - strength) > 0.01 ||
       worldShadowAge >= worldShadowPeriod
-    const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty)
+    // In XR, stagger world and cockpit shadow updates across alternating frames so
+    // a single stereo frame never pays for both shadow maps plus reflections at once.
+    const worldSlotReady = !presenting || !shadow.map || xrSlot === 0
+    const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty && worldSlotReady)
     shadow.autoUpdate = updateWorldShadow
     const hands = !cockpit && foreground?.visible
     const lightMask = sun.layers.mask
@@ -322,11 +329,16 @@ export function createPipeline(
           lastNearDir.dot(direction) < 0.9999995 ||
           Math.abs(lastNearQuat.dot(aircraft.quaternion)) < 0.9999995 ||
           nearShadowAge >= nearShadowPeriod
-        nearSun.shadow.autoUpdate = nearDirty
+        const nearSlotReady = !presenting || !nearSun.shadow.map || xrStride === 1 || xrSlot === 1
+        nearSun.shadow.autoUpdate = nearDirty && nearSlotReady
       }
       clouds?.volumetric.renderShadow(renderer, camera)
-      const reflectionCadence = presenting ? (xr!.reflectionCadence ?? 8) : 1
-      if (prepareReflection && (!presenting || xrReflectionAge >= reflectionCadence)) {
+      const reflectionCadence = presenting ? (xr!.reflectionCadence ?? 16) : 1
+      const allowXrReflection =
+        !presenting ||
+        xrReflectionAge === Infinity ||
+        (xrReflectionAge >= reflectionCadence && !updateWorldShadow && !(cockpit && nearSun.shadow.autoUpdate))
+      if (prepareReflection && allowXrReflection) {
         onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
         if (update) scene.updateMatrixWorld()

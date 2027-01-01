@@ -6,11 +6,13 @@ import { cabinLayer } from '../render/shadows'
 import {
   chooseTargetFrameRate,
   createVRInput,
+  createVRPacer,
   createVRSession,
   createVRUI,
   extractYaw,
   isStandaloneVR,
   synthesizeStandardPad,
+  VR_PAD_INDEX,
   vrProfile,
 } from './index'
 
@@ -57,10 +59,29 @@ describe('Quest 3 VR profile and detection', () => {
     const p = vrProfile(true, 0.85)
     expect(p.foveation).toBe(1)
     expect(p.framebufferScale).toBe(0.85)
-    expect(p.targetFrameRate).toBe(72)
+    expect(p.targetFrameRate).toBe(90)
     expect(p.cloudBudget).toBeLessThan(0.5)
-    expect(chooseTargetFrameRate(new Float32Array([72, 80, 90, 120]), 72)).toBe(72)
-    expect(chooseTargetFrameRate(new Float32Array([90, 120]), 72)).toBe(90)
+    expect(chooseTargetFrameRate(new Float32Array([72, 80, 90, 120]), Infinity)).toBe(120)
+    expect(chooseTargetFrameRate(new Float32Array([72, 80, 90, 120]), 90)).toBe(90)
+    expect(chooseTargetFrameRate(new Float32Array([72, 80]), 90)).toBe(80)
+  })
+
+  it('demotes and promotes adaptive VR pacing tiers smoothly under sustained load/headroom', () => {
+    const pacer = createVRPacer(true, 90)
+    const startIndex = pacer.tierIndex
+    expect(pacer.tier.foveation).toBe(1)
+    // Sustained over-budget frames (15ms > 11.1ms * 1.12) demote after cooldown + 12 frames.
+    let demoted = null
+    for (let i = 0; i < 60; i++) demoted = pacer.observe(15, 9) ?? demoted
+    expect(demoted).not.toBeNull()
+    expect(pacer.tierIndex).toBe(startIndex + 1)
+    expect(pacer.tier.cloudBudget).toBeLessThan(0.35)
+    expect(pacer.tier.shadowStride).toBeGreaterThanOrEqual(3)
+    // Sustained clean frames (10.5ms, 3.5ms CPU) promote back up without oscillating early.
+    let promoted = null
+    for (let i = 0; i < 260; i++) promoted = pacer.observe(10.5, 3.5) ?? promoted
+    expect(promoted).not.toBeNull()
+    expect(pacer.tierIndex).toBe(startIndex)
   })
 })
 
@@ -342,6 +363,316 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     vrInput.dispose()
   })
 
+  it('cancels VR-owned synthetic A and L-stick holds on exit or hand disconnect without tapping, while preserving real Xbox, mouse, keyboard, and normal tap/hold', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    c0.position.set(0, 0.6, -0.1)
+    c1.position.set(0, 0.6, -0.1)
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const controls = new CockpitControls()
+    const magsPart = new T.Group()
+    magsPart.position.set(0, 0.6, -0.5)
+    magsPart.updateMatrixWorld(true)
+    controls.bind('mags', magsPart, [0, 0, 0], 0.03)
+
+    const xbox = new Xbox()
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig, {
+      onCancelHold: (source) => {
+        if (source === 'vr') controls.release('vr', true)
+        else if (xbox.deviceIndex === VR_PAD_INDEX) controls.release(source, true)
+      },
+    })
+
+    const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const leftSrc = { handedness: 'left', gamepad: leftPad } as unknown as XRInputSource
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    const sessionState = { inputSources: [leftSrc, rightSrc] }
+    const session = sessionState as unknown as XRSession
+    c0.dispatchEvent({ type: 'connected', data: leftSrc } as never)
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+
+    const cfg = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      aircraftRoot: new T.Group(),
+      currentThrottle: 0,
+      dt: 1 / 72,
+    }
+
+    const stepVR = () => {
+      const p = vrInput.update(session, cfg)
+      xbox.read(p ? [p] : [])
+      controls.update(true, xbox, cfg.dt)
+    }
+
+    // Highlight ignition.
+    vrInput.syncSources(session)
+    const r = vrInput.readHandRay('right')
+    controls.lookRay(r.origin, r.direction)
+    expect(controls.target).toBe('mags')
+
+    // Case A: Hold synthetic A for 5 frames then disconnect right hand (left stays connected).
+    rightPad.buttons[4] = mkBtn(true, 1)
+    for (let i = 0; i < 5; i++) stepVR()
+    expect(controls.heldContact?.key).toBe('mags')
+    expect(controls.state.mags).toBe('BOTH')
+    sessionState.inputSources = [leftSrc]
+    c1.dispatchEvent({ type: 'disconnected', data: rightSrc } as never)
+    stepVR()
+    expect(controls.state.mags).toBe('BOTH') // Must NOT tap BOTH -> OFF!
+    expect(controls.heldContact).toBeUndefined()
+
+    // Case B: Hold synthetic L-stick click for 5 frames then exit VR.
+    leftPad.buttons[3] = mkBtn(true, 1)
+    for (let i = 0; i < 5; i++) stepVR()
+    expect(controls.heldContact?.key).toBe('mags')
+    if (xbox.deviceIndex === VR_PAD_INDEX) {
+      controls.release('a', true)
+      controls.release('stick', true)
+    }
+    vrInput.reset(true)
+    xbox.read([])
+    controls.update(true, xbox, 1 / 60)
+    expect(controls.state.mags).toBe('BOTH') // Must NOT tap BOTH -> OFF on exit!
+
+    // Case C: Real physical Xbox controller (index 0) hold is preserved across VR exit/disconnect.
+    const realXboxButtons = Array.from({ length: 16 }, () => mkBtn(false, 0))
+    const realXbox = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: realXboxButtons } as unknown as Gamepad
+    // Connect real Xbox neutral first (Xbox itself requires neutral rearm after a drop), then press A.
+    xbox.read([realXbox])
+    controls.update(true, xbox, 1 / 60)
+    controls.lookRay(r.origin, r.direction)
+    realXboxButtons[button.a] = mkBtn(true, 1)
+    xbox.read([realXbox])
+    controls.update(true, xbox, 1 / 60)
+    expect(xbox.deviceIndex).toBe(0)
+    expect(controls.heldContact?.key).toBe('mags')
+    // VR disconnect/exit check must NOT cancel real Xbox hold.
+    if (xbox.deviceIndex === VR_PAD_INDEX) controls.release('a', true)
+    expect(controls.heldContact?.key).toBe('mags')
+    // Normal release on real Xbox still taps BOTH -> OFF.
+    realXboxButtons[button.a] = mkBtn(false, 0)
+    xbox.read([realXbox])
+    controls.update(true, xbox, 1 / 60)
+    expect(controls.state.mags).toBe('OFF')
+
+    // Desktop keyboard hold is also preserved across VR cancel checks.
+    controls.state.mags = 'BOTH'
+    controls.lookRay(r.origin, r.direction)
+    expect(controls.press('key')).toBe(true)
+    controls.release('vr', true)
+    controls.release('a', true)
+    controls.release('stick', true)
+    expect(controls.heldContact?.key).toBe('mags')
+    controls.release('key')
+    expect(controls.state.mags).toBe('OFF')
+
+    // Case D: Normal VR synthetic A tap and long press still work when hand stays connected.
+    controls.state.mags = 'BOTH'
+    rightPad.buttons[4] = mkBtn(false, 0)
+    leftPad.buttons[3] = mkBtn(false, 0)
+    const rightSrc2 = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    sessionState.inputSources = [rightSrc2]
+    c1.dispatchEvent({ type: 'connected', data: rightSrc2 } as never)
+    xbox.read([])
+    stepVR()
+    // Tap A -> BOTH -> OFF.
+    rightPad.buttons[4] = mkBtn(true, 1)
+    stepVR()
+    rightPad.buttons[4] = mkBtn(false, 0)
+    stepVR()
+    expect(controls.state.mags).toBe('OFF')
+    // Long press A -> START, then spring back to BOTH on release.
+    controls.state.mags = 'BOTH'
+    rightPad.buttons[4] = mkBtn(true, 1)
+    for (let i = 0; i < 30; i++) stepVR()
+    expect(controls.state.mags).toBe('START')
+    rightPad.buttons[4] = mkBtn(false, 0)
+    stepVR()
+    expect(controls.state.mags).toBe('BOTH')
+
+    vrInput.dispose()
+  })
+
+  it('acts on left hand cockpit target without driving throttle when right hand is in free space, and preserves free-space throttle', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    c0.position.set(-0.25, 0.6, -0.1) // left points straight at master (-0.25, 0.6, -0.6)
+    c1.position.set(0.8, 0.6, -0.1) // right points into empty space
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const controls = new CockpitControls()
+    const masterPart = new T.Group()
+    masterPart.position.set(-0.25, 0.6, -0.6)
+    masterPart.updateMatrixWorld(true)
+    controls.bind('master', masterPart, [0, 0, 0], 0.03)
+
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig)
+    const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(false, 0), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(false, 0), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const leftSrc = { handedness: 'left', gamepad: leftPad } as unknown as XRInputSource
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    const session = { inputSources: [leftSrc, rightSrc] } as unknown as XRSession
+    c0.dispatchEvent({ type: 'connected', data: leftSrc } as never)
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+
+    const xbox = new Xbox()
+    const cfgBase = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      aircraftRoot: new T.Group(),
+      currentThrottle: 0.5,
+      dt: 1 / 72,
+    }
+
+    // Pull left trigger while left ray is on master and right ray is in empty space.
+    leftPad.buttons[0] = mkBtn(true, 1)
+    vrInput.syncSources(session)
+    const lRay = vrInput.readHandRay('left')
+    const rRay = vrInput.readHandRay('right')
+    const lHit = controls.pickRay(lRay.origin, lRay.direction)
+    const rHit = controls.pickRay(rRay.origin, rRay.direction)
+    expect(lHit?.key).toBe('master')
+    expect(rHit).toBeUndefined()
+
+    const pad = vrInput.update(session, {
+      ...cfgBase,
+      suppressLeftTrigger: Boolean(lHit),
+      suppressRightTrigger: Boolean(rHit),
+    })!
+    xbox.read([pad])
+    // Left trigger must NOT drive throttle (-1); it interacts with master instead.
+    expect(xbox.throttle).toBe(0)
+    expect(vrInput.leftTrigger.pressed).toBe(true)
+    controls.lookRay(lRay.origin, lRay.direction)
+    expect(controls.press('vr')).toBe(true)
+    leftPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, { ...cfgBase, suppressLeftTrigger: true, suppressRightTrigger: false })
+    expect(vrInput.leftTrigger.released).toBe(true)
+    controls.release('vr', false)
+    expect(controls.state.master).toBe(false)
+
+    // Move left ray into empty space -> left trigger now drives free-space throttle down (-1).
+    c0.position.set(-0.9, 0.6, -0.1)
+    rig.updateMatrixWorld(true)
+    leftPad.buttons[0] = mkBtn(true, 1)
+    vrInput.syncSources(session)
+    const lHitEmpty = controls.pickRay(vrInput.readHandRay('left').origin, vrInput.readHandRay('left').direction)
+    expect(lHitEmpty).toBeUndefined()
+    const freePad = vrInput.update(session, {
+      ...cfgBase,
+      suppressLeftTrigger: false,
+      suppressRightTrigger: false,
+    })!
+    xbox.read([freePad])
+    expect(xbox.throttle).toBeCloseTo(-1, 3)
+
+    vrInput.dispose()
+  })
+
+  it('requires neutral rearm when right reconnects already pressed over ignition while left highlights master', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    c0.position.set(-0.25, 0.6, -0.1) // left aims at master
+    c1.position.set(0.25, 0.6, -0.1) // right aims at mags (ignition)
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const controls = new CockpitControls()
+    const masterPart = new T.Group()
+    masterPart.position.set(-0.25, 0.6, -0.6)
+    masterPart.updateMatrixWorld(true)
+    const magsPart = new T.Group()
+    magsPart.position.set(0.25, 0.6, -0.6)
+    magsPart.updateMatrixWorld(true)
+    controls.bind('master', masterPart, [0, 0, 0], 0.03)
+    controls.bind('mags', magsPart, [0, 0, 0], 0.03)
+
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig)
+    const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(false, 0), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const leftSrc = { handedness: 'left', gamepad: leftPad } as unknown as XRInputSource
+    const sessionState = { inputSources: [leftSrc] }
+    const session = sessionState as unknown as XRSession
+    c0.dispatchEvent({ type: 'connected', data: leftSrc } as never)
+
+    const cfg = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      suppressLeftTrigger: true,
+      suppressRightTrigger: true,
+      aircraftRoot: new T.Group(),
+      currentThrottle: 0,
+      dt: 1 / 72,
+    }
+
+    // Left highlights master.
+    vrInput.update(session, cfg)
+    const lRay = vrInput.readHandRay('left')
+    controls.lookRay(lRay.origin, lRay.direction)
+    expect(controls.target).toBe('master')
+
+    // Right reconnects ALREADY PRESSED (trigger down) over ignition.
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(true, 1), mkBtn(), mkBtn(), mkBtn(), mkBtn(true, 1), mkBtn()] }
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    sessionState.inputSources = [leftSrc, rightSrc]
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+
+    // Frame 1 with right still held down: masked by neutral rearm (no surprise press, master untouched).
+    const pad1 = vrInput.update(session, cfg)!
+    expect(vrInput.rightTrigger.pressed).toBe(false)
+    expect(vrInput.rightTrigger.down).toBe(false)
+    expect(pad1.buttons[button.a].pressed).toBe(false)
+    expect(controls.state.master).toBe(true)
+    expect(controls.state.mags).toBe('BOTH')
+
+    // Frame 2: right releases to neutral -> still no release/tap on master or ignition!
+    rightPad.buttons[0] = mkBtn(false, 0)
+    rightPad.buttons[4] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.released).toBe(false)
+    expect(controls.state.master).toBe(true)
+    expect(controls.state.mags).toBe('BOTH')
+
+    // Frame 3: right deliberately presses after rearm -> acts on right's current target ('mags'), never 'master'.
+    rightPad.buttons[0] = mkBtn(true, 1)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.pressed).toBe(true)
+    const rRay = vrInput.readHandRay('right')
+    controls.lookRay(rRay.origin, rRay.direction)
+    expect(controls.target).toBe('mags')
+    expect(controls.press('vr')).toBe(true)
+    rightPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.released).toBe(true)
+    controls.release('vr', false)
+    expect(controls.state.mags).toBe('OFF')
+    expect(controls.state.master).toBe(true)
+
+    vrInput.dispose()
+  })
+
   it('clears VR ignition hold and stale trigger/stick state on exit and untouched reentry while preserving desktop controls', () => {
     const rig = new T.Group()
     const c0 = new T.Group()
@@ -367,7 +698,7 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     })
     const rightPad = {
       axes: [0, 0, 0, 0],
-      buttons: [mkBtn(true, 1), mkBtn(), mkBtn(), mkBtn(true, 1), mkBtn(), mkBtn()],
+      buttons: [mkBtn(false, 0), mkBtn(), mkBtn(), mkBtn(false, 0), mkBtn(), mkBtn()],
     }
     const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
     const session = { inputSources: [rightSrc] } as unknown as XRSession
@@ -385,8 +716,12 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
       dt: 0.2,
     }
 
-    // Hold right trigger + right stick click (< 0.38s) on ignition until START engages.
+    // Connect neutral, then press and hold right trigger + right stick click (< 0.38s) on ignition until START engages.
     vrInput.update(session, cfg)
+    rightPad.buttons[0] = mkBtn(true, 1)
+    rightPad.buttons[3] = mkBtn(true, 1)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.pressed).toBe(true)
     const ray = vrInput.readPointerRay()
     controls.lookRay(ray.origin, ray.direction)
     expect(controls.press('vr')).toBe(true)

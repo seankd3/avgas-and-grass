@@ -1,4 +1,4 @@
-import { noise, smooth } from './land'
+import { noise, smooth } from './noise'
 import harbors from './places/harbors.json'
 import survey from './survey.json'
 import { towns } from './worldsim'

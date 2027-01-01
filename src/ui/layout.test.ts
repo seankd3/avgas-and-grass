@@ -72,9 +72,12 @@ describe.each(screens)('menus on %s', (_, s) => {
     const padding = 2 * px(rule('article', 'padding', book).split(' ')[1], s) + 2
     const row = size(rule('#options button', 'font', book)), detail = size(rule('#detail', 'font', book)), heading = size(rule('h2', 'font', book))
     const said = pages()
-    // The front page, four lists, a page for each of 86 actions less the four that read the same
-    // flying and on foot, and four swaps.
-    expect(said.size).toBe(91)
+    // One prompt per distinct action and binding, plus the front page, four lists and four swaps.
+    const prompts = new Set<string>()
+    for (const [device, lists] of Object.entries(rows))
+      for (const list of Object.values(lists))
+        for (const [slot, action] of list) prompts.add([device, slot, action].join(':'))
+    expect(said.size).toBe(1 + 4 + prompts.size + 4)
     const dialogs = [...main.matchAll(/^\s+\['([^'\\]+)', (?:help|resume|home|openSettings|startWalk|workOrders|\(\) =>)/gm)].map((m) => m[1])
     expect(dialogs).toContain('Settings')
     for (const [width, lists] of [

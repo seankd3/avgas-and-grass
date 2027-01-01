@@ -525,8 +525,8 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
     for (const x of [1.44, 2.57, 3.75, 4.43]) {
       const { y, z } = section(x, 0.634, -1)
       knob(body, m.yellow, [s * x, y + 0.009, z], [s * x, y - 0.004, z], 0.078, 0.076, 0.0035, 0.0007)
-      // Its bare back, seen through a tear.
-      mesh(body, new T.CircleGeometry(0.077, 12).rotateX(-Math.PI / 2), m.metal, s * x, y + 0.0095, z)
+      // Its back is lined, as a tear shows.
+      mesh(body, new T.CircleGeometry(0.077, 12).rotateX(-Math.PI / 2), m.fabric, s * x, y + 0.0095, z)
       for (const dx of [-0.052, 0.052])
         rod(body, m.metal, [s * x + dx, y - 0.004, z], [s * x + dx, y - 0.0065, z], 0.005, 0.004, 12)
     }

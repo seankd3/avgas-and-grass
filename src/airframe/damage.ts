@@ -292,8 +292,8 @@ export function damageView(root: T.Group, body: T.Group, m: Finishes) {
   const snaps = 0.12, wreck = new T.Group()
   wreck.name = 'Damage: broken'
   root.add(wreck)
-  const broken = m.metal ? [-1, 1].flatMap((side) => [[5, 11], [12, 15]].map(([first, last]) => {
-    const g = bones(side, first, last), mesh = drawn(wreck, g, m.metal)
+  const broken = m.stitch ? [-1, 1].flatMap((side) => [[5, 11], [12, 15]].map(([first, last]) => {
+    const g = bones(side, first, last), mesh = drawn(wreck, g, m.stitch)
     g.computeBoundingBox()
     return { mesh, side, worst: 0, box: g.boundingBox!.clone(), position: Float32Array.from(g.getAttribute('position').array), normal: Float32Array.from(g.getAttribute('normal').array) }
   })) : []

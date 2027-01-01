@@ -55,9 +55,8 @@ export const mirrored = <M extends T.MeshStandardMaterial>(paint: M, solid = tru
             vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*mat3(wxMudFrame);
             // The middle line is arched: it falls away to the trailing edge and round the nose.
             float aft=clamp((at.z- ${leadingZ.toFixed(3)})/${chord.toFixed(3)},0.,1.), arch=(.032-.13*(aft-.33)*(aft-.33))*smoothstep(0.,.06,aft)-.0282;
-            // What stands between the skins is shut in too, all but the tops of the ribs.
-            float inside=${(0.155 * chord).toFixed(3)}*sqrt(aft)*(1.-aft), under=at.y-${wingMid}-${dihedral.toFixed(4)}*abs(at.x)-${chord.toFixed(3)}*arch;
-            wxOpen=1.-.94*smoothstep(-.4,-.15,under)*smoothstep(.6*inside+.004,.35*inside-.004,under)*smoothstep(.43,.5,abs(at.x))*step(${leadingZ.toFixed(3)},at.z)*step(at.z,${(leadingZ + chord).toFixed(3)});
+            float under=at.y-${wingMid}-${dihedral.toFixed(4)}*abs(at.x)-${chord.toFixed(3)}*arch;
+            wxOpen=1.-.94*smoothstep(-.4,-.15,under)*smoothstep(.015,-.01,under)*smoothstep(.43,.5,abs(at.x))*step(${leadingZ.toFixed(3)},at.z)*step(at.z,${(leadingZ + chord).toFixed(3)});
           }` : ''}
           iblIrradiance+=PI*wxAround(inverseTransformDirection(geometryNormal,viewMatrix),1.);
           radiance+=wxMirrored(inverseTransformDirection(reflect(-geometryViewDir,geometryNormal),viewMatrix),material.roughness);

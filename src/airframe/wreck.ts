@@ -163,8 +163,8 @@ export const wrecked = <M extends T.MeshStandardMaterial>(paint: M, cloth: boole
 /** The ribs stand under the wing's tapes, this far apart. */
 const ribs = { first: 0.397, pitch: 0.31 }
 /**
- * What stands inside a wing between two ribs, counted out from the root: pressed aluminium ribs laced to
- * the cloth, and the two spars. Built whole, to be bent with the skin round it.
+ * What stands inside a wing between two ribs, counted out from the root: spruce ribs laced to the
+ * cloth, and the two spars. Built whole, to be bent with the skin round it.
  */
 export function bones(side: number, first: number, last: number) {
   const position: number[] = [], normal: number[] = [], uv: number[] = []

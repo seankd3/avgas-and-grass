@@ -96,6 +96,12 @@ export function placesFrom(strips: readonly StripLike[]): Place[] {
   })
 }
 
+// The wind vector points downwind. Positive crosswind blows from the pilot's left.
+export function runwayWind(heading: number, wx: number, wz: number) {
+  const c = Math.cos(heading), s = Math.sin(heading)
+  return { head: wz * c - wx * s, cross: wx * c + wz * s }
+}
+
 // Distance from a point to the strip's rectangle, zero on the strip itself.
 export function stripDistance(p: Place, x: number, z: number) {
   const dx = x - p.x,

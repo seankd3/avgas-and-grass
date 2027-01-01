@@ -1,7 +1,7 @@
 // Weight and balance for N72AK, a PA-18-150 Super Cub on 29" tundra tires.
 // Arms are metres aft of the wing leading edge datum, like the type certificate's inches.
 import type { Ground } from './ground'
-import type { Place, Surface } from './places'
+import { runwayWind, type Place, type Surface } from './places'
 import { tires } from '../sim/gear'
 import { compile } from '../sim/parts/compile'
 import { glide } from '../sim/skis'
@@ -195,7 +195,7 @@ export function maxTakeoffKg(stripM: number, c: Conditions, kit: Equipment) {
 export function departure(strip: Place, heading: number, grossKg: number, kit: Equipment,
   air: { wx: number; wz: number; temperatureC: number; wetness: number; engine: number; going?: Going; skis?: boolean }) {
   const direction = Math.cos(heading - strip.heading) >= 0 ? 1 : -1
-  const headwindMs = direction * (air.wz * Math.cos(strip.heading) - air.wx * Math.sin(strip.heading))
+  const headwindMs = direction * runwayWind(strip.heading, air.wx, air.wz).head
   const roll = takeoffRoll(grossKg, { ...air, surface: strip.surface, elevationM: strip.y, headwindMs }, kit)
   return { roll: Math.ceil(roll), length: strip.length, surface: strip.surface, wet: air.wetness > 0.1, snowy: Math.max(air.going?.fresh ?? 0, air.going?.old ?? 0) > 0.02 }
 }

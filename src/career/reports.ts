@@ -1,7 +1,7 @@
 import type { Observe } from '../weather/fronts'
 import { clockText } from './clock'
 import { advice, phrase, type Ground } from './ground'
-import type { Place } from './places'
+import { runwayWind, type Place } from './places'
 
 export interface Weather {
   windKt?: number
@@ -12,6 +12,24 @@ export interface Weather {
 }
 
 const finite = (v: number | undefined, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+
+// Use a heading, not a runway number. These strips can be unmarked and the
+// wind alone cannot tell us whether terrain clears an approach from that end.
+function stripWind(place: Place, wx: number, wz: number, nextX: number, nextZ: number) {
+  if (place.length <= 0 || place.surface === 'water' || !Number.isFinite(place.heading)) return ''
+  const { head, cross } = runwayWind(place.heading, wx, wz)
+  const knots = (v: number) => Math.round(v * 1.944)
+  const along = knots(Math.abs(head)), across = knots(Math.abs(cross))
+  if (!along && !across) return ''
+  if (!along) return ` Crosswind ${across} kt either way.`
+  const sign = head < 0 ? -1 : 1
+  const heading = (Math.round(place.heading * 180 / Math.PI) + (sign < 0 ? 180 : 0) + 360) % 360 || 360
+  const side = sign * cross > 0 ? 'left' : 'right'
+  const change = knots(-sign * runwayWind(place.heading, nextX, nextZ).head)
+  return ` Now on ${String(heading).padStart(3, '0')}°, ${along} kt headwind` +
+    (across ? `, ${across} kt crosswind from the ${side}.` : '.') +
+    (change > 0 ? ` In an hour, ${change} kt tailwind on that heading.` : '')
+}
 
 export function weatherReport(place: Place, minutes: number, observe: Observe) {
   const w = observe(place, minutes), next = observe(place, minutes + 60)
@@ -28,7 +46,8 @@ export function weatherReport(place: Place, minutes: number, observe: Observe) {
     (wind < 1 ? 'Wind calm. ' : `Wind ${dir * 10}° at ${wind} kt. `) +
     `Visibility ${visibility(w.visibilityM)} m. Ceiling ${Math.round(Math.max(0, finite(w.ceilingM, 3000)) * 3.281)} ft. ` +
     `${precip}. ${temp} °C. Altimeter ${finite(w.altimeterInHg, 29.92).toFixed(2)} inHg. ` +
-    `In one hour, ${trend} with ${visibility(next.visibilityM)} m visibility.`
+    `In one hour, ${trend} with ${visibility(next.visibilityM)} m visibility.` +
+    stripWind(place, wx, wz, next.windX, next.windZ)
   )
 }
 

@@ -34,7 +34,7 @@ Fuel, nightly hangar rent, overdraft interest, repairs and inspections are opera
 
 ## Weather decisions
 
-In the cockpit with bus power, select a strip or Needle Pass with **N** on the GPS. Press **J** for a text report. The report gives local time, wind from in degrees and knots, visibility in meters, ceiling above the field in feet, precipitation, temperature, altimeter setting and a one-hour outlook. The Gulf, divide and valley fronts move with career time, including time spent asleep. The same seed and clock restore the same weather.
+In the cockpit with bus power, select a strip or Needle Pass with **N** on the GPS. Press **J** for a text report. The report gives local time, wind from in degrees and knots, visibility in meters, ceiling above the field in feet, precipitation, temperature, altimeter setting and a one-hour outlook. For a land strip in wind, the report also gives the headwind and crosswind for the end facing into wind, and flags a predicted tailwind on that heading in an hour. Check terrain and the windsock before choosing an approach. The Gulf, divide and valley fronts move with career time, including time spent asleep. The same seed and clock restore the same weather.
 
 For ordinary freight, select the **job destination** on the GPS and stop at a strip. If several orders go there, dispatch handles the first eligible one on the kneeboard per call. The destination or a pass within 3.5 km of the direct route must be below the slip minima, in heavy precipitation or deteriorating.
 

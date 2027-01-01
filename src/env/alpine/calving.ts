@@ -43,15 +43,17 @@ function tower(shape: number, detail: number) {
     sides.sort((p, q) => p.a - q.a)
     const planes = sides.map(({ a, r }) => ({ a, r, batter: 0.05 + 0.1 * rng(),
       // Where shells have dropped off: from some height up, the side stands further back.
-      steps: Array.from({ length: 2 }, () => ({ y: top * (0.15 + 0.8 * rng()), by: 0.02 + 0.07 * rng(), dip: 0.7 * (rng() - 0.5) })) }))
+      steps: Array.from({ length: 2 }, () => ({ y: top * (0.15 + 0.8 * rng()), by: 0.02 + 0.07 * rng(), dip: 0.5 * (rng() - 0.5) })) }))
+    // A ledge is never narrower than the mesh can follow, or a slanting one would break into stairs.
+    const ledge = Math.max(0.02, 1.3 * (top + 0.95) / rows)
     const reach = (a: number, y: number) => {
       let sum = 0
       for (const p of planes) {
         const facing = Math.cos(a - p.a)
         if (facing < 0.12) continue
-        const over = Math.sin(a - p.a) / facing * p.r
+        const over = clamp(Math.sin(a - p.a) / facing * p.r, -0.45, 0.45)
         let r = p.r * (1.06 - p.batter * y / top)
-        for (const t of p.steps) r -= t.by * smooth(-0.012, 0.012, y - t.y - t.dip * over)
+        for (const t of p.steps) r -= t.by * smooth(-ledge, ledge, y - t.y - t.dip * over)
         sum += Math.exp(-62 * r / facing)
       }
       return -Math.log(sum) / 62

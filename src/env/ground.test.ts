@@ -36,6 +36,51 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.texture.dispose()
 })
 
+it('spreads a wooded plot over frames, shows it whole, and sends only that plot again', () => {
+  const trees = Array.from({ length: 2000 }, (_, k) => ({ x: (k * 7.3) % plotSize, z: (k * 3.1) % plotSize, h: 12, width: 4 }))
+  let now = 0
+  const field = shadeField(() => {}, (i, j) => (!i && !j ? trees : []), () => (now += 1))
+  const eye = new T.Vector3(1, 0, 1), { data } = field.texture.image, version = field.texture.version
+  field.texture.onUpdate!(field.texture)
+  let frames = 0
+  while (field.texture.version === version && frames < 1000) {
+    expect(data!.every((v) => v === 255)).toBe(true)
+    field.update(eye)
+    frames++
+  }
+  expect(frames).toBeGreaterThan(5)
+  expect(data!.some((v) => v < 255)).toBe(true)
+  const texels = field.texture.updateRanges.reduce((sum, r) => sum + r.count / 4, 0)
+  expect(texels).toBe(field.texture.image.width ** 2 / 64)
+  field.texture.dispose()
+})
+
+it('redraws a wooded plot as soon at a low frame rate as at a high one', () => {
+  const saved = sunlight.clone()
+  const trees = Array.from({ length: 6000 }, (_, k) => ({ x: (k * 7.3) % plotSize, z: (k * 3.1) % plotSize, h: 12, width: 4 }))
+  function redraw(frame: number) {
+    let now = 0
+    const field = shadeField(() => {}, (i, j) => (!i && !j ? trees : []), () => (now += 0.2)), eye = new T.Vector3(1, 0, 1)
+    sunlight.set(-1, 0.6, 0).normalize()
+    while (field.pending()) field.update(eye)
+    sunlight.set(0, 0.6, 1).normalize()
+    const { version } = field.texture, start = now
+    for (let next = now; field.texture.version === version; ) {
+      now = next += frame
+      field.update(eye)
+    }
+    field.texture.dispose()
+    return now - start
+  }
+  try {
+    const quick = redraw(16)
+    expect(quick).toBeGreaterThan(160)
+    expect(redraw(125)).toBeLessThan(quick + 125)
+  } finally {
+    sunlight.copy(saved)
+  }
+})
+
 it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {
   const saved = sunlight.clone(), field = shadeField(() => {}, () => [])
   const { data, width } = field.texture.image, step = shadeSpan / width, eye = new T.Vector3(40, 0, 60)
@@ -254,11 +299,19 @@ describe('surveyed ground props', () => {
   
   it('protects the entire prop radius at the sides and ends of the Needle Pass approach', () => {
     const strip = strips.find(s => s.name === 'Needle Pass')!
-    for (const [across, along] of [[63, -400], [0, -strip.length / 2 - 441]]) {
+    const clear = (across: number, along: number, radius: number) => {
       const { x, z } = localPoint(strip, across, along)
-      expect(clearFootprint(x, z, 0.5)).toBe(true)
-      expect(clearFootprint(x, z, 2)).toBe(false)
+      return clearFootprint(x, z, radius)
     }
+    // The side is ragged and lies somewhere between the strip and 62 m out.
+    let edge = 0
+    for (let at = localPoint(strip, 0, -400); approach(at.x, at.z); at = localPoint(strip, edge, -400)) edge += 0.1
+    expect(edge).toBeGreaterThan(11)
+    expect(edge).toBeLessThan(62)
+    expect(clear(edge + 0.3, -400, 2)).toBe(false)
+    expect(clear(63, -400, 0.5)).toBe(true)
+    expect(clear(0, -strip.length / 2 - 441, 0.5)).toBe(true)
+    expect(clear(0, -strip.length / 2 - 441, 2)).toBe(false)
   })
 
   it('leaves room for the Loon Lake pier beyond the approach', () => {

@@ -164,7 +164,7 @@ export function createGpuTimer(renderer: T.WebGLRenderer, detailed = false): Gpu
       if (active && !inShadow && currentPhase === 'world') {
         const order = object.renderOrder
         const bucket: GpuPass =
-          order >= 5 ? 'volumetrics' : order === 3 ? 'water' : order === 2 ? 'foliage' : 'worldOpaque'
+          order >= 5 ? 'volumetrics' : order === 3 ? 'water' : order >= 1.8 && order <= 2 ? 'foliage' : 'worldOpaque'
         switchPass(bucket)
       }
       return origDirectFn.call(this, camera, scene, geometry, material, object, group)

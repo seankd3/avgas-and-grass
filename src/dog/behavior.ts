@@ -3,12 +3,16 @@ import { strideLength } from './gait'
 // Metres, seconds, +Z forward. Only plain state goes through the live reload snapshot.
 export const dogKg = 28
 export type Mode = 'aboard' | 'following' | 'exploring' | 'finding' | 'alert' | 'resting' | 'shaking'
+/** Off to somewhere new, nose down on a spot, standing with its head up, or sitting or lying by its person. */
+export type Pastime = 'wander' | 'sniff' | 'look' | 'sit' | 'lie'
 export type Point = { x: number; z: number }
 export type Ground = {
   height(x: number, z: number): number
   depth(x: number, z: number, y: number): number
   clear(x: number, z: number, y: number): boolean
   sheltered?(x: number, z: number): boolean
+  /** Whether a tall shrub stands there. The dog goes round it, or through when there is no way round. */
+  thicket?(x: number, z: number): boolean
   shelter(player: Point): Point | undefined
   /** The next point on the way round to the player, when something stands between (wildlife/paths). */
   toward?(x: number, y: number, z: number, out: Point): boolean
@@ -38,6 +42,9 @@ export class Companion {
   stay = false
   heel = 0
   bark = false
+  /** What it does with its time while the pilot stands about, and how long it has been at that, s. */
+  pastime: Pastime = 'wander'
+  pastimeAge = 0
   private shake = false
   private cooldown = 0
   private yipDelay = 0
@@ -45,6 +52,8 @@ export class Companion {
   private lastZ = 0
   private turn = 0
   private way = { x: 0, z: 0 }
+  private spot = { x: 0, z: 0 }
+  private spots = 0
 
   whistle(player: Point) {
     if (this.mode === 'aboard') return
@@ -60,6 +69,8 @@ export class Companion {
     this.speed = this.stride = this.time = this.age = this.idle = 0
     this.wetness = this.heel = this.cooldown = this.yipDelay = this.lastX = this.lastZ = this.turn = 0
     this.stay = this.shake = this.bark = false
+    this.pastime = 'wander'
+    this.pastimeAge = this.spots = this.spot.x = this.spot.z = 0
   }
 
   private enter(mode: Mode) {
@@ -77,7 +88,50 @@ export class Companion {
     return true
   }
 
-  private walk(dt: number, ground: Ground, dx: number, dz: number, stop: number, home = false) {
+  /** Turns on the spot, no quicker than a dog can step round. */
+  private face(dt: number, x: number, z: number, rate: number) {
+    const off = Math.atan2(x - this.x, z - this.z) - this.yaw, turn = Math.atan2(Math.sin(off), Math.cos(off))
+    this.yaw += Math.sign(turn) * Math.min(Math.abs(turn) * (1 - Math.exp(-dt * 9)), rate * dt)
+  }
+
+  private take(pastime: Pastime) {
+    this.pastime = pastime
+    this.pastimeAge = 0
+  }
+
+  /** The pilot is standing about. It noses round a few places close by, looks up between them, and before long settles down. */
+  private linger(dt: number, player: Point, ground: Ground) {
+    if (this.mode !== 'exploring') {
+      this.spots = 0
+      this.take('look')
+    }
+    this.enter('exploring')
+    this.pastimeAge += dt
+    const { pastime, pastimeAge: age } = this
+    // Never the same twice: how long, and which way, follow from when it began.
+    const roll = (Math.sin(this.spots * 12.9898 + this.lastX * 7.1 + this.lastZ * 3.3) * 43758.5453) % 1, dice = Math.abs(roll)
+    if (pastime === 'wander') {
+      this.walk(dt, ground, this.spot.x - this.x, this.spot.z - this.z, 0.12, false, 1.15)
+      if (this.speed < 0.02 || age > 7) this.take('sniff')
+    } else if (pastime === 'sniff') {
+      if (age > 2.2 + 3 * dice) this.take('look')
+    } else if (pastime === 'look') {
+      if (age > 1.6 + 2.5 * dice) {
+        if (this.idle > 22) return this.take('sit')
+        // The next place is part of the way round the pilot, at another distance.
+        const a = Math.atan2(this.x - player.x, this.z - player.z) + (0.7 + 1.1 * dice) * (roll > 0 ? 1 : -1), r = 1.9 + 2.4 * ((dice * 7.7) % 1)
+        this.spots++
+        this.spot.x = player.x + Math.sin(a) * r
+        this.spot.z = player.z + Math.cos(a) * r
+        this.take('wander')
+      }
+    } else {
+      this.face(dt, player.x, player.z, pastime === 'sit' && age < 1 ? 2.5 : 0)
+      if (pastime === 'sit' && age > 14 + 10 * dice) this.take('lie')
+    }
+  }
+
+  private walk(dt: number, ground: Ground, dx: number, dz: number, stop: number, home = false, most = 8) {
     let gap = Math.hypot(dx, dz) - stop
     if (home && ground.toward?.(this.x, this.y, this.z, this.way)) {
       // The player is round the corner, however near. Take the way there at a good trot.
@@ -87,14 +141,16 @@ export class Companion {
     }
     if (!dt || gap < 0.035) return
     const target = Math.atan2(dx, dz)
-    const distance = Math.min(gap, dt * Math.min(8, 0.55 + gap * 1.3))
+    const distance = Math.min(gap, dt * Math.min(most, 0.55 + gap * 1.3))
     // Fan out on both sides of the direct line. Keep the chosen side while
     // skirting a wall so a head-on approach doesn't alternate left and right.
-    for (let i = 0; i <= 10; i++) {
+    const within = ground.thicket?.(this.x, this.z)
+    for (const wary of ground.thicket && !within ? [true, false] : [false]) for (let i = 0; i <= (wary ? 7 : 10); i++) {
       const side = (this.turn || 1) * (i % 2 ? 1 : -1)
       const heading = target + side * Math.ceil(i / 2) * 0.38
       const x = this.x + Math.sin(heading) * distance
       const z = this.z + Math.cos(heading) * distance
+      if (wary && (ground.thicket!(x, z) || ground.thicket!(this.x + Math.sin(heading) * 0.3, this.z + Math.cos(heading) * 0.3))) continue
       if (!this.land(x, z, ground, distance)) continue
       this.turn = i ? side : 0
       const angle = heading - this.yaw
@@ -150,7 +206,7 @@ export class Companion {
       this.bark = this.mode !== 'alert' && !this.cooldown
       if (this.bark) this.cooldown = 6
       this.enter('alert')
-      this.yaw = Math.atan2(danger.x - this.x, danger.z - this.z)
+      this.face(dt, danger.x, danger.z, 7)
       return
     }
     if (this.shake && !wading && rain < 0.1) {
@@ -190,8 +246,7 @@ export class Companion {
         this.walk(dt, ground, sx, sz, 0.14)
       }
     } else if (!this.heel && this.idle > 4 && Math.hypot(dx, dz) < 6) {
-      this.enter('exploring')
-      this.walk(dt, ground, dx + 3.5 * Math.sin(this.time * 0.41), dz + 2.8 * Math.cos(this.time * 0.41), 0.45)
+      this.linger(dt, player, ground)
     } else {
       this.enter('following')
       this.walk(dt, ground, dx, dz, this.heel ? 0.95 : 1.7, true)

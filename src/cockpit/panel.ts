@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { box, group, mesh, rod } from '../shapes'
+import { bake, block, box, group, knob, mesh, rod } from '../shapes'
 import { loft } from '../airframe/skin'
 import { centers, gauges } from '../gauges'
 import { random } from '../land'
@@ -164,17 +164,17 @@ function fascia() {
   legend(428, 93, 'MIXTURE')
   legend(-403, 200, 'PRIMER')
   legend(408, 200, 'CABIN HEAT')
-  legend(408, -34, 'TRIM', 11)
+  legend(402, -34, 'TRIM', 11)
   c.fillStyle = '#0c0e0d'
-  c.fillRect(405, -25, 15, 82)
+  c.fillRect(394, -25, 15, 82)
   for (let j = -4; j <= 4; j++) {
     c.fillStyle = j ? ivory : '#83ce87'
     // Same zero and full-scale travel as the moving trim index in gauges.ts.
-    c.fillRect(427, (0.008 + j * 0.007) * scale - 1, j % 2 ? 7 : 12, 2)
+    c.fillRect(415, (0.008 + j * 0.007) * scale - 1, j % 2 ? 7 : 12, 2)
   }
-  legend(451, -14, 'UP', 10)
-  legend(451, 10, '0', 10, '#83ce87')
-  legend(450, 46, 'DN', 11)
+  legend(437, -26, 'UP', 10)
+  legend(437, 10.5, '0', 10, '#83ce87')
+  legend(438, 47, 'DN', 10)
   for (const [i, label] of ['BATT', 'ALT', 'NAV', 'LAND', 'STROBE', 'PITOT'].entries()) {
     const x = (i < 3 ? i - 5 : i) * 65
     legend(x, 104, label)
@@ -229,19 +229,19 @@ function crinkle() {
   return normalMapFromCanvas(c, 0.55, true, [width / 0.078, height / 0.078])
 }
 
-function compass(parent: T.Group, fixed: T.Group, m: Finishes, label: Placard) {
-  const housing = group(fixed, 0.165, 0.557, -0.666)
-  box(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
-  box(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073)
+function compass(parent: T.Group, m: Finishes, label: Placard) {
+  const housing = group(parent, 0.165, 0.557, -0.666)
+  block(housing, m.seal, 0, -0.052, 0, 0.1, 0.02, 0.06)
+  block(housing, m.rim, 0, -0.043, 0, 0.121, 0.01, 0.073, 0.0025)
   for (const x of [-0.052, 0.052]) rod(housing, m.metal, [x, -0.04, 0], [x, -0.036, 0], 0.004, 0.004, 6)
-  rod(housing, m.pad, [0, 0, -0.04], [0, 0, 0.038], 0.042, 0.048, 32)
+  knob(housing, m.pad, [0, 0, -0.04], [0, 0, 0.038], 0.042, 0.048, 0.007)
   mesh(housing, new T.TorusGeometry(0.041, 0.005, 8, 36), m.rim, 0, 0, 0.038)
   box(housing, m.metal, 0, 0, 0.04, 0.074, 0.035, 0.003)
   box(housing, m.seal, 0, 0, 0.042, 0.072, 0.033, 0.002)
   // The correction slip sits in a folded bracket beside the wet compass.
-  const clip = group(housing, 0.102, -0.027, 0.021)
+  const clip = group(housing, 0.116, -0.02, 0.021)
   clip.rotation.set(-0.39, 0.025, 0.024)
-  box(clip, m.rim, 0, 0, 0, 0.108, 0.05, 0.006)
+  block(clip, m.rim, 0, 0, 0, 0.108, 0.05, 0.006, 0.002)
   label(clip, 'deviation', 0.102, 0.043, 0, 0, 0.0035)
   for (const x of [-0.05, 0.05]) box(clip, m.metal, x, 0, 0.004, 0.003, 0.046, 0.002)
   for (const y of [-0.028, 0.028])
@@ -335,9 +335,12 @@ export function instrumentPanel(
 ) {
   const panel = group(parent, 0, 0.449, -0.565)
   panel.rotation.x = -0.39
-  const front = group(fixed)
-  front.position.copy(panel.position)
-  front.rotation.copy(panel.rotation)
+  // The board and everything bolted to it is one stiff piece: a hard crash moves it whole
+  // (airframe/damage.ts). The compass stands on it, placed in the airplane's own axes.
+  panel.name = 'Instrument panel'
+  const front = group(panel), stand = group(panel)
+  stand.quaternion.copy(panel.quaternion).invert()
+  stand.position.copy(panel.position).negate().applyQuaternion(stand.quaternion)
   const { geometry, map, roughnessMap } = fascia()
   mesh(
     front,
@@ -356,7 +359,7 @@ export function instrumentPanel(
   )
   const update = gauges(panel, front, m)
   mountInstruments(front, m)
-  const direction = compass(parent, fixed, m, label)
+  const direction = compass(stand, m, label)
   // Key switch: the panel's one polished, thumb-worn ring around a red key.
   // The key turns clockwise OFF, R, L, BOTH and springs back from START.
   const [kx, ky] = ignition
@@ -369,8 +372,8 @@ export function instrumentPanel(
   // Seen from the seat the key's depth hides its lower end, so the setting
   // reads from the white index on the plug and the white tip of the head.
   box(mags, m.stitch, 0, 0.0072, 0.0004, 0.0022, 0.005, 0.0008)
-  box(mags, m.red, 0, 0.0025, 0.011, 0.005, 0.017, 0.009)
-  box(mags, m.stitch, 0, 0.0105, 0.011, 0.0054, 0.0018, 0.0075)
+  block(mags, m.red, 0, 0.0025, 0.011, 0.005, 0.017, 0.009, 0.0012)
+  box(mags, m.stitch, 0, 0.0105, 0.011, 0.0052, 0.0014, 0.0068)
   controls.bind('mags', mags, [0, 0, 0.012], 0.022, (s) => {
     mags.rotation.z = magnetoAngles[s.mags]
   })
@@ -399,62 +402,70 @@ export function instrumentPanel(
   deck.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   deck.setIndex(indices)
   deck.computeVertexNormals()
-  mesh(front, deck, m.pad)
+  // The dash is part of the airframe, from the panel's edge to the firewall.
+  const dash = mesh(fixed, deck, m.pad)
+  dash.position.copy(panel.position)
+  dash.rotation.copy(panel.rotation)
   // A folded lower edge, circuit breaker bank and small friction collars.
   box(front, m.rim, 0, -0.21, 0.004, 0.768, 0.012, 0.015)
   box(front, m.pad, 0, -0.177, 0.003, 0.55, 0.05, 0.006)
-  // Push-to-reset breakers: flush buttons with their amp rating screened
-  // beneath, plainly not switches.
-  const fuses = canvas(1536, 144)
-  fuses.fillStyle = '#1e1f1d'
-  fuses.fillRect(0, 0, 1536, 144)
-  fuses.fillStyle = '#4a473f'
-  fuses.fillRect(10, 140, 1516, 1)
+  // Push-to-reset breakers: pale buttons that stand in turned collars, each with its rating stamped
+  // on the cap. Caps and strip are one sheet, so a cap wears the part of the print it stands over.
+  const w = 2048, h = 186, px = w / 0.55
+  const fuses = canvas(w, h)
+  const enamel = fuses.createLinearGradient(0, 0, 0, h)
+  enamel.addColorStop(0, '#565954')
+  enamel.addColorStop(1, '#434641')
+  fuses.fillStyle = enamel
+  fuses.fillRect(0, 0, w, h)
+  const rng = random(88)
+  for (let i = 0; i < 5000; i++) {
+    fuses.fillStyle = i % 2 ? '#ffffff0a' : '#00000018'
+    fuses.fillRect(rng() * w, rng() * h, 1 + rng() * 2, 1)
+  }
+  // Paint rubbed off along the folded edges.
+  for (let i = 0; i < 260; i++) {
+    fuses.fillStyle = i % 3 ? '#0000003c' : '#b5b0a37a'
+    fuses.fillRect(rng() * w, i % 2 ? rng() ** 3 * 9 : h - rng() ** 3 * 9, rng() * 22, 1 + rng())
+  }
   fuses.textAlign = 'center'
   fuses.textBaseline = 'middle'
-  const labels = [
-    'FIELD',
-    'MAIN',
-    'NAV',
-    'COM',
-    'GPS',
-    'INT',
-    'INST',
-    'CABIN',
-    'LDG',
-    'STB',
-    'PITOT',
-    'AUX',
-    'SPARE',
-  ]
+  const labels = ['FIELD', 'MAIN', 'NAV', 'COM', 'GPS', 'INT', 'INST', 'CABIN', 'LDG', 'STB', 'PITOT', 'AUX', 'SPARE']
   const amps = [5, 25, 5, 5, 3, 5, 5, 5, 10, 5, 10, 5, 5]
+  const capY = 0.0065, cap = 0.0068 // over the strip's middle, and the button's radius, m
   for (const [i, name] of labels.entries()) {
-    const x = 768 + (((i - 6) * 0.041) / 0.55) * 1536
+    const x = w / 2 + (i - 6) * 0.041 * px, y = h / 2 + capY * px
     fuses.fillStyle = ivory
-    fuses.font = 'bold 19px sans-serif'
-    fuses.fillText(name, x, 24)
-    fuses.font = 'bold 17px sans-serif'
-    fuses.fillText(String(amps[i]), x, 120)
-    const well = fuses.createRadialGradient(x, 72, 14, x, 72, 30)
-    well.addColorStop(0, '#060605')
-    well.addColorStop(1, '#06060500')
-    fuses.fillStyle = well
+    fuses.font = 'bold 27px sans-serif'
+    fuses.fillText(name, x, 31, 138)
+    // Dirt gathers in a thin ring round the collar.
+    const ring = fuses.createRadialGradient(x, y, 36, x, y, 52)
+    ring.addColorStop(0, '#0b0a08c0')
+    ring.addColorStop(1, '#0b0a0800')
+    fuses.fillStyle = ring
+    fuses.fillRect(x - 52, y - 52, 104, 104)
+    const face = fuses.createRadialGradient(x - 5, y - 6, 2, x, y, 28)
+    face.addColorStop(0, '#e2dfd3')
+    face.addColorStop(0.8, '#cfcbbd')
+    face.addColorStop(1, '#a39e90')
+    fuses.fillStyle = face
     fuses.beginPath()
-    fuses.arc(x, 72, 30, 0, 2 * Math.PI)
+    fuses.arc(x, y, 30, 0, 2 * Math.PI)
     fuses.fill()
+    fuses.fillStyle = '#211f1b'
+    fuses.font = 'bold 28px sans-serif'
+    fuses.fillText(String(amps[i]), x, y + 1, 36)
   }
-  mesh(
-    front,
-    new T.PlaneGeometry(0.55, 0.05),
-    new T.MeshStandardMaterial({ map: texture(fuses), envMap: m.tube.envMap, envMapIntensity: 0.54, fog: false }),
-    0,
-    -0.177,
-    0.0065,
-  )
+  const strip = new T.MeshStandardMaterial({ map: texture(fuses), roughness: 0.62, envMap: m.tube.envMap, envMapIntensity: 0.54, fog: false })
+  mesh(front, new T.PlaneGeometry(0.55, 0.05), strip, 0, -0.177, 0.0065)
   for (let i = -6; i <= 6; i++) {
-    const x = i * 0.041
-    rod(front, m.rim, [x, -0.176, 0.006], [x, -0.176, 0.0085], 0.0085, 0.0085, 6)
-    rod(front, m.pad, [x, -0.176, 0.0085], [x, -0.176, 0.0125], 0.0043, 0.0041, 12)
+    const x = i * 0.041, y = -0.177 - capY
+    mesh(front, turned([[0.0105, 0], [0.0105, 0.0022], [0.0096, 0.0032], [0.0082, 0.0032], [0.0076, 0.0024], [0.0076, 0.001]], 20), m.metal, x, y, 0.0065)
+    // The button: a moulded barrel with a rolled edge, and its printed top.
+    const g = turned([[cap, 0], [cap, 0.0052], [cap * 0.93, 0.0062], [cap * 0.8, 0.0066], [0, 0.0067]], 18)
+    const { position, uv } = g.attributes
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, 0.5 + (x + position.getX(k)) / 0.55, 0.5 + (position.getY(k) - capY) / 0.05)
+    mesh(front, g, strip, x, y, 0.0065)
   }
   // The split master (red BATT and ALT), then the lights and pitot heat, as labelled.
   const switches = {
@@ -488,8 +499,8 @@ export function instrumentPanel(
       )
     const key = switches[i]
     const toggle = group(panel, x, -0.113, 0.01)
-    rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004)
-    mesh(toggle, new T.SphereGeometry(0.005, 12, 8), i < -3 ? m.red : m.metal, 0, 0, 0.029).scale.z = 1.2
+    rod(toggle, m.metal, [0, 0, 0], [0, 0, 0.029], 0.003, 0.004, 14)
+    mesh(toggle, new T.SphereGeometry(0.005, 20, 12), i < -3 ? m.red : m.metal, 0, 0, 0.029).scale.z = 1.2
     controls.bind(key, toggle, [0, 0, 0.023], 0.01, (s) => {
       toggle.rotation.x = s[key] ? -0.64 : 0.64
     })
@@ -501,41 +512,42 @@ export function instrumentPanel(
       [0.022, 0], [0.022, 0.0035], [0.019, 0.005], [0.018, 0.0125],
       [0.0165, 0.014], [0.0105, 0.014], [0.009, 0.0125],
     ], 24), m.metal, x, y)
-    rod(front, m.seal, [x, y, 0.009], [x, y, 0.0135], 0.01)
-    const knob = group(panel, x, y)
+    rod(front, m.seal, [x, y, 0.009], [x, y, 0.0135], 0.01, 0.01, 24)
+    const pull = group(panel, x, y)
     // Leave enough stem inside the panel for the full pull.
-    rod(knob, m.metal, [0, 0, -0.04], [0, 0, 0.044], 0.007)
+    rod(pull, m.metal, [0, 0, -0.04], [0, 0, 0.044], 0.007)
     const grip = side < 0 ? m.seal : m.red
-    rod(knob, grip, [0, 0, 0.04], [0, 0, 0.066], 0.018, 0.0215, 32)
-    knurl(knob, grip, 0.044, 0.022, 0.0187, 0.0218)
-    rod(knob, grip, [0, 0, 0.066], [0, 0, 0.069], 0.023, 0.0225, 32)
-    rod(knob, m.stitch, [0, 0, 0.069], [0, 0, 0.07], 0.012)
-    rod(knob, side < 0 ? m.seal : m.red, [0, 0, 0.07], [0, 0, 0.071], 0.009)
-    const cap = side < 0 ? m.stitch : m.metal
-    if (side > 0) {
-      rod(knob, cap, [0, 0, 0.071], [0, 0, 0.076], 0.006, 0.005, 16)
-    } else {
-      for (const sign of [-1, 1]) box(knob, cap, sign * 0.004, 0, 0.071, 0.0018, 0.01, 0.001)
-      box(knob, cap, 0, 0, 0.071, 0.008, 0.002, 0.001)
+    rod(pull, grip, [0, 0, 0.04], [0, 0, 0.066], 0.018, 0.0215, 32)
+    knurl(pull, grip, 0.044, 0.022, 0.0187, 0.0218)
+    // Moulded in one: a rolled rim, a shallow dish and a ring filled with paint round the middle.
+    mesh(pull, turned([
+      [0.0205, 0.0655], [0.0222, 0.0662], [0.0229, 0.0674], [0.0229, 0.0686], [0.022, 0.07], [0.0205, 0.0703], [0.0186, 0.0698], [0.0135, 0.0692], [0, 0.0692],
+    ], 40), grip)
+    mesh(pull, new T.RingGeometry(0.0092, 0.0118, 40), m.stitch, 0, 0, 0.0694)
+    if (side > 0) knob(pull, m.metal, [0, 0, 0.069], [0, 0, 0.0755], 0.0058, 0.0054)
+    else {
+      for (const sign of [-1, 1]) box(pull, m.stitch, sign * 0.004, 0, 0.0692, 0.0018, 0.01, 0.0008)
+      box(pull, m.stitch, 0, 0, 0.0692, 0.008, 0.002, 0.0008)
     }
-    controls.bind(side < 0 ? 'carbHeat' : 'mixture', knob, [0, 0, 0.06], 0.024, (s) => {
-      knob.position.z = 0.045 * (side < 0 ? Number(s.carbHeat) : 1 - s.mixture)
+    controls.bind(side < 0 ? 'carbHeat' : 'mixture', pull, [0, 0, 0.06], 0.024, (s) => {
+      pull.position.z = 0.045 * (side < 0 ? Number(s.carbHeat) : 1 - s.mixture)
     })
     const key = side < 0 ? 'primer' : 'cabinHeat'
     const plunger = group(panel, side * 0.304, -0.183)
     const u = plunger.position.x
-    rod(front, m.rim, [u, -0.183, 0], [u, -0.183, 0.014], 0.016)
+    knob(front, m.rim, [u, -0.183, 0], [u, -0.183, 0.014], 0.016)
     rod(plunger, m.metal, [0, 0, -0.03], [0, 0, 0.032], 0.006)
-    rod(plunger, side < 0 ? m.metal : m.seal, [0, 0, 0.023], [0, 0, 0.038], 0.011, 0.016, 16)
+    knob(plunger, side < 0 ? m.metal : m.seal, [0, 0, 0.023], [0, 0, 0.0385], 0.011, 0.016, 0.002)
     if (side < 0) {
       knurl(plunger, m.metal, 0.026, 0.011, 0.0122, 0.0159)
-      rod(plunger, m.metal, [0, 0, 0.038], [0, 0, 0.039], 0.016, 0.014, 24)
       box(plunger, m.rim, 0, 0.009, 0.039, 0.002, 0.008, 0.0008)
     }
     controls.bind(key, plunger, [0, 0, 0.033], 0.016, (s) => {
       plunger.position.z = s[key] ? 0.038 : 0
     })
   }
+  front.name = 'Panel board'
+  bake(front, true)
   return (p: Plane, systems: Readout, trimPosition: number) => {
     update(p, systems, trimPosition)
     direction(p.heading)

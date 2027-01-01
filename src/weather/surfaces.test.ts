@@ -11,6 +11,7 @@ import { grass } from '../fx/brush'
 import { rotation } from '../fx/engine'
 import { propeller } from '../sim/gear'
 import { weather } from '../env/weather'
+import { snowedOn } from '../player/models'
 
 it('binds each streamed surface material once and stops listening when the world is released', () => {
   const scene = new T.Scene()
@@ -99,6 +100,21 @@ function compile(material: T.Material, source: { vertexShader: string; fragmentS
   material.onBeforeCompile(shader, {} as T.WebGLRenderer)
   return shader
 }
+
+it('lets snow lie on kit only while it is out on the ground, wherever it was first drawn', () => {
+  const scene = new T.Scene(), { system } = weather(scene, new T.Texture())
+  const airplane = new T.Group(), ground = new T.Group()
+  airplane.userData.aircraft = true
+  scene.add(airplane, ground)
+  system.update(new T.PerspectiveCamera())
+  for (const first of [airplane, ground]) {
+    const open = { value: 1 }, paint = snowedOn(new T.MeshStandardMaterial(), open)
+    first.add(new T.Mesh(new T.PlaneGeometry(), paint))
+    const shader = compile(paint, T.ShaderLib.standard)
+    expect(shader.uniforms.inTheOpen).toBe(open)
+    expect(shader.fragmentShader).toMatch(/&& \(inTheOpen>\.5\)\)\{\s*vec4 cap=wxCap/)
+  }
+})
 
 it('keeps the wind and spinning disc inside the fog when effects restart on retained meshes', () => {
   const scene = new T.Scene()
@@ -296,7 +312,7 @@ it('integrates mirrored aerial legs accurately, eliminates whiteout wind leak, a
   sky.material.dispose()
 })
 
-it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse past slab exit, and pre-sharpen cloud compositing', () => {
+it('uses half-res cloud buffers, clipped grazing march steps, one ray for land and sky, and pre-sharpen cloud compositing', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const { system, clouds } = weather(scene, new T.Texture())
   const volume = clouds.volumetric
@@ -314,6 +330,7 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   system.update(camera)
   const depth = new T.DepthTexture(1280, 720)
   volume.renderSky(renderer, camera, 1280, 720)
+  draws.splice(2)
   volume.renderScene(renderer, camera, depth, 1280, 720)
   // Rays are marched at half size. The sky is put together at full size, and what stands before
   // the land settles at half.
@@ -321,9 +338,8 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
 
   const skyShader = draws[0].shader.fragmentShader
   const sceneShader = draws[2].shader.fragmentShader
-  // Non-periodic integer hash grain, stride band-limiting, clipped marchEnd before step/stride, and raised grazing step budget.
+  // Non-periodic integer hash grain, clipped marchEnd before step/stride, and raised grazing step budget.
   expect(skyShader).toContain('0x7feb352du')
-  expect(skyShader).toContain('smoothstep(140.,480.,stride)')
   expect(skyShader).toContain('float marchEnd=min(end,limit);')
   expect(skyShader).not.toContain('wxHalfRate')
   const stepExpr = skyShader.match(/float steps=([^;]+);/)![1]
@@ -337,9 +353,9 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   const clippedSpan = Math.min(16000, 1200)
   expect(clippedSpan / evalSteps(smooth, clippedSpan)).toBeLessThan(100)
 
-  // sceneFrag reuses wxSkyCloud whenever terrain lies past the cloud slab exit.
-  expect(sceneShader).toContain('limit>=bound.y')
-  expect(sceneShader).toContain('textureLod(wxSkyCloud,skyUv,0.)')
+  // Land and the sky beside it look for a cloud along the same ray, or a hidden ridge shows in it.
+  expect(sceneShader).toContain('wxMarch(eye,toDeck,limit')
+  expect(skyShader).toContain('wxMarch(eye,toDeck,wxReach')
 
   // cameraImage composites terrain clouds before resolveImage(sharpness),
   // skips already-clouded sky (z >= skyCut), leaves land past the slab to the scene's
@@ -348,9 +364,9 @@ it('uses half-res cloud buffers, clipped grazing march steps, sky-cloud reuse pa
   for (const temporal of [false, true]) {
     const camFrag = cameraImage(temporal)
     expect(camFrag.indexOf('applySceneCloud')).toBeLessThan(camFrag.indexOf('resolveImage'))
-    expect(camFrag).toContain('if (z >= skyCut || z <= wxMinBound) return c;')
+    expect(camFrag).toContain('if (z <= wxMinBound) return c;')
     expect(camFrag).not.toContain('if (z >= zBound.y')
-    expect(camFrag).toContain('float frac = smoothstep(zBound.x, zBound.y, z);')
+    expect(camFrag).toContain('float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);')
   }
 
   depth.dispose()

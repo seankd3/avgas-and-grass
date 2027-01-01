@@ -85,9 +85,12 @@ export const crownSampling = /* glsl */ `
 // of conifer fans, which both crown atlases and the near boughs encode as
 // value. Darker inner needles and drooping tips stay dark. Warm bark, autumn
 // leaves and seed heads shed it, so trunks and birch crowns barely change.
-// Linear input and output, before lighting. Coverage is never touched.
+// Linear input and output, before lighting. Coverage is never touched. A
+// material that knows how its boughs lie says so in `snowSeat`.
 export const foliageSnow = /* glsl */ `
+  float snowSeat = -1.;
   vec3 foliageSnow(vec3 color, float snow) {
+    if(snowSeat>=0.) return mix(color*(1.-.12*snow),vec3(.9,.92,.95),min(1.,snowSeat));
     float value = dot(color, vec3(.25,.65,.1));
     float warm = (color.r - color.b) / max(value, 1e-4);
     float shelf = smoothstep(.045, .085, value) * (1. - smoothstep(.35, .8, warm));

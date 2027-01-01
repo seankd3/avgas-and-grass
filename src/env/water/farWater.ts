@@ -45,8 +45,13 @@ export const farWaterLib = /* glsl */ `
   // pixel wide, whatever the slant.
   vec2 shoreEdge(vec2 p, vec2 across, vec2 away){
     vec3 near = wetCover(p);
+    // The bank wanders by a set share of the cover. In a narrow braid the cover
+    // hardly falls off, and that would throw the bank about by many metres and
+    // tear it into teeth, so hold it to the metre or two of a full bank.
+    float wander = smoothstep(.0,.05,length(near.yz))*(1.-smoothstep(3.,11.,length(away)));
+    float bank = mix(.335,bankCover(p),wander);
     float soft = abs(dot(near.yz,across))+abs(dot(near.yz,away));
-    return vec2(clamp((near.x-bankCover(p))/max(soft,.003)+.5,0.,1.),near.x);
+    return vec2(clamp((near.x-bank)/max(soft,.003)+.5,0.,1.),near.x);
   }
   // Share of water and how far out from its bank, for a pixel at p. \`mean\` is
   // the filtered cover byte, all there is once a pixel spans many nodes.
@@ -61,5 +66,19 @@ export const farWaterLib = /* glsl */ `
     vec2 away = (tall ? pDy : pDx)/3., side = tall ? pDx : pDy;
     vec2 sharp = (shoreEdge(p-away,side,away)+shoreEdge(p,side,away)+shoreEdge(p+away,side,away))/3.;
     return mix(sharp,blurred,coarse);
+  }
+`
+
+/**
+ * What that water mirrors, once the ground is lit: the sky behind it, and low down the dark
+ * hills around. `waterFar` is its share of the pixel. The drawn sheets beside it do the same.
+ */
+export const farWaterSky = /* glsl */ `
+  if(waterFar>0.){
+    vec3 look = wxRay/max(dist,.001);
+    vec3 away = vec3(look.x,max(-look.y,.02),look.z);
+    float edge = 1.-away.y, mirror = .021+.979*edge*edge*edge*edge*edge;
+    vec3 above = mix(skyScatter(normalize(away))*gain,wxLight*wxAirColor(0.),wxHaze.w)*lightResponse.x;
+    outgoingLight = mix(outgoingLight,above*mix(.5,1.,smoothstep(.03,.25,away.y)),waterFar*mirror);
   }
 `

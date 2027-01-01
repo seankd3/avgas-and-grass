@@ -104,7 +104,7 @@ it('keeps ice and windless still shores quiet and animates the wet line with eit
   }
   expect(wash(0, .5, 14, 0, 0)).not.toBe(wash(1, .5, 14, 0, 0))
   expect(fragmentShader).toMatch(/else if\(frozen>\.5\)\{[^}]+\}else\{\s*color = surface\(/)
-  expect(vertexShader).toContain('if(sea.x+sea.y>0. && flow.w>=0. && response<=0.){')
+  expect(vertexShader).toContain('if(sea.x+sea.y>0. && flow.w>=0. && response.x<=0.){')
 })
 
 it('keeps tributaries clear at equal speed while fast glacial water carries more flour', () => {

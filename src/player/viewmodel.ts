@@ -4,6 +4,7 @@ import type { Grasp } from './glove'
 import { progress, type Gun } from './guns'
 import type { Kind as Carried } from './inventory'
 import { arm } from './hands'
+import { casterLayer } from '../render/shadows'
 import { crate, jerrycan, revolver, shellModel, shotgun, shovel, toolbox, type Materials } from './models'
 
 // The first-person view: gloved hands and whatever they hold, posed in camera space. It sways
@@ -34,7 +35,8 @@ export type ViewInput = {
   hidden: boolean // binoculars up or climbing through the door
   fuel: number // 0..1 in a held jerry can
   stroke?: number // 0..1 through a stroke of the shovel, 0 at rest
-  push?: number // 0..1, both empty hands flat against the airplane
+  stride?: number // how far one step carries, metres
+  sun?: T.Vector3 // toward it
 }
 
 export function viewModel(scene: T.Scene, m: Materials) {
@@ -79,6 +81,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       f.add(q)
     }
     f.position.z = -0.075
+    f.userData.flash = true
     muzzle.add(f)
     return f
   })
@@ -104,6 +107,27 @@ export function viewModel(scene: T.Scene, m: Materials) {
     o.receiveShadow = true
     o.frustumCulled = false
   })
+  // What is held shades the ground through stand-ins slid down the sunbeams, which leaves the shadow where it was and
+  // keeps the coarse shadow map off the thing itself. The arms' shadows come from the body (./walker).
+  const shade = new T.Group()
+  shade.matrixAutoUpdate = false
+  rig.add(shade)
+  function standIn(o: T.Object3D) {
+    const copy = o.clone(), flash: T.Object3D[] = []
+    copy.traverse((part) => {
+      if (part.userData.flash) flash.push(part)
+      part.layers.set(casterLayer)
+      part.castShadow = true
+      part.receiveShadow = false
+    })
+    for (const f of flash) f.removeFromParent()
+    return copy
+  }
+  const standIns = Object.fromEntries(Object.entries(models).map(([kind, o]) => {
+    const copy = standIn(o)
+    shade.add(copy)
+    return [kind, copy]
+  })) as Record<Kind, T.Object3D>
 
   // Poses in camera space: hip, aimed down the sights, sprinting.
   const poses: Record<Kind, { hip: Pose; aim: Pose; sprint: Pose }> = {
@@ -133,19 +157,19 @@ export function viewModel(scene: T.Scene, m: Materials) {
       sprint: pose([0, -0.46, -0.48], [0.18, 0, 0]),
     },
     shovel: {
-      hip: pose([0.06, -0.42, -0.55], [-0.3, 0.3, 0]),
-      aim: pose([0.06, -0.42, -0.55], [-0.3, 0.3, 0]),
-      sprint: pose([0.1, -0.46, -0.5], [-0.15, 0.7, 0.1]),
+      hip: pose([-0.04, -0.29, -0.85], [-0.1, 0.67, 0.25]),
+      aim: pose([-0.04, -0.29, -0.85], [-0.1, 0.67, 0.25]),
+      sprint: pose([-0.02, -0.36, -0.78], [0.05, 0.95, 0.35]),
     },
     freight: { hip: pose([0, 0, 0]), aim: pose([0, 0, 0]), sprint: pose([0, 0, 0]) }, // set by carry()
   }
   // A stroke: driven in ahead of the feet, lifted loaded, and thrown off to the left.
   const strokes: [at: number, Pose][] = [
     [0, poses.shovel.hip],
-    [0.2, pose([0.08, -0.36, -0.5], [-0.62, 0.24, 0])],
-    [0.42, pose([0.03, -0.52, -0.74], [-0.82, 0.16, 0])],
-    [0.62, pose([0.02, -0.37, -0.62], [-0.08, 0.24, 0])],
-    [0.8, pose([-0.06, -0.34, -0.6], [0.02, 0.7, 0.75])],
+    [0.2, pose([0.0, -0.34, -0.8], [-0.5, 0.45, 0.1])],
+    [0.42, pose([0.0, -0.5, -0.92], [-0.82, 0.24, 0])],
+    [0.62, pose([-0.01, -0.31, -0.84], [-0.2, 0.42, 0])],
+    [0.8, pose([-0.08, -0.27, -0.8], [0.02, 0.85, 0.75])],
     [1, poses.shovel.hip],
   ]
   function digging(t: number) {
@@ -179,13 +203,11 @@ export function viewModel(scene: T.Scene, m: Materials) {
     shovel: { right: hold('toolbox', sh.handle.position.toArray(), [0, 0, halfPi]), left: hold('toolbox', sh.support.position.toArray(), cradle) },
     freight: { right: hold('rope', [0, 0, 0], carry), left: hold('rope', [0, 0, 0], [halfPi, -halfPi, 0]) },
   }
-  let freightWidth = 0.29
+  let freightWidth = 0.29, over = false
   const belt = pose([0.34, -0.254, -0.137], [-halfPi, -Math.PI, 0])
   const refill = pose([-0.21, -0.34, 0.058], [1.2, -0.174, 0.38])
   const loaderOffset = new T.Vector3(0, 0.035, -0.06).applyEuler(new T.Euler(...refill.rot))
-  const reaching = pose([0.12, -0.2, -0.36], [0.56, -0.06, 1.86])
-  // Palms flat on the airplane, fingers up.
-  const palm = (side: number) => pose([0.17 * side, -0.19, -0.47], [halfPi - 0.25, 0, halfPi * side])
+  const reaching = pose([0.13, -0.17, -0.46], [0.56, -0.06, 1.86])
   const rest = pose([0.22, -0.5, -0.3], [0.6, 0.4, -0.3])
 
   // Springs.
@@ -215,7 +237,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
   let action: Gun | null = null
   let dropping = false, reach = 0
   let interrupted: { pose: Pose; amount: number; time: number } | undefined
-  const a = new T.Vector3(), intoGrip = new T.Quaternion()
+  const a = new T.Vector3(), intoGrip = new T.Quaternion(), slid = new T.Matrix4(), turned = new T.Quaternion()
   function apply(o: T.Object3D, p: Pose) {
     o.position.set(...p.pos)
     o.rotation.set(...p.rot)
@@ -252,6 +274,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
       return jc.spout.getWorldPosition(out)
     },
     get empty() { return shown === null },
+    /** Whether this draws the left and the right hand, and where they are in the world as of the last `updateMatrixWorld`. */
+    hands: [left.root, right.root] as const,
     get ready() {
       return equip > 0.85 && shown !== null && !dropping
     },
@@ -259,6 +283,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
     // held low in front with a hand on each side and its long side across.
     carry(load: T.Object3D | null, extents: V3 = [0, 0, 0]) {
       freight.clear()
+      standIns.freight.clear()
       if (!load) return
       const copy = load.clone()
       const turn = extents[2] > extents[0]
@@ -272,15 +297,43 @@ export function viewModel(scene: T.Scene, m: Materials) {
         o.frustumCulled = false
       })
       freight.add(copy)
+      standIns.freight.add(standIn(copy))
       const [x, y, z] = half
       const set = poses.freight
-      set.hip = set.aim = pose([0, -0.3 - y, -0.36 - z], [0.1, 0, 0])
-      set.sprint = pose([0, -0.36 - y, -0.32 - z], [0.18, 0, 0])
+      // Flat things are held out where the hands on them show; a tall one stays low, out of the way.
+      const flat = 1 - ease(0.05, 0.15, y)
+      set.hip = set.aim = pose([0, -0.3 - y + 0.09 * flat, -0.36 - z - 0.12 * flat], [0.1 + 0.12 * flat, 0, 0])
+      set.sprint = pose([0, -0.36 - y, -0.32 - z - 0.1 * flat], [0.18, 0, 0])
       // Gloves on the sides, low down under the load's weight; a long load is held near its middle.
       const reach = Math.min(x, 0.36)
-      grips.freight.right.pos = [reach, -0.5 * y, 0]
-      grips.freight.left!.pos = [-reach, -0.5 * y, 0]
+      const { right, left } = grips.freight
+      right.pos = [reach, -0.5 * y, 0]
+      left!.pos = [-reach, -0.5 * y, 0]
+      right.rot = carry
+      left!.rot = [halfPi, -halfPi, 0]
+      right.grasp = left!.grasp = 'rope'
+      // Or, where it runs on past them, over the top with the fingers round the far edge.
+      over = x > reach + 0.1
+      if (over) {
+        for (const [hand, side] of [[right, 1], [left!, -1]] as const) {
+          hand.pos = [side * 0.24, y - 0.004, 0.012 - z]
+          hand.rot = [-0.12, 0, side * halfPi]
+          hand.grasp = 'sill'
+        }
+      }
       freightWidth = Math.max(0.29, reach + 0.15)
+      // Some things say for themselves where they are held.
+      copy.updateMatrixWorld(true)
+      const inverse = freight.matrixWorld.clone().invert()
+      for (const [hand, name] of [[right, 'Right hold'], [left!, 'Left hold']] as const) {
+        const at = copy.getObjectByName(name)
+        if (!at) continue
+        const place = inverse.clone().multiply(at.matrixWorld)
+        hand.pos = new T.Vector3().setFromMatrixPosition(place).toArray()
+        const { x, y, z } = new T.Euler().setFromRotationMatrix(place)
+        hand.rot = [x, y, z]
+        hand.grasp = 'post'
+      }
     },
     drop() {
       if (!shown) return
@@ -323,8 +376,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       // to a closed grip at the bottom of the frame.
       if (!shown) reach = s.hidden ? Math.max(0, reach - dt * 6) : Math.min(s.reach, reach + dt * 7)
       else if (equip >= 0.58) reach = 0
-      const lean = shown || s.hidden ? 0 : smooth(s.push ?? 0)
-      rig.visible = shown !== null || reach > 0.01 || lean > 0
+      rig.visible = shown !== null || reach > 0.01
       const armed = shown === 'shotgun' || shown === 'revolver'
       rig.viewFov = armed ? 52 : undefined
       // Base pose for the held thing.
@@ -455,13 +507,13 @@ export function viewModel(scene: T.Scene, m: Materials) {
         step(sway.yaw, T.MathUtils.clamp(-s.turn[0] * lag, -0.04, 0.04), 190, 23, dt)
         step(sway.pitch, T.MathUtils.clamp(s.turn[1] * lag, -0.035, 0.035), 190, 23, dt)
         const pace = step(stride, speed, 180, 24, dt)
-        bob += dt * s.speed * Math.PI / (0.72 + 0.23 * s.sprint)
+        bob += dt * s.speed * Math.PI / (s.stride ?? 0.72 + 0.23 * s.sprint)
         bx = Math.sin(bob) * 0.007 * pace * steady
         by = Math.cos(2 * bob) * -0.0045 * pace * steady
       } else {
         step(sway.yaw, T.MathUtils.clamp(-s.turn[0] * lag, -0.07, 0.07), 160, 18, dt)
         step(sway.pitch, T.MathUtils.clamp(s.turn[1] * lag, -0.06, 0.06), 160, 18, dt)
-        bob += dt * s.speed * Math.PI / (s.sprint > 0.5 ? 0.95 : 0.72)
+        bob += dt * s.speed * Math.PI / (s.stride ?? (s.sprint > 0.5 ? 0.95 : 0.72))
         bx = Math.sin(bob) * 0.011 * speed * steady
         by = -Math.abs(Math.cos(bob)) * 0.014 * speed * steady
       }
@@ -478,8 +530,8 @@ export function viewModel(scene: T.Scene, m: Materials) {
 
       // The elbows stay below the eye. Item, glove and action all share
       // one parent, so recoil, sway and ADS cannot separate contacts.
-      right.root.visible = !!grip || reach > 0.01 || lean > 0
-      left.root.visible = !!support || lean > 0
+      right.root.visible = !!grip || reach > 0.01
+      left.root.visible = !!support
       if (grip) {
         apply(right.root, grip.right)
         const pull = reach > 0 ? 1 - ease(0, 0.58, equip) : 0
@@ -499,13 +551,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
         }
       } else {
         apply(holder, pose([0, 0, 0]))
-        if (lean > 0) {
-          for (const [hand, side] of [[right, 1], [left, -1]] as const) {
-            const down = pose([rest.pos[0] * side, rest.pos[1], rest.pos[2]], [rest.rot[0], rest.rot[1] * side, rest.rot[2] * side])
-            apply(hand.root, blend(down, palm(side), lean))
-            hand.flex('stick', 'open', lean)
-          }
-        } else if (right.root.visible) {
+        if (right.root.visible) {
           apply(right.root, blend(rest, reaching, smooth(reach)))
           right.flex('stick', 'open', smooth(reach))
         }
@@ -518,13 +564,25 @@ export function viewModel(scene: T.Scene, m: Materials) {
         right.dress(a.set(0.39, -0.49, -0.28).sub(holder.position).applyQuaternion(intoGrip))
         left.dress(a.set(long ? -0.36 : -0.31, -0.53, long ? -0.54 : -0.3)
           .sub(holder.position).applyQuaternion(intoGrip))
-      } else if (shown === 'shovel') {
-        right.dress(a.set(0.42, -0.46, 0.14).sub(holder.position).applyQuaternion(intoGrip))
-        left.dress(a.set(-0.32, -0.52, -0.2).sub(holder.position).applyQuaternion(intoGrip))
-      } else {
-        right.dress(a.set(width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
-        left.dress(a.set(-width, -0.315, 0.018).sub(holder.position).applyQuaternion(intoGrip))
+      } else for (const [hand, side] of [[right, 1], [left, -1]] as const) {
+        // The right arm lies along the shaft, behind the handle.
+        if (shown === 'shovel') a.set(side > 0 ? 0.85 : -0.4, side > 0 ? -0.36 : -0.52, side > 0 ? 0.2 : 0.1)
+        else a.set(width * side, over && shown === 'freight' ? -0.2 : -0.315, 0.018)
+        a.sub(holder.position).applyQuaternion(intoGrip)
+        // A forearm is only so long, and no sleeve is stretched to reach.
+        if (shown === 'shovel' || shown === 'freight') a.sub(hand.root.position).setLength(0.41).add(hand.root.position)
+        hand.dress(a)
       }
+      if (shown) {
+        for (const kind in standIns) standIns[kind as Kind].visible = kind === shown
+        motion.updateMatrix()
+        holder.updateMatrix()
+        shade.matrix.multiplyMatrices(motion.matrix, holder.matrix)
+        // From the world into the rig's own frame.
+        if (s.sun) shade.matrix.premultiply(slid.setPosition(a.copy(s.sun).multiplyScalar(-0.2).applyQuaternion(turned.copy(rig.quaternion).invert())))
+        shade.matrixWorldNeedsUpdate = true
+      }
+      shade.visible = shown !== null
       // Draw the flash on the frame of the shot however long that frame is, then let it go.
       m.flash.opacity = flash > 0 ? 0.95 : 0
       for (const f of flashes) f.visible = flash > 0
@@ -534,6 +592,7 @@ export function viewModel(scene: T.Scene, m: Materials) {
       scene.remove(rig)
       cartridges.dispose()
       cartridgeBrass.dispose()
+      shade.removeFromParent()
       rig.traverse((o) => (o as T.Mesh).geometry?.dispose())
     },
   }

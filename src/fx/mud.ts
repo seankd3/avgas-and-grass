@@ -61,8 +61,12 @@ const axle = { out: track, up: main[1], aft: -main[0], radius }
 export const mudLib = /* glsl */ `
   uniform vec2 wxMud; // wheels and legs, belly and wings
   uniform mat4 wxMudFrame;
-  // Cover, and how thick it lies. at and n are in the airplane's axes: right, up, aft.
-  vec2 mudOn(vec3 at,vec3 n,vec2 tread){
+  // Clods, splats and spray at one place in the noise.
+  vec3 mudField(vec2 st,vec2 dx,vec2 dy){
+    return vec3(textureGrad(wxField,st,dx,dy).b,textureGrad(wxField,st*3.1+.37,dx*3.1,dy*3.1).b,textureGrad(wxField,st*9.7+.71,dx*9.7,dy*9.7).b);
+  }
+  // Cover, how thick it lies and how fine the noise is there. at and n are in the airplane's axes: right, up, aft.
+  vec3 mudOn(vec3 at,vec3 n,vec2 tread,vec3 atX,vec3 atY,vec2 treadX,vec2 treadY){
     vec2 hub=vec2(at.y-${metres(axle.up)},at.z-${metres(axle.aft)});
     float out_=abs(at.x), r=length(hub);
     float tyre=(1.-smoothstep(${metres(axle.radius)},${metres(axle.radius + 0.08)},r))*smoothstep(${metres(axle.out - 0.4)},${metres(axle.out - 0.22)},out_)*(1.-smoothstep(${metres(axle.out + 0.3)},${metres(axle.out + 0.4)},out_));
@@ -74,17 +78,32 @@ export const mudLib = /* glsl */ `
     float under=smoothstep(.35,-.7,n.y);
     float low=smoothstep(.12,-.42,at.y);
     float splash=wxMud.y*fan*max(low*(.35+.65*under),.62*under);
-    // The tread carries its own mud round with it. On the airplane it lands in drops, dragged out aft.
-    vec2 st=tyre>.5 ? tread*.83 : vec2(at.x+.61*at.y,.42*at.z-.2*at.y)*2.6;
-    vec4 big=texture2D(wxField,st), small=texture2D(wxField,st*3.7);
-    float blot=.45*big.b+.55*small.b;
-    float load=max(wxMud.x*max(tyre,.85*leg),splash);
-    float cover=smoothstep(.74-.42*load,.84-.34*load,blot)*smoothstep(0.,.06,load);
-    // Specks fly further than clods.
-    cover=max(cover,smoothstep(.76-.2*load,.8-.2*load,small.b+.25*(small.a-.5))*smoothstep(.02,.2,load));
+    // The bare metal of the hub sheds most of it.
+    float load=max(wxMud.x*max(tyre*mix(.4,1.,smoothstep(.1,.3,r)),.85*leg),splash);
+    if(load<.004) return vec3(0.);
+    // The tread carries its own mud round with it. On the airplane it is laid on from whichever side a face looks.
+    vec3 mud;
+    if(tyre>.5) mud=mudField(tread*.83,treadX*.83,treadY*.83);
+    else {
+      vec3 side=abs(n);
+      side*=side; side*=side;
+      side/=side.x+side.y+side.z;
+      mud=vec3(0.);
+      if(side.x>.04) mud+=side.x*mudField(at.zy*2.3,atX.zy*2.3,atY.zy*2.3);
+      if(side.y>.04) mud+=side.y*mudField(at.xz*2.3+.3,atX.xz*2.3,atY.xz*2.3);
+      if(side.z>.04) mud+=side.z*mudField(at.xy*2.3+.6,atX.xy*2.3,atY.xy*2.3);
+    }
+    // It builds up from nothing at a splat's edge to a crust in the middle.
+    float laid=.46*mud.x+.34*mud.y+.2*mud.z-mix(.68,.36,load);
+    float edge=mix(.02,.11,smoothstep(.35,.65,mud.x));
+    float cover=smoothstep(0.,edge,laid), thick=smoothstep(0.,.2,laid);
+    // Spray flies further than clods.
+    float speck=smoothstep(.71-.2*load,.77-.2*load,.75*mud.z+.25*mud.y)*smoothstep(.01,.2,load);
+    cover=max(cover,.9*speck);
+    thick=max(thick,.16*speck);
     // A thin brown film dries between them, so nothing in the way of the spray stays clean.
-    cover=max(cover,.62*smoothstep(.05,.8,load)*(.55+.9*blot));
-    return vec2(cover,blot);
+    cover=max(cover,.6*smoothstep(.03,.8,load)*(.3+1.2*mud.y));
+    return vec3(min(cover,1.),thick,mud.z);
   }
 `
 /** Goes in before the rain's film, so a wash of rain darkens the mud too. */
@@ -92,17 +111,25 @@ export const mudOnto = /* glsl */ `
   float wxCaked=0.;
   if(wxMud.x+wxMud.y>.004){
     mat3 frame=mat3(wxMudFrame);
-    vec2 mud=mudOn((cameraPosition-wxMudFrame[3].xyz+wxRay)*frame,inverseTransformDirection(normal,viewMatrix)*frame,
-      #ifdef USE_MAP
-        vMapUv*vec2(2.7,.62)
-      #else
-        vec2(0.)
-      #endif
-    );
+    vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*frame;
+    #ifdef USE_MAP
+      vec2 tread=vMapUv*vec2(2.7,.62);
+    #else
+      vec2 tread=vec2(0.);
+    #endif
+    vec3 mud=mudOn(at,inverseTransformDirection(normal,viewMatrix)*frame,tread,dFdx(at),dFdy(at),dFdx(tread),dFdy(tread));
     wxCaked=mud.x;
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.115,.074,.043)*(.55+.9*mud.y),.96*wxCaked);
+    // Wet and dark where it lies thick, pale where it has dried thin.
+    vec3 earth=mix(vec3(.2,.148,.098),vec3(.062,.041,.025),smoothstep(.05,.75,mud.y))*(.72+.56*mud.z);
+    diffuseColor.rgb=mix(diffuseColor.rgb,earth,.97*wxCaked);
     metalnessFactor*=1.-wxCaked;
-    roughnessFactor=mix(roughnessFactor,.86,wxCaked);
+    roughnessFactor=mix(roughnessFactor,mix(.95,.62,mud.y),wxCaked);
+    // A few millimetres of it, for the light to catch.
+    float high=.0045*mud.y*(.6+.8*mud.z);
+    vec3 across=dFdx(-vViewPosition), up_=dFdy(-vViewPosition), r1=cross(up_,normal), r2=cross(normal,across);
+    float det=dot(across,r1);
+    vec3 lean=sign(det)*(dFdx(high)*r1+dFdy(high)*r2);
+    normal=normalize(abs(det)*normal-lean*min(1.,abs(det)/max(length(lean),1e-12)));
   }
 `
 

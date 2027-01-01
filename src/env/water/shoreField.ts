@@ -9,6 +9,7 @@ import { nearPier } from '../alpine/footprint'
 import { fracturedRock, rest, shapes, shapesHere } from '../alpine/fracture'
 import { rockMaterial } from '../alpine/rocks'
 import { seat } from '../close/seat'
+import { reflectLayer } from '../../render/reflection'
 import type { PbrTerrain } from '../pbrTerrain'
 import { cragginess, inlandFrom, tideBands } from './tideline'
 
@@ -95,21 +96,37 @@ export function shorePlot(i: number, j: number): Plot {
   return plot.stones.length || plot.logs.length ? plot : nothing
 }
 
+// Rockweed: strands as wide as a finger that hang down the rock in clumps with
+// dark gaps between. Height of the mat, 0 to 1.
+const weedMat = /* glsl */ `
+  float weedMat(vec2 u){
+    u += .10*(vec2(shellNoise(u*2.9+4.),shellNoise(u*3.1+31.))-.5);
+    float clump = shellNoise(vec2(u.x*9.,u.y*5.)), knot = shellNoise(vec2(u.x*23.,u.y*13.)+7.);
+    float strand = shellNoise(vec2(u.x*62.+4.*clump,u.y*9.+3.*knot)), blade = shellNoise(vec2(u.x*118.,u.y*24.));
+    return (.22+.78*smoothstep(.27,.62,.6*clump+.4*knot))*(.42+.40*strand+.18*blade);
+  }
+`
+
 /** The rock of the hills, wearing the marks of the tide. */
 function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = rockMaterial(pbr), before = material.onBeforeCompile, key = material.customProgramCacheKey
+  const sky = 'reflectedLight.indirectDiffuse *= mix(vec3(.66,.77,.93)*(.7+.3*clamp(rn.y,0.,1.)),vec3(.86,.93,1.03),rockHeld);'
   const foot = 'diffuseColor.rgb *= mix(.38,1.,smoothstep(-.05,.36,rockSeat.x));'
   material.onBeforeCompile = function (shader, renderer) {
     before.call(this, shader, renderer)
-    if (!shader.fragmentShader.includes(foot)) throw new Error('shoreField: the rock material has changed')
-    shader.vertexShader = 'varying vec4 tideAt;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    if (![foot, sky].every(line => shader.fragmentShader.includes(line))) throw new Error('shoreField: the rock material has changed')
+    shader.vertexShader = 'varying vec4 tideAt;\n' + tideBands + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       float girth = length(instanceMatrix[0].xyz);
       // Shrink away over the last stretch instead of popping out of sight.
       transformed *= 1.-smoothstep(.82,1.,distance(cameraPosition,instanceMatrix[3].xyz)/(${span}.+${perSize}.*girth));
       tideAt = vec4((instanceMatrix*vec4(position,1.)).xyz,girth);
+      // A mat of weed is as thick as a hand and lies in heaps.
+      float matted = smoothstep(.35,.7,girth)*(1.-smoothstep(.35,.75,tideAt.y))*smoothstep(-.3,.1,normal.y);
+      vec3 heap = position*girth*3.4;
+      if(matted>0.) transformed += normal*matted*(.16*shellNoise(heap.xz+heap.y*.9)+.07*shellNoise(heap.zx*2.7+heap.y*2.1)-.05)/girth*min(1.,girth);
     `)
-    shader.fragmentShader = 'varying vec4 tideAt;\n' + tideBands + shader.fragmentShader.replace(foot, `
+    shader.fragmentShader = 'varying vec4 tideAt;\n' + tideBands + weedMat + shader.fragmentShader.replace(foot, `
       // Stones the waves roll about stay bare. Weed needs a rock that keeps still.
       float still = smoothstep(.16,.42,tideAt.w);
       vec3 stoneTone = diffuseColor.rgb;
@@ -120,12 +137,39 @@ function shoreMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
       band.w += band.x*under;
       band.x *= 1.-under;
       float speck = clamp(.5+1.5*(scan.a-.57),0.,1.);
+      vec2 flat2 = planes.y>.5 ? rockAt.xz : planes.x>planes.z ? rockAt.zy : rockAt.xy;
+      float weedH = .5; vec2 hang = vec2(0.);
+      float pixelM = length(fwidth(rockAt))*.6, weedy = still*(1.-smoothstep(.012,.05,pixelM));
+      if(band.x*weedy>.01){
+        weedH = weedMat(flat2);
+        // Slope of the mat, in the axes of the side it hangs on.
+        float e = max(.006,pixelM);
+        hang = (vec2(weedMat(flat2+vec2(e,0.)),weedMat(flat2+vec2(0.,e)))-weedH)/e*.022*band.x*weedy;
+        bumps = mix(bumps,vec3(0.),.8*band.x);
+        bumps -= planes.y>.5 ? vec3(hang.x,0.,hang.y) : planes.x>planes.z ? vec3(0.,hang.y,hang.x) : vec3(hang,0.);
+        bumps -= rn*dot(rn,bumps);
+        weedH = mix(.5,weedH,weedy);
+        speck = mix(speck,clamp(1.5*weedH-.25,0.,1.),band.x*weedy);
+      }
       if(band.y>.02){
-        vec2 flat2 = planes.y>.5 ? rockAt.xz : planes.x>planes.z ? rockAt.zy : rockAt.xy;
-        speck = mix(speck,shells(flat2,length(fwidth(rockAt))*.6),band.y);
+        speck = mix(speck,shells(flat2,pixelM),band.y);
       }
       stoneTone = mix(stoneTone*(1.-.42*band.x),tideTone(.72*stoneTone,band,speck),still);
+      // What the last waves reached is wet, and dark for it.
+      float splashed = 1.-smoothstep(.10,.42,level);
+      stoneTone *= 1.-.45*splashed*(1.-band.x*still);
+      stoneTone *= mix(1.,.35+1.1*weedH,band.x*weedy);
+      float soaked = max(splashed,.85*band.x*still);
       diffuseColor.rgb = stoneTone*mix(.5,1.,smoothstep(-.05,.30,rockSeat.x));
+    `).replace(sky, sky + `
+          // Lambert has no shine of its own. Water on stone and weed throws back the sky and the sun.
+          vec3 wetView = normalize(vViewPosition);
+          float edgeOn = pow(1.-clamp(dot(normal,wetView),0.,1.),4.);
+          reflectedLight.indirectDiffuse += soaked*irradiance*(.012+.10*edgeOn)*clamp(.5+.5*normal.y,0.,1.);
+          #if NUM_DIR_LIGHTS > 0
+            float spark = pow(clamp(dot(normal,normalize(directionalLights[0].direction+wetView)),0.,1.),34.);
+            reflectedLight.directDiffuse += soaked*directLight.color*spark*(.035+.3*edgeOn);
+          #endif
     `)
   }
   material.customProgramCacheKey = function () { return key.call(this) + '|shore' }
@@ -173,7 +217,7 @@ const capacity = { near: 160, far: 1500, pebble: 2600 }, logCapacity = 420
 
 export function shoreField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
   const material = shoreMaterial(pbr), cast = seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz')
-  const details = { near: 5, far: 2, pebble: 1 }
+  const details = { near: 7, far: 2, pebble: 1 }
   const dress = (mesh: T.InstancedMesh, shadow: boolean) => {
     mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3), 3)
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
@@ -262,6 +306,9 @@ export function shoreField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'nor
     }
     for (const mesh of all) {
       mesh.visible = mesh.count > 0
+      // They stand in the water's edge, and show there to someone low enough.
+      if (height < 90 && !pebble.meshes.includes(mesh)) mesh.layers.enable(reflectLayer)
+      else mesh.layers.disable(reflectLayer)
       if (!mesh.count) continue
       for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
         attribute.clearUpdateRanges()

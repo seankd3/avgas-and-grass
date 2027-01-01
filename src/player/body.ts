@@ -8,6 +8,7 @@ import { contact } from '../wilderness/water'
 import type { Obstacle } from '../world'
 import { buoy, carry } from './afloat'
 import { anchors } from './anchors'
+import { slide } from './slide'
 
 // The physical world on foot: a Rapier kinematic character capsule, the terrain under it as a
 // heightfield that follows the player, trees and buildings, the aircraft as a moving hull, and
@@ -23,6 +24,7 @@ export const body = {
 }
 const chunk = { size: 64, cells: 32, recenter: 14, snap: 8, reach: 110 } // reach: obstacles loaded around the patch, for shots
 
+const turnover = 24 // obstacles that come into reach and leave it in one step
 const wading = 60 // m from a floatplane that the water is no bar to reaching it
 export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeason: () => Season = () => baseline, floating: () => boolean = () => false) {
   await R.init()
@@ -57,18 +59,30 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Trees and buildings near the player only, reloaded with the terrain patch: the open world has far
   // too many to register at once. Trees come in as broad boxes sized for the aircraft's canopy
   // strikes; on foot only the trunk matters, so tall narrow square obstacles become trunk cylinders.
-  let nearby: R.Collider[] = []
-  function addObstacle(o: Obstacle, x: number, z: number) {
-    if (brokenStems.has(o.x, o.z)) return
-    if (Math.abs(o.x - x) > chunk.reach + o.w / 2 || Math.abs(o.z - z) > chunk.reach + o.d / 2) return
-    nearby.push(tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
+  // Walking on keeps the ones still in reach. The rest come and go a few
+  // at a time, nearest first, since a step after thousands change together takes a third of a second.
+  const nearby = new Map<Obstacle, R.Collider>()
+  let coming: Obstacle[] = [], leaving: Obstacle[] = []
+  const away = (o: Obstacle, x: number, z: number) => Math.max(Math.abs(o.x - x) - o.w / 2, Math.abs(o.z - z) - o.d / 2)
+  function drop(o: Obstacle) {
+    const c = nearby.get(o)!
+    tags.delete(c.handle)
+    world.removeCollider(c, false)
+    nearby.delete(o)
+  }
+  function addObstacle(o: Obstacle) {
+    nearby.set(o, tag(world.createCollider(obstacleCollider(o, true)), 'obstacle'))
   }
   function obstaclesAround(x: number, z: number) {
-    for (const c of nearby) {
-      tags.delete(c.handle)
-      world.removeCollider(c, false)
+    leaving = []
+    for (const o of nearby.keys()) {
+      if (brokenStems.has(o.x, o.z)) drop(o)
+      else if (away(o, x, z) > chunk.reach) leaving.push(o)
     }
-    nearby = []
+    coming = []
+    const want = (o: Obstacle) => {
+      if (!nearby.has(o) && away(o, x, z) <= chunk.reach && !brokenStems.has(o.x, o.z)) coming.push(o)
+    }
     const pad = chunk.reach + 10
     const x0 = Math.floor((x - pad) / gridCell),
       x1 = Math.floor((x + pad) / gridCell)
@@ -78,10 +92,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       for (let cz = z0; cz <= z1; cz++) {
         const bucket = grid.get(gridKey(cx, cz))
         if (!bucket) continue
-        for (let i = 0; i < bucket.length; i++) addObstacle(bucket[i], x, z)
+        bucket.forEach(want)
       }
     }
-    for (let i = 0; i < largeObstacles.length; i++) addObstacle(largeObstacles[i], x, z)
+    largeObstacles.forEach(want)
+    coming.sort((a, b) => away(b, x, z) - away(a, x, z))
+    // The ground itself is only laid this far out, so nothing beyond it can be walked into.
+    while (coming.length && away(coming[coming.length - 1], x, z) < chunk.size / 2) addObstacle(coming.pop()!)
   }
 
   // The aircraft hull, moved to the model's pose every step.
@@ -171,6 +188,21 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   controller.enableSnapToGround(0.35)
   controller.setApplyImpulsesToDynamicBodies(true)
   controller.setCharacterMass(85)
+  /** Whether a pilot this tall has room to stand with the feet here, whatever loose things lie about. */
+  function clear(at: T.Vector3, tall: number) {
+    shape.halfHeight = capsule(tall)
+    const c = centerOf(at, tall)
+    c.y += 0.03
+    return !world.intersectionWithShape(c, zeroQuat, shape, undefined, undefined, collider, undefined, (hit) => tags.get(hit.handle)?.what !== 'item')
+  }
+  /** A short step toward the nearest free spot for a pilot something has closed on, the way (x, z) by choice. */
+  function wayOut(x: number, z: number, free: (x: number, z: number) => boolean) {
+    const heading = Math.atan2(z, x)
+    for (let far = 0.05; far < 0.45; far += 0.05) for (let i = 0; i < 16; i++) {
+      const a = heading + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8), c = Math.cos(a), s = Math.sin(a)
+      if (free(c * far, s * far)) return [c * 0.03, s * 0.03] as const
+    }
+  }
   const centerOf = (f: T.Vector3, h = height) => ({ x: f.x, y: f.y + h / 2, z: f.z })
   function place(f: T.Vector3) {
     feet.copy(f)
@@ -196,6 +228,8 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
   // Pre-build the initial heightfield and obstacle colliders around the aircraft
   // during startup so the first climbOut never stalls building Rapier colliders.
   terrainAround(hullPos.x, hullPos.z)
+  while (coming.length) addObstacle(coming.pop()!)
+  warmUp()
   // What the pilot has built (src/build): fixed boxes, replaced as a set whenever the field changes.
   let built: R.Collider[] = []
   return {
@@ -236,11 +270,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       const want = Math.hypot(desired.x, desired.z)
       if (want > 1e-4 && Math.hypot(m.x, m.z) < want * 0.1) {
         if (++stalls >= 3) {
-          shape.halfHeight = capsule(height)
-          const probe = centerOf(probePos.copy(feet).addScaledVector(desired, 1).setY(feet.y + 0.03))
-          if (!world.intersectionWithShape(probe, zeroQuat, shape, undefined, undefined, collider)) {
-            out.set(desired.x, Math.max(0, m.y), desired.z)
-            stalls = 0
+          // Failing that, along the wall, or a hair back out of what it has been pressed into.
+          const free = (x: number, z: number) => clear(probePos.set(feet.x + x, feet.y, feet.z + z), height)
+          const step = free(desired.x, desired.z) ? [desired.x, desired.z] as const
+            : slide(desired.x, desired.z, free) ?? slide(-desired.x, -desired.z, free) ?? wayOut(desired.x, desired.z, free)
+          if (step) {
+            out.set(step[0], Math.max(0, m.y), step[1])
+            stalls = 2 // and again next step, if it is still wedged
           }
         }
       } else stalls = 0
@@ -314,8 +350,13 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
           item.wet = buoy(item.body, item.half, item.displaces, season, world.timestep)
         }
       }
+      for (let i = 0; i < turnover; i++) {
+        if (coming.length) addObstacle(coming.pop()!)
+        if (leaving.length) drop(leaving.pop()!)
+      }
       world.step()
     },
+    clear,
     // What the capsule overlaps right now, for diagnosing a stuck player.
     touching() {
       const found: string[] = []
@@ -327,32 +368,7 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
       }, undefined, undefined, collider)
       return found
     },
-    // `displaces`: the water its solid bulk pushes aside, m³; a sealed box's is the whole of it.
-    addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3, displaces = 8 * half[0] * half[1] * half[2]) {
-      removeItem(id)
-      const rb = world.createRigidBody(
-        R.RigidBodyDesc.dynamic()
-          .setTranslation(pos.x, pos.y, pos.z)
-          .setRotation(quat)
-          .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
-          .setAngvel(spin ?? { x: 0, y: 0, z: 0 })
-          .setCcdEnabled(true)
-          .setLinearDamping(0.05)
-          .setAngularDamping(0.6),
-      )
-      const volume = 8 * half[0] * half[1] * half[2]
-      const c = world.createCollider(
-        R.ColliderDesc.cuboid(...half)
-          .setDensity(mass / volume)
-          .setFriction(0.85)
-          .setRestitution(0.08),
-        rb,
-      )
-      tag(c, 'item', id)
-      items.set(id, { body: rb, collider: c, half, displaces, wet: false, synced: false })
-      const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
-      if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
-    },
+    addItem,
     removeItem,
     itemPose(id: string, pos: T.Vector3, quat: T.Quaternion) {
       const item = items.get(id)
@@ -433,6 +449,47 @@ export async function physics(obstacles: Obstacle[], plane: T.Object3D, readSeas
     dispose() {
       world.free()
     },
+  }
+  // `displaces`: the water its solid bulk pushes aside, m³; a sealed box's is the whole of it.
+  function addItem(id: string, half: [number, number, number], mass: number, pos: T.Vector3, quat: T.Quaternion, velocity?: T.Vector3, spin?: T.Vector3, displaces = 8 * half[0] * half[1] * half[2]) {
+    removeItem(id)
+    const rb = world.createRigidBody(
+      R.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation(quat)
+        .setLinvel(velocity?.x ?? 0, velocity?.y ?? 0, velocity?.z ?? 0)
+        .setAngvel(spin ?? { x: 0, y: 0, z: 0 })
+        .setCcdEnabled(true)
+        .setLinearDamping(0.05)
+        .setAngularDamping(0.6),
+    )
+    const volume = 8 * half[0] * half[1] * half[2]
+    const c = world.createCollider(
+      R.ColliderDesc.cuboid(...half)
+        .setDensity(mass / volume)
+        .setFriction(0.85)
+        .setRestitution(0.08),
+      rb,
+    )
+    tag(c, 'item', id)
+    items.set(id, { body: rb, collider: c, half, displaces, wet: false, synced: false })
+    const inside = Math.abs(pos.x - center.x) < chunk.size / 2 - 1 && Math.abs(pos.z - center.y) < chunk.size / 2 - 1
+    if (!inside) rb.setBodyType(R.RigidBodyType.Fixed, false)
+  }
+  // The browser compiles each part of the engine the first time it runs. Take a few steps of a walk and drop two boxes
+  // while loading, so that the first step out of the airplane, with the kit settling beside it, has little left to compile.
+  function warmUp() {
+    const { x, y: z } = center, y = floorAt(x, z), turned = new T.Quaternion(0.2, 0.1, 0.1, 1).normalize(), fall = new T.Vector3(0, -6, 0)
+    person.setTranslation({ x: x + 3, y: y + height / 2 + 0.05, z }, true)
+    // The lower one has a corner in the ground, near enough for the walker to shove.
+    for (const n of [1, 2]) addItem('warm-up ' + n, [0.2, 0.2, 0.2], 8, new T.Vector3(x + 3.5, y + 0.4 * n - 0.1, z), turned, fall)
+    for (let i = 0; i < 12; i++) {
+      controller.computeColliderMovement(collider, { x: 0.05, y: -0.05, z: 0 }, R.QueryFilterFlags.EXCLUDE_SENSORS)
+      world.step()
+    }
+    for (const n of [1, 2]) removeItem('warm-up ' + n)
+    person.setTranslation({ x: 0, y: 0, z: 0 }, true)
+    world.step()
   }
   function removeItem(id: string) {
     const item = items.get(id)

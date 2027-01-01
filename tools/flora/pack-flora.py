@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compose the plant atlas from scanned leaves, needles, moss, grass and bark.
 
-Downloads CC0 scans from Poly Haven and ambientCG, cuts out each leaf or
+The spruce boughs come from spruce.py. For the rest it downloads CC0 scans from Poly Haven and ambientCG, cuts out each leaf or
 sprig, and lays them along procedural twigs. Writes public/textures/flora/:
 
   leaves.webp  sRGB colour + alpha, a 4 x 4 grid (see `tile` in flora/atlas.ts)
@@ -26,6 +26,9 @@ import zipfile
 import numpy as np
 from PIL import Image
 from scipy import ndimage
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spruce  # the boughs, grown needle by needle
 
 CELL = int(sys.argv[1]) if len(sys.argv) > 1 else 768
 WORK = CELL * 2  # compose at twice the size, then filter down
@@ -287,52 +290,6 @@ RED_WOOD = (0.19, 0.072, 0.045)
 
 
 # ---- plants --------------------------------------------------------------
-def spruce(black):
-    """A flat bough: opposite laterals along a leader, each a chain of real
-    needle sprigs, shortest at the tip and drooping with age."""
-    a = grey(haven("fir_tree_01", "twig_alpha"))
-    sprigs = cut(rgb(haven("fir_tree_01", "twig_diff")), a, rgb(haven("fir_tree_01", "twig_nor_gl")), -90, box=(0.2, 0.02, 0.99, 0.86), least=4000)
-    sprigs = [p for p in sprigs if p.c[p.a > 0.5][:, 1].mean() > 1.15 * p.c[p.a > 0.5][:, 0].mean()]
-    sprigs.sort(key=lambda p: -p.a.sum())
-    big, small = sprigs[:4], sprigs[2:]
-    s = Sheet(656 + black)
-    r = s.rng
-    leader = [(x, 256 + 9 * math.sin(x / 473 * 6.28) - 8 * (x / 473) ** 2) for x in range(0, 474, 12)]
-    count = 30 if black else 27
-    laterals = []
-    for i in range(count):
-        f = 0.035 + 0.93 * (i + r.random() * 0.6) / count
-        for side in (-1, 1):
-            reach = (112 if black else 150) * (1 - f) ** 0.7 * (0.72 + 0.42 * r.random()) + 25
-            # Young wood sits at a sharper angle to the leader.
-            laterals.append((f, side, reach, side * (1.13 - 0.5 * f + r.gauss(0, 0.1))))
-    # The leader's own wood and the oldest laterals lie underneath.
-    s.twig(leader, 8.5, 2.2, WOOD)
-    for f, side, reach, lean in sorted(laterals, key=lambda v: v[0] + 0.12 * r.random()):
-        x, y, a = on(leader, f)
-        stem = curve(x, y, a + lean, reach, -side * 0.42 * (0.6 + r.random() * 0.7), 9)
-        s.twig(stem, 3.4, 1.3, WOOD)
-        shade = 0.74 + 0.2 * f
-        step = 15 if black else 17
-        links = max(2, int(reach / step))
-        for j in range(links):
-            q = (j + 0.25) / links
-            u, v, b = on(stem, q)
-            tip = j >= links - 1
-            piece = r.choice(big if not tip and reach > 60 else small)
-            length = (43 if black else 50) * (0.78 + 0.4 * r.random()) * (1 - 0.3 * q)
-            warm = 0.93 + 0.32 * q
-            base = [shade * warm * 0.98, shade * warm * 1.0, shade * (1.04 if black else 0.9)]
-            swing = (r.random() - 0.5) * 0.5 + (0 if tip else (1 if j % 2 else -1) * 0.34)
-            s.put(piece, u, v, b + swing, length, jitter(r, base, 0.09), 0.85 + 0.25 * r.random(),
-                  (0.35 * math.cos(b), -0.35 * math.sin(b) - 0.1), r.random() < 0.5, 0.36)
-    for f in (0.86, 0.93, 0.985):
-        x, y, a = on(leader, f)
-        for side in (-1, 1, 0):
-            s.put(r.choice(small), x, y, a + side * 0.45, 48, jitter(r, [1.12, 1.16, 0.9], 0.06), shadow=0.3, flip=side > 0)
-    return s
-
-
 def branch(seed, leaves, size, density, tints, droop=0.0, aspect=1.0, ribs=19, wood=WOOD, spread=1.0, squash=1.0, middle=256, swing=1.1, x1=452):
     """A leafy shoot. Twigs leave a zigzag leader and hold their leaves on
     short petioles, each turned a little differently to the light."""
@@ -628,8 +585,8 @@ def cells():
     small = hue(alder, (0.115, 0.14, 0.04))
     red = hue(leafset("LeafSet015", -90, most=520000), (0.2, 0.062, 0.032))
     # Mean light levels keep the exposure the rest of the valley was set to.
-    yield "white", lambda: spruce(False).finish(0.072)
-    yield "black", lambda: spruce(True).finish(0.055)
+    yield "white", lambda: spruce.level(spruce.bough_white(CELL), 0.088)
+    yield "black", lambda: spruce.level(spruce.bough_black(CELL), 0.069)
     yield "birch", lambda: branch(658, yellow * 2 + olive, 22, 2.1, [(0.86, 0.86, 0.9), (0.95, 0.8, 0.6), (0.7, 0.86, 0.9)], droop=0.3).finish(0.2)
     yield "aspen", lambda: aspen().finish(0.25)
     yield "bark", lambda: bark(ambient("Bark014", "1K")("Color"), ambient("Bark014", "1K")("NormalGL"), (0.158, 0.118, 0.088), 1.05)

@@ -6,6 +6,7 @@ import { hinge, loft, sheet, type Point } from './skin'
 import type { ControlMotion } from './controls'
 import { livery, skinUV } from './livery'
 import { doorHardware, jamb, type Clamshell } from './door'
+import { skinned } from './finish'
 import { feather, insignia } from './tail'
 import { anchors } from './lights'
 import { rad } from '../flight'
@@ -69,6 +70,57 @@ export function skin(i: number, j: number, s: number): Point {
   const aft = T.MathUtils.smoothstep(z, 1.08, 2.52)
   return [s * w * T.MathUtils.lerp(x, afterbody[j], aft), bottom + (top - bottom) * h, z]
 }
+// The shoulder and ridge behind the cabin: out from the spine, and down as a share of its drop.
+const deck = [
+  [0, 0],
+  [0.036, 0.002],
+  [0.091, 0.012],
+  [0.278, 0.075],
+  [0.473, 0.144],
+  [0.505, 0.149],
+  [0.529, 0.163],
+  [0.677, 0.276],
+  [0.803, 0.386],
+  [0.828, 0.412],
+  [0.855, 0.447],
+  [0.932, 0.659],
+  [0.984, 0.886],
+  [1, 1],
+]
+function deckAt(i: number, j: number, s: number): Point {
+  const [z, w, low, bottom, high] = frames[i],
+    [x, h] = deck[j]
+  const aft = T.MathUtils.smoothstep(z, 1.08, 2.8)
+  const drop = T.MathUtils.lerp((high - low) * 0.31, (high - bottom) * 0.178, aft)
+  return [s * w * x * (1 - 0.077 * aft * x ** 3), high - drop * h, z]
+}
+/** The turtledeck's own surface at `z` over the tray, `across` from one window rail (-1) to the other. */
+export function turtledeck(z: number, across: number): [x: number, y: number] {
+  let i = 3
+  while (i < frames.length - 2 && frames[i + 1][0] < z) i++
+  let j = 1
+  while (j < deck.length - 1 && deck[j][0] < Math.abs(across)) j++
+  const t = (z - frames[i][0]) / (frames[i + 1][0] - frames[i][0])
+  const u = (Math.abs(across) - deck[j - 1][0]) / (deck[j][0] - deck[j - 1][0])
+  const point = (k: number) => [0, 1].map((n) => T.MathUtils.lerp(deckAt(k, j - 1, Math.sign(across))[n], deckAt(k, j, Math.sign(across))[n], u))
+  const a = point(i), b = point(i + 1)
+  return [T.MathUtils.lerp(a[0], b[0], t), T.MathUtils.lerp(a[1], b[1], t)]
+}
+/** How that surface is shaded there, where its own few points share their light smoothly: what lies on it can take the same. */
+export function turtledeckLight() {
+  const cols = deck.length, light = loft(new T.Group(), new T.Material(), 3, cols, (i, j) => [...deckAt(i + 3, j, 1), 0, 0]).geometry.getAttribute('normal')
+  const a = new T.Vector3(), b = new T.Vector3()
+  return (z: number, across: number, out: T.Vector3) => {
+    const i = z < frames[4][0] ? 0 : 1, t = T.MathUtils.clamp((z - frames[i + 3][0]) / (frames[i + 4][0] - frames[i + 3][0]), 0, 1)
+    let j = 1
+    while (j < cols - 1 && deck[j][0] < Math.abs(across)) j++
+    const u = (Math.abs(across) - deck[j - 1][0]) / (deck[j][0] - deck[j - 1][0])
+    const row = (k: number, to: T.Vector3) => to.fromBufferAttribute(light, k * cols + j - 1).lerp(b.fromBufferAttribute(light, k * cols + j), u)
+    row(i, out).lerp(row(i + 1, a.clone()), t).normalize()
+    if (across < 0) out.x *= -1
+    return out
+  }
+}
 // Half of the front frame, bottom centre round to the crown of the scuttle.
 export const firewall = [
   ...profile.map((_, j) => skin(0, j, 1)),
@@ -85,7 +137,7 @@ export function windshield(across: number, up: number): Point {
   return [across * 0.399, T.MathUtils.lerp(foot, 1.018, up) + bow * 0.03 * Math.sin(Math.PI * up), z]
 }
 
-// A sheet of acrylic sprung into its frame: outward by `bow` in the middle.
+// A sheet of acrylic sprung into its frame: outward by `bow` in the middle, and facing out.
 function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boolean, bow = 0.004) {
   const [a, b, c, d] = corners.map((p) => new T.Vector3(...p))
   const out = b.clone().sub(a).cross(d.clone().sub(a)).normalize().multiplyScalar(reverse ? 1 : -1)
@@ -95,7 +147,7 @@ function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boo
     at.lerpVectors(a, b, u).lerp(top.lerpVectors(d, c, u), v)
     at.addScaledVector(out, bow * Math.sin(Math.PI * u) ** 0.7 * Math.sin(Math.PI * v) ** 0.7)
     return [at.x, at.y, at.z, u, v]
-  }, reverse)
+  }, !reverse) // wound to face out, the way it bows
 }
 
 export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
@@ -110,7 +162,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     oil.fillStyle = j % 3 ? '#512f190e' : '#33210a14'
     oil.fillRect(x, y, 0.4 + rng() * 2, rng() ** 6 * 190 + 1)
   }
-  const belly = m.linen.clone()
+  const belly = skinned(m.linen.clone(), true)
   belly.map = texture(oil)
   for (const s of [-1, 1]) {
     loft(body, m.yellow, 2, profile.length, (i, j) => {
@@ -125,29 +177,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
     // The curved shoulder and ridge are part of the same loft as the
     // registration. Sharing normals across the longerons keeps the skylight
     // fairing from looking like a second, flat piece of sheet metal.
-    const deck = [
-      [0, 0],
-      [0.036, 0.002],
-      [0.091, 0.012],
-      [0.278, 0.075],
-      [0.473, 0.144],
-      [0.505, 0.149],
-      [0.529, 0.163],
-      [0.677, 0.276],
-      [0.803, 0.386],
-      [0.828, 0.412],
-      [0.855, 0.447],
-      [0.932, 0.659],
-      [0.984, 0.886],
-      [1, 1],
-    ]
-    function roof(i: number, j: number): Point {
-      const [z, w, low, bottom, high] = frames[i],
-        [x, h] = deck[j]
-      const aft = T.MathUtils.smoothstep(z, 1.08, 2.8)
-      const drop = T.MathUtils.lerp((high - low) * 0.31, (high - bottom) * 0.178, aft)
-      return [s * w * x * (1 - 0.077 * aft * x ** 3), high - drop * h, z]
-    }
+    const roof = (i: number, j: number) => deckAt(i, j, s)
     const shoulder = (i: number) => roof(i, deck.length - 1)
     const sill = (i: number) => skin(i, profile.length - 1, s)
     if (s < 0) loft(body, side, 6, profile.length - 4, (i, j) => skinUV(skin(i, j + 4, s)))
@@ -178,6 +208,9 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       rod(body, m.yellow, shoulder(i), shoulder(i + 1), 0.014)
     }
     for (const i of [3, 5]) rod(body, m.yellow, sill(i), shoulder(i), 0.014)
+    // The tubes round the glass are welded and faired at every corner.
+    for (const i of [3, 4, 5])
+      for (const at of [sill(i), shoulder(i)]) mesh(body, new T.SphereGeometry(0.0144, 12, 6), m.yellow, ...at)
     // Fabric fillet over the rear bulkhead, under the skylight.
     loft(body, m.yellow, 2, deck.length, (i, j) => {
       const [x, y, z] = roof(3, j)
@@ -198,7 +231,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   loft(body, m.glass, 13, 25, (i, j) => {
     const [x, y, z] = windshield(j / 12 - 1, i / 12)
     return [x, y, z, j / 24, i / 12]
-  }, true)
+  })
   const foot = Array.from({ length: 25 }, (_, j) => new T.Vector3(...windshield(j / 12 - 1, 0)))
   const run = new T.CatmullRomCurve3(foot)
   mesh(body, new T.TubeGeometry(run, 40, 0.0075, 8), m.seal)
@@ -212,7 +245,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       [[x, 0.334, -0.915], [x, 0.334, 0.355], [x, 1.01, 0.355], [x, 1.01, -0.563]], s < 0, 0.007)
     pane(body, m.glass, [[x, 0.334, 0.365], [x, 0.348, 0.835], [x, 1.01, 0.835], [x, 1.01, 0.365]], s < 0, 0.006)
   }
-  pane(body, m.glass, [[-0.318, 1.04, -0.56], [0.318, 1.04, -0.56], [0.318, 1.04, 0.67], [-0.318, 1.04, 0.67]], true, 0.016)
+  pane(body, m.glass, [[-0.318, 1.04, -0.56], [0.318, 1.04, -0.56], [0.318, 1.04, 0.67], [-0.318, 1.04, 0.67]], false, 0.016)
   // Right clamshell door seam, piano hinge, grab handle and serrated step.
   for (const i of [1, 2]) {
     const z = frames[i][0]
@@ -239,7 +272,8 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
 }
 
 function emblem() {
-  const c = canvas(256)
+  const c = canvas(768)
+  c.scale(3, 3)
   c.fillStyle = black
   c.beginPath()
   c.arc(128, 128, 123, 0, Math.PI * 2)
@@ -254,7 +288,10 @@ function emblem() {
   c.beginPath()
   c.arc(79, 56, 16, 0, Math.PI * 2)
   c.fill()
-  return new T.MeshStandardMaterial({ map: texture(c), alphaTest: 0.45, roughness: 0.8 })
+  // Laid over the dope as a film of paint, so its edge is as fine as the picture and never steps.
+  const map = texture(c)
+  map.anisotropy = 8
+  return new T.MeshStandardMaterial({ map, transparent: true, depthWrite: false, roughness: 0.6 })
 }
 
 export const rudderHorn = (side: number): Point => [side * 0.185, -0.036, 4.244]

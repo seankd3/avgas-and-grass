@@ -5,7 +5,7 @@ import { weather } from '../../env/weather'
 import { crownsMaterial } from '../../env/forest'
 import { PlantWind } from '../../env/flora/wind'
 import { velocity } from './velocity'
-import { deckRecovery } from './index'
+import { deckRecovery, shadeLift } from './index'
 import { compile, hasCompiler } from '../shaderTest'
 
 function setup(hdr = true, temporal = false, fsr = false, lines?: number) {
@@ -13,6 +13,7 @@ function setup(hdr = true, temporal = false, fsr = false, lines?: number) {
   scene.add(aircraft, sun, sun.target)
   sun.position.set(0, 0, -115)
   const camera = new T.PerspectiveCamera(72, 1.6, .045, 17000)
+  camera.position.y = 500
   let bound: T.WebGLRenderTarget | null = null
   const draws: { target: T.WebGLRenderTarget | null; shader?: T.ShaderMaterial }[] = []
   const projections: T.Matrix4[] = []
@@ -217,6 +218,14 @@ it('recovers more shade under low sun and leaves moonlight alone', () => {
   expect(recovery(8, 1)).toBeGreaterThan(noon)
   expect(recovery(8, .029 * 6)).toBe(0)
   pipeline.dispose()
+  // The dark-adapted eye takes over as the sun goes, with no dip between the two.
+  let last = shadeLift(1, .1, .05)
+  for (let y = .05; y > -.3; y -= .01) {
+    const lift = shadeLift(y > 0 ? 2 : 0, Math.max(0, y), y)
+    expect(lift).toBeGreaterThan(1)
+    expect(Math.abs(lift - last)).toBeLessThan(.5)
+    last = lift
+  }
 })
 
 it('recovers daytime shade below a rain deck without lifting night or clear air', () => {

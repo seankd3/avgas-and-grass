@@ -11,6 +11,10 @@ const width = pixels * side
 export const shadeSpan = plotSize * side
 /** Metres a texel covers. */
 const STEP = plotSize / pixels
+/** Milliseconds of a frame to spend drawing shade: in passing, and on ground that has none yet. */
+const calm = 1.5, bare = 6
+/** The least part of the time to spend on it, so that shade keeps up with the eye when frames are few and long. */
+const share = 0.1
 const wrap = (n: number) => n & (side - 1)
 
 /** An upright box on the ground: a building, or something the pilot has built. Turned by `yaw` about +Y if given. */
@@ -64,6 +68,7 @@ export function castStones(from: string, eye: { x: number; z: number }, stones: 
 export function shadeField(
   nearby: (x: number, z: number, radius: number, visit: Visit) => void,
   stems: (i: number, j: number) => Crown[] | Float32Array | undefined,
+  clock = () => performance.now(),
 ) {
   // R follows the sun. G measures the fraction of sky left visible
   // through the overlapping crowns directly above the forest floor.
@@ -75,6 +80,11 @@ export function shadeField(
   texture.magFilter = T.LinearFilter
   // A treeless starting plot never stamps a texel. Upload its clear sky too.
   texture.needsUpdate = true
+  // Once the whole of it is on the graphics card, each new plot is sent by itself.
+  let sent = false
+  texture.onUpdate = () => { sent = true }
+  // A plot is drawn here over several frames, and shown when it is finished.
+  const tile = new Uint8Array(2 * pixels * pixels)
   const shadow = new T.Vector3()
   const bakedSun = new T.Vector3(NaN, NaN, NaN)
   const owners = new Map<number, number>()
@@ -84,14 +94,10 @@ export function shadeField(
     for (let j = -3; j <= 3; j++) offsets.push({ i, j, distance: i * i + j * j })
   offsets.sort((a, b) => a.distance - b.distance)
 
-  function bake(i: number, j: number, slot: number) {
+  function* bake(i: number, j: number, around: (Crown[] | Float32Array)[]) {
     const left = i * plotSize,
       top = j * plotSize
-    const base = (wrap(j) * width + wrap(i)) * pixels
-    const wasShaded = slotHasShade[slot] !== 0
-    if (wasShaded) {
-      for (let y = 0; y < pixels; y++) bytes.fill(255, 2 * (base + y * width), 2 * (base + y * width + pixels))
-    }
+    tile.fill(255)
     const scale = pixels / plotSize
     // Only this raster divides by elevation. Limit the reach of low-angle
     // stamps without lifting the light used by the terrain horizon.
@@ -103,7 +109,7 @@ export function shadeField(
     const dv = -(alongX ? shadow.z : shadow.x) / shadow.y
     const slope = du ? dv / du : 0
     const spread = Math.sqrt(1 + slope * slope)
-    const uStride = alongX ? 1 : width, vStride = alongX ? width : 1
+    const uStride = alongX ? 1 : pixels, vStride = alongX ? pixels : 1
     let stamped = false
     function stamp(tree: Crown) {
       const h = tree.h * scale
@@ -122,13 +128,13 @@ export function shadeField(
         const bottom = Math.min(pixels - 1, Math.floor(z + reach))
         const inv = 1 / (reach * reach)
         for (let j = Math.max(0, Math.ceil(z - reach)); j <= bottom; j++) {
-          const row = 2 * (base + j * width) + 1
+          const row = 2 * j * pixels + 1
           const vz = 1 - (j - z) ** 2 * inv
           for (let i = left; i <= right; i++) {
             const cover = vz - (i - x) ** 2 * inv
             if (cover <= 0) continue
             const k = row + 2 * i
-            bytes[k] = Math.round(bytes[k] * (1 - .69 * cover * cover))
+            tile[k] = Math.round(tile[k] * (1 - .69 * cover * cover))
             stamped = true
           }
         }
@@ -143,7 +149,7 @@ export function shadeField(
         const center = v + dx * slope
         const lo = Math.max(0, Math.ceil(center - halfSpan))
         const hi = Math.min(pixels - 1, Math.floor(center + halfSpan))
-        let index = 2 * (base + col * uStride + lo * vStride)
+        let index = 2 * (col * uStride + lo * vStride)
         for (let row = lo; row <= hi; row++, index += 2 * vStride) {
           // Project the texel centre onto the trunk. The crown tapers
           // towards the tip and leaves a round pool at the base even
@@ -155,8 +161,8 @@ export function shadeField(
           if (d2 >= r * r) continue
           const coverage = Math.min(1, (r * r - d2) / r)
           const shade = 255 - Math.round((190 - 135 * t) * coverage)
-          if (shade < bytes[index]) {
-            bytes[index] = shade
+          if (shade < tile[index]) {
+            tile[index] = shade
             stamped = true
           }
         }
@@ -177,7 +183,7 @@ export function shadeField(
         for (let i = x0; i <= x1; i++) {
           const dx = left + (i + 0.5) * STEP - x, dz = top + (j + 0.5) * STEP - z
           const u = c * dx - s * dz, v = s * dx + c * dz
-          const k = 2 * (base + j * width + i)
+          const k = 2 * (j * pixels + i)
           // Soften over a texel: how far past each wall the nearest way through is.
           let near = 0, far = h
           for (const [p, dp, half] of [[u, du, w / 2 + STEP / 2], [v, dv, d / 2 + STEP / 2]]) {
@@ -191,17 +197,18 @@ export function shadeField(
           }
           const cover = Math.min(1, (far - near) * Math.max(Math.abs(du), Math.abs(dv), 1e-6) / STEP)
           if (cover > 0) {
-            bytes[k] = Math.min(bytes[k], 255 - Math.round(217 * cover))
+            tile[k] = Math.min(tile[k], 255 - Math.round(217 * cover))
             stamped = true
           }
           // Under its roof the sky is gone; close to a wall, half of it.
           const out = Math.max(Math.abs(u) - w / 2, Math.abs(v) - d / 2)
           if (out < STEP) {
-            bytes[k + 1] = Math.min(bytes[k + 1], out < 0 ? 38 : 38 + Math.round(180 * (out / STEP)))
+            tile[k + 1] = Math.min(tile[k + 1], out < 0 ? 38 : 38 + Math.round(180 * (out / STEP)))
             stamped = true
           }
         }
     }
+    let done = 0
     const lists = [...blocks.values()]
     for (const pile of piles.values())
       for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) lists.push(...pile.plots.get(plotOf(a, b))?.values() ?? [])
@@ -209,83 +216,111 @@ export function shadeField(
       for (const block of list) {
         const far = Math.hypot(block.w, block.d) / 2 + block.h * Math.hypot(perMetreX, perMetreZ) + 2 * STEP
         if (block.x + far > left && block.x - far < left + plotSize && block.z + far > top && block.z - far < top + plotSize) stampBlock(block)
+        if (++done % 32 === 0) yield
       }
     nearby(left + plotSize / 2, top + plotSize / 2, plotSize, stamp)
     const scratch: Crown = { x: 0, z: 0, h: 0, width: 0 }
-    for (let a = i - 1; a <= i + 1; a++)
-      for (let b = j - 1; b <= j + 1; b++) {
-        const raw = stems(a, b)!
-        if (raw instanceof Float32Array) {
-          for (let k = 0; k < raw.length; k += STEM_STRIDE) {
-            scratch.x = raw[k]
-            scratch.z = raw[k + 2]
-            scratch.h = raw[k + 3]
-            scratch.width = raw[k + 4]
-            stamp(scratch)
-          }
-        } else {
-          raw.forEach(stamp)
+    for (const trees of around) {
+      if (trees instanceof Float32Array) {
+        for (let k = 0; k < trees.length; k += STEM_STRIDE) {
+          scratch.x = trees[k]
+          scratch.z = trees[k + 2]
+          scratch.h = trees[k + 3]
+          scratch.width = trees[k + 4]
+          stamp(scratch)
+          if (++done % 32 === 0) yield
         }
-      }
+      } else
+        for (const tree of trees) {
+          stamp(tree)
+          if (++done % 32 === 0) yield
+        }
+    }
+    return stamped
+  }
+  function show(slot: number, i: number, j: number, stamped: boolean) {
+    if (!stamped && !slotHasShade[slot]) return
     slotHasShade[slot] = stamped ? 1 : 0
-    return wasShaded || stamped
+    const base = (wrap(j) * width + wrap(i)) * pixels
+    for (let y = 0; y < pixels; y++) {
+      const at = base + y * width
+      bytes.set(tile.subarray(2 * y * pixels, 2 * (y + 1) * pixels), 2 * at)
+      // three.js counts these in fours whatever the format.
+      if (sent) texture.addUpdateRange(4 * at, 4 * pixels)
+    }
+    texture.needsUpdate = true
   }
 
-  let last = Infinity,
+  // Slots drawn since the eye last jumped to somewhere new.
+  const drawn = new Set<number>()
+  let lastU = Infinity,
+    lastV = Infinity,
     baked = revision,
     cursor = 0,
-    dirtyOuter = 0
+    before = Infinity
+  let job: Generator<void, boolean> | undefined
+  function startOver() {
+    cursor = 0
+    job = undefined
+  }
   return {
     texture,
-    pending: () => offsets.length - cursor + Number(dirtyOuter > 0),
+    pending: () => offsets.length - cursor,
     update(p: T.Vector3) {
+      const start = clock(), due = share * Math.min(250, start - before)
+      before = start
       shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
       if (!(bakedSun.dot(shadow) >= 0.999)) {
         bakedSun.copy(shadow)
         owners.clear()
-        cursor = 0
+        startOver()
       }
       if (baked !== revision) {
         baked = revision
         owners.clear()
-        cursor = 0
+        startOver()
       }
       if (stale.size) {
         for (const [slot, owner] of owners) if (stale.has(owner)) owners.delete(slot)
         stale.clear()
-        cursor = 0
+        startOver()
       }
       const u = Math.floor(p.x / plotSize),
         v = Math.floor(p.z / plotSize)
-      if (last !== u * 1024 + v) {
-        last = u * 1024 + v
-        cursor = 0
+      if (u !== lastU || v !== lastV) {
+        if (!(Math.max(Math.abs(u - lastU), Math.abs(v - lastV)) <= 2)) drawn.clear()
+        lastU = u
+        lastV = v
+        startOver()
       }
-      while (cursor < offsets.length) {
-        const off = offsets[cursor]
-        const i = u + off.i,
-          j = v + off.j
+      for (; cursor < offsets.length; cursor++) {
+        const i = u + offsets[cursor].i,
+          j = v + offsets[cursor].j
         const slot = wrap(i) * side + wrap(j)
-        if (owners.get(slot) !== plotOf(i, j)) {
+        if (owners.get(slot) === plotOf(i, j)) continue
+        if (!job) {
+          const around: (Crown[] | Float32Array)[] = []
           for (let a = i - 1; a <= i + 1; a++)
-            for (let b = j - 1; b <= j + 1; b++) if (!stems(a, b)) return
-          const changed = bake(i, j, slot)
-          owners.set(slot, plotOf(i, j))
-          cursor++
-          if (changed) {
-            // Upload immediate ring immediately; batch outer plots to cut 2 MB + mipmap uploads.
-            if (off.distance <= 2 || ++dirtyOuter >= 4) {
-              texture.needsUpdate = true
-              dirtyOuter = 0
+            for (let b = j - 1; b <= j + 1; b++) {
+              const trees = stems(a, b)
+              if (!trees) return
+              around.push(trees)
             }
-          }
+          job = bake(i, j, around)
+        }
+        const budget = Math.max(due, drawn.has(slot) ? calm : bare)
+        let step = job.next()
+        while (!step.done && clock() - start < budget) step = job.next()
+        if (!step.done) return
+        job = undefined
+        show(slot, i, j, step.value)
+        owners.set(slot, plotOf(i, j))
+        drawn.add(slot)
+        // On to the next with what is left of a long frame, or of a plot with little on it.
+        if (clock() - start >= Math.max(due, calm)) {
+          cursor++
           return
         }
-        cursor++
-      }
-      if (dirtyOuter > 0) {
-        texture.needsUpdate = true
-        dirtyOuter = 0
       }
     },
   }

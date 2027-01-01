@@ -7,6 +7,7 @@ import { bloom } from './bloom'
 import { temporal } from './temporal'
 import { cameraImage } from './camera'
 import { easu, NATIVE_SHARPNESS, rcas, SHARPNESS } from './fsr'
+import { daytime, eyes } from './meter'
 import { occlusion, visibility } from './occlusion'
 
 export const postQuality = {
@@ -24,6 +25,16 @@ export function deckRecovery(sky: Pick<VolumetricClouds, 'deck' | 'solarElevatio
   const { deck, solarElevation } = sky
   const below = 1 - T.MathUtils.smoothstep(altitude - deck.x, 0, deck.y)
   return 2.55 * below * deck.w * T.MathUtils.smoothstep(solarElevation, -.015, .15)
+}
+
+/**
+ * How far deep shade is lifted before the toe of the film curve. A sensor holds more of open shade
+ * than that toe does: least under a high sun, more where the light grazes, and most of all in the dark.
+ */
+export function shadeLift(intensity: number, height: number, solarElevation = 1) {
+  const night = 1 - T.MathUtils.smoothstep(solarElevation, .01, .09)
+  const day = T.MathUtils.smoothstep(intensity, .18, .43) * (2.1 - .5 * T.MathUtils.smoothstep(height, .06, .50))
+  return Math.max(day, 2.3 * night)
 }
 
 // Keep alpha-to-coverage for the trees. A packed linear HDR target costs
@@ -97,6 +108,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       sharpness: { value: 0 }, sunUV: { value: sunUV }, aspect: { value: 1 },
       previousClip: { value: previousClip },
       shadeRecovery: { value: 0 },
+      dark: { value: 0 },
       // Read by three.js itself unless the picture goes to the upscaler.
       toneMappingExposure: { value: 1 },
       wxSnow: { value: 0 },
@@ -114,6 +126,8 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   const sharpen = once ? new T.ShaderMaterial({ ...screen, fragmentShader: rcas, uniforms: { frame: { value: null as T.Texture | null }, sharpness: { value: SHARPNESS } } }) : undefined
   const native = new T.Vector2()
   const quad = new FullScreenQuad()
+  const { wxSceneCloud, wxHasSceneCloud } = finish.uniforms
+  const eye = eyes(renderer, quad, { ...shared, frame: { value: world.texture }, wxSceneCloud, wxHasSceneCloud })
   function pass(material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) {
     quad.material = material
     renderer.setRenderTarget(target)
@@ -157,12 +171,9 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       frustum.z += shift.x * frustum.x
       frustum.w += shift.y * frustum.y
     }
-    // Moonlight and lamps keep the original dark adaptation. In daylight
-    // the strongest correction is for grazing light behind a ridge.
-    // A fully exposed moon peaks at .029 × 6 in sky/lighting.
-    const directRecovery = T.MathUtils.smoothstep(intensity, .18, .43) *
-      (1.65 - .83 * T.MathUtils.smoothstep(direction.y, .06, .50))
-    finish.uniforms.shadeRecovery.value = Math.max(directRecovery, clouds ? deckRecovery(clouds, camera.position.y) : 0)
+    const solar = clouds?.solarElevation
+    finish.uniforms.shadeRecovery.value = Math.max(shadeLift(intensity, direction.y, solar), clouds ? deckRecovery(clouds, camera.position.y) : 0)
+    finish.uniforms.dark.value = 1 - T.MathUtils.smoothstep(solar ?? 1, -.16, .02)
     sunUV.copy(direction).transformDirection(camera.matrixWorldInverse)
     const facing = -sunUV.z
     if (cockpit && facing > 0) {
@@ -214,6 +225,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
       pass(bright, close)
       pass(blur, wide)
       if (history) finish.uniforms.frame.value = history.accumulate(camera, cockpit, pass)
+      if (clouds) eye?.update(camera, daytime(clouds.solarElevation))
       onPass?.('postFinish')
       if (composed && enlarged) {
         finish.uniforms.toneMappingExposure.value = renderer.toneMappingExposure
@@ -237,6 +249,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
         [bright, close],
         [blur, wide],
         [finish, composed ?? null],
+        ...(eye ? [[eye.material, eye.target]] as const : []),
         ...(once ? [[enlarge!, enlarged!], [sharpen!, null]] as const : []),
       ] as const) {
         mesh.material = mat
@@ -252,6 +265,7 @@ export function createPost(renderer: T.WebGLRenderer, tier: PostQuality, motion:
   function dispose() {
     fires.marching = false
     history?.dispose()
+    eye?.dispose()
     for (const resource of [world, contact, close, wide, ao, bright, blur, finish, composed, enlarged, enlarge, sharpen, quad]) resource?.dispose()
   }
   return { world, history, resize, render, precompile, dispose }

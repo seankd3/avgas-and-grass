@@ -63,6 +63,33 @@ export function hangarWall(
   })
 }
 
+/** The tin of the hangar wall carried on up to the roof, behind a strip of flashing at the joint. */
+export function hangarGable(shell: Yard, x: number, y: number, z: number, side: number, span: number, rise: number) {
+  const rng = random(Math.round(x * 171 + z * 13)), count = Math.round(span / 0.78), width = span / count
+  const high = (u: number) => rise * Math.max(0, 1 - Math.abs(2 * u / span))
+  shell.place(x, y, z, side * Math.PI / 2, p => {
+    for (let i = 0; i < count; i++) {
+      const u = (i + 0.5) * width - span / 2, start = 1 + Math.floor(rng() * 4) * 7
+      const color = [0xbc5237, 0xba4c32, 0xc05940, 0xb34932, 0xc15c42][Math.floor(rng() * 5)]
+      // The front is pressed like the wall. The back is seen only from inside the bay.
+      for (const face of [0, 1]) {
+        const skin = new T.PlaneGeometry(width, 1, face ? 2 : 28), { position, uv } = skin.attributes
+        for (let j = 0; j < position.count; j++) {
+          const h = (position.getY(j) + 0.5) * high(u + position.getX(j))
+          position.setXYZ(j, position.getX(j), h, face ? -0.05 : 0.007 * (1 - Math.cos(uv.getX(j) * 14 * Math.PI)))
+          uv.setY(j, h / 6.48)
+        }
+        if (face) skin.setIndex([...skin.index!.array].reverse())
+        skin.computeVertexNormals()
+        sheetUV(skin, start)
+        p.shape(color, skin, u, 0, 0, f.tin)
+      }
+    }
+    p.box(0x8d3b29, 0, 0.02, 0.022, span + 0.2, 0.17, 0.03, f.paint)
+    p.box(0x6f3022, 0, -0.07, 0.034, span + 0.2, 0.02, 0.036, f.rust)
+  })
+}
+
 // Bypass track with a weather hood, end stops and paired roller straps.
 // Local +X faces the apron. Keep the moving hardware outside the opening.
 export function slidingGear(p: Parts, side: number) {
@@ -106,20 +133,34 @@ function flip(geo: T.BufferGeometry) {
   for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j))
 }
 
+/** The part of a flat outline above a height, or below it with `up` -1. */
+function above(height: number, up: number, outline: [number, number][]) {
+  return outline.flatMap(([x, y], i): [number, number][] => {
+    const [u, v] = outline[(i + 1) % outline.length], here = (y - height) * up >= 0, there = (v - height) * up >= 0
+    const cut: [number, number][] = here === there ? [] : [[x + ((u - x) * (height - y)) / (v - y), height]]
+    return here ? [[x, y], ...cut] : cut
+  })
+}
+
 /** The triangle above a wall, cut into sheets as wide as those below so the boards run on up. */
 export function gableEnd(shell: Parts, x: number, y: number, z: number, side: number, width: number, rise: number, color: number, siding: number) {
   const n = 2 * Math.max(1, Math.round(width / 5.2)), at: number[] = [], uv: number[] = [], index: number[] = []
-  const high = (t: number) => rise * (1 - Math.abs(2 * t - 1))
+  const high = (t: number) => rise * (1 - Math.abs(2 * t - 1)), sheet = 2.85
   for (let i = 0; i < n; i++) {
-    const k = at.length / 3
-    for (const [t, u] of [[i / n, 0], [(i + 1) / n, 1]]) {
-      for (const h of [0, high(t)]) {
+    const [a, b] = [i / n, (i + 1) / n]
+    // Another course of sheets starts above each one, so the boards stay level all the way up.
+    for (let foot = 0; foot < Math.max(high(a), high(b)) - 1e-6; foot += sheet) {
+      const piece = above(foot, 1, above(foot + sheet, -1, [[a, 0], [b, 0], [b, high(b)], [a, high(a)]]))
+        .filter(([t, h], j, all) => Math.hypot((t - all.at(j - 1)![0]) * width, h - all.at(j - 1)![1]) > 1e-5)
+      if (piece.length < 3) continue
+      const k = at.length / 3
+      for (const [t, h] of piece) {
+        const u = (t - a) / (b - a)
         at.push(0, h, side * (0.5 - t) * width)
-        uv.push(i % 2 ? 1 - u : u, Math.min(1, h / 2.85))
+        uv.push(i % 2 ? 1 - u : u, (h - foot) / sheet)
       }
+      for (let j = 2; j < piece.length; j++) index.push(k, k + j - 1, k + j)
     }
-    if (high(i / n) > 0) index.push(k, k + 3, k + 1)
-    index.push(...high((i + 1) / n) > 0 ? [k, k + 2, k + 3] : [k, k + 2, k + 1])
   }
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', new T.Float32BufferAttribute(at, 3))

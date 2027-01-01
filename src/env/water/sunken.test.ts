@@ -243,7 +243,7 @@ it('looks under the water only when some is near and in view', () => {
   const scene = new T.Scene()
   const pool = glacialRiver(scene, new T.Texture(), () => -2, false).createPool()
   const patch = pool.add({
-    position: new Float32Array(9), lane: new Float32Array(6), flow: new Float32Array(12), response: new Float32Array(3),
+    position: new Float32Array(9), lane: new Float32Array(6), flow: new Float32Array(12), response: new Float32Array(6),
     index: [0, 1, 2], sphere: new T.Sphere(new T.Vector3(0, 0, -20), 5),
   })
   pool.flush()

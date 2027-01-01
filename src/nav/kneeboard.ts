@@ -8,54 +8,54 @@ import { chart, chartGrid } from './chart'
 import type { SiteDiscovery } from '../wilderness/sites'
 import { height, width } from './course'
 
-// Worn cotton canvas, folded over the outboard edge and bar-tacked to the leather, stencilled
+// Worn cotton canvas, folded over the lower edge and bar-tacked to the leather, stencilled
 // STOW. Its thumb end is rubbed lighter and the stencil has half worn through.
 function webbing() {
-  const c = canvas(160, 136)
+  const c = canvas(136, 160)
   const rng = random(83)
   c.fillStyle = '#6f6a4e'
-  c.fillRect(0, 0, 160, 136)
-  for (let y = 0; y < 136; y += 2) {
+  c.fillRect(0, 0, 136, 160)
+  for (let y = 0; y < 160; y += 2) {
     c.fillStyle = y % 4 ? '#5d583f40' : '#8a856536'
-    c.fillRect(0, y, 160, 1)
+    c.fillRect(0, y, 136, 1)
   }
-  for (let x = 0; x < 160; x += 3) {
+  for (let x = 0; x < 136; x += 3) {
     c.fillStyle = '#4f4b3424'
-    c.fillRect(x, 0, 1, 136)
+    c.fillRect(x, 0, 1, 160)
   }
-  const thumb = c.createRadialGradient(150, 68, 4, 150, 68, 70)
+  const thumb = c.createRadialGradient(68, 150, 4, 68, 150, 70)
   thumb.addColorStop(0, '#a49d7a66')
   thumb.addColorStop(1, '#a49d7a00')
   c.fillStyle = thumb
-  c.fillRect(0, 0, 160, 136)
+  c.fillRect(0, 0, 136, 160)
   c.save()
   c.font = 'bold 50px sans-serif'
   c.textAlign = 'center'
   c.fillStyle = '#1f1d17d0'
-  c.fillText('STOW', 92, 86, 112)
+  c.fillText('STOW', 68, 112, 112)
   c.globalCompositeOperation = 'destination-out'
   for (let i = 0; i < 260; i++) {
     c.fillStyle = `rgba(0,0,0,${0.25 + rng() * 0.5})`
-    c.fillRect(40 + rng() * 112, 40 + rng() * 56, 1 + rng() * 4, 1 + rng() * 2)
+    c.fillRect(12 + rng() * 112, 66 + rng() * 56, 1 + rng() * 4, 1 + rng() * 2)
   }
   c.restore()
   c.strokeStyle = '#b7ad83'
   c.lineWidth = 3
   c.setLineDash([6, 4])
-  for (const x of [14, 26]) {
+  for (const y of [14, 26]) {
     c.beginPath()
-    c.moveTo(x, 10)
-    c.lineTo(x, 126)
+    c.moveTo(10, y)
+    c.lineTo(126, y)
     c.stroke()
   }
   c.setLineDash([])
   c.strokeStyle = '#3e3a2a'
   c.lineWidth = 2
   for (let i = 0; i < 26; i++) {
-    const y = 4 + rng() * 128
+    const x = 4 + rng() * 128
     c.beginPath()
-    c.moveTo(158, y)
-    c.lineTo(160 - rng() * 7, y + rng() * 4 - 2)
+    c.moveTo(x, 158)
+    c.lineTo(x + rng() * 4 - 2, 160 - rng() * 7)
     c.stroke()
   }
   return new T.MeshStandardMaterial({ map: texture(c), roughness: 0.93, fog: false })
@@ -89,7 +89,7 @@ export function kneeboard(parent: T.Group) {
   bake(fixed, true)
 
   // The tab is its own named mesh so the stow binding never takes the paper's taps.
-  const tab = mesh(board, new RoundedBoxGeometry(0.04, 0.034, 0.003, 2, 0.0012), webbing(), 0.13, -0.112, 0.0075)
+  const tab = mesh(board, new RoundedBoxGeometry(0.034, 0.04, 0.003, 2, 0.0012), webbing(), 0.074, -0.166, 0.0075)
   tab.name = 'Chart stow tab'
   tab.rotation.z = -0.03
 

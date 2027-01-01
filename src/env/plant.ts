@@ -1,11 +1,12 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { altitude, bank, noise, random } from '../land'
+import { bank, ecology as soil, noise, random, surveyAltitude, type altitude } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
-import { ecology, hardwoods, lastTree, steepest } from './ecology'
+import { ecology, hardwoods, huddle, lastTree, steepest, stocking, turning } from './ecology'
 import { trailGap } from '../wildlife/trails'
+import { pool } from './flora/pools'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
@@ -17,12 +18,13 @@ export const size = 192
 export type Stem = Obstacle & { id: number; tint: T.Color; width: number; angle: number }
 
 export function sampleStem(
-  x: number,
-  z: number,
+  roomX: number,
+  roomZ: number,
   surface: typeof altitude,
   rng: () => number,
 ): Stem | undefined {
-  const y = surface(x, z)
+  const level = surface(roomX, roomZ), [x, z] = huddle(roomX, roomZ, level)
+  const y = x === roomX && z === roomZ ? level : surface(x, z)
   if (y < 2.4 || y > lastTree) return
   const shore = bank(x, z)
   if (shore < 8) return
@@ -32,7 +34,7 @@ export function sampleStem(
   if (slope > steepest) return
   const site = ecology(x, z, y, shore, slope, south)
   // Low brush on the inner bank belongs to the flexible understory.
-  if (rng() >= site.canopy * (1 - site.willow - site.alder * 0.5)) return
+  if (rng() >= stocking(x, z, y, slope, site.canopy) * (1 - site.willow - site.alder * 0.5)) return
   const young = noise(x / 22, z / 31 - 45)
   const roll = rng()
   const leaf = roll < hardwoods(site)
@@ -48,20 +50,27 @@ export function sampleStem(
             : roll > 1 - site.blackSpruce
               ? species.black
               : species.white
-  const mature = kind === species.white ? 25 : kind === species.black ? 16 : 20
-  const h = mature * (0.52 + 0.56 * rng()) * (1 - site.high * 0.54) * (0.68 + 0.4 * young)
-  const width = h * kind.width * (1.01 + rng() * 0.49)
+  const mature = (kind === species.white ? 25 : kind === species.black ? 16 : 20) * (1 - 0.4 * site.high)
+  const h = mature * (0.52 + 0.56 * rng()) * (1 - site.high * 0.54) * (0.68 + 0.4 * young) * site.grown
+  // High up a spruce spreads out under the snow instead of growing taller.
+  const width = h * kind.width * (1.01 + rng() * 0.49) * (leaf ? 1.16 : 1 + 0.7 * site.high)
   const w = kind === species.snag ? 0.025 * h : Math.min(width * 0.44, h * 0.15)
   // Animals went round the big trees, and wore away what tried to grow in the way.
   const worn = trailGap(x, z) < w / 2 + 0.9
   const id = kind.start + Math.floor(rng() * kind.count)
   const tint = new T.Color()
-  if (leaf && kind !== species.snag)
-    tint.setRGB(1.02 + young * 0.58, 0.8 - young * 0.13, 0.45 - young * 0.24)
-  else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
+  if (leaf && kind !== species.snag) {
+    const turned = turning(x, z)
+    tint.setRGB(1.02 + turned * 0.58, 0.8 - turned * 0.13, 0.45 - turned * 0.24)
+  } else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
   tint.multiplyScalar(0.76 + rng() * 0.47)
   const angle = rng() * 6.28
-  return worn ? undefined : { x, y, z, h, w, d: w, width, id, tint, angle }
+  if (worn) return
+  // Nothing alive stands out in a bog pond. A drowned trunk may. Ponds lie level
+  // and open, so most trees need not ask.
+  const wet = kind !== species.snag && site.canopy < 0.5 && slope < 0.1 && soil(x, z)
+  if (wet && pool(x, z, y, slope, { ...wet, canopy: site.canopy }) > 0.02) return
+  return { x, y, z, h, w, d: w, width, id, tint, angle }
 }
 
 // Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].
@@ -92,8 +101,10 @@ export function plant(i: number, j: number) {
   const trees: Stem[] = []
   scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, stemStep, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
-    const stem = sampleStem(x, z, altitude, rng)
-    if (stem && !siteClearing(x, z)) trees.push(stem)
+    // By the survey, as in a worker: the page also knows the bumps underfoot, and
+    // with those it would plant trees on a marsh too low for them.
+    const stem = sampleStem(x, z, surveyAltitude, rng)
+    if (stem && !siteClearing(stem.x, stem.z)) trees.push(stem)
   })
   return trees
 }

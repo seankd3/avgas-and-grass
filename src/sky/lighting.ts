@@ -3,22 +3,25 @@ import { blend, clamp, smooth } from '../land'
 import type { SkyClock } from './clock'
 import { skyRadiance, sunlight } from './scattering'
 import { environment } from './environment'
+import { Below } from './below'
 
 // Display key relative to the original meter (a sunlit 18% card reads about
 // 130 in 8-bit sRGB at clear 14:00 when the key is 0.86), and the share of a deck's or fog's loss
 // that exposure wins back, in log terms.
 const key = 1.18, recovery = 0.84
+// The clear beam against the sky it leaves behind, and a high full moon as dark-adapted eyes take it.
+const sunBeam = 5.8, moonBeam = 0.62
 
 export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLight, hemi: T.HemisphereLight) {
   const sky = skyRadiance()
   const probe = environment(scene, sky)
   const direction = new T.Vector3(), ground = new T.Color()
   // The sky's light is blue already. Bend it only a little further, or woods in shade turn navy.
-  const blue = new T.Color(0.65, 0.75, 0.9), grey = new T.Color(0.73, 0.79, 0.84)
-  const soil = new T.Color(0.51, 0.36, 0.24), wet = new T.Color(0.18, 0.16, 0.13)
-  const moonlight = new T.Color(0.53, 0.73, 1)
-  const light = new T.Color(), gain = { value: 1 }
-  const albedo = new T.Color(), incident = new T.Color()
+  const blue = new T.Color(0.67, 0.75, 0.86), grey = new T.Color(0.73, 0.79, 0.84)
+  const moonlight = new T.Color(0.47, 0.68, 1)
+  // What lights the air and what lights the things standing in it.
+  const light = new T.Color(), fill = new T.Color(), gain = { value: 1 }
+  const below = new Below(), incident = new T.Color()
   const uniforms = {
     skyView: { value: sky.map },
     solar: { value: new T.Vector3() },
@@ -52,7 +55,8 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     // Only the dome resolves point sources. Keep them out of the diffuse
     // table and fog, and let local cloud transmittance cut individual holes.
     const dark = smooth(-0.24, -0.32, y)
-    uniforms.starLight.value = dark * smooth(0.90, 0.32, cloud)
+    // The brightest stars are out long before the last of the twilight.
+    uniforms.starLight.value = smooth(-0.16, -0.30, y) * smooth(0.90, 0.32, cloud)
     uniforms.aurora.value = clock.aurora * dark * smooth(0.56, 0.08, cloud)
     const transmission = (1 - .42 * shade) * (1 - .34 * fog) * (1 - .17 * rain)
 
@@ -77,55 +81,59 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
     const moon = smooth(0, 0.28, clock.moon.y) * (0.5 - 0.5 * clock.moon.dot(clock.sun)) ** 2
     if (y < -0.015) {
       sun.color.copy(moonlight)
-      sun.intensity = 0.029 * moon * smooth(-0.015, -0.15, y)
+      sun.intensity = moonBeam * moon * smooth(-0.015, -0.15, y)
     } else {
       sun.color.copy(sky.direct).multiplyScalar(1 / Math.max(0.001, sky.direct.r))
-      sun.intensity = sky.direct.r * 4.4
+      sun.intensity = sky.direct.r * sunBeam * gain.value
     }
-    sun.intensity *= (1 - .985 * cloud) * gain.value
+    sun.intensity *= 1 - .985 * cloud
 
     // The fog/cloud shaders use a daylight palette. Convert that palette
-    // to current incident radiance once, for sky, terrain and surfaces.
+    // to current incident radiance once, for sky, haze and cloud. Low sun
+    // warms the air it shines through.
     const ambient = sky.diffuse
     light.copy(ambient).multiplyScalar(2.6)
     light.r += 0.71 * ambient.g + 0.37 * sky.direct.g
     light.g += 1.02 * ambient.g
     light.b *= 0.85
-    light.r += 0.002 * moon
-    light.g += 0.003 * moon
-    light.b += 0.004 * moon
-    // Starlight, airglow and the aurora. Enough for dark-adapted eyes to
-    // find the runway edge and the treeline without the landing light.
-    const night = smooth(-.1, -.26, y) * (1 + .8 * clock.aurora)
-    light.r += 0.0064 * night
-    light.g += 0.0101 * night
-    light.b += 0.0150 * night
     light.multiplyScalar(gain.value)
     const warm = smooth(-0.12, 0, y) * smooth(0.34, 0.02, y)
     light.r += 0.32 * warm
     light.b *= 1 - 0.31 * warm
-    // At civil twilight the blue overhead sky still illuminates upward
-    // faces even though direct sunlight has disappeared below the ridge.
-    // Keep this diffuse contribution out of the solar beam and moonlight.
-    const twilight = smooth(-.135, -.04, y) * (1 - smooth(.005, .11, y))
-    light.r += .065 * twilight
-    light.g += .13 * twilight
-    light.b += .19 * twilight
-    // Thick decks scatter the incident field towards neutral grey.
-    const neutral = 0.28 * light.r + 0.56 * light.g + 0.16 * light.b
-    light.r = blend(light.r, neutral, 0.76 * cloud)
-    light.b = blend(light.b, neutral, 0.76 * cloud)
-    // Use one incident field for shaded geometry, fixed reflection maps,
-    // weather and the radiance cube. Preserve the sky probe's clear-air
-    // values so exposure and transmission are applied only once.
-    light.multiplyScalar(transmission)
-    hemi.color.copy(blue).lerp(grey, cloud).multiply(light)
+    // Shade sees only the blue sky, and turns bluer as the beam reddens.
+    fill.copy(ambient).multiplyScalar(2.6)
+    fill.r += 1.4 * ambient.g
+    fill.g += 1.02 * ambient.g
+    fill.b *= 0.85
+    fill.multiplyScalar(gain.value)
+    fill.r *= 1 - 0.05 * warm
+    fill.b *= 1 + 0.10 * warm
+    // Eyes go on opening through the dusk until only starlight, airglow and
+    // the aurora are left. The land keeps enough to tell gravel from trees and
+    // snow from both. Cloud and haze keep less, so the sky stays night.
+    const night = smooth(0.10, -0.02, y), stars = 1 + 0.6 * clock.aurora * night
+    const dusk = smooth(-0.15, -0.04, y) * smooth(0.10, 0, y)
+    fill.r += (0.078 * stars + 0.032 * moon) * night + 0.125 * dusk
+    fill.g += (0.115 * stars + 0.048 * moon) * night + 0.15 * dusk
+    fill.b += (0.145 * stars + 0.062 * moon) * night + 0.185 * dusk
+    light.r += (0.018 * stars + 0.022 * moon) * night
+    light.g += (0.030 * stars + 0.036 * moon) * night
+    light.b += (0.048 * stars + 0.054 * moon) * night
+    // Thick decks scatter the incident field towards neutral grey. Keep
+    // the sky probe's clear-air values, so that their loss of light is applied once.
+    for (const c of [light, fill]) {
+      const neutral = 0.28 * c.r + 0.56 * c.g + 0.16 * c.b
+      c.r = blend(c.r, neutral, 0.76 * cloud)
+      c.b = blend(c.b, neutral, 0.76 * cloud)
+      c.multiplyScalar(transmission)
+    }
+    hemi.color.copy(blue).lerp(grey, cloud).multiply(fill)
     // A deck lights from the whole dome, so the sill and footwell keep a
     // readable fill once the sun is gone.
     hemi.intensity = blend(1.25, 1.36 + 0.32 * snow, cloud)
-    // The ground returns the sun and sky that reach it. Bright sun on gravel
-    // lifts the yellow underside; a low, clouded or set sun leaves it and the
-    // wing shadow cool. Down-facing surfaces receive the hemisphere's ground
+    // The ground returns the sun and sky that reach it, in its own colour. Bright sun on gravel
+    // or snow lifts the yellow underside; dark water, or a low, clouded or set sun, leaves it and
+    // the wing shadow cool. Down-facing surfaces receive the hemisphere's ground
     // term plus the probe's lower half, which is this same colour at 0.44.
     const exposure = gain.value * transmission
     const beam = sun.intensity * Math.max(0, solar.y), zenith = Math.PI * 0.36 * exposure
@@ -134,8 +142,7 @@ export function daylight(scene: T.Scene, clock: SkyClock, sun: T.DirectionalLigh
       beam * sun.color.g + hemi.intensity * hemi.color.g + zenith * sky.diffuse.g,
       beam * sun.color.b + hemi.intensity * hemi.color.b + zenith * sky.diffuse.b,
     )
-    albedo.copy(soil).lerp(wet, wetness).lerp(grey, snow * 0.8).multiplyScalar(0.52)
-    hemi.groundColor.copy(incident).multiply(albedo)
+    hemi.groundColor.copy(incident).multiply(below.update(camera.position, wetness, snow, dt))
       .multiplyScalar(1 / (hemi.intensity + Math.PI * 0.36 * 0.44))
     ground.copy(hemi.groundColor).multiplyScalar(0.44 / exposure)
     probe.update(clock.time, clock.sun, cloud, ground, exposure)

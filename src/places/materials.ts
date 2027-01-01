@@ -50,15 +50,40 @@ export const finish = {
   frame: 42,
   // Corrugated tin on a wall that may face any way.
   clad: 43,
+  // Vehicle enamel, clean and splashed up from the foot of the panel, then bare aluminium.
+  body: 44,
+  muddy: 45,
+  alloy: 46,
+  // Blasted rock tipped in a heap, and one block of it.
+  spoil: 47,
+  rock: 48,
+  // Painted fabric and sheet of an airplane: chalked and oily, never rusted.
+  dope: 49,
+  // One stick of solid timber, its grain along it. Its UVs are metres along and across.
+  beam: 50,
+  // Clear glass in a cab, drawn on its own so that what is behind it shows.
+  pane: 51,
+  // Seine web, open wherever it lies thin.
+  net: 52,
+  // The inside of a lit hall behind an open door.
+  hall: 53,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  if (id === finish.beam) return
+  if (id === finish.net) id = finish.cloth
+  if (id === finish.hall) id = finish.glass
   if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
   if (id === finish.batten || id === finish.battenOld) id = finish.ply
   if (id === finish.shake) id = finish.plain
-  if (id === finish.frame) id = finish.paint
+  if (id === finish.frame || id === finish.body || id === finish.muddy || id === finish.alloy) id = finish.paint
+  // The shader lays the stones. One plain texel keeps a panel's grain from stretching down the heap.
+  if (id === finish.spoil || id === finish.rock) {
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5)
+    id = finish.plain
+  }
   if (id === finish.clad) id = finish.tin
   if (id === finish.bayGlass) id = finish.glass
-  if (id === finish.rubber) id = finish.plain
+  if (id === finish.rubber || id === finish.dope) id = finish.plain
   if (id >= finish.drum) {
     const wrap = id < finish.lid
     const x = wrap ? 4 : 4 + ((id - finish.lid) % 2)

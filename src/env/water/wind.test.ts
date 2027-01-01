@@ -109,7 +109,7 @@ it('shares the wind instance budget with active, unfrozen hydraulic crests and f
     position: new Float32Array(n * 3),
     flow: new Float32Array(n * 4),
     lane: new Float32Array(n * 2),
-    response: new Float32Array(n).fill(1),
+    response: new Float32Array(n * 2).fill(1),
   }
   for (let i = 0; i < n; i++) {
     arrays.position.set([i % 16, 100, Math.floor(i / 16)], i * 3)

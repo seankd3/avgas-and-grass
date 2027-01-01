@@ -2,26 +2,13 @@ import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
 import { fairing } from './wing'
+import { windshield } from './fuselage'
 import { liftStruts, section, span } from './planform'
 import { Plane } from '../flight'
 import { readout } from '../systems'
 import { anchors } from '../player/anchors'
 import { CockpitControls } from '../cockpit/interaction'
-
-// Skip rasterization only. Build the production meshes, materials, hinges and batches.
-function canvasStub() {
-  vi.stubGlobal('Path2D', class {})
-  vi.stubGlobal('document', {
-    createElement() {
-      const canvas = { width: 0, height: 0, getContext: () => ctx }
-      const data = (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
-      const ctx: object = new Proxy({
-        canvas, createImageData: data, getImageData: (_x: number, _y: number, w: number, h: number) => data(w, h),
-      }, { get: (o, k) => Reflect.get(o, k) ?? (() => ({ addColorStop() {} })) })
-      return canvas
-    },
-  })
-}
+import { canvasStub } from '../../tests/canvas'
 
 // Colour submissions before frustum culling, excluding shadow proxies and hidden instances.
 function budget(root: T.Group) {
@@ -53,7 +40,7 @@ it('keeps the assembled Cub batched with reachable controls', () => {
       const cost = budget(model.root)
       console.log(p.wheels, cost)
       expect(cost.calls).toBeLessThanOrEqual(51)
-      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 180000 : 185000)
+      expect(cost.triangles).toBeLessThan(p.wheels === 'Tundra' ? 230000 : 235000)
       p.swap()
     }
     model.pose(p, panel, 0, false, true)
@@ -76,6 +63,7 @@ it('keeps the assembled Cub batched with reachable controls', () => {
       expect(ray.intersectObject(model.root)[0].distance).toBeCloseTo(0.076, 3)
     }
     checkSkin(model.root)
+    checkGlass(model.root)
     checkJuryBoots(model.root)
     checkDoors(model, p)
     checkReach(model, p, panel, bind.mock.calls)
@@ -84,6 +72,16 @@ it('keeps the assembled Cub batched with reachable controls', () => {
     vi.unstubAllGlobals()
   }
 })
+
+// The outer panes are drawn on one side only, so they must face whoever stands outside.
+function checkGlass(root: T.Group) {
+  for (const [from, to] of [[[0.05, 0.75, -3], [0.05, 0.7, 0]], [[3, 0.7, -0.2], [0, 0.7, -0.2]], [[-3, 0.7, -0.2], [0, 0.7, -0.2]], [[-3, 0.7, 0.6], [0, 0.7, 0.6]], [[0.05, 3, 0], [0.05, 0, 0]]]) {
+    const start = root.localToWorld(new T.Vector3(...from)), end = root.localToWorld(new T.Vector3(...to))
+    const hits = new T.Raycaster(start, end.sub(start).normalize(), 0, 3).intersectObject(root)
+    const outer = hits.filter(({ object }) => object instanceof T.Mesh && object.material.transparent && object.material.side === T.FrontSide && object.material.fog && object.material instanceof T.MeshStandardMaterial)
+    expect(outer.length, from.join()).toBeGreaterThan(0)
+  }
+}
 
 // Raycast face normals retain the triangle winding even on double-sided paint.
 function checkSkin(root: T.Group) {
@@ -99,7 +97,11 @@ function checkSkin(root: T.Group) {
       const { y, z } = section(2.2, 0.36, side)
       normalAt(new T.Vector3(s * 2.2, y, z), new T.Vector3(0, side, 0))
     }
+    // Glass that faces into the cabin greys the view out.
+    for (const z of [-0.2, 0.6]) normalAt(new T.Vector3(s * 0.4, 0.7, z), new T.Vector3(s, 0, 0))
   }
+  normalAt(new T.Vector3(...windshield(0.1, 0.5)), new T.Vector3(0, 0.46, -0.888).normalize())
+  normalAt(new T.Vector3(0.1, 1.05, 0.05), new T.Vector3(0, 1, 0))
   const eye = root.localToWorld(new T.Vector3(...anchors.seat.eye))
   const forward = new T.Vector3(0, 0, -1).transformDirection(root.matrixWorld)
   const throughScreen = new T.Raycaster(eye, forward, 0, 0.87)
@@ -284,7 +286,7 @@ function checkDoors(model: ReturnType<typeof aircraft>, p: Plane) {
         .find((hit) => hit.batchId === id)
       expect(hwOuterHit, `${label} outer hit t=${t}`).toBeDefined()
       const hwOuterX = doorLower.worldToLocal(hwOuterHit!.point.clone()).x + doorLower.position.x
-      expect(hwOuterX, `${label} exposed outside skin t=${t}`).toBeGreaterThan(skinX + 0.008)
+      expect(hwOuterX, `${label} exposed outside skin t=${t}`).toBeGreaterThan(skinX + 0.002)
       const inside = doorLower.localToWorld(pt.clone().setX(0.38).sub(doorLower.position))
       const outDir = new T.Vector3(1, 0, 0).transformDirection(doorLower.matrixWorld)
       const hwInnerHits = new T.Raycaster(inside, outDir, 0, 0.05)

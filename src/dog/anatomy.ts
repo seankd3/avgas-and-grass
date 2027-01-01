@@ -1,73 +1,63 @@
 import * as T from 'three'
-import { noise, smooth } from '../land'
+import { noise, random, smooth } from '../land'
 import { Coat, type Point } from '../wildlife/coat'
 import { DetailedCoat, eye, nose } from './detail'
 
 const charcoal = 0x302d30, sable = 0x967353, tan = 0xc49768, cream = 0xf3e3c5, black = 0x181519
-const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Color(tan)
-
-export function body() {
-  const coat = new Coat()
-  // Hip to withers. Tuck the abdomen up behind the deep rib cage.
-  coat.loft([
-    [-0.115, 0, 0.014, 0.025, sable],
-    [-0.075, 0, 0.089, 0.106, sable],
-    [0.012, 0.005, 0.115, 0.125, tan],
-    [0.123, 0.014, 0.093, 0.105, sable],
-    [0.235, -0.004, 0.103, 0.134, sable],
-    [0.34, -0.011, 0.122, 0.157, tan],
-    [0.418, -0.004, 0.112, 0.154, tan],
-    [0.481, 0, 0.082, 0.128, cream],
-    [0.516, 0.016, 0.008, 0.018, cream],
-  ], 0.031, false, (p, n, c) => {
-    const brindle = noise(p.x * 24 + p.y * 14, p.z * 16)
-    const bib = smooth(0.29, 0.48, p.z + (brindle - 0.5) * 0.052)
-    c.lerp(dark, smooth(-0.15, 0.51, n.y + 0.13 * Math.cos(p.z * 17) + (brindle - 0.5) * 0.46))
-    c.lerp(pale, Math.max(smooth(-0.38, -0.8, n.y), bib * smooth(0.43, -0.12, n.y)))
-    c.multiplyScalar(0.82 + 0.31 * brindle)
-  }, true)
-  return coat
-}
+const pale = new T.Color(cream), dark = new T.Color(charcoal), gold = new T.Color(tan), fawn = new T.Color(sable)
 
 export function ruff() {
   const coat = new DetailedCoat(p => {
-    const tuck = smooth(0.023, 0.013, Math.abs(p.y - 0.121))
-    const scale = 1 - tuck * Math.max(0, 1 - 0.097 / Math.hypot(p.x, p.z))
+    // Pressed in under the leather, and standing out again over both its edges.
+    const tuck = smooth(0.017, 0.009, Math.abs(p.y - 0.121))
+    const scale = 1 - tuck * Math.max(0, 1 - 0.092 / Math.hypot(p.x, p.z))
     p.x *= scale
     p.z *= scale
   })
   coat.loft([
     [0.23, 0, 0.048, 0.057, sable],
     [0.158, 0, 0.091, 0.093, sable],
+    [0.139, 0, 0.099, 0.1, sable],
     [0.119, 0, 0.088, 0.088, charcoal],
     [0.083, 0, 0.11, 0.115, sable],
     [0.036, 0, 0.126, 0.129, sable],
     [-0.053, 0, 0.089, 0.097, cream],
   ], 0.023, true, (p, n, c) => {
     c.lerp(pale, smooth(-0.22, 0.6, n.z + 0.17 * Math.sin(p.x * 81)))
+    // Down its sides and back it runs into the dark of the shoulders.
+    c.lerp(dark, 0.85 * smooth(0.08, 0, p.y + 0.05 * n.z + 0.015 * Math.sin(p.x * 57 + p.z * 31)) * smooth(0.5, -0.1, n.z))
     c.multiplyScalar(0.51 + 0.49 * smooth(0.01, 0.048, Math.abs(p.y - 0.12)))
-  })
+  }, false, { density: 1.9, strand: 0.026 })
 
-  // Rolled edges sit proud of the leather and compress the underlying ruff.
+  // Rolled edges sit proud of the leather, which lies close on the neck.
   const band = [
-    [0.105, 0.097, 0x331c16], [0.105, 0.109, 0x4a2417], [0.107, 0.111, 0x985638],
-    [0.11, 0.11, 0x69341e], [0.132, 0.104, 0x572b1b], [0.135, 0.104, 0x8c5033],
-    [0.137, 0.102, 0x4c2416], [0.137, 0.088, 0x35190e],
+    [0.105, 0.088, 0x331c16], [0.105, 0.1, 0x4a2417], [0.107, 0.102, 0x985638],
+    [0.11, 0.1015, 0x69341e], [0.132, 0.0985, 0x572b1b], [0.135, 0.0985, 0x8c5033],
+    [0.137, 0.0965, 0x4c2416], [0.137, 0.084, 0x35190e],
   ]
   coat.rings(48, band.length, 'rim', (i, a) => {
     const [y, r, color] = band[i]
     return [[r * Math.cos(a), y, r * Math.sin(a)], new T.Color(color), 0.31]
   })
-  const seam = (a: number): Point => [0.1095 * Math.sin(a), 0.113, 0.1095 * Math.cos(a)]
+  const seam = (a: number): Point => [0.1011 * Math.sin(a), 0.113, 0.1011 * Math.cos(a)]
   for (let i = 0; i < 40; i++) {
     const a = i * Math.PI / 20
     coat.tine(seam(a), seam(a + 0.098), 0.00067, 0.00067, 0xd3b587)
   }
   for (const s of [-1, 1])
-    coat.oval([s * 0.04, 0.124, 0.098], [0.004, 0.004, 0.003], 0xad8346, 0, 0, 0.65, [10, 6])
-  coat.sweep([[0, 0.118, 0.105], [0, 0.109, 0.117], [0, 0.096, 0.123], [0, 0.093, 0.116]],
+    coat.oval([s * 0.04, 0.124, 0.091], [0.004, 0.004, 0.003], 0xad8346, 0, 0, 0.65, [10, 6])
+  coat.sweep([[0, 0.118, 0.098], [0, 0.109, 0.11], [0, 0.096, 0.119], [0, 0.093, 0.112]],
     [0.002, 0.002, 0.002, 0.002], 0x987133, 0, 0.65, undefined, 6)
-  coat.oval([0, 0.084, 0.121], [0.016, 0.017, 0.003], 0xd9aa4a, -0.4, 0, 0.78, [18, 8])
+  coat.oval([0, 0.084, 0.119], [0.016, 0.017, 0.003], 0xd9aa4a, -0.4, 0, 0.78, [18, 8])
+  // The ruff above falls over the upper edge, no two hairs alike, and hides more of it at the back and sides.
+  const rng = random(4471), shade = new T.Color()
+  coat.hairs(1600, () => {
+    const a = rng() * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a), lock = noise(a * 5 + 5, 2.5), root = 0.1385 + 0.024 * rng()
+    const long = (0.011 + 0.024 * rng() ** 2 + 0.008 * lock) * (1 - 0.3 * smooth(0.6, 1, c)), aside = a + 0.3 * (lock - 0.5) + 0.22 * (rng() - 0.5)
+    const r = 0.097 - 0.25 * (root - 0.139), out = r + 0.005 + 0.011 * rng()
+    shade.set(sable).lerp(pale, smooth(-0.22, 0.6, c + 0.4 * (rng() - 0.5))).multiplyScalar(0.5 + 0.5 * rng())
+    return { root: [r * s, root, r * c], tip: [out * Math.sin(aside), root - long, out * Math.cos(aside)], out: [s, 0.35, c], color: shade, wide: 0.0007 + 0.0009 * rng() }
+  })
   return coat
 }
 
@@ -106,9 +96,11 @@ export function skull() {
       c.lerp(gold, smooth(0.31, 1, n.y) * 0.68)
       c.lerp(dark, smooth(-0.047, -0.061, p.y) * smooth(0.1, 0.133, p.z))
     }
+    // The pale cheek ends in the colour of the neck behind it.
+    c.lerp(fawn, smooth(0.05, -0.02, p.z + fleck * 0.05) * smooth(0.02, -0.02, rise))
     c.lerp(dark, smooth(0.193, 0.204, p.z) * smooth(0.007, 0.001, x))
     c.multiplyScalar(0.92 + 0.32 * fleck)
-  }, false, { sides: 48 })
+  }, false, { sides: 48, strand: 0.045 })
   nose(head)
   head.oval([0, -0.054, 0.142], [0.046, 0.011, 0.058], black, -0.04, 0, 0.35)
   head.sweep([[0, -0.026, 0.204], [0, -0.038, 0.203], [0, -0.05, 0.199], [0, -0.058, 0.185]],
@@ -162,42 +154,6 @@ export function jaw() {
   j.oval([0, -0.004, 0.063], [0.04, 0.009, 0.069], black, 0, 0, 0.35)
   j.oval([0, 0.002, 0.079], [0.027, 0.007, 0.061], 0xa65359, 0.065, 0, 0.43)
   return j
-}
-
-export function leg(front: boolean) {
-  const thigh = new Coat(), shin = new Coat(), ankle = new Coat(), paw = new Coat()
-  thigh.loft([
-    [0.083, 0, 0.026, 0.045, sable],
-    [0, 0, 0.062, front ? 0.081 : 0.103, sable],
-    [-0.085, 0, 0.058, front ? 0.066 : 0.092, tan],
-    [-0.166, 0, 0.037, 0.046, tan],
-    [-0.19, 0, 0.026, 0.026, tan],
-  ], 0.018, true, (p, n, c) => {
-    const cap = smooth(-0.118, 0.056, p.y + n.z * (front ? 0.023 : -0.035))
-    c.lerp(dark, cap * 0.8)
-    c.lerp(pale, smooth(0.68, 1, n.z) * (front ? 0.55 : 0.12))
-  })
-  shin.loft([
-    [0.03, 0, 0.025, 0.029, tan],
-    [0, 0, 0.037, 0.043, tan],
-    [-0.072, -0.006, 0.032, 0.039, tan],
-    [-0.164, 0, 0.021, 0.024, cream],
-    [-0.18, 0, 0.016, 0.016, cream],
-  ], 0.011, true)
-  ankle.loft([
-    [0.018, 0, 0.016, 0.017, 0xe7cfad],
-    [0.001, -0.004, 0.025, 0.027, 0xefdabc],
-    [-0.048, 0, 0.02, 0.022, cream],
-    [-0.084, 0.004, 0.026, 0.025, cream],
-    [-0.1, 0.006, 0.023, 0.021, 0xcdb696],
-  ], 0.006, true, undefined, false, { sides: 12, density: 0.54 })
-  paw.oval([0, 0, 0.016], [0.035, 0.029, 0.047], 0xe2ceb1, 0, 0, 0, [12, 8])
-  for (let i = -1.5; i <= 1.5; i++) {
-    const z = 0.054 - i * i * 0.006
-    paw.oval([i * 0.017, -0.01, z], [0.013, 0.019, 0.023], 0xdcc7a7, 0, 0, 0, [10, 8])
-    paw.tine([i * 0.017, -0.013, z + 0.01], [i * 0.017, -0.022, z + 0.03], 0.005, 0.001, 0x59473c)
-  }
-  return [thigh, shin, ankle, paw]
 }
 
 export function brush() {

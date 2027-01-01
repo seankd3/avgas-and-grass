@@ -1,13 +1,21 @@
-// @ts-ignore The browser project excludes Node typings. Only the offline shader test uses this.
+// @ts-ignore The browser project excludes Node typings. Only the offline tests use these.
 import { spawnSync } from 'node:child_process'
+// @ts-ignore
+import { readFileSync } from 'node:fs'
+// @ts-ignore
+import { gunzipSync } from 'node:zlib'
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
-import { grainTexture, underfur } from './coat'
-import { Behavior, stature } from './behavior'
-import { plumage } from './flight'
-import { packCoat, unpackCoat } from './parts'
-import { anatomy, buildParts } from './rig'
-import { batch, previousPoses, silhouette } from './distance'
+import { Behavior, stature, type Mammal } from './behavior'
+import { boneCount, carriage } from './bones'
+import { crowd } from './crowd'
+import { designs } from './designs'
+import { batch, previousPoses } from './distance'
+import { fowl, perched, plumage, silhouette } from './flight'
+import type { Animal } from './habitat'
+import { skins, unpack } from './pack'
+import { comb, type Mesh } from './sculpt'
+import { marks } from './under'
 
 function checkGeometry(g: T.BufferGeometry) {
   const { position, normal, color } = g.attributes
@@ -32,68 +40,19 @@ function checkGeometry(g: T.BufferGeometry) {
   expect(color.array.every(Number.isFinite)).toBe(true)
 }
 
-describe('worker wildlife meshes', () => {
-  it('keeps skin ranges, tip weights and wet surfaces across worker transfer', () => {
-    const parts = buildParts('bear').map((g) => {
-      const transfer: Transferable[] = []
-      const data = packCoat(g, transfer)
-      const copy = unpackCoat(structuredClone(data, { transfer }))
-      expect(copy.boundingSphere!.radius).toBeGreaterThan(0)
-      expect(copy.getAttribute('surface').count).toBe(copy.getAttribute('position').count)
-      expect(copy.userData.skin % 3).toBe(0)
-      expect(copy.userData.skin).toBeLessThanOrEqual(copy.index!.count)
-      return copy
-    })
-    expect(parts[0].userData.skin).toBeLessThan(parts[0].index!.count)
-    const head = parts[1].getAttribute('surface')
-    expect(head.array.some((v, i) => i % 2 === 0 && v === 255)).toBe(true)
-    expect(head.array.some((v, i) => i % 2 === 1 && v > 0)).toBe(true)
+/** What moves each point of a bird: nothing, its wing's stroke, or a step. */
+const moves = (g: T.BufferGeometry) => Array.from({ length: g.attributes.lay.count }, (_, i) => g.attributes.lay.getW(i))
+const otherStance = (g: T.BufferGeometry) => new T.BufferGeometry().setIndex(g.index).setAttribute('position', g.attributes.other).setAttribute('normal', g.attributes.otherNormal).setAttribute('color', g.attributes.color)
 
-    const model = anatomy('bear', parts)
-    const rig = model.rig()
-    const b = new Behavior('bear', 0.5)
-    b.speed = 1.2
-    b.action = 'walk'
-    const feet: T.Mesh[] = []
-    rig.root.traverse((o) => {
-      if (o instanceof T.Mesh && (o.geometry === parts[4] || o.geometry === parts[7])) feet.push(o)
-    })
-    expect(feet).toHaveLength(4)
-    const point = new T.Vector3()
-    for (let i = 0; i < 32; i++) {
-      b.stride = (i * Math.PI) / 16
-      rig.pose(b, i / 30, 1, true)
-      rig.root.updateMatrixWorld()
-      const heights = feet.map((foot) => foot.getWorldPosition(point).y)
-      expect(Math.min(...heights)).toBeCloseTo(0.088, 2)
-      expect(Math.max(...heights)).toBeLessThan(0.25)
-    }
-    // A single shared trunk may be rendered near, in a shadow pass, then
-    // on another animal at middle distance in the same frame.
-    const other = model.rig()
-    other.pose(b, 0, 1, false)
-    const trunk = rig.root.getObjectByProperty('geometry', parts[0]) as T.Mesh
-    const distant = other.root.getObjectByProperty('geometry', parts[0]) as T.Mesh
-    // The renderer hooks only change the range. No GL context is needed here.
-    const drawNear = trunk.onBeforeRender as () => void
-    const drawFar = distant.onBeforeRender as () => void
-    const drawShadow = trunk.onBeforeShadow as () => void
-    drawNear()
-    expect(parts[0].drawRange.count).toBe(Infinity)
-    drawShadow()
-    expect(parts[0].drawRange.count).toBe(parts[0].userData.skin)
-    drawNear()
-    drawFar()
-    expect(parts[0].drawRange.count).toBe(parts[0].userData.skin)
-    model.dispose()
-  })
+describe('birds', () => {
   it.each(['raven', 'eagle'] as const)(
     'keeps %s flight and wrist phases independent at both distances',
     (species) => {
-      const detail = plumage(species === 'eagle'), distant = silhouette(species)
-      expect(detail.g.index!.count / 3).toBeLessThanOrEqual(21200)
-      expect(distant.g.index!.count / 3).toBeLessThanOrEqual(720)
-      for (const { g, motion } of [detail, distant]) {
+      const detail = plumage(species), distant = silhouette(species)
+      expect(detail.index!.count / 3).toBeLessThanOrEqual(10500)
+      expect(distant.index!.count / 3).toBeLessThanOrEqual(760)
+      for (const g of [detail, distant]) {
+        const motion = moves(g)
         checkGeometry(g)
         g.computeBoundingBox()
         const bounds = g.boundingBox!
@@ -104,7 +63,6 @@ describe('worker wildlife meshes', () => {
         expect(motion.length).toBe(g.attributes.position.count)
         expect(motion.includes(1)).toBe(true)
         expect(motion.includes(0)).toBe(true)
-        g.setAttribute('motion', new T.BufferAttribute(motion, 1))
         const group = batch(new T.Group(), species, 2, g)
         group.add(new T.Vector3(), 0, 1, 0.5, false, -0.2)
         group.add(new T.Vector3(0, 1, 0), 0, 1, -0.5, false, 0.2)
@@ -117,30 +75,121 @@ describe('worker wildlife meshes', () => {
   )
 })
 
-// Former per-animal costs of the instanced ellipsoids, including all limbs.
-it.each([
-  ['bear', 480],
-  ['moose', 720],
-  ['caribou', 880],
-  ['sheep', 480],
-  ['fox', 460],
-] as const)('keeps the %s outline grounded and within the distant mesh budget', (species, budget) => {
-  const { g, motion } = silhouette(species)
-  const { position } = g.attributes
+it.each(fowl)('stands a %s on its feet with its head up or feeding', (kind) => {
+  const bird = perched(kind)
+  // Folded wings do not beat, and its legs step.
+  expect(new Set(moves(bird))).toEqual(new Set([0, 2]))
+  const tops = [bird, otherStance(bird)].map((g) => {
+    checkGeometry(g)
+    g.computeBoundingBox()
+    expect(Math.abs(g.boundingBox!.min.y)).toBeLessThan(0.12)
+    expect(g.index!.count / 3).toBeLessThan(4600)
+    // How high the head is, which is ahead of the rest.
+    const p = g.attributes.position, front = g.boundingBox!.max.z - 0.3
+    let top = 0
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) > front) top = Math.max(top, p.getY(i))
+    return top
+  })
+  expect(tops[0]).toBeGreaterThan(tops[1] + 0.1)
+  // Before it opens its wings it stands as it stood, and they lie along its back.
+  const shut = otherStance(plumage(kind)), width = (g: T.BufferGeometry) => (g.computeBoundingBox(), g.boundingBox!)
+  checkGeometry(shut)
+  const a = width(shut), b = width(bird)
+  expect(a.max.x).toBeLessThan(b.max.x + 0.25)
+  expect(a.max.y - a.min.y).toBeCloseTo(b.max.y - b.min.y, 0)
+  const g = silhouette(kind)
   checkGeometry(g)
-  expect(g.index!.count / 3).toBeLessThanOrEqual(budget)
-  expect(motion.length).toBe(position.count)
-  expect(selfIntersections(g)).toBe(0)
-  const feet = new Set<string>()
-  for (let i = 0; i < position.count; i++) {
-    const y = position.getY(i)
-    if (y !== 0) continue
-    const side = Math.sign(position.getX(i)), end = Math.sign(position.getZ(i))
-    expect(motion[i]).toBe(1)
-    feet.add([side, end].join())
-  }
-  expect(feet.size).toBe(4)
-  g.dispose()
+  expect(g.index!.count / 3).toBeLessThanOrEqual(870)
+})
+
+const shipped = new Map<Mammal, Mesh[]>()
+for (const { name: species, level, mesh } of unpack<Mammal>(gunzipSync(readFileSync('public/wildlife/animals.bin')))) {
+  if (!shipped.has(species)) shipped.set(species, [])
+  shipped.get(species)![level] = mesh
+}
+
+// node tools/wildlife/animals.mjs writes these.
+describe.each(Object.keys(designs) as Mammal[])('the sculpted %s', (species) => {
+  const levels = shipped.get(species)!, { frame, forms, hair } = designs[species]
+  it('is whole at every distance and keeps to its budget', () => {
+    expect(levels).toHaveLength(skins.length)
+    levels.forEach(({ position, normal, joints, weights, surface, index, skin }, level) => {
+      const count = position.length / 3
+      expect(skin / 3).toBeLessThanOrEqual(skins[level] * 1.35)
+      expect(index.every((i) => i < count)).toBe(true)
+      expect(joints.every((b) => b < boneCount)).toBe(true)
+      for (let i = 0; i < count; i++) {
+        expect(weights[i * 4] + weights[i * 4 + 1] + weights[i * 4 + 2] + weights[i * 4 + 3]).toBe(255)
+        expect(Math.hypot(normal[i * 4], normal[i * 4 + 1], normal[i * 4 + 2])).toBeGreaterThan(120)
+        expect(surface[i * 4 + 2]).toBeLessThan(1 << forms.length)
+      }
+    })
+  })
+  it('stands on the ground, as tall as it is taken to be, on all four feet', () => {
+    levels.forEach(({ position, surface }, level) => {
+      let top = 0
+      const low = [Infinity, Infinity, Infinity, Infinity]
+      for (let i = 0; i < position.length / 3; i++) {
+        const [x, y, z] = position.subarray(i * 3)
+        const foot = (x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)
+        low[foot] = Math.min(low[foot], y)
+        if (!surface[i * 4 + 2] && z < frame.neck[1]) top = Math.max(top, y)
+      }
+      for (const y of low) expect(Math.abs(y)).toBeLessThan((level < 3 ? 0.02 : 0.035) * stature[species])
+      expect(top).toBeGreaterThan(0.8 * stature[species])
+      expect(top).toBeLessThan(1.12 * stature[species])
+    })
+  })
+  it('grows its hair out of the skin', () => {
+    const near = levels[0], grown = comb(near, hair), first = near.position.length / 3
+    expect((grown.index.length - near.index.length) / 3).toBeGreaterThan(hair * 0.97)
+    for (let i = near.index.length; i < grown.index.length; i += 303) {
+      const [a, , tip] = grown.index.subarray(i)
+      expect(a).toBeGreaterThanOrEqual(first)
+      const long = Math.hypot(...[0, 1, 2].map((k) => grown.position[a * 3 + k] - grown.position[tip * 3 + k]))
+      expect(long).toBeGreaterThan(0.0005)
+      expect(long).toBeLessThan(0.3)
+      // Rooted only in bones that move that skin, and thinning out in its turn.
+      expect(grown.surface[a * 4 + 3]).toBeGreaterThan(0)
+      expect(grown.weights[a * 4] + grown.weights[a * 4 + 1] + grown.weights[a * 4 + 2] + grown.weights[a * 4 + 3]).toBe(255)
+    }
+  })
+})
+
+it('draws a mixed herd in one go, each with its own pose, form and distance', () => {
+  const root = new T.Group(), herd = crowd(root), levels = shipped.get('caribou')!
+  levels.forEach((mesh, level) => level && herd.add('caribou', level, mesh))
+  const animal = (form: number) => ({ form, scale: 1, p: new T.Vector3(), brain: new Behavior('caribou', form / 3) }) as unknown as Animal
+  herd.begin()
+  for (const form of [0, 1, 2]) herd.draw(animal(form), carriage(), new T.Matrix4(), 1, form ? 1 : 0, 0.5, 0)
+  herd.draw(animal(1), carriage(), new T.Matrix4(), 1, 3, 0, 0)
+  herd.finish()
+  const seen = Object.fromEntries(root.children.map((o) => [o.name, (o as T.InstancedMesh).count]))
+  // Its hair has not grown yet, so the nearest takes the skin meant for further off.
+  expect(seen).toMatchObject({ 'caribou 1': 3, 'caribou 2': 0, 'caribou 3': 1 })
+  const { value } = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.herd, { data, width } = value.image
+  // The renderer sends each range as a single row of the texture.
+  for (const { start, count } of value.updateRanges) expect(Math.floor(start / (width * 4))).toBe(Math.floor((start + count - 1) / (width * 4)))
+  expect([0, 1, 2, 3].map((row) => data[(row + 1) * width * 4 - 4])).toEqual([1, 2, 4, 2])
+  value.onUpdate(value)
+  // Left as it was posed it is only moved on, and nothing goes to the card. One out of sight is forgotten.
+  const [first, second] = [animal(0), animal(1)], stood = root.getObjectByName('caribou 1') as T.InstancedMesh, m = new T.Matrix4()
+  const pass = (draw: () => void) => (herd.begin(), draw(), herd.finish())
+  pass(() => herd.draw(first, carriage(), new T.Matrix4().setPosition(5, 0, 0), 1, 1, 0, 0))
+  value.onUpdate(value)
+  value.clearUpdateRanges()
+  pass(() => {
+    expect(herd.keep(first, 0, 0, 2, 1, 0)).toBe(true)
+    expect(herd.keep(second, 0, 0, 0, 1, 0)).toBe(false)
+  })
+  expect(stood.count).toBe(1)
+  stood.getMatrixAt(0, m)
+  expect([m.elements[12], m.elements[14]]).toEqual([5, 2])
+  expect(value.updateRanges).toHaveLength(0)
+  pass(() => {})
+  pass(() => expect(herd.keep(first, 0, 0, 0, 1, 0)).toBe(false))
+  herd.dispose()
+  expect(root.children.every((o) => !(o as T.Mesh).visible || (o as T.InstancedMesh).count)).toBe(true)
 })
 
 it('tracks previous wing poses by animal across instance compaction, resetting after culling', () => {
@@ -157,108 +206,6 @@ it('tracks previous wing poses by animal across instance compaction, resetting a
   history.record(0, a, new T.Matrix4().makeTranslation(2,0,0), .4, .2)
   expect(geometry.attributes.priorPose.array[12]).toBe(2)
   expect(geometry.attributes.priorPhase.getX(0)).toBeCloseTo(.4)
-})
-
-// Walk a rig across flat ground the way the game does: the brain advances the stride,
-// the root moves at ground speed, and each foot in full contact must stay where it landed.
-describe.each(['moose', 'bear'] as const)('%s stance', (species) => {
-  const parts = buildParts(species)
-  it.each([0.88, 1, 1.1])('keeps planted feet still at scale %s', (scale) => {
-    const model = anatomy(species, parts)
-    const rig = model.rig()
-    const b = new Behavior(species, 0.3)
-    b.action = 'walk'
-    b.speed = 1.2
-    const feet: T.Mesh[] = []
-    rig.root.traverse((o) => {
-      if (o instanceof T.Mesh && (o.geometry === parts[4] || o.geometry === parts[7])) feet.push(o)
-    })
-    const contact = (rig.root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms
-      .feet.value as T.Vector3[]
-    const index = (paw: T.Mesh) => (paw.geometry === parts[7] ? 2 : 0) + (paw.parent!.parent!.position.x > 0 ? 1 : 0)
-    const landed = new Map<T.Mesh, T.Vector3>()
-    let worst = 0,
-      stances = 0
-    const point = new T.Vector3()
-    for (let i = 0; i < 600; i++) {
-      const dt = 1 / 60
-      b.age = 0
-      b.step(dt, Infinity, false)
-      rig.root.position.z += b.speed * dt
-      rig.pose(b, i * dt, scale, true)
-      rig.root.updateMatrixWorld()
-      if (i < 60) continue
-      for (const paw of feet) {
-        paw.getWorldPosition(point)
-        const start = landed.get(paw)
-        if (contact[index(paw)].z < 0.999) landed.delete(paw)
-        else if (!start) {
-          landed.set(paw, point.clone())
-          stances++
-        } else worst = Math.max(worst, Math.hypot(point.x - start.x, point.z - start.z))
-      }
-    }
-    expect(stances).toBeGreaterThan(8)
-    expect(worst).toBeLessThan(0.015)
-    model.dispose()
-  })
-})
-
-// Close rigs keep the triangle budget they had before the close-encounter pass:
-// skin is drawn near and into shadows, fibres only near.
-it.each([
-  ['moose', 17772, 67265],
-  ['bear', 28620, 58373],
-  ['caribou', 14868, 64715],
-  ['sheep', 18168, 64715],
-  ['fox', 12960, 64715],
-] as const)('keeps the %s close rig within its triangle budget', (species, skinBudget, fibreBudget) => {
-  const parts = buildParts(species)
-  const model = anatomy(species, parts)
-  for (const g of parts) {
-    checkGeometry(g)
-    expect(g.userData.skin).toBeGreaterThan(0)
-    expect(g.userData.skin % 3).toBe(0)
-    expect(g.userData.skin).toBeLessThanOrEqual(g.index!.count)
-    expect(g.attributes.surface.count).toBe(g.attributes.position.count)
-  }
-  for (const g of parts.slice(0, 2)) {
-    expect(g.userData.skin).toBeLessThan(g.index!.count)
-    expect(g.attributes.surface.array.some((v, i) => i % 2 === 1 && v > 0)).toBe(true)
-  }
-  expect(parts[1].attributes.surface.array.some((v, i) => i % 2 === 0 && v === 255)).toBe(true)
-  let draws = 0
-  let skin = 0,
-    fibre = 0
-  const rig = model.rig()
-  const b = new Behavior(species, 0)
-  b.action = 'walk'
-  rig.pose(b, 0, 1, false)
-  rig.root.updateMatrixWorld()
-  const skinBounds = new T.Box3(), point = new T.Vector3()
-  rig.root.traverse((o) => {
-    if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshPhongMaterial)) return
-    const g = o.geometry as T.BufferGeometry
-    for (let i = 0; i < g.userData.skin; i++) {
-      point.fromBufferAttribute(g.attributes.position, g.index!.getX(i)).applyMatrix4(o.matrixWorld)
-      skinBounds.expandByPoint(point)
-    }
-    draws++
-    skin += g.userData.skin / 3
-    fibre += (g.index!.count - g.userData.skin) / 3
-  })
-  // Compare the actual skin in the neutral pose, excluding guard hairs and the contact plane.
-  const { g } = silhouette(species)
-  g.computeBoundingBox()
-  for (const end of ['min', 'max'] as const) {
-    const delta = g.boundingBox![end].multiplyScalar(stature[species]).distanceTo(skinBounds[end])
-    expect(delta).toBeLessThan(stature[species] * 0.05)
-  }
-  g.dispose()
-  expect(draws).toBe(species === 'bear' ? 16 : 14)
-  expect(skin).toBeLessThanOrEqual(skinBudget)
-  expect(fibre).toBeLessThanOrEqual(fibreBudget)
-  model.dispose()
 })
 
 function triIntersects(a0: T.Vector3, a1: T.Vector3, a2: T.Vector3, b0: T.Vector3, b1: T.Vector3, b2: T.Vector3) {
@@ -323,21 +270,11 @@ function selfIntersections(g: T.BufferGeometry, indexCount = g.index!.count) {
   return hits
 }
 
-it('keeps swept antlers, horns, claws and bird feathers free of intra-component self-intersections', () => {
-  const eagle = plumage(true).g
-  const raven = plumage(false).g
-  expect(selfIntersections(eagle)).toBe(0)
-  expect(selfIntersections(raven)).toBe(0)
-  eagle.dispose()
-  raven.dispose()
-  for (const species of ['moose', 'caribou', 'sheep', 'fox', 'bear'] as const) {
-    const parts = buildParts(species)
-    expect(selfIntersections(parts[1], parts[1].userData.skin), `${species} head`).toBe(0)
-    if (species === 'bear') {
-      expect(selfIntersections(parts[4], parts[4].userData.skin), 'bear rear paw').toBe(0)
-      expect(selfIntersections(parts[7], parts[7].userData.skin), 'bear front paw').toBe(0)
-    }
-    for (const g of parts) g.dispose()
+it('keeps bird feathers free of intra-component self-intersections', () => {
+  for (const kind of ['eagle', 'raven'] as const) {
+    const g = plumage(kind)
+    expect(selfIntersections(g)).toBe(0)
+    g.dispose()
   }
 })
 
@@ -346,19 +283,19 @@ function expand(source: string): string {
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['coat', 'wing', 'hoof'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
-    const coat = kind === 'coat'
-    const texture = grainTexture()
-    const flock = batch(new T.Group(), kind === 'hoof' ? 'moose' : 'eagle', 1, new T.BufferGeometry())
-    const material = coat ? underfur(texture, new T.Vector4()) : flock.mesh.material
-    const base = coat ? T.ShaderLib.phong : T.ShaderLib.lambert
-    const shader = { ...base, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  .each(['coat', 'wing', 'wing shadow', 'under', 'shadow', 'feet'])('compiles the %s shader as GLSL ES 3.00 with and without sun', (kind) => {
+    const root = new T.Group(), herd = crowd(root)
+    herd.add('fox', 3, shipped.get('fox')![3])
+    const [feet, fox] = root.children as T.InstancedMesh[]
+    const flock = batch(new T.Group(), 'eagle', 1, new T.BufferGeometry()), below = new T.Group()
+    marks(below)
+    const material = (kind === 'coat' ? fox.material : kind === 'shadow' ? fox.customDepthMaterial : kind === 'wing shadow' ? flock.mesh.customDepthMaterial : kind === 'under' ? (below.children[0] as T.Mesh).material : kind === 'feet' ? feet.material : flock.mesh.material) as T.Material
+    const shader = { ...(kind === 'feet' ? material : kind.endsWith('shadow') ? T.ShaderLib.depth : kind === 'under' ? T.ShaderLib.lambert : T.ShaderLib.phong), uniforms: {} } as T.WebGLProgramParametersWithUniforms
     material.onBeforeCompile(shader, {} as T.WebGLRenderer)
-    if (coat) {
-      expect(shader.fragmentShader.match(/texture2D\(peltNoise/g)).toHaveLength(3)
+    if (kind === 'coat') {
       // Wet catchlights must scale by available sky/ambient light so unlit scenes stay dark.
       expect(shader.fragmentShader).toContain('skyLight * vec3(')
-    } else expect(shader.vertexShader).toContain(kind === 'wing' ? 'wingOffset(' : 'limbOffset(')
+    }
     for (const stage of ['vert', 'frag']) {
       const vertex = stage === 'vert'
       const source = expand(vertex ? shader.vertexShader : shader.fragmentShader)
@@ -369,8 +306,9 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
             precision highp int;
             #define texture2D texture
             #define average threeAverage
-            #define USE_COLOR
-            #define ${coat ? 'DOUBLE_SIDED' : 'USE_INSTANCING'}
+            #define ${kind === 'wing' ? 'USE_COLOR' : 'DOUBLE_SIDED'}
+            #define DEPTH_PACKING 3201
+            #define USE_INSTANCING
             #define varying ${vertex ? 'out' : 'in'}
             #define attribute in
             uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
@@ -392,7 +330,6 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
         }
       }
     }
-    if (coat) material.dispose()
-    texture.dispose()
     flock.dispose()
+    herd.dispose()
   })

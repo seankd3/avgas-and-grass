@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, barren, ecology, stripDistance, strips } from '../../land'
+import { piece } from './leaves'
 import { plantShape, scrub } from './scrub'
 import { choose, shapes } from './scrubPlots'
 import { PlantWind } from './wind'
@@ -42,6 +43,26 @@ function stand(site: Partial<typeof bare>) {
   }
   return (...kinds: (number | undefined)[]) => kinds.reduce<number>((n, k) => n + (count.get(k) ?? 0), 0) / 4000
 }
+it('cuts every leaf out of a piece of its own, and faces the big ones up at the light', () => {
+  // Ferns and devil's club stand in the same outline at every distance.
+  for (const [kind, name] of [[2, piece.frond], [3, piece.palm]]) for (const level of [0, 1]) {
+    const { positions, normals, sprigs, indices } = plantShape(kind, level)
+    let leaves = 0, up = 0
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = indices.slice(i, i + 3)
+      const kinds = [a, b, c].map(k => sprigs[3 * k + 2])
+      // One piece, and one leaf of it, to a triangle.
+      expect(new Set(kinds).size).toBe(1)
+      if (Math.floor(kinds[0]) !== name) continue
+      leaves++
+      if (normals[3 * a + 1] > .3) up++
+    }
+    expect(leaves).toBeGreaterThan(30)
+    expect(up / leaves).toBeGreaterThan(.8)
+    expect(Math.max(...positions.map(Math.abs))).toBeLessThan(1.5)
+  }
+})
+
 it('knits tundra into shrub and sedge, and fills wet forest with fern and devil’s club', () => {
   const tundra = stand({ permafrost: 1, tussock: .5, heath: .5, dwarfBirch: .4, moisture: .5 })
   expect(tundra(undefined)).toBeLessThan(.2)

@@ -35,6 +35,7 @@ export function environment(scene: T.Scene, sky: ReturnType<typeof skyRadiance>)
     return out.setRGB(between(k, a, b), between(k + 1, a, b), between(k + 2, a, b))
   }
   let last = Infinity, cover = Infinity
+  const under = new T.Color()
   // The cube holds the sky's shape and tint divided by its mean radiance at
   // the last bake. The intensity carries the current mean every frame, so
   // the two-minute rebake refreshes only shape and tint and never steps
@@ -42,10 +43,13 @@ export function environment(scene: T.Scene, sky: ReturnType<typeof skyRadiance>)
   function update(hours: number, sun: T.Vector3, shade: number, ground: T.Color, exposure: number) {
     const level = Math.max(1e-6, sky.diffuse.g)
     scene.environmentIntensity = 0.36 * exposure * level
-    if (Math.abs(hours - last) < 1 / 30 && Math.abs(cover - shade) < 0.05) return
+    const scale = 1 / level
+    // The ground below changes as the viewer moves on. A step this small does not show.
+    const turned = Math.abs(ground.r * scale - under.r) + Math.abs(ground.b * scale - under.b) > 0.06 * (under.r + under.b)
+    if (Math.abs(hours - last) < 1 / 30 && Math.abs(cover - shade) < 0.05 && !turned) return
     last = hours
     cover = shade
-    const scale = 1 / level
+    under.copy(ground).multiplyScalar(scale)
     for (const [lod, cube] of levels.entries()) {
       for (const [face, image] of cube.images.entries()) {
         const n = image.image.width, data = image.image.data!

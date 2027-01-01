@@ -1,5 +1,5 @@
 import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat } from 'three'
-import { clamp, smooth } from '../land'
+import { blend, clamp, smooth } from '../land'
 import { type Air, airHeight, altitude, clean, dustHeight, dustScatter, earth, exit, ozoneDensity } from './air'
 import { multipleScattering } from './multiple'
 
@@ -83,7 +83,7 @@ export function skyRadiance() {
   transmission ??= transmittance(clean)
   scattered ??= transmittance(broadband)
   bounced ??= multipleScattering(clean, sunlight, new Color())
-  const blend = new Float32Array(transmission.length)
+  const between = new Float32Array(transmission.length)
   let blended = NaN, table = transmission
   // Hand the scattered beam from the reference to the broadband table
   // while the sun sets. Re-blend once per sweep, only when it moved.
@@ -92,10 +92,10 @@ export function skyRadiance() {
     if (w <= 0) return transmission
     if (w >= 1) return scattered
     if (!(Math.abs(w - blended) <= 0.01)) {
-      for (let k = 0; k < blend.length; k++) blend[k] = transmission[k] + w * (scattered[k] - transmission[k])
+      for (let k = 0; k < between.length; k++) between[k] = transmission[k] + w * (scattered[k] - transmission[k])
       blended = w
     }
-    return blend
+    return between
   }
   const data = new Uint16Array(size * size * 4)
   const map = new DataTexture(data, size, size, RGBAFormat, HalfFloatType)
@@ -150,17 +150,22 @@ export function skyRadiance() {
         // hand-tuned fill takes over as the sun sets, with residual airglow
         // and the last indirect light beyond the geometric terminator.
         // That band hugs the solar horizon under a long steel-blue fill.
-        // Opposite the sun, reddened backscatter above the Earth's shadow
-        // turns a muted violet.
+        // Opposite the sun the reddened backscatter shines through blue air: a
+        // soft pink band over the Earth's shadow, paling into the blue above.
         const horizon = Math.exp(-6 * y)
         const toward = 0.5 + 0.5 * cosAz, away = 1 - toward
         const glow = twilight * (1 - day) * Math.exp(-13 * y) * toward ** 3
         const fill = 0.13 * twilight * (1 - day) * (1 + 1.8 * horizon)
         const steel = fill * dusk
-        const violet = belt * away * Math.max(0, red - 2 * green)
-        red = 17 * (red - 0.3 * violet + day * moreRed) + 0.020 * fill + 0.006 * steel + 0.15 * glow + 0.0008 * (1 + horizon)
-        green = 17 * (green + 0.34 * violet + day * moreGreen) + 0.041 * fill + 0.002 * steel + 0.075 * glow + 0.0016 * (1 + horizon)
-        blue = 17 * (blue + 0.44 * violet + day * moreBlue) + 0.085 * fill - 0.012 * steel + 0.034 * glow + 0.004 * (1 + horizon)
+        const level = 0.25 * red + 0.625 * green + 0.125 * blue
+        const pink = belt * smooth(0.3, 0.9, away) * smooth(0.85, 1.25, red / Math.max(1e-9, green)), high = smooth(0.04, 0.24, y)
+        red = blend(red, level * blend(1.24, 1.02, high), pink)
+        green = blend(green, level * blend(0.90, 0.985, high), pink)
+        blue = blend(blue, level * blend(1.06, 1.12, high), pink)
+        // Low down that fill has come a long way through the air and is nearly grey.
+        red = 17 * (red + day * moreRed) + (0.020 + 0.022 * horizon) * fill + 0.006 * steel + 0.15 * glow + 0.0011 * (1 + horizon)
+        green = 17 * (green + day * moreGreen) + (0.041 + 0.008 * horizon) * fill + 0.002 * steel + 0.075 * glow + 0.0020 * (1 + horizon)
+        blue = 17 * (blue + day * moreBlue) + (0.085 - 0.014 * horizon) * fill - 0.012 * steel + 0.034 * glow + 0.0041 * (1 + horizon)
         const index = 4 * (j * size + i)
         next[index] = DataUtils.toHalfFloat(red)
         next[index + 1] = DataUtils.toHalfFloat(green)

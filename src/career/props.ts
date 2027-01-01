@@ -1,11 +1,10 @@
-// Freight, fuel stands and drifting smoke shared with the campfire.
+// Freight and fuel stands.
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { bake, mesh, rod } from '../shapes'
 import { barrel, enamel, lid, turned } from '../places/hardware'
 import { tag } from './paper'
 import type { Cargo } from './model'
-import { Plume, puffLife, type Wind } from './smoke'
 
 export type Altitude = (x: number, z: number) => number
 export interface Target {
@@ -179,44 +178,6 @@ export function cargoMesh(c: Cargo, to: string, serial: number) {
     }
   }
   return g
-}
-
-// Soft grey smoke rising from a fire, visible for miles from the air and leaning with the wind.
-// x, y, z is the fire inside `parent`, which may be turned.
-export function smoke(parent: T.Object3D, x: number, y: number, z: number, scale: number, wind: Wind) {
-  const map = canvasTexture(64, 64, (c) => {
-    const g = c.createRadialGradient(32, 32, 2, 32, 32, 31)
-    g.addColorStop(0, 'rgba(235,235,235,0.9)')
-    g.addColorStop(1, 'rgba(235,235,235,0)')
-    c.fillStyle = g
-    c.fillRect(0, 0, 64, 64)
-  })
-  const puffs: T.Sprite[] = []
-  for (let i = 0; i < 26; i++) {
-    const s = new T.Sprite(new T.SpriteMaterial({ map, color: 0xb9bcbe, transparent: true, depthWrite: false, opacity: 0.5 }))
-    parent.add(s)
-    puffs.push(s)
-  }
-  parent.updateWorldMatrix(true, false)
-  const fire = parent.localToWorld(new T.Vector3(x, y, z))
-  const turn = parent.getWorldQuaternion(new T.Quaternion()).invert()
-  const plume = new Plume((out) => wind(fire.x, fire.y + 12, fire.z, out))
-  const drift = new T.Vector3()
-  /** `amount` thins the column, down to nothing at 0. */
-  return (dt: number, amount = 1) => {
-    plume.advance(dt)
-    for (let i = 0; i < puffs.length; i++) {
-      const s = puffs[i], a = (plume.time + (i / puffs.length) * puffLife) % puffLife
-      plume.drift(a, drift)
-      drift.y = 0
-      drift.applyQuaternion(turn)
-      s.position.set(x + drift.x, y + a * 1.6 * scale, z + drift.z + Math.sin(a * 0.4) * 0.8)
-      const size = (1.2 + a * 0.45) * scale
-      s.scale.set(size, size, 1)
-      s.material.opacity = 0.55 * amount * (1 - a / puffLife)
-      s.visible = amount > 0.01
-    }
-  }
 }
 
 // A stand or a loose load has its own lifetime, independent of the yard atlas.

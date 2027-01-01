@@ -9,130 +9,205 @@ import { rudderHorn } from './fuselage'
 import { clamp, random, runway, smooth } from '../land'
 import { foldAngle, folding, legPivot } from '../sim/damage'
 
+// The casing's own coordinates are metres: round the tread, and across it from bead to bead with the
+// crown in the middle. Colour, height and roughness are painted in them, so a groove is as wide and as
+// deep as it was moulded and flexes with the contact patch.
+const relief = 0.014 // metres from black to white in the height picture
 function casing(set: Wheels, m: Finishes) {
-  const c = canvas(1024, 256),
-    rng = random(296)
-  const shade = c.createLinearGradient(0, 0, 0, 256)
-  for (const [at, color] of [
-    [0, '#292726'],
-    [0.25, '#353232'],
-    [0.34, '#403b36'],
-    [0.5, '#54504a'],
-    [0.66, '#403b36'],
-    [0.75, '#353232'],
-    [1, '#292726'],
-  ] as const)
-    shade.addColorStop(at, color)
-  c.fillStyle = shade
-  c.fillRect(0, 0, 1024, 256)
-  for (let j = 0; j < 22000; j++) {
-    c.fillStyle = j % 2 ? '#1c181740' : '#aea39226'
-    c.fillRect(rng() * 1024, 128 + (rng() - 0.5) * rng() * 198, 1 + rng() * 3, rng() * 2)
-  }
-  // Dried alluvial mud carried from the rolling band onto the shoulders.
-  for (let i = 0; i < 145; i++) {
-    const x = rng() * 1024,
-      y = 128 + (rng() - 0.5) * 164
-    for (let k = 0; k < 39; k++) {
-      c.fillStyle = k % 3 ? '#92725360' : '#60462f86'
-      c.fillRect(x + rng() ** 2 * 37, y + (rng() - 0.5) * 23, 1 + rng() * 4, rng() * 2)
+  const { radius } = tires[set], round = 2 * Math.PI * radius, half = arcs(profileOf(set)).at(-1)!
+  const w = 2048, h = 512, rng = random(set === 'Tundra' ? 296 : 297)
+  const tone = (metres: number) => 128 + (metres / relief) * 255
+  // Rubber gone grey, silt left in the low places of the sidewall and dust ground into the crown.
+  const film = canvas(w / 4, h / 2), pixels = film.createImageData(w / 4, h / 2)
+  const lumps = [7, 19, 53].map((cells) => {
+    const rows = Math.max(3, Math.round((cells * 2 * half) / round))
+    const g = Array.from({ length: cells * rows }, () => rng())
+    const ease = (t: number) => t * t * (3 - 2 * t)
+    return (u: number, v: number) => {
+      const x = u * cells, y = v * (rows - 1), i = Math.floor(x), j = Math.min(rows - 2, Math.floor(y))
+      const at = (a: number, b: number) => g[((a % cells) + cells) % cells + b * cells]
+      const [s, t] = [ease(x - i), ease(y - j)]
+      return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
+    }
+  })
+  for (let y = 0; y < h / 2; y++)
+    for (let x = 0; x < w / 4; x++) {
+      const u = x / (w / 4), v = y / (h / 2), out = Math.abs(v - 0.5) * 2
+      const [broad, middle, fine] = lumps.map((f) => f(u, v))
+      const wear = smooth(0.5, 0.2, out), wall = smooth(0.45, 0.95, out)
+      const dust = clamp(0.16 + 0.3 * wear + 0.24 * wall * middle + 0.5 * (broad - 0.5) + 0.34 * (middle - 0.5) + 0.3 * (fine - 0.5))
+      const grain = 0.93 + 0.14 * rng()
+      const mix = (rubber: number, silt: number) => (rubber + (silt - rubber) * dust * 0.62) * grain
+      pixels.data.set([mix(50, 134), mix(49, 122), mix(49, 104), 255], 4 * (y * (w / 4) + x))
+    }
+  film.putImageData(pixels, 0, 0)
+  const c = canvas(w, h), deep = canvas(w, h)
+  c.drawImage(film.canvas, 0, 0, w, h)
+  deep.fillStyle = `rgb(${tone(0)},0,0)`
+  deep.fillRect(0, 0, w, h)
+  for (const ctx of [c, deep]) ctx.setTransform(w / round, 0, 0, h / (2 * half), 0, h / 2)
+  const level = (metres: number, alpha = 1) => `rgba(${tone(metres)},0,0,${alpha})`
+  const pitches = 40, pitch = round / pitches
+  if (set === 'Tundra') {
+    // Low, square-shouldered blocks in five staggered rows. The outer pair runs on down the shoulder
+    // and dies into the sidewall. A block's edges are rounded off by wear, and silt sits in the gaps.
+    const depth = 0.0046, gap = 0.0085
+    c.fillStyle = '#0f0d0bd0'
+    deep.fillStyle = level(-depth)
+    for (const ctx of [c, deep]) ctx.fillRect(0, -0.136, round, 0.272)
+    for (const [from, to, shift, drop] of [[-0.024, 0.024, 0, 0], [0.024, 0.074, 0.5, 0], [0.074, 0.142, 0, 1]])
+      for (const side of from < 0 ? [1] : [-1, 1])
+        for (let i = -1; i <= pitches; i++) {
+          const x = (i + shift) * pitch + (rng() - 0.5) * 0.0006
+          for (const ctx of [c, deep]) {
+            ctx.save()
+            ctx.scale(1, side)
+            for (const [inset, up, ink] of [[0, 0.22, '#1a1816'], [0.0008, 0.62, '#4a453f'], [0.0018, 0.9, '#6f685e'], [0.0032, 1, '']] as const) {
+              ctx.beginPath()
+              ctx.roundRect(x + gap / 2 + inset, from + gap / 2 + inset, pitch - gap - 2 * inset, to - from - gap - 2 * inset, 0.0045 - inset * 0.6)
+              if (ctx === deep) {
+                ctx.fillStyle = level(depth * (up - 1))
+                ctx.fill()
+              } else if (ink) {
+                ctx.fillStyle = ink
+                ctx.fill()
+              } else {
+                // The worn face shows the dusty rubber itself.
+                ctx.save()
+                ctx.clip()
+                ctx.setTransform(1, 0, 0, 1, 0, 0)
+                ctx.drawImage(film.canvas, 0, 0, w, h)
+                ctx.restore()
+                ctx.fillStyle = rng() > 0.5 ? '#00000018' : '#b8a88810'
+                ctx.fill()
+              }
+            }
+            ctx.restore()
+          }
+          if (drop) {
+            // The gap thins out where the shoulder turns down.
+            for (const [ctx, ink] of [[c, '#0f0d0b'], [deep, 'rgb(44,0,0)']] as const) {
+              const fade = ctx.createLinearGradient(0, side * 0.132, 0, side * 0.176)
+              fade.addColorStop(0, ink)
+              fade.addColorStop(1, ctx === c ? '#0f0d0b00' : 'rgba(44,0,0,0)')
+              ctx.fillStyle = fade
+              ctx.beginPath()
+              ctx.moveTo(x - gap / 2, side * 0.13)
+              ctx.lineTo(x + gap / 2, side * 0.13)
+              ctx.lineTo(x + gap * 0.2, side * 0.176)
+              ctx.lineTo(x - gap * 0.2, side * 0.176)
+              ctx.fill()
+            }
+          }
+        }
+  } else
+    // Five straight ribs.
+    for (const y of [-0.062, -0.021, 0.021, 0.062])
+      for (const [wide, down, ink] of [[0.011, 0.25, '#2a2724'], [0.0085, 0.8, '#151311'], [0.006, 1, '#0c0b0a']] as const) {
+        c.fillStyle = ink
+        deep.fillStyle = level(-0.006 * down)
+        for (const ctx of [c, deep]) ctx.fillRect(0, y - wide / 2, round, wide)
+      }
+  // Stones have nicked the crown and scuffed the walls.
+  for (let i = 0; i < 520; i++) {
+    const x = rng() * round, y = (rng() - 0.5) * 1.5 * half, a = 0.0006 + 0.0042 * rng() ** 3
+    c.fillStyle = i % 3 ? '#a2947e30' : '#12100e70'
+    deep.fillStyle = level(-0.0012, 0.6)
+    for (const ctx of i % 3 ? [c] : [c, deep]) {
+      ctx.beginPath()
+      ctx.ellipse(x, y, a, a * (0.3 + 0.5 * rng()), rng() * 3, 0, 2 * Math.PI)
+      ctx.fill()
     }
   }
-  // Moulded ridges at profile stations 4, 5 and 8. Baking them into the
-  // tyre keeps them attached when the loaded sidewall bulges at the ground.
-  const finish = canvas(32, 256)
+  // Splashes of mud have dried on the walls, thickest toward the tread.
+  for (let i = 0; i < 900; i++) {
+    const x = rng() * round, y = (rng() > 0.5 ? 1 : -1) * (0.36 + 0.56 * rng() ** 1.4) * half, a = 0.0008 + 0.0034 * rng() ** 2.5
+    c.fillStyle = ['#8a6a45', '#6f543a', '#94805f'][i % 3] + (i % 2 ? 'b0' : '70')
+    deep.fillStyle = level(0.0006, 0.6)
+    for (const ctx of [c, deep]) {
+      ctx.beginPath()
+      ctx.ellipse(x, y, a, a * (0.5 + 0.5 * rng()), rng() * 3, 0, 2 * Math.PI)
+      ctx.fill()
+    }
+  }
+  // Moulded lines round the bead and the rim guard, and the maker's lettering, all standing a little
+  // proud of the wall with silt caught along their feet.
+  for (const side of [-1, 1]) {
+    for (const [f, wide, high] of [[0.945, 0.004, 0.0018], [0.86, 0.0022, 0.0009], [0.5, 0.0022, 0.0009]]) {
+      c.fillStyle = '#17151370'
+      c.fillRect(0, side * f * half - wide * 0.95, round, wide * 1.9)
+      c.fillStyle = '#6a635a80'
+      c.fillRect(0, side * f * half - wide * 0.4, round, wide * 0.8)
+      for (const [k, up] of [[1.5, 0.5], [0.9, 1]]) {
+        deep.fillStyle = level(high * up)
+        deep.fillRect(0, side * f * half - (wide * k) / 2, round, wide * k)
+      }
+    }
+    const lines = set === 'Tundra' ? ['LOW PRESSURE  •  TUNDRA', '29 × 13.0 – 6     4 PLY'] : ['8.00 – 6     TYPE III', '8.00 – 6     4 PLY']
+    lines.forEach((text, k) => {
+      for (const ctx of [c, deep]) {
+        ctx.save()
+        ctx.translate((0.25 + k * 0.5) * round, side * 0.62 * half)
+        // Read from outside, with the letters' feet toward the rim.
+        ctx.scale(side * 0.001, side * 0.001)
+        ctx.font = `bold ${set === 'Tundra' ? 36 : 24}px sans-serif`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        if (ctx === c) {
+          ctx.strokeStyle = '#14121180'
+          ctx.lineWidth = 3
+          ctx.strokeText(text, 0, 0)
+          ctx.fillStyle = '#8f8778'
+        } else ctx.fillStyle = level(0.0011)
+        ctx.fillText(text, 0, 0)
+        ctx.restore()
+      }
+    })
+  }
+  const finish = canvas(4, 256)
   const rubber = finish.createLinearGradient(0, 0, 0, 256)
-  for (const [t, g] of [[0, 210], [0.23, 165], [0.36, 217], [0.5, 193], [0.64, 217], [0.77, 165], [1, 210]])
+  for (const [t, g] of [[0, 214], [0.25, 196], [0.38, 232], [0.5, 222], [0.62, 232], [0.75, 196], [1, 214]])
     rubber.addColorStop(t, `rgb(0,${g},0)`)
   finish.fillStyle = rubber
-  finish.fillRect(0, 0, 32, 256)
-  for (const edge of [-1, 1]) {
-    for (const station of [4, 5, 8]) {
-      const y = 128 + edge * (13 - station) * 256 / 26
-      c.fillStyle = '#100e0cc9'
-      c.fillRect(0, y - 1.5, 1024, 3)
-      c.fillStyle = '#968a78cf'
-      c.fillRect(0, y - 0.8, 1024, 1.25)
-      finish.fillStyle = '#008400'
-      finish.fillRect(0, y - 1, 32, 2)
-    }
-  }
-  for (let i = 0; i < 1100; i++) {
-    c.fillStyle = i % 2 ? '#bf9a6d88' : '#7c563c77'
-    c.beginPath()
-    c.ellipse(
-      rng() * 1024,
-      128 + (rng() - 0.5) * 196,
-      0.5 + 3 * rng() ** 3,
-      0.4 + 1.5 * rng() ** 3,
-      rng(),
-      0,
-      2 * Math.PI,
-    )
-    c.fill()
-  }
-  // Shallow, staggered shoulder cuts. Bake them into the casing normal
-  // map so they flex with the contact patch and cannot lift the axle.
-  if (set === 'Tundra') {
-    for (const side of [-1, 1])
-      for (let i = -1; i <= 32; i++) {
-        const x = i * 32 + side * 8
-        for (const offset of [-1, 0]) {
-          c.strokeStyle = offset ? '#948578' : '#211e1b'
-          c.lineWidth = offset ? 4 : 3
-          c.beginPath()
-          c.moveTo(x + offset, 128 + side * 42)
-          c.lineTo(x + offset + 5, 128 + side * 28)
-          c.lineTo(x + offset + 17, 128 + side * 19)
-          c.lineTo(x + offset + 19, 128 + side * 6)
-          c.stroke()
-        }
-      }
-    for (const y of [103, 128, 153]) {
-      c.fillStyle = '#211d19a3'
-      c.fillRect(0, y, 1024, 1.5)
-    }
-  }
-  c.textAlign = 'center'
-  c.textBaseline = 'middle'
-  c.font = 'bold 14px sans-serif'
-  for (const side of [-1, 1]) {
-    c.save()
-    c.translate(256, 128 + side * 68)
-    c.scale(side, side)
-    const name = set === 'Tundra' ? 'LOW PRESSURE   •   TUNDRA' : '8.00   •   TYPE III'
-    for (const [offset, ink] of [[1, '#181817'], [0, '#625f58']] as const) {
-      c.fillStyle = ink
-      c.fillText(name, offset, offset)
-      if (set === 'Tundra') c.fillText('29 × 13     •     6 IN RIM', side * 512 + offset, offset)
-    }
-    c.restore()
-  }
+  finish.fillRect(0, 0, 4, 256)
   const material = m.rubber.clone()
   material.fog = true
-  material.color.setHex(0xf6f3eb)
+  material.color.setHex(0xffffff)
   material.map = texture(c)
+  material.map.anisotropy = 8
   material.map.wrapS = T.RepeatWrapping
   material.roughnessMap = new T.CanvasTexture(finish.canvas)
-  material.normalMap = normalMapFromCanvas(c, 1.03, true, undefined, -1)
+  material.normalMap = normalMapFromCanvas(deep, (relief * w) / (2 * round), true)
   material.normalScale = new T.Vector2(1, 1)
   return material
 }
 
+// How far each station of a profile lies from its first, along the rubber.
+const arcs = (profile: number[][]) => {
+  let run = 0
+  return profile.map(([r, x], i) => (run += i ? Math.hypot(r - profile[i - 1][0], x - profile[i - 1][1]) : 0))
+}
 // Trace a single shoulder from the bead to the tread and mirror it.
 // LatheGeometry needs increasing axial coordinates for outward normals.
 function tireGeometry(profile: number[][], segments: number) {
   const inner = profile.slice(0, -1).map(([r, x]) => new T.Vector2(r, -x))
   const outer = profile.map(([r, x]) => new T.Vector2(r, x)).reverse()
-  return new T.LatheGeometry([...inner, ...outer], segments).rotateZ(Math.PI / 2)
+  const g = new T.LatheGeometry([...inner, ...outer], segments).rotateZ(Math.PI / 2)
+  // Lay the picture on by distance along the rubber, not by station.
+  const run = arcs(profile), end = run[run.length - 1], uv = g.getAttribute('uv'), across = 2 * profile.length - 1
+  for (let i = 0; i < uv.count; i++) {
+    const k = i % across
+    uv.setY(i, k < profile.length ? (0.5 * run[k]) / end : 1 - (0.5 * run[across - 1 - k]) / end)
+  }
+  return g
 }
 
 // Rounded bead, compliant sidewall and broad crown. The widest part is
 // below the tread shoulder on the low-pressure casing.
-export function mainCasing(set: Wheels) {
+function profileOf(set: Wheels) {
   const { radius: r, width } = tires[set]
   const w = width / 2
-  return tireGeometry([
+  return [
     [0.086, 0.078],
     [0.104, 0.085],
     [r * 0.43, w * 0.8],
@@ -147,8 +222,9 @@ export function mainCasing(set: Wheels) {
     [r * 0.974, w * 0.49],
     [r * 0.993, w * 0.25],
     [r, 0],
-  ], 64)
+  ]
 }
+export const mainCasing = (set: Wheels) => tireGeometry(profileOf(set), 72)
 
 // Inboard disc, pressure plate and two caliper halves on the unsprung
 // axle. The hose terminates at the banjo bolt above the inboard piston.
@@ -218,49 +294,43 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
   bake(contact, true)
   function wheels(set: Wheels) {
     const pair = group(root, 0, 0, mainZ)
-    const hubs: T.Group[] = []
+    const hubs: T.Group[] = [], spins: T.Group[] = []
     const tire = casing(set, m)
     const patches: ReturnType<typeof contactPatch>[] = []
     const r = tires[set].radius
     for (const s of [-1, 1]) {
       const hub = group(pair, s * track)
       hubs.push(hub)
-      if (set === 'Standard')
-        for (let i = -2; i <= 2; i++)
-          mesh(
-            hub,
-            new T.TorusGeometry(r - 0.002 - i * i * 0.002, 0.004, 5, 48),
-            m.seal,
-            i * 0.019,
-            0,
-            0,
-          ).rotation.y = Math.PI / 2
-      rod(hub, m.metal, [-0.091, 0, 0], [0.091, 0, 0], 0.102, 0.102, 32)
+      // What turns with the wheel. The tyre itself keeps its flat to the ground, and only the
+      // rubber's picture runs round it.
+      const turning = group(hub)
+      spins.push(turning)
+      rod(turning, m.metal, [-0.091, 0, 0], [0.091, 0, 0], 0.102, 0.102, 32)
       // Split rim, dished cover and spindle nut. Seat every fitting on the
       // preceding face so the stack stays closed at grazing angles.
       const axis = (x: number) => [s * x, 0, 0]
-      rod(hub, m.rim, axis(0.09), axis(0.098), 0.084, 0.081, 32)
-      rod(hub, m.metal, axis(0.097), axis(0.12), 0.052, 0.036, 24)
-      rod(hub, m.rim, axis(0.119), axis(0.123), 0.029, 0.027, 16)
-      rod(hub, m.metal, axis(0.122), axis(0.13), 0.021, 0.02, 6)
-      rod(hub, m.rim, axis(0.129), axis(0.133), 0.011, 0.009, 12)
+      rod(turning, m.rim, axis(0.09), axis(0.098), 0.084, 0.081, 32)
+      rod(turning, m.metal, axis(0.097), axis(0.12), 0.052, 0.036, 24)
+      rod(turning, m.rim, axis(0.119), axis(0.123), 0.029, 0.027, 16)
+      rod(turning, m.metal, axis(0.122), axis(0.13), 0.021, 0.02, 6)
+      rod(turning, m.rim, axis(0.129), axis(0.133), 0.011, 0.009, 12)
       for (let i = 0; i < 6; i++) {
         const y = 0.065 * Math.sin((i * Math.PI) / 3),
           z = 0.065 * Math.cos((i * Math.PI) / 3)
-        rod(hub, m.metal, [s * 0.097, y, z], [s * 0.101, y, z], 0.012, 0.011, 10)
-        rod(hub, m.metal, [s * 0.101, y, z], [s * 0.11, y, z], 0.008, 0.008, 6)
+        rod(turning, m.metal, [s * 0.097, y, z], [s * 0.101, y, z], 0.012, 0.011, 10)
+        rod(turning, m.metal, [s * 0.101, y, z], [s * 0.11, y, z], 0.008, 0.008, 6)
       }
       // Capped valve stem between two bolt heads, tilted clear of the bead.
       const valve = (t: number) => [s * (0.097 + t), 0.067 - 0.31 * t, 0]
-      rod(hub, m.rubber, valve(0), valve(0.01), 0.009, 0.005, 8)
-      rod(hub, m.metal, valve(0.01), valve(0.026), 0.0045, 0.0045, 8)
-      rod(hub, m.rim, valve(0.026), valve(0.036), 0.006, 0.005, 8)
-      bake(hub, true)
+      rod(turning, m.rubber, valve(0), valve(0.01), 0.009, 0.005, 8)
+      rod(turning, m.metal, valve(0.01), valve(0.026), 0.0045, 0.0045, 8)
+      rod(turning, m.rim, valve(0.026), valve(0.036), 0.006, 0.005, 8)
+      bake(turning, true)
       const surface = mainCasing(set)
       mesh(hub, surface, tire)
       patches.push(contactPatch(surface, r, tires[set].threePoint))
     }
-    return { pair, hubs, patches, tire }
+    return { pair, hubs, spins, patches, tire, radius: r }
   }
   const tundra = wheels('Tundra'),
     standard = wheels('Standard')
@@ -384,26 +454,34 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
   ], 40)
   const uv = band.getAttribute('uv')
   for (let i = 0; i < uv.count; i++) uv.setY(i, 0.29 + uv.getY(i) * 0.42)
-  mesh(fork, band, tundra.tire)
-  rod(fork, m.metal, [-0.024, 0, 0], [0.024, 0, 0], 0.039, 0.039, 24)
+  // A hard little tyre of its own, turning faster than the mains.
+  const small = tundra.tire.clone()
+  for (const map of ['map', 'normalMap'] as const) (small[map] = tundra.tire[map]!.clone()).needsUpdate = true
+  const castor = group(fork)
+  mesh(castor, band, small)
+  rod(castor, m.metal, [-0.024, 0, 0], [0.024, 0, 0], 0.039, 0.039, 24)
   for (const s of [-1, 1]) {
     const spindle = (x: number) => [s * x, 0, 0]
     const shoulder = [s * 0.046, 0.077, bearing(0.077)[2]]
     rod(fork, m.metal, bearing(0.077), shoulder, 0.016)
     rod(fork, m.rim, shoulder, spindle(0.046), 0.014)
-    rod(fork, m.rim, spindle(0.024), spindle(0.026), 0.032, 0.032, 24)
+    rod(castor, m.rim, spindle(0.024), spindle(0.026), 0.032, 0.032, 24)
     rod(fork, m.metal, spindle(0.026), spindle(0.042), 0.021, 0.016, 18)
     rod(fork, m.rim, spindle(0.04), spindle(0.057), 0.016, 0.015, 16)
     rod(fork, m.metal, spindle(0.057), spindle(0.064), 0.011, 0.011, 6)
     for (let i = 0; i < 5; i++) {
       const a = i * Math.PI * 0.4
       const y = 0.026 * Math.sin(a), z = 0.026 * Math.cos(a)
-      rod(fork, m.metal, [s * 0.026, y, z], [s * 0.03, y, z], 0.003, 0.003, 6)
+      rod(castor, m.metal, [s * 0.026, y, z], [s * 0.03, y, z], 0.003, 0.003, 6)
     }
     for (const y of [0.077, 0.12])
       rod(fork, m.metal, [s * 0.046, y - 0.012, bearing(y)[2]], [s * 0.046, y + 0.012, bearing(y)[2]], 0.006, 0.006, 6)
   }
+  castor.removeFromParent()
   bake(spring, true)
+  bake(castor, true)
+  castor.position.copy(fork.position)
+  spring.add(castor)
   const chains = [-1, 1].map((s) => {
     const chain = group(root)
     // A tension spring runs between the steering arm and the last link.
@@ -450,6 +528,31 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
   let posed = false,
     lastRudder = 0,
     lastSpring = 0
+  // Ground run, m, and what the wheels still turn at once they are off it, m/s.
+  let run = 0, coast = 0, atX = NaN, atZ = 0, clock = 0
+  function roll(p: Plane) {
+    const dt = p.time - clock, moved = (p.x - atX) * Math.sin(p.heading) - (p.z - atZ) * Math.cos(p.heading)
+    clock = p.time
+    atX = p.x
+    atZ = p.z
+    let step = 0
+    if (p.ground && Math.abs(moved) < 5) {
+      step = moved
+      if (dt > 0.001) coast = moved / dt
+    } else if (dt > 0 && dt < 0.5) step = (coast *= Math.exp(-dt * 0.35)) * dt
+    if (!step) return
+    run += step
+    for (const { spins, tire, radius } of [tundra, standard]) {
+      const turns = (run / (2 * Math.PI * radius)) % 1
+      for (const spin of spins) spin.rotation.x = -turns * 2 * Math.PI
+      tire.map!.offset.x = tire.normalMap!.offset.x = -turns
+      // Past a fast walk the eye no longer holds the blocks, and a frame would catch them at random.
+      tire.normalScale.setScalar(1 - 0.85 * smooth(4, 14, Math.abs(coast)))
+    }
+    const turns = (run / (2 * Math.PI * tailwheelRadius)) % 1
+    castor.rotation.x = -turns * 2 * Math.PI
+    small.map!.offset.x = small.normalMap!.offset.x = -turns
+  }
   return (p: Plane, cockpit: boolean) => {
     for (const part of rolling) part.visible = !p.floats
     if (p.floats) return
@@ -459,6 +562,7 @@ export function gear(body: T.Group, root: T.Group, m: Finishes, rudder: T.Object
       contact.position.set(0, -p.clearance + 0.026, 0).applyEuler(contact.rotation)
       shadow.opacity = clamp(1 - p.speed / 6)
     }
+    roll(p)
     tundra.pair.visible = p.fitted === 'Tundra'
     standard.pair.visible = p.fitted === 'Standard'
     const { hubs, patches } = tundra.pair.visible ? tundra : standard

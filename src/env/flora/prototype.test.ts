@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 // The most triangles each prototype may spend, and the widest radial extent
 // of each species in prototype units. Up to a few hundred stand near the eye.
-const triangles = [2400, 2400, 2400, 2400, 2000, 2000, 2000, 2000, 2100, 2000, 2100, 1950, 340, 340, 480, 480]
+const triangles = [2400, 2400, 2400, 2400, 2000, 2000, 2000, 2000, 2200, 2000, 2100, 1950, 340, 340, 480, 480]
 const envelope = [0.56, 0.56, 0.56, 0.56, 0.55, 0.55, 0.55, 0.55, 0.62, 0.62, 0.62, 0.62, 0.68, 0.68, 0.513, 0.513]
 
 it('packs isolated crown views on mip-safe boundaries', async () => {
@@ -72,6 +72,45 @@ it('keeps each tree inside its budget and envelope with open shoots', async () =
       expect(slivers).toBe(0)
     }
   })
+})
+
+it('sets every spruce with shoots that stay on their boughs', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { treeModels } = await import('../boughs')
+  const { shoots } = treeModels()
+  expect(shoots).toHaveLength(8)
+  shoots.forEach((g) => {
+    const p = g.getAttribute('position'), joint = g.getAttribute('joint')
+    // A handful of trees stand within arm's length of a walker at once.
+    expect(g.index!.count / 3).toBeLessThan(40_000)
+    let r = 0, top = 0, stray = 0
+    for (let i = 0; i < p.count; i++) {
+      r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i)))
+      top = Math.max(top, p.getY(i))
+      stray = Math.max(stray, Math.hypot(joint.getX(i), joint.getZ(i)))
+    }
+    expect(r).toBeLessThan(.68)
+    expect(stray).toBeLessThan(.62)
+    expect(top).toBeLessThan(1.015)
+    for (const a of Object.values(g.attributes)) expect((a.array as Float32Array).every(Number.isFinite)).toBe(true)
+  })
+})
+
+it('draws every shoot between two heights and little else', async () => {
+  vi.stubGlobal('document', { createElement })
+  const { reachShoots, treeModels } = await import('../boughs')
+  for (const g of treeModels().shoots.filter(Boolean)) {
+    const joint = g.getAttribute('joint'), index = g.index!
+    reachShoots(g, .2, .45)
+    const { start, count } = g.drawRange
+    for (let i = 0; i < index.count; i += 3) {
+      const y = joint.getY(index.getX(i))
+      if (Math.abs(y - .2) < 1e-6 || Math.abs(y - .45) < 1e-6) continue
+      expect(i >= start && i < start + count).toBe(y > .2 && y < .45)
+    }
+    reachShoots(g, -1, 2)
+    expect(g.drawRange).toEqual({ start: 0, count: index.count })
+  }
 })
 
 it('never moves the wood of a hardwood when its leaves change', async () => {

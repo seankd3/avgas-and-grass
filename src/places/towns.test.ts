@@ -1,21 +1,23 @@
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
-import { clearOf, townGap } from '../clearings'
+import { clearOf, townGap, type Street } from '../clearings'
 import { approach, barren, localPoint, strips, surveyAltitude, surveyLimit } from '../land'
 import { ecology } from '../env/ecology'
 import { inland, towns as all, wayGap } from '../worldsim'
-import { corners, overlap, solid } from './solid'
+import harbors from './harbors.json'
+import { corners, covers, overlap, solid } from './solid'
+import { berths, harborStreet } from './village/harbor'
 import { landOn, open, patchOf, raise, type Raised } from './village/raise'
 
 // Those near home. tests/whole.test.ts travels to the rest.
 const towns = all.filter(t => Math.max(Math.abs(t.x), Math.abs(t.z)) < surveyLimit)
 const streets = towns.flatMap(t => t.streets)
-const orderOf = (id: number) => {
-  const patch = patchOf(streets[id])
+const orderOf = (id: number, street: Street = streets[id]) => {
+  const patch = patchOf(street)
   for (let j = 0; j < patch.side; j++)
     for (let i = 0; i < patch.side; i++)
       patch.heights[j * patch.side + i] = surveyAltitude(patch.x + i * patch.cell, patch.z + j * patch.cell)
-  return { id, street: streets[id], patch }
+  return { id, street, patch }
 }
 
 describe('towns', () => {
@@ -111,5 +113,35 @@ describe('towns', () => {
     }
     expect(triangles).toBeGreaterThan(50_000)
     expect(triangles).toBeLessThan(700_000)
+  }, 60_000)
+
+  it('give a port a wharf over deep water, on a road from its street', () => {
+    const near = harbors.filter(h => towns.some(t => t.name === h.town))
+    expect(near.length).toBeGreaterThan(0)
+    for (const h of near) {
+      const town = towns.find(t => t.name === h.town)!, street = harborStreet(h), afloat = berths(h)
+      const built = raise({ ...orderOf(0, street), afloat, harbor: h }), end = street.road.at(-1)!
+      expect(town.streets.some(s => s.road.some(p => Math.hypot(p.x - end.x, p.z - end.z) < 1)), `${h.town} road`).toBe(true)
+      for (const b of afloat) {
+        expect(surveyAltitude(b.x, b.z), `${b.kind} at ${b.x}, ${b.z}`).toBeLessThan(-0.7)
+        for (const o of afloat) if (o !== b) expect(Math.hypot(o.x - b.x, o.z - b.z)).toBeGreaterThan(3.2)
+      }
+      // The planks of the apron can be walked on, and stand clear of the sea.
+      const p = localPoint({ x: h.x, z: h.z, cos: Math.cos(h.heading), sin: Math.sin(h.heading) }, 10, 0)
+      expect(built.loose.filter(o => covers(o, p.x, p.z)).some(o => Math.abs(o.y + o.h - 3.1) < 0.01)).toBe(true)
+      expect(townGap(street.center.x + 3000, street.center.z)).toBe(Infinity)
+      // Its yard keeps to the steps of the beach. The marks' shader makes up for 5 cm (marks.ts).
+      const { position: q, onLand } = built.marks!.attributes, y0 = surveyAltitude(street.center.x, street.center.z), index = built.marks!.index!
+      let under = 0, all = 0
+      for (let i = 0; i < index.length; i += 3) {
+        const [a, b, c] = index.subarray(i, i + 3)
+        if (!onLand.array[a] || !onLand.array[b] || !onLand.array[c]) continue
+        const [x, y, z] = [0, 1, 2].map(k => (q.array[3 * a + k] + q.array[3 * b + k] + q.array[3 * c + k]) / 3)
+        all++
+        if (surveyAltitude(street.center.x + x, street.center.z + z) - y0 > y + 0.05) under++
+      }
+      expect(all).toBeGreaterThan(5000)
+      expect(under / all).toBeLessThan(0.001)
+    }
   }, 60_000)
 })

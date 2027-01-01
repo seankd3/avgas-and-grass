@@ -11,12 +11,13 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
   uniform vec2 texel;
   ${temporal ? 'uniform vec2 jitter, outputTexel;' : ''}
   float luma(vec3 c) { return dot(c, vec3(.25,.625,.125)); }
+  float speck(vec2 p) { vec3 h = fract(p.xyx * .1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
 ` + depth + (temporal ? 'uniform sampler2D contact;\n' : bilateral) + /* glsl */ `
   uniform sampler2D closeBloom, wideBloom, wxSceneCloud, wxSkyCloud;
   uniform float sharpness, wxHasSceneCloud, wxMinBound, wxSnow;
   uniform vec2 wxSlabRel;
   uniform vec3 sunUV, wxViewY;
-  uniform float aspect, shadeRecovery, burning;
+  uniform float aspect, shadeRecovery, burning, dark;
   uniform sampler2D flames;
   // Lift deep shade before the ACES toe. The
   // shoulder remains unchanged and zero radiance still maps to black.
@@ -24,23 +25,46 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     float toe = .045 / (.045 + max(0., y));
     return 1. + recovery * toe * toe;
   }
+  // Eyes in the dark see by their rods, which know no colour and take most from blue and green.
+  // What is lit brightly enough, a lamp or a dial, keeps its own.
+  vec3 byNight(vec3 c, float dark){
+    float bright = max(c.r, max(c.g, c.b));
+    float rods = dark * (1. - smoothstep(.03, .18, bright));
+    return mix(c, dot(c, vec3(.12,.60,.28)) * vec3(.72,.98,1.45), .68 * rods);
+  }
+  // Cloud that hides the land hides its edges and its distance too. There, before every ridge alike,
+  // take the cloud of the sky: it is settled everywhere, also where land has only just come into view.
+  vec3 behindCloud(vec3 c, vec4 cloud, vec2 skyUV) {
+    vec3 seen = c * cloud.a + cloud.rgb;
+    if (cloud.a >= .2) return seen;
+    vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+    return mix(seen, sky.rgb + sky.a * c, 1. - smoothstep(.02, .2, max(sky.a, cloud.a)));
+  }
   vec3 applySceneCloud(vec3 c, vec2 uv, vec2 skyUV, float z) {
     if (wxHasSceneCloud <= .5) return c;
     float skyCut = clipPlanes.y * .97;
     // The colour of an edge is gathered over several frames, its depth is only that of the last. One
     // that counts as sky may hold some bare land, which in thick cloud stands out black. Neither the
     // sky nor that land can be darker than the lit cloud before the land beside it. Texels of the sky hold none.
-    if (z >= skyCut && wxMinBound < 1.) {
+    if (z >= skyCut) {
+      vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
+      if (sky.a > .5) return c;
       ivec2 size = textureSize(wxSceneCloud, 0), middle = ivec2(floor(uv * vec2(size)));
-      vec3 lit = vec3(0.);
-      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
-        lit = max(lit, texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0).rgb);
-      return lit.g > 0. ? max(c, min(lit, textureLod(wxSkyCloud, skyUV, 0.).rgb)) : c;
+      vec4 lit = vec4(0., 0., 0., 1.);
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec4 there = texelFetch(wxSceneCloud, clamp(middle + ivec2(x, y), ivec2(0), size - 1), 0);
+        lit = vec4(max(lit.rgb, there.rgb), min(lit.a, there.a));
+      }
+      if (lit.g <= 0.) return c;
+      // Cloud thick enough to hide both the sky and the land hides the edge between them.
+      return mix(max(c, min(lit.rgb, sky.rgb)), sky.rgb + sky.a * c, 1. - smoothstep(.02, .3, max(sky.a, lit.a)));
     }
-    if (z >= skyCut || z <= wxMinBound) return c;
+    if (z <= wxMinBound) return c;
     float worldY = wxViewY.x * uv.x + wxViewY.y * uv.y + wxViewY.z;
     float dy = z * worldY;
-    if (max(0., dy) <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
+    // Clouds sink towards the horizon (wxDeckRay in fog.ts), so far land meets them lower down.
+    float sunk = z / ${(0.6 * drawnGround).toFixed(1)};
+    if (max(0., dy) + max(0., wxSlabRel.x) * sunk * sunk <= wxSlabRel.x || min(0., dy) >= wxSlabRel.y) return c;
     float swy = abs(worldY) < 1e-6 ? 1e-6 : worldY;
     vec2 zdt = wxSlabRel / swy;
     vec2 zBound = clamp(vec2(min(zdt.x, zdt.y), max(zdt.x, zdt.y)), 0., ${drawnGround.toExponential(6)});
@@ -65,8 +89,7 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // On smooth terrain interiors all four bilateral weights are ~1, so one
     // hardware bilinear tap replaces four RGBA16F fetches.
     if (zMax < skyCut && dMax < .25 * tol) {
-      vec4 sc = textureLod(wxSceneCloud, uv, 0.);
-      return c * sc.a + sc.rgb;
+      return behindCloud(c, textureLod(wxSceneCloud, uv, 0.), skyUV);
     }
     float invTol = 1. / tol;
     float reject = 3.5 * tol;
@@ -101,8 +124,9 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
         if (zq >= skyCut || zq <= zBound.x + 1.) continue;
         vec4 there = texelFetch(wxSceneCloud, q, 0);
         float share = clamp((z - zBound.x) / (zq - zBound.x), 0., 4.), left = pow(max(there.a, 1e-4), share);
+        // Trust the same ridge first, or a cloud between two ridges is spread along the whole way.
         vec2 off = vec2(x, y) - f;
-        float w = 1. / (1. + dot(off, off));
+        float dz = (zq - z) * invTol, w = 1. / ((1. + dot(off, off)) * (1. + min(dz * dz, 99.)));
         sum += vec4(there.rgb * (there.a < .999 ? (1. - left) / (1. - there.a) : share), left) * w; wSum += w;
       }
     }
@@ -110,11 +134,10 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     // to the sky cloud integral scaled by slab penetration instead of bare c.
     if (wSum <= 1e-4) {
       vec4 sky = textureLod(wxSkyCloud, skyUV, 0.);
-      float frac = smoothstep(zBound.x, zBound.y, z);
+      float frac = smoothstep(zBound.x, min(zBound.y, zBound.x + 1200.), z);
       return c * mix(1., sky.a, frac) + sky.rgb * frac;
     }
-    vec4 sc = sum / wSum;
-    return c * sc.a + sc.rgb;
+    return behindCloud(c, sum / wSum, skyUV);
   }
   // At an opaque snow horizon the reconstruction filter can mix sky
   // and terrain before the bilateral pass rejects all four depth taps.
@@ -216,13 +239,28 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
     vec2 r = fract(p) - (.25 + .5*h.xy);
     return h.z * h.z * (1. - smoothstep(.001,.045,dot(r,r)));
   }
+  // Four reads, each between two texels, that smooth a small map into round shapes. A plain read
+  // shows the squares it is made of.
+  vec3 smoothRead(sampler2D map, vec2 uv) {
+    vec2 size = vec2(textureSize(map, 0)), p = uv * size - .5, f = fract(p), k = 1. - f;
+    p -= f;
+    vec2 w0 = k * k * k, w1 = 4. - 3. * f * f * (2. - f), w3 = f * f * f, w2 = 6. - w0 - w1 - w3;
+    vec2 g0 = w0 + w1, g1 = w2 + w3, a = (p - .5 + w1 / g0) / size, b = (p + 1.5 + w3 / g1) / size;
+    return (g0.y * (g0.x * textureLod(map, a, 0.).rgb + g1.x * textureLod(map, vec2(b.x, a.y), 0.).rgb)
+          + g1.y * (g0.x * textureLod(map, vec2(a.x, b.y), 0.).rgb + g1.x * textureLod(map, b, 0.).rgb)) / 36.;
+  }
+  // Sunlight that scatters in the eye and on the pane, in the colour of the sun as it shows. It
+  // washes over whatever stands beside the sun.
   vec3 glare() {
     if (sunUV.z <= 0.) return vec3(0.);
     vec2 p = vec2(aspect,1.) * (vUv-sunUV.xy);
-    float energy = smoothstep(.09,.7,luma(texture2D(closeBloom,sunUV.xy).rgb));
+    vec3 sun = texture2D(closeBloom,sunUV.xy).rgb;
+    float energy = smoothstep(.09,.7,luma(sun));
+    sun /= max(.001, max(sun.r, max(sun.g, sun.b)));
     vec2 pane = vec2(aspect,1.) * (vUv-.5);
     float veil = .023 + .055*dust(pane*39.) + .026*dust(pane*13.);
-    return vec3(1.,.78,.48) * (sunUV.z * energy * veil / (1. + 14.*dot(p,p)));
+    float r2 = dot(p,p);
+    return mix(sun, vec3(1.,.78,.48), .5) * (sunUV.z * energy * (veil / (1. + 14.*r2) + .16 / (1. + 260.*r2) + .05 / (1. + 40.*r2)));
   }
   void main() {
     vec3 c = resolveImage(sharpness);
@@ -234,18 +272,22 @@ export const cameraImage = (temporal: boolean, once = false) => (once ? '#includ
       c = c * (1. - fire.a) + fire.rgb;
     }
     vec2 sourceUV = ${temporal ? 'vUv-jitter' : 'vUv'};
-    vec3 spill = mix(texture2D(closeBloom,sourceUV).rgb, texture2D(wideBloom,sourceUV).rgb,.64);
+    vec3 spill = mix(smoothRead(closeBloom,sourceUV), texture2D(wideBloom,sourceUV).rgb,.64);
     c += .095 * spill + glare();
     // Cool skylight in the shade, straw-coloured sun on the gravel. Retain
     // neutral whites and keep the grade out of the instrument paint.
     float y = luma(c);
     c = mix(vec3(y),c,mix(.98,1.09,smoothstep(.018,.24,y)));
+    if (dark > 0.) c = byNight(c, dark);
     c *= shadeGain(y,shadeRecovery);
-    c *= mix(vec3(.93,.955,.99),vec3(1.075,1.02,.945),smoothstep(.05,.6,y));
+    // Falling snow has neither sun nor shade.
+    c *= mix(mix(vec3(.93,.955,.99),vec3(1.075,1.02,.945),smoothstep(.05,.6,y)),vec3(1.),.85*wxSnow);
     vec2 r = vUv-.5;
     c *= 1. - .5 * dot(r,r) * dot(r,r);
     gl_FragColor = vec4(c,1.);
     ${once ? 'gl_FragColor = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.));' : `
     #include <tonemapping_fragment>
     #include <colorspace_fragment>`}
+    // Smooth cloud changes by less than one step of the screen in many pixels. Hide the steps.
+    gl_FragColor.rgb += (speck(gl_FragCoord.xy) + speck(gl_FragCoord.yx + 57.) - 1.) / 255.;
   }`

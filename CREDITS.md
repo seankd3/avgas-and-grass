@@ -7,8 +7,7 @@ to TypeScript and Three.js for Gravel & Gasoline. The water now responds to
 local wind, river discharge, glacial sediment, weather and seasonal ice.
 The block's scene names remain available as preset metadata.
 
-Rehan's original artwork is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-We use the unchanged `froth.webp` with custom flow, filtering and foam coverage.
+The foam map is our own (`tools/assets/froth.py`).
 The diffuse and OpenGL normal maps for [Dry River Pebbles](https://polyhaven.com/a/dry_river_pebbles)
 by Amal Kumar are [CC0 via Poly Haven](https://polyhaven.com/license).
 We use Sierra Water's smaller WebP versions under shorter filenames.

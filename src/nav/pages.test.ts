@@ -7,6 +7,7 @@ import { strips } from '../land'
 import * as charts from './chart'
 import { nm } from './course'
 import { createNavigation } from '.'
+import { roomFor } from './gps'
 
 const surveyed = strips.slice()
 afterEach(() => {
@@ -19,9 +20,12 @@ afterEach(() => {
 function instrument(destination = 1) {
   const text: string[] = []
   const rectangles: number[][] = []
+  /** Where each arrow points. */
+  const tips: number[] = []
   const context = new Proxy({
     fillText: (value: string) => text.push(value),
     fillRect: (...args: number[]) => rectangles.push(args),
+    moveTo: (x: number) => tips.push(x),
   }, { get: (t, key) => Reflect.get(t, key) ?? (() => ({ addColorStop() {} })) })
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) })
   vi.stubGlobal('Path2D', class {})
@@ -29,7 +33,7 @@ function instrument(destination = 1) {
   const nav = createNavigation(new T.Group())
   const plane = { x: 0, z: 0, heading: 0, time: 0, destination } as Plane
   function update(dt = 0, from = 0) {
-    text.length = rectangles.length = 0
+    text.length = rectangles.length = tips.length = 0
     plane.time += dt
     nav.update(dt, plane, from, true)
     expect(text.join(' ')).not.toMatch(/NaN|Infinity|undefined/)
@@ -40,7 +44,7 @@ function instrument(destination = 1) {
     nav.page()
     return update()
   }
-  return { nav, plane, update, next, rectangles }
+  return { nav, plane, update, next, rectangles, tips }
 }
 
 it('cycles the physical LCD at paused time and wraps without changing waypoint or meshes', () => {
@@ -59,14 +63,17 @@ it('cycles the physical LCD at paused time and wraps without changing waypoint o
 })
 
 it('keeps the page while stowed and responds to a short stick tap after unstowing', () => {
-  const { nav, update, next } = instrument()
+  const { nav, plane, update, next } = instrument()
   update()
   next()
   expect(next()).toContain('CDI')
   nav.toggleGps()
   expect(update(1)).toHaveLength(0)
   nav.toggleGps()
-  expect(update()).toContain('CDI')
+  // The glass still shows the page it had, and is drawn again only when something on it changes.
+  expect(update()).toHaveLength(0)
+  plane.x += 50
+  expect(update(1)).toContain('CDI')
   nav.stick(0.1, true)
   nav.stick(0, false)
   expect(update()).toContain('NEAREST')
@@ -88,7 +95,7 @@ it('holds the direct-to fix from selection even when CDI is opened later', () =>
 })
 
 it('projects closing speed on the job leg and gives fly-to guidance beyond full scale', () => {
-  const { plane, update, next, rectangles } = instrument()
+  const { plane, update, next, rectangles, tips } = instrument()
   strips[1] = { ...strips[1], x: 0, z: -nm }
   plane.z = nm / 60
   update()
@@ -100,15 +107,17 @@ it('projects closing speed on the job leg and gives fly-to guidance beyond full 
   plane.x = nm
   const fullScale = update(1)
   expect(fullScale).toContain('1.00R')
-  expect(fullScale).not.toContain('◄')
+  expect(tips).toEqual([120])
   // Right of track commands a left correction: needle deflects to x = 175 - 124 = 51.
   expect(rectangles.find(r => r[2] === 10 && r[3] === 60)?.[0]).toBe(51)
   const full = rectangles.map(r => r.slice())
   plane.x = 2 * nm
-  expect(update(1)).toEqual(expect.arrayContaining(['2.00R', '◄', '--:--']))
+  expect(update(1)).toEqual(expect.arrayContaining(['2.00R', '--:--']))
+  expect(tips).toEqual([120, 9])
   expect(rectangles).toEqual(full)
   plane.x = -2 * nm
-  expect(update(1)).toEqual(expect.arrayContaining(['2.00L', '►']))
+  expect(update(1)).toEqual(expect.arrayContaining(['2.00L']))
+  expect(tips).toEqual([120, 351])
   // Left of track commands a right correction: needle deflects to x = 175 + 124 = 299.
   expect(rectangles.find(r => r[2] === 10 && r[3] === 60)?.[0]).toBe(299)
 })
@@ -152,7 +161,7 @@ it('blanks CDI guidance on a zero-length coincident leg and tracks direct-to for
   // Direct-to an away waypoint uses the origin-to-target leg when origin differs from target.
   nav.setWaypoint(2)
   const away = update(1, 0)
-  expect(away).toContain('▶ ' + strips[2].name.toUpperCase())
+  expect(away).toContain(strips[2].name.toUpperCase())
   expect(rectangles.find(r => r[2] === 10 && r[3] === 60)).toBeDefined()
 })
 
@@ -163,10 +172,10 @@ it('shows staked strips on MAP and NEAREST, then recovers from losing the active
   update()
   expect(next()).toContain('BUS')
   nav.setWaypoint(index)
-  expect(next()).toContain('▶ BUSH STRIP 1')
+  expect(next()).toContain('BUSH STRIP 1')
   expect(next()).toEqual(expect.arrayContaining(['BUSH STRIP 1', '120M GRAS', '090°']))
   syncStrips([])
-  expect(next()).toContain('▶ SPRUCE CREEK')
+  expect(next()).toContain('SPRUCE CREEK')
   expect(nav.waypoint()).toBe(0)
   plane.destination = index
   expect(() => update(1, index)).not.toThrow()
@@ -180,9 +189,19 @@ it('handles missing endpoints and an empty or single-strip database', () => {
   for (let i = 0; i < 3; i++) expect(next()).toContain('NO STRIPS')
   strips.push(surveyed[0])
   nav.nextWaypoint()
-  expect(next()).toContain('▶ SPRUCE CREEK')
+  expect(next()).toContain('SPRUCE CREEK')
   next()
   next()
   // Settlements beyond home stay in the database.
   expect(next().filter(value => value.endsWith('NM'))[0]).toBe('0.1NM')
+})
+
+it('leaves out the names there is no room for on the map', () => {
+  const marks = Array.from({ length: 12 }, (_, i) => ({ field: i, x: 40 + 9 * i, y: -60 + 7 * i }))
+  const names = roomFor([...marks, { field: 99, x: -90, y: 0 }], 3)
+  expect(names.map(n => n.field)).toContain(99)
+  expect(names.map(n => n.field)).not.toContain(3)
+  expect(names.length).toBeLessThan(8)
+  for (const a of names) for (const b of names) if (a !== b)
+    expect(Math.abs(a.x - b.x) >= 50 || Math.abs(a.y - b.y) >= 22).toBe(true)
 })

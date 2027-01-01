@@ -5,14 +5,17 @@
 // The works are in deck.ts and the recordings in src/audio/tape.ts. This file is what you see, press
 // and hear.
 import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Sound } from '../audio'
 import { clack, sideLength, tapeRate, tapes, type Clack, type TapeId } from '../audio/tape'
 import { absorptionCutoff } from '../audio/space'
-import { box, group, mesh, rod } from '../shapes'
+import { random } from '../land'
+import { group, knob, mesh } from '../shapes'
 import { prompt } from '../ui/bindings'
 import { Deck, keys, wow, type DeckKey } from './deck'
 import type { CockpitControls } from './interaction'
+import { cabinLight } from './materials'
 
 // ── The machine ──
 
@@ -33,7 +36,8 @@ function drawn(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void
 }
 // The paper label of a home-made tape, in ballpoint.
 const label = (id: TapeId) =>
-  drawn(256, 96, (c) => {
+  drawn(512, 192, (c) => {
+    c.scale(2, 2)
     const t = tapes.find((x) => x.id === id)!
     c.fillStyle = '#e9e2cb'
     c.fillRect(0, 0, 256, 96)
@@ -45,44 +49,215 @@ const label = (id: TapeId) =>
     c.font = "22px 'Courier New', 'IBM Plex Mono', monospace"
     c.fillText(t.kind, 14, 82, 228)
   })
-// The key signs, screened on the front under the keys and half rubbed off.
-const signs = () =>
-  drawn(512, 48, (c) => {
-    c.fillStyle = '#2b2c2b'
-    c.fillRect(0, 0, 512, 48)
-    c.fillStyle = '#cfc7ae'
-    const arrow = (x: number, way: number) => {
+// Everything but the paper labels wears one sheet of finishes, so the whole machine is one paint:
+// each piece takes its part of the sheet, and its own colour over it. Pixels: x, y, width, height.
+const sheet = {
+  plastic: [0, 0, 512, 512], steel: [512, 0, 256, 256], cloth: [512, 256, 256, 256], grille: [768, 0, 256, 640],
+  shell: [0, 896, 384, 128], deck: [0, 640, 768, 256], front: [384, 896, 640, 64],
+  rewind: [0, 512, 144, 128], play: [144, 512, 144, 128], forward: [288, 512, 144, 128], stop: [432, 512, 144, 128], eject: [576, 512, 144, 128],
+} as const
+type Finish = keyof typeof sheet
+function finishes(shell: number) {
+  const rng = random(shell), tint = '#' + new T.Color(shell).getHexString()
+  const surface = document.createElement('canvas')
+  surface.width = surface.height = 1024
+  const c = surface.getContext('2d')!
+  // Green is roughness and blue is metalness, drawn at half size.
+  const response = document.createElement('canvas')
+  response.width = response.height = 512
+  const o = response.getContext('2d')!
+  o.scale(0.5, 0.5)
+  const fill = (name: Finish, color: string, rough: number, metal = 0) => {
+    const [x, y, w, h] = sheet[name]
+    c.fillStyle = color
+    c.fillRect(x, y, w, h)
+    o.fillStyle = `rgb(0,${Math.round(255 * rough)},${255 * metal})`
+    o.fillRect(x, y, w, h)
+  }
+  // Moulded plastic with a sprayed grain, polished and chipped along the edges where hands go.
+  const moulded = (x: number, y: number, w: number, h: number, wear: number) => {
+    for (let i = 0; i < w * h * 0.07; i++) {
+      c.fillStyle = i % 2 ? '#ffffff20' : '#0000002c'
+      c.fillRect(x + rng() * w, y + rng() * h, 1.6, 1.6)
+    }
+    for (let i = 0; i < 26 * wear; i++) {
+      c.strokeStyle = i % 3 ? '#ffffff26' : '#00000030'
+      c.lineWidth = 0.8
+      const u = x + rng() * w, v = y + rng() * h, a = rng() * 6, l = 8 + rng() ** 3 * 70
       c.beginPath()
-      c.moveTo(x - way * 9, 12)
-      c.lineTo(x + way * 9, 24)
-      c.lineTo(x - way * 9, 36)
+      c.moveTo(u, v)
+      c.lineTo(Math.min(x + w, Math.max(x, u + l * Math.cos(a))), Math.min(y + h, Math.max(y, v + l * Math.sin(a))))
+      c.stroke()
+    }
+  }
+  fill('plastic', '#d8d8d8', 0.62)
+  const [px, py, pw, ph] = sheet.plastic
+  moulded(px, py, pw, ph, 3)
+  for (let i = 0; i < 420; i++) {
+    const along = rng() * pw, deep = rng() ** 3 * 13, side = i % 4
+    const [x, y] = side === 0 ? [along, deep] : side === 1 ? [along, ph - deep] : side === 2 ? [deep, along] : [pw - deep, along]
+    c.fillStyle = i % 5 ? '#ffffff66' : '#00000040'
+    c.fillRect(px + x, py + y, side < 2 ? 2 + rng() * 20 : 1.4, side < 2 ? 1.4 : 2 + rng() * 20)
+  }
+  const brushed = (name: Finish) => {
+    fill(name, '#a3a29c', 0.38, 1)
+    const [x, y, w, h] = sheet[name]
+    for (let i = 0; i < 700; i++) {
+      c.fillStyle = i % 2 ? '#ffffff26' : '#3a393522'
+      const u = rng() * w
+      c.fillRect(x + u, y + rng() * h, Math.min(w - u, 6 + rng() * 60), 1)
+    }
+    for (let i = 0; i < 40; i++) {
+      o.fillStyle = 'rgb(0,130,255)'
+      const u = rng() * w
+      o.fillRect(x + u, y + rng() * h, Math.min(w - u, 30), 2)
+    }
+  }
+  brushed('steel')
+  fill('cloth', '#a5a59d', 0.72)
+  for (let i = 0; i < 256; i += 5) {
+    c.fillStyle = '#5f605a38'
+    c.fillRect(512 + i, 256, 1.6, 256)
+    c.fillStyle = '#ffffff24'
+    c.fillRect(512, 256 + i, 256, 1.6)
+  }
+  // The key signs, filled with black paint that thumbs have thinned.
+  for (const key of keys) {
+    brushed(key)
+    const [x, y, w, h] = sheet[key], u = x + w / 2, v = y + h / 2
+    c.fillStyle = '#1b1c1c'
+    const arrow = (at: number, way: number) => {
+      c.beginPath()
+      c.moveTo(at - way * 15, v - 24)
+      c.lineTo(at + way * 17, v)
+      c.lineTo(at - way * 15, v + 24)
       c.fill()
     }
-    for (const [i, key] of keys.entries()) {
-      const x = 256 + ((i - 2) * pitch * 512) / W
-      if (key === 'rewind') arrow(x - 9, -1), arrow(x + 9, -1)
-      if (key === 'play') arrow(x, 1)
-      if (key === 'forward') arrow(x - 9, 1), arrow(x + 9, 1)
-      if (key === 'stop') c.fillRect(x - 10, 14, 20, 20)
-      if (key === 'eject') c.fillRect(x - 12, 30, 24, 5), c.beginPath(), c.moveTo(x - 12, 26), c.lineTo(x, 11), c.lineTo(x + 12, 26), c.fill()
+    if (key === 'rewind') arrow(u - 16, -1), arrow(u + 16, -1)
+    if (key === 'play') arrow(u, 1)
+    if (key === 'forward') arrow(u - 16, 1), arrow(u + 16, 1)
+    if (key === 'stop') c.fillRect(u - 19, v - 20, 38, 40)
+    if (key === 'eject') c.fillRect(u - 24, v + 13, 48, 10), c.beginPath(), c.moveTo(u - 25, v + 6), c.lineTo(u, v - 24), c.lineTo(u + 25, v + 6), c.fill()
+    for (let i = 0; i < 26; i++) {
+      c.fillStyle = '#b9b8b28c'
+      c.fillRect(u - 34 + rng() * 60, v - 24 + rng() * 48, 3 + rng() * 9, 1.4)
     }
-    c.fillStyle = '#2b2c2b66'
-    for (let i = 0; i < 70; i++) c.fillRect((i * 97) % 512, (i * 53) % 48, 14, 1.5)
-  })
+  }
+  // Punched steel over the speaker, painted, with the dark cone behind its holes.
+  fill('grille', '#3b3d3d', 0.5, 0.4)
+  for (let row = 0; row * 17 < 640; row++)
+    for (let i = 0; i < 14; i++) {
+      const x = 768 + 18 + i * 17 + (row % 2) * 8.5, y = 10 + row * 17
+      if (x > 1012) continue
+      for (const [dy, r, ink] of [[1.6, 6.2, '#8b8d8c66'], [0, 5.6, '#050505']] as const) {
+        c.fillStyle = ink
+        c.beginPath()
+        c.arc(x, y + dy, r, 0, 2 * Math.PI)
+        c.fill()
+      }
+    }
+  // A cassette's top: two hubs in a window, the tape wound on them, five little screws.
+  fill('shell', '#26272a', 0.42)
+  c.fillStyle = '#0c0a09'
+  c.beginPath()
+  c.roundRect(112, 911, 160, 54, 8)
+  c.fill()
+  c.fillStyle = '#3a261c'
+  for (const [x, r] of [[122, 34], [262, 22]]) {
+    c.save()
+    c.beginPath()
+    c.roundRect(114, 913, 156, 50, 7)
+    c.clip()
+    c.beginPath()
+    c.arc(x, 938, r + 18, 0, 2 * Math.PI)
+    c.fill()
+    c.restore()
+  }
+  for (const [x, y] of [[12, 908], [372, 908], [12, 1012], [372, 1012], [192, 1010]]) {
+    c.fillStyle = '#77787a'
+    c.beginPath()
+    c.arc(x, y, 5, 0, 2 * Math.PI)
+    c.fill()
+    c.fillStyle = '#1a1a1a'
+    c.fillRect(x - 4, y - 0.8, 8, 1.6)
+  }
+  // The front of the top, screened in cream: maker, counter, and the marks round the volume wheel.
+  const cream = '#d9d2bd', shade = '#0c0d0d'
+  const text = (s: string, x: number, y: number, size: number, color: string = cream, align: CanvasTextAlign = 'left', style = 'bold ') => {
+    c.fillStyle = color
+    c.textAlign = align
+    c.font = style + size + 'px sans-serif'
+    c.fillText(s, x, y)
+  }
+  fill('deck', tint, 0.62)
+  moulded(0, 640, 768, 256, 2)
+  text('TAKU', 26, 716, 62, cream, 'left', 'italic 900 ')
+  text('CASSETTE RECORDER  CR-210', 28, 752, 22)
+  c.fillStyle = cream
+  c.fillRect(28, 770, 330, 3)
+  text('AUTO STOP', 28, 806, 20)
+  text('MIC', 214, 806, 20)
+  for (let i = 0; i < 7; i++) {
+    c.fillStyle = shade
+    c.beginPath()
+    const a = (i * Math.PI) / 3
+    c.arc(284 + (i ? 9 * Math.cos(a) : 0), 799 + (i ? 9 * Math.sin(a) : 0), 2.8, 0, 2 * Math.PI)
+    c.fill()
+  }
+  c.fillStyle = shade
+  c.beginPath()
+  c.roundRect(410, 676, 124, 60, 6)
+  c.fill()
+  for (const [i, digit] of [...'047'].entries()) {
+    const x = 418 + i * 37, drum = c.createLinearGradient(0, 682, 0, 730)
+    for (const [t, ink] of [[0, '#6f6d65'], [0.45, '#efece0'], [1, '#5d5b54']] as const) drum.addColorStop(t, ink)
+    c.fillStyle = drum
+    c.fillRect(x, 682, 34, 48)
+    text(digit, x + 17, 719, 36, '#17181a', 'center')
+  }
+  text('COUNTER', 472, 762, 18, cream, 'center')
+  text('VOLUME', 662, 872, 20, cream, 'center')
+  for (let i = 0; i <= 10; i++) {
+    const a = Math.PI * (0.8 + i * 0.14)
+    c.strokeStyle = cream
+    c.lineWidth = 3
+    c.beginPath()
+    c.moveTo(662 + 84 * Math.cos(a), 766 + 84 * Math.sin(a))
+    c.lineTo(662 + (i % 5 ? 92 : 98) * Math.cos(a), 766 + (i % 5 ? 92 : 98) * Math.sin(a))
+    c.stroke()
+  }
+  fill('front', tint, 0.55)
+  moulded(384, 896, 640, 64, 1)
+  for (const [i, word] of ['REW', 'PLAY', 'F.FWD', 'STOP', 'EJECT'].entries())
+    text(word, 384 + 320 + ((i - 2) * pitch * 640) / (W - 0.016), 941, 34, cream, 'center')
+  const map = new T.CanvasTexture(surface), gloss = new T.CanvasTexture(response)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+  return new T.MeshStandardMaterial({ map, roughnessMap: gloss, metalnessMap: gloss, metalness: 1, vertexColors: true, envMap: cabinLight(), envMapIntensity: 0.7 })
+}
+/** Lays a piece's own unwrap on its part of the sheet, in its own colour. */
+function wear(g: T.BufferGeometry, finish: Finish, color = 0xffffff) {
+  const [x, y, w, h] = sheet[finish], { uv } = g.attributes, tint = new T.Color(color).toArray()
+  const box = new T.Box2(), at = new T.Vector2()
+  for (let i = 0; i < uv.count; i++) box.expandByPoint(at.fromBufferAttribute(uv as T.BufferAttribute, i))
+  box.getSize(at)
+  for (let i = 0; i < uv.count; i++)
+    uv.setXY(i, (x + 2 + ((w - 4) * (uv.getX(i) - box.min.x)) / (at.x || 1)) / 1024, 1 - (y + 2 + (h - 4) * (1 - (uv.getY(i) - box.min.y) / (at.y || 1))) / 1024)
+  g.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: uv.count }, () => tint).flat(), 3))
+  return g
+}
 
-/** Draws the painted pieces that move together as one, each keeping its colour. */
-function fuse(part: T.Group, plastic: T.Material) {
-  const pieces = part.children.filter((o): o is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> => o instanceof T.Mesh && !o.material.map)
+/** Draws the pieces that move together as one. */
+function fuse(part: T.Group, paint: T.Material) {
+  const pieces = part.children.filter((o): o is T.Mesh<T.BufferGeometry> => o instanceof T.Mesh && o.material === paint)
   const shapes = pieces.map((o) => {
     o.updateMatrix()
-    const g = o.geometry.toNonIndexed().applyMatrix4(o.matrix), n = g.getAttribute('position').count
-    g.deleteAttribute('uv')
-    g.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: n }, () => o.material.color.toArray()).flat(), 3))
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrix)
     o.geometry.dispose()
     return g
   })
   part.remove(...pieces)
-  mesh(part, mergeGeometries(shapes), plastic)
+  mesh(part, mergeGeometries(shapes), paint)
   for (const g of shapes) g.dispose()
 }
 
@@ -90,54 +265,86 @@ function fuse(part: T.Group, plastic: T.Material) {
 function machine(shell: number) {
   const root = new T.Group()
   root.name = 'tape player'
-  const body = paint(shell, 0.62), dark = paint(0x1d1e1d, 0.7), steel = paint(0xaaa9a2, 0.35, 1), worn = paint(0x8f8b80, 0.55, 0.6)
+  const paint = finishes(shell), black = 0x3a3b3b, worn = 0xd6cfbd
   const labels = Object.fromEntries(tapes.map((t) => [t.id, label(t.id)])) as Record<TapeId, T.MeshStandardMaterial>
-  box(root, body, 0, H / 2, 0, W, H, D)
-  // Rubbed to bare plastic along the edges, with a split corner held by tape.
-  box(root, worn, 0, H, D / 2, W * 0.98, 0.0016, 0.0016)
-  box(root, worn, -W / 2, H * 0.6, D / 2, 0.0016, H * 0.7, 0.0016)
-  box(root, paint(0x9c9b93, 0.75), W / 2 - 0.018, H - 0.004, -D / 2 + 0.02, 0.038, 0.0095, 0.042)
-  mesh(root, new T.PlaneGeometry(W - 0.006, 0.016), signs(), 0, 0.011, D / 2 + 0.0004)
-  // Speaker slots over a dark cone, on the right of the top.
-  box(root, dark, 0.06, H, -0.012, 0.038, 0.0012, 0.098)
-  for (let i = 0; i < 9; i++) box(root, body, 0.06, H + 0.0008, -0.055 + i * 0.0108, 0.038, 0.0016, 0.0045)
-  // A carrying handle, folded back, and the bent stub of an aerial.
-  for (const x of [-1, 1]) rod(root, steel, [x * W * 0.46, H * 0.7, -D / 2], [x * W * 0.46, H * 0.7, -D / 2 - 0.02], 0.003)
-  rod(root, steel, [-W * 0.46, H * 0.7, -D / 2 - 0.02], [W * 0.46, H * 0.7, -D / 2 - 0.02], 0.0035)
+  const solid = (parent: T.Group, finish: Finish, color: number, x: number, y: number, z: number, w: number, h: number, d: number, edge = 0.0015, steps = 1) =>
+    mesh(parent, wear(new RoundedBoxGeometry(w, h, d, steps, Math.min(edge, w * 0.49, h * 0.49, d * 0.49)), finish, color), paint, x, y, z)
+  // A printed or punched face, `w` × `d`, lying on top of something.
+  const top = (parent: T.Group, finish: Finish, x: number, y: number, z: number, w: number, d: number) =>
+    mesh(parent, wear(new T.PlaneGeometry(w, d).rotateX(-Math.PI / 2), finish), paint, x, y, z)
+  const bar = (parent: T.Group, finish: Finish, color: number, a: number[], b: number[], r: number, r2 = r, edge = 0.0012) => {
+    const o = knob(parent, paint, a, b, r, r2, edge)
+    wear(o.geometry, finish, color)
+    return o
+  }
+  // Two mouldings that meet in a groove, on rubber feet.
+  solid(root, 'plastic', shell, 0, H / 2 + 0.0015, 0, W, H - 0.003, D, 0.0075, 3)
+  solid(root, 'plastic', 0x101111, 0, 0.0245, 0, W + 0.0003, 0.0011, D + 0.0003, 0.0005)
+  for (const x of [-1, 1]) for (const z of [-1, 1]) bar(root, 'plastic', black, [x * 0.068, 0, z * 0.058], [x * 0.068, 0.004, z * 0.058], 0.008)
+  // The printed front of the top, and the names over the keys.
+  top(root, 'deck', -0.008, H + 0.0003, 0.049, 0.142, 0.0415)
+  mesh(root, wear(new T.PlaneGeometry(W - 0.016, 0.0075), 'front'), paint, 0, 0.0442, D / 2 + 0.0004)
+  const wheel = [-0.008 + (662 / 768 - 0.5) * 0.142, 0.049 + (126 / 256 - 0.5) * 0.0415]
+  bar(root, 'plastic', black, [wheel[0], H, wheel[1]], [wheel[0], H + 0.0065, wheel[1]], 0.0125, 0.0118, 0.0018)
+  for (let i = 0; i < 24; i++) {
+    const a = (i * Math.PI) / 12, x = wheel[0] + 0.0122 * Math.cos(a), z = wheel[1] + 0.0122 * Math.sin(a)
+    solid(root, 'plastic', black, x, H + 0.003, z, 0.0012, 0.0048, 0.0012, 0.0005).rotation.y = -a
+  }
+  solid(root, 'plastic', 0xffffff, wheel[0] - 0.004, H + 0.0066, wheel[1] - 0.005, 0.0011, 0.0006, 0.007, 0.0002).rotation.y = 0.67
+  bar(root, 'plastic', 0xb1281a, [0.0565, H, 0.0335], [0.0565, H + 0.0012, 0.0335], 0.0017)
+  // The speaker behind its punched plate, in a pressed rim.
+  solid(root, 'plastic', black, 0.06, H, -0.0225, 0.043, 0.0024, 0.092, 0.001)
+  top(root, 'grille', 0.06, H + 0.00135, -0.0225, 0.0385, 0.0875)
+  // A split corner bound with cloth tape.
+  solid(root, 'cloth', 0xffffff, -W / 2 + 0.0163, H - 0.0145, -D / 2 + 0.0163, 0.034, 0.0305, 0.034, 0.0078, 3)
+  // A carrying handle, folded back, and the stub of a snapped-off aerial.
+  for (const x of [-1, 1]) bar(root, 'plastic', black, [x * W * 0.46, H * 0.7, -D / 2 + 0.004], [x * W * 0.46, H * 0.7, -D / 2 - 0.024], 0.0052, 0.0046, 0.002)
+  bar(root, 'steel', 0xffffff, [-W * 0.46, H * 0.7, -D / 2 - 0.02], [W * 0.46, H * 0.7, -D / 2 - 0.02], 0.0035, 0.0035, 0.001)
+  bar(root, 'plastic', black, [-0.052, H * 0.7, -D / 2 - 0.02], [0.052, H * 0.7, -D / 2 - 0.02], 0.0058, 0.0058, 0.0025)
+  bar(root, 'steel', 0xffffff, [0.073, H - 0.006, -D / 2 - 0.004], [0.03, H - 0.006, -D / 2 - 0.004], 0.0026, 0.0024, 0.0008)
 
   // The lid lifts at its back edge with the cassette in it.
   const lid = group(root, -0.022, H, -0.062)
-  box(root, dark, -0.022, H - 0.0006, -0.024, 0.11, 0.002, 0.074)
+  solid(root, 'plastic', 0x17181a, -0.022, H - 0.0006, -0.024, 0.11, 0.002, 0.074, 0.0008)
   const cassette = group(lid, 0, 0.002, 0.038)
-  box(cassette, dark, 0, 0, 0, 0.1, 0.009, 0.064)
-  const card = mesh(cassette, new T.PlaneGeometry(0.09, 0.034), labels['gravel-bar'], 0, 0.0047, 0.01)
+  const tape = (parent: T.Group, h: number) => {
+    solid(parent, 'plastic', 0x2f3033, 0, 0, 0, 0.1, h, 0.064, 0.0016)
+    top(parent, 'shell', 0, h / 2 + 0.0002, 0, 0.097, 0.061)
+  }
+  tape(cassette, 0.009)
+  const card = mesh(cassette, new T.PlaneGeometry(0.09, 0.032), labels['gravel-bar'], 0, 0.0049, 0.0095)
   card.rotation.x = -Math.PI / 2
   const spools = [-0.021, 0.021].map((x) => {
-    const hub = group(cassette, x, 0.0048, -0.018)
-    for (let i = 0; i < 3; i++) {
-      const tooth = box(hub, steel, 0, 0, 0, 0.0016, 0.001, 0.009)
-      tooth.rotation.y = (i * Math.PI) / 3
-    }
+    const hub = group(cassette, x, 0.0049, -0.0181)
+    bar(hub, 'plastic', 0xe8e4d8, [0, -0.001, 0], [0, 0.0004, 0], 0.0056)
+    bar(hub, 'plastic', 0x101010, [0, -0.001, 0], [0, 0.0006, 0], 0.0038)
+    for (let i = 0; i < 3; i++) solid(hub, 'plastic', 0xe8e4d8, 0, 0.0004, 0, 0.0013, 0.0012, 0.0084, 0.0004).rotation.y = (i * Math.PI) / 3
     return hub
   })
-  for (const x of [-0.053, 0.053]) box(lid, body, x, 0.005, 0.038, 0.005, 0.01, 0.078)
-  for (const z of [0.001, 0.0755]) box(lid, body, 0, 0.005, z, 0.11, 0.01, 0.005)
+  for (const x of [-0.0535, 0.0535]) solid(lid, 'plastic', shell, x, 0.005, 0.038, 0.0062, 0.011, 0.082, 0.0022, 2)
+  for (const z of [0.0005, 0.0758]) solid(lid, 'plastic', shell, 0, 0.005, z, 0.112, 0.011, 0.0062, 0.0022, 2)
+  solid(lid, 'steel', 0xffffff, 0, 0.0092, 0.0768, 0.03, 0.0034, 0.0056, 0.0012) // where a finger lifts it
   // The next tape, lying beside the machine where a hand finds it.
   const spare = group(root, W / 2 + 0.062, 0.006, 0.02)
   spare.rotation.y = -0.12
-  box(spare, dark, 0, 0, 0, 0.1, 0.012, 0.064)
-  const spareCard = mesh(spare, new T.PlaneGeometry(0.094, 0.04), labels['late-light'], 0, 0.0063, 0.006)
+  tape(spare, 0.012)
+  const spareCard = mesh(spare, new T.PlaneGeometry(0.09, 0.032), labels['late-light'], 0, 0.0065, 0.0095)
   spareCard.rotation.x = -Math.PI / 2
 
+  // Pressed steel keys, bent over at 40 degrees so the sign on each faces whoever leans in.
+  const profile = new T.Shape([[-0.003, 0.0088], [0.0015, 0.0088], [0.0172, -0.0044], [0.0172, -0.0074], [-0.003, -0.0074]].map(([z, y]) => new T.Vector2(z, y)))
+  const slope = Math.atan2(0.0132, 0.0157)
   const caps = keys.map((key, i) => {
     const cap = group(root, (i - 2) * pitch, 0.032, D / 2)
     cap.name = 'tape ' + key
-    box(cap, key === 'play' ? worn : steel, 0, 0, 0.009, pitch - 0.004, 0.013, 0.018)
-    box(cap, dark, 0, 0.007, 0.012, pitch - 0.012, 0.0012, 0.002)
+    const edge = 0.0011, width = pitch - 0.0035
+    const g = new T.ExtrudeGeometry(profile, { depth: width - 2 * edge, bevelEnabled: true, bevelSize: edge, bevelThickness: edge, bevelSegments: 2 })
+    mesh(cap, wear(g.rotateY(-Math.PI / 2), 'steel', key === 'play' ? worn : 0xffffff), paint, width / 2 - edge, 0, 0)
+    const face = mesh(cap, wear(new T.PlaneGeometry(width - 0.0035, 0.0165), key, key === 'play' ? worn : 0xffffff), paint, 0, 0.0022 + 0.00118 * Math.cos(slope), 0.00935 + 0.00118 * Math.sin(slope))
+    face.rotation.x = slope - Math.PI / 2
     return cap
   })
-  const plastic = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 })
-  for (const part of [root, lid, cassette, spare, ...spools, ...caps]) fuse(part, plastic)
+  for (const part of [root, lid, cassette, spare, ...spools, ...caps]) fuse(part, paint)
   root.traverse((o) => {
     if (o instanceof T.Mesh) o.castShadow = false
   })
@@ -164,6 +371,7 @@ function machine(shell: number) {
         o.geometry.dispose()
         if (o.material instanceof T.ShaderMaterial) return // the cockpit's shared outline
         ;(o.material as T.MeshStandardMaterial).map?.dispose()
+        ;(o.material as T.MeshStandardMaterial).roughnessMap?.dispose()
         ;(o.material as T.Material).dispose()
       })
       for (const m of Object.values(labels)) m.map?.dispose(), m.dispose()

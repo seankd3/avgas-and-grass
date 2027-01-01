@@ -1,10 +1,12 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { altitude } from '../land'
 import { createPipeline, defaultQuality, quality } from './index'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
 import { packPart, unpackPart } from './geometry'
+import { rehearse } from './rehearsal'
 import { createQualityGovernor, SCALE_STEPS } from './qualityGovernor'
 
 it('stabilizes the world grid and keeps the wing tips inside the airframe map', () => {
@@ -52,6 +54,7 @@ it('transfers indexed coat geometry and bounds without reconstructing model vert
 it('isolates both passes, restores picking after a failed draw and releases the extra light', () => {
   const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
   const ambient = new T.HemisphereLight(), camera = new T.PerspectiveCamera(84, 1.6, 0.045, 17000)
+  camera.position.y = 500
   const sky = new T.Color(0x445566)
   scene.background = sky
   scene.add(root, sun, sun.target, ambient)
@@ -74,6 +77,10 @@ it('isolates both passes, restores picking after a failed draw and releases the 
   expect(frames).toEqual([
     [0.45, 17000, false, true], [0.012, 8, true, false], [0.045, 17000, true, true],
   ])
+  // On its back, the ground against the windshield is still drawn.
+  camera.position.y = altitude(0, 0) + 0.34
+  expect(() => pipeline.render(camera, true)).toThrow('interrupted')
+  expect((frames[3] as number[])[0]).toBeLessThan(0.2)
   pipeline.dispose()
   expect(scene.children).toHaveLength(4)
   expect(ambient.layers.mask).toBe(1)
@@ -302,56 +309,89 @@ it('renders the cockpit shadow before postFinish so postFinish and cabin share o
   pipeline.dispose()
 })
 
-it('precompile warms world, cabin, and hands shader passes and restores all state', async () => {
-  const calls: string[] = []
-  let target: unknown = null
+it('notes every part the passes would draw, however hidden, and puts the scene back', () => {
+  const scene = new T.Scene(), sun = new T.DirectionalLight(), unlit = new T.PointLight()
+  const box = new T.BoxGeometry(), stone = new T.MeshStandardMaterial(), leaf = new T.MeshStandardMaterial()
+  const near = new T.Mesh(box, stone), twin = new T.Mesh(box, stone), far = new T.Mesh(box, leaf), camp = new T.Group()
+  camp.visible = far.visible = false
+  far.frustumCulled = false
+  camp.add(far, unlit)
+  scene.add(sun, near, twin, camp)
+  const bed = new T.InstancedMesh(box, leaf, 4)
+  bed.count = 0
+  bed.frustumCulled = false
+  scene.add(bed)
+  const drawn: string[] = [], quad = new T.Mesh(box, new T.ShaderMaterial())
+  const direct = (_c: unknown, _s: unknown, _g: unknown, m: T.Material, _o: unknown) => void drawn.push(m.type)
   const renderer = {
-    outputColorSpace: '',
-    toneMapping: 0,
-    toneMappingExposure: 1,
-    autoClear: true,
+    getRenderTarget: () => null,
+    renderBufferDirect: direct,
+    render(stage: T.Object3D, camera: T.Camera) {
+      stage.traverseVisible((o) => {
+        const mesh = o as T.Mesh<T.BufferGeometry, T.Material>
+        if (mesh.isMesh && !mesh.frustumCulled && mesh.layers.test(camera.layers)) this.renderBufferDirect(camera, stage, box, mesh.material, mesh)
+      })
+    },
+  }
+  const { render } = renderer
+  const parts = rehearse(renderer as unknown as T.WebGLRenderer, scene, () => {
+    renderer.render(scene, new T.Camera())
+    quad.frustumCulled = false
+    renderer.render(quad, new T.Camera())
+  })
+  expect(parts.map((p) => p.material)).toEqual([stone, leaf, leaf, leaf])
+  // The empty bed is ready for plants with and without colours of their own.
+  expect(parts.slice(2).map((p) => !!(p.object as T.InstancedMesh).instanceColor)).toEqual([false, true])
+  expect(bed.instanceColor).toBe(null)
+  // Showing the camp must not light its lamp: that would be a different shader.
+  expect(parts.every((p) => p.lights.length === 1 && p.lights[0] === sun)).toBe(true)
+  expect(drawn).toEqual(['ShaderMaterial'])
+  // Asked again, only the newcomer has anything to learn.
+  const late = new T.Mesh(box, new T.MeshLambertMaterial()), cast = new Set<T.Object3D>([near, twin, far, bed])
+  scene.add(late)
+  expect(rehearse(renderer as unknown as T.WebGLRenderer, scene, () => renderer.render(scene, new T.Camera()), cast)
+    .map((p) => p.object)).toEqual([late])
+  expect(near.layers.mask).toBe(1)
+  expect([camp.visible, far.visible, unlit.visible, near.frustumCulled, far.frustumCulled]).toEqual([false, false, true, true, false])
+  expect(renderer.render).toBe(render)
+  expect(renderer.renderBufferDirect).toBe(direct)
+})
+
+it('lights the world with as many lamps at midnight as at noon, the nearest lit ones', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), shed = new T.Group()
+  const porch = new T.PointLight(0xffd29a, 0, 9), welder = new T.PointLight(0xd8f0ff, 5, 4), distant = new T.PointLight(0xffffff, 9, 9)
+  porch.visible = false
+  porch.position.set(1, 2, 3)
+  distant.position.set(900, 0, 0)
+  welder.position.set(5, 0, 0)
+  shed.add(welder)
+  scene.add(porch, shed, distant)
+  const seen: T.PointLight[][] = []
+  const renderer = {
     autoClearColor: true,
-    shadowMap: { enabled: true, autoUpdate: true },
-    getPixelRatio: () => 1,
-    getDrawingBufferSize: (v: T.Vector2) => v.set(640, 360),
-    getViewport: (v: T.Vector4) => v.set(0, 0, 640, 360),
-    setViewport: () => {},
-    getRenderTarget: () => target,
-    setRenderTarget: (rt: unknown) => {
-      target = rt
+    render(stage: T.Object3D, view: T.Camera) {
+      const lights: T.PointLight[] = []
+      stage.traverseVisible((o) => { if (o instanceof T.PointLight && o.layers.test(view.layers)) lights.push(o) })
+      seen.push(lights.map((l) => l.clone()))
     },
-    extensions: { get: () => null },
-    render: () => {},
-    compileAsync: async (obj: T.Object3D, cam: T.Camera, tgt?: T.Scene) => {
-      calls.push(`${obj.name || obj.type}:layer=${cam.layers.mask}:tgt=${tgt ? 'scene' : 'self'}:rt=${target ? 'rt' : 'null'}`)
-    },
-  } as unknown as T.WebGLRenderer
-  const scene = new T.Scene()
-  scene.name = 'scene'
-  const aircraft = new T.Group()
-  aircraft.name = 'aircraft'
-  const rig = new T.Group()
-  rig.name = 'rig'
-  scene.add(aircraft, rig)
-  const sun = new T.DirectionalLight()
-  scene.add(sun, sun.target)
-  const camera = new T.PerspectiveCamera()
-  const pipeline = createPipeline(renderer, scene, aircraft, sun, quality.low)
-  pipeline.setViewModel(rig)
-  const origMask = camera.layers.mask
-  const origSunMask = sun.layers.mask
-  await pipeline.precompile(camera)
-  expect(calls).toEqual([
-    'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-  ])
-  expect(camera.layers.mask).toBe(origMask)
-  expect(sun.layers.mask).toBe(origSunMask)
-  expect(aircraft.layers.mask).toBe(1)
-  expect(rig.layers.mask).toBe(1)
+  }
+  const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, new T.Group(), new T.DirectionalLight())
+  const look = () => {
+    seen.length = 0
+    pipeline.render(camera, true)
+    expect(seen.length).toBeGreaterThan(1)
+    return seen.map((lights) => lights.map((l) => l.intensity))
+  }
+  expect(look().every((l) => l.join() === '5,9')).toBe(true)
+  porch.visible = true
+  porch.intensity = 7
+  expect(look().every((l) => l.join() === '7,5')).toBe(true)
+  expect(seen[0][0].position.toArray()).toEqual([1, 2, 3])
+  shed.visible = porch.visible = false
+  expect(look().every((l) => l.join() === '9,0')).toBe(true)
   pipeline.dispose()
+  expect(porch.layers.mask).toBe(1)
+  expect(scene.children).toEqual([porch, shed, distant])
 })
 
 it('ignores isolated GPU spikes, demotes under sustained load, and applies promotion hysteresis', () => {
@@ -410,11 +450,12 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   scene.add(root, sun, sun.target, beam, porch, hemi)
   const renderer = { autoClearColor: true, render() {} }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
-  for (const l of [beam, porch, hemi]) {
+  for (const l of [beam, hemi]) {
     expect(l.layers.isEnabled(1)).toBe(true) // cabin
     expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer
     expect(l.layers.isEnabled(4)).toBe(true) // shadowLayer
   }
+  expect(porch.layers.mask).toBe(0) // drawn through a stand-in (lamps.ts)
   const lateGroup = new T.Group()
   scene.add(lateGroup)
   const lateLight = new T.PointLight()
@@ -472,7 +513,7 @@ it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes
   expect(seen).toEqual([
     { isShadow: false, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
     { isShadow: true, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
-    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: false, hasHemi: true },
   ])
   // Airborne (>80m): both shadowOnly and cabin passes prune world.
   seen.length = 0
@@ -480,8 +521,8 @@ it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes
   pipeline.render(camera, true)
   expect(seen).toEqual([
     { isShadow: false, isCabin: false, hasWorld: true, hasPlane: true, hasOffice: true, hasHemi: true },
-    { isShadow: true, isCabin: false, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
-    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: true, hasHemi: true },
+    { isShadow: true, isCabin: false, hasWorld: false, hasPlane: true, hasOffice: false, hasHemi: true },
+    { isShadow: false, isCabin: true, hasWorld: false, hasPlane: true, hasOffice: false, hasHemi: true },
   ])
   // Throw inside cabin pass still restores full scene.children.
   fail = true

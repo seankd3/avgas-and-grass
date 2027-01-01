@@ -204,7 +204,8 @@ it('merges the catalog into one owned geometry and releases source pieces and sh
   const pieces = vi.spyOn(yard, 'shape')
   for (const [i, id] of SHOP_MACHINE_IDS.entries()) emitShopMachine(yard, id, i * 3, hangarBay.floor, 0)
   const contacts = new T.Group()
-  new Yard(base, []).shade(contacts, wear, yard)
+  const contact = new T.MeshBasicMaterial()
+  new Yard(base, []).shade(contacts, { ground: contact, pools: contact }, yard)
   expect(contacts.children).toHaveLength(1)
   const shade = contacts.children[0] as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>
   expect(shade.geometry.attributes.position.count).toBe(25 * SHOP_MACHINE_IDS.length)

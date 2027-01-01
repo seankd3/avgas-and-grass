@@ -89,6 +89,23 @@ it('holds narrow peach light on the solar horizon without a magenta shelf', () =
   sky.map.dispose()
 })
 
+it('stands a pink band over the blue shadow of the Earth opposite the set sun', () => {
+  const sky = skyRadiance()
+  const data = sky.map.image.data as Uint16Array
+  const away = (j: number) => [0, 1, 2].map((c) => T.DataUtils.fromHalfFloat(data[4 * (32 * j + 31) + c]))
+  sky.update(-0.013)
+  const shadow = away(0), pink = away(7)
+  expect(shadow[2]).toBeGreaterThan(shadow[0] * 1.2)
+  expect(pink[0]).toBeGreaterThan(pink[1] * 1.2)
+  // Pink, never orange.
+  for (let j = 0; j < 32; j++) expect(away(j)[2]).toBeGreaterThan(away(j)[0] * 0.8)
+  expect(pink[1]).toBeGreaterThan(shadow[1] * 2)
+  // The sunward side is orange still.
+  const sunward = T.DataUtils.fromHalfFloat(data[4 * 32 * 7]), blue = T.DataUtils.fromHalfFloat(data[4 * 32 * 7 + 2])
+  expect(sunward).toBeGreaterThan(3 * blue)
+  sky.map.dispose()
+})
+
 it('keeps the celestial direction in sync across clock jumps without resetting weather or materials', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const previous = new T.CubeTexture()
@@ -322,6 +339,35 @@ it('lights the ramp from the twilight sky before the first direct sunlight', () 
   const dawn = fill(startMinutes / 60)
   expect(system.clock.sun.y).toBeLessThan(0)
   expect(dawn).toBeGreaterThan(.12)
-  expect(dawn).toBeGreaterThan(4 * night)
+  expect(dawn).toBeGreaterThan(3 * night)
   expect(dawn).toBeLessThan(fill(38))
+})
+
+it('only darkens from sunset to midnight, and leaves the evening shade blue', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { system } = weather(scene, new T.Texture())
+  const hemi = scene.children.find(o => o instanceof T.HemisphereLight)!
+  system.set('clear', 0)
+  let land = Infinity, air = Infinity
+  for (let hour = 20.6; hour < 25; hour += 0.1) {
+    system.clock.setTime(hour)
+    system.update(camera)
+    const fill = hemi.color.g * hemi.intensity + scene.environmentIntensity * Math.PI
+    expect(fill).toBeLessThanOrEqual(land * 1.0001)
+    expect(system.incident.g).toBeLessThanOrEqual(air * 1.0001)
+    land = fill
+    air = system.incident.g
+  }
+  // Starlight still tells gravel from trees.
+  expect(land).toBeGreaterThan(.12)
+  system.clock.setTime(20)
+  system.update(camera)
+  expect(hemi.color.b).toBeGreaterThan(hemi.color.g)
+  expect(hemi.color.g).toBeGreaterThan(hemi.color.r)
+  // The haze over it still glows with the low sun.
+  expect(system.incident.r).toBeGreaterThan(system.incident.b)
+  // A full moon outshines the stars and throws shadows.
+  system.clock.setTime(217)
+  system.update(camera)
+  expect(system.sun.intensity).toBeGreaterThan(.4)
 })

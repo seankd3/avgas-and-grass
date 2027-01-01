@@ -49,6 +49,9 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
     )
     // Own material clone so BatchedMesh never flips materialProperties.batching on shared static paints.
     const ownMaterial = depth ? material : material.clone()
+    // A clone leaves its shader edits behind.
+    ownMaterial.onBeforeCompile = material.onBeforeCompile
+    ownMaterial.customProgramCacheKey = material.customProgramCacheKey
     const batch = new T.BatchedMesh(set.length, count, 0, ownMaterial)
     batch.frustumCulled = false
     batch.perObjectFrustumCulled = false
@@ -157,10 +160,20 @@ export function batchMovingParts(root: T.Group, fixed: T.Group) {
       }
     }
   }
+  const copies = new Map<T.Mesh, typeof parts>()
+  for (const part of parts) copies.set(part.source, [...(copies.get(part.source) ?? []), part])
   // A part's vertices changed in place (a dent, a bent blade): copy them into its batch again.
   return Object.assign(update, {
+    /** The cabin's fittings were moved by something other than their own pose: place them again, even seen from outside. */
+    repose() {
+      for (const part of parts) if (part.interior) part.hasMatrix = false
+    },
     reshape(source: T.Mesh) {
-      for (const part of parts) if (part.source === source) part.batch.setGeometryAt(part.geometryId, part.geometry)
+      for (const part of copies.get(source) ?? []) part.batch.setGeometryAt(part.geometryId, part.geometry)
+    },
+    /** Where the batches keep their copies of a part: the geometry, and its first vertex there. */
+    copies(source: T.Mesh) {
+      return (copies.get(source) ?? []).map(({ batch, geometryId }) => ({ geometry: batch.geometry as T.BufferGeometry, first: batch.getGeometryRangeAt(geometryId)!.vertexStart }))
     },
   })
 }

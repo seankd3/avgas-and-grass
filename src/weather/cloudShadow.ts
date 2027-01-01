@@ -6,8 +6,12 @@ import { landShadeLib } from './landShade'
 import { regionField } from './weatherMap'
 
 const size = 256, span = 32000
-// Samples along the beam, and the light a cloud always lets through.
-const shadowSteps = 5, shadowFloor = 0.22, lowSun = 0.05
+// The light a cloud always lets through. A low beam runs far inside the layer. Sample it no
+// farther apart than a small cloud is wide, or slopes facing the sun show each sample as a stripe.
+const shadowFloor = 0.22, lowSun = 0.05, fewest = 5, most = 40, stride = 260
+// Follow no beam through the layer at less than this slope. A lower one meets some cloud along its
+// miles wherever it goes, and no evening sun would find the gaps and turn a hillside gold.
+const flattest = 0.25
 
 // March the drawn cloud along the sunbeam, starting from the local cloud base.
 const mapFragment = /* glsl */ `
@@ -23,16 +27,37 @@ const mapFragment = /* glsl */ `
     vec4 here=wxHere(world);
     float depth=wxDepthOver(here.r), closed=wxSheetWeight(here.g);
     float rim=wxDeckRim(here.r,depth,wxHaze.y);
-    float slope=max(.06,wxSun.y), tau=0.;
-    for(int i=0;i<${shadowSteps};i++){
-      float h=(float(i)+.5)/${shadowSteps}.;
+    float slope=max(${flattest},wxSun.y), tau=0.;
+    int steps=clamp(int(depth/(slope*${stride}.)),${fewest},${most});
+    for(int i=0;i<steps;i++){
+      float h=(float(i)+.5)/float(steps);
       vec2 at=world+wxSun.xz*(h*depth/slope)-wxDrift;
       float rank=wxRank(at,1.);
-      float a, b;
-      if(closed<1.) tau+=(1.-closed)*wxCumulus(at.x,h*depth,at.y,h,rank,here.g,1.4,a,b)*wxCumulusExtinction(rank);
+      float a, b, c, e;
+      if(closed<1.) tau+=(1.-closed)*wxCumulus(at.x,h*depth,at.y,h,rank,here.g,.8,a,b,c,e)*wxCumulusExtinction(rank);
       if(closed>0.) tau+=closed*wxSheet(at.x,h*depth,at.y,depth,rim,rank,here.g,1.4,a,b)*wxSheetExtinction(wxHaze.y);
     }
-    gl_FragColor=vec4(${shadowFloor}+${1 - shadowFloor}*exp(-tau*depth/(slope*${shadowSteps}.)),0.,0.,1.);
+    gl_FragColor=vec4(${shadowFloor}+${1 - shadowFloor}*exp(-tau*depth/(slope*float(steps))),0.,0.,1.);
+  }
+`
+
+// The map is read where a beam meets one flat cloud base, and a low beam moves miles along that for
+// every hundred metres a slope climbs. Real bases are uneven by about as much. Spread the shade along
+// the beam by that height, or a hillside facing a low sun wears each cloud as a thin level stripe.
+const uneven = 190
+const spreadFragment = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D marched;
+  uniform vec3 wxSun;
+  void main(){
+    vec2 along=wxSun.xz*(${uneven}.*(1.-smoothstep(.16,.5,wxSun.y))/max(${lowSun},wxSun.y)/${span}.);
+    float sum=0., weights=0.;
+    for(int i=-6;i<=6;i++){
+      float t=float(i)/6., w=1.02-t*t;
+      sum+=w*textureLod(marched,vUv+along*t,0.).r;
+      weights+=w;
+    }
+    gl_FragColor=vec4(sum/weights,0.,0.,1.);
   }
 `
 
@@ -61,9 +86,9 @@ export const shadowSampling = landShadeLib + /* glsl */ `
 `
 
 export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScreenQuad) {
-  const target = new T.WebGLRenderTarget(size, size, {
+  const [marched, target] = [0, 1].map(() => new T.WebGLRenderTarget(size, size, {
     format: T.RedFormat, depthBuffer: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter,
-  })
+  }))
   const origin = uniforms.wxShadowOrigin.value as T.Vector4, drift = new T.Vector2()
   uniforms.wxCloudShadow.value = target.texture
   const material = new T.ShaderMaterial({
@@ -71,6 +96,10 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
     uniforms: Object.fromEntries(['wxCells', 'wxVolume', 'wxDrift', 'wxDeck', 'wxHaze', 'wxSun', 'wxMap', 'wxMapFrame',
       'wxSpan', 'wxThick', 'wxShadowOrigin'].map(name => [name, uniforms[name]])),
     depthTest: false, depthWrite: false, toneMapped: false,
+  })
+  const spread = new T.ShaderMaterial({
+    vertexShader: fullscreen, fragmentShader: spreadFragment,
+    uniforms: { marched: { value: marched.texture }, wxSun: uniforms.wxSun }, depthTest: false, depthWrite: false, toneMapped: false,
   })
   let cover = -1, last = -Infinity
   function render(renderer: T.WebGLRenderer, camera: T.Camera) {
@@ -94,8 +123,11 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
     const previous = renderer.getRenderTarget(), clear = renderer.autoClear
     try {
       renderer.autoClear = false
-      renderer.setRenderTarget(target)
+      renderer.setRenderTarget(marched)
       quad.material = material
+      quad.render(renderer)
+      renderer.setRenderTarget(target)
+      quad.material = spread
       quad.render(renderer)
       drift.copy(wind)
       last = time
@@ -106,8 +138,7 @@ export function cloudShadow(uniforms: Record<string, T.IUniform>, quad: FullScre
     }
   }
   function dispose() {
-    target.dispose()
-    material.dispose()
+    for (const item of [marched, target, material, spread]) item.dispose()
   }
   return { render, dispose }
 }

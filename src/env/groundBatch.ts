@@ -19,6 +19,7 @@ import { dressShore, lakeMargin } from './water/lakeMargin'
 import { ecology, inland, runoff } from '../worldsim'
 import { soilless } from './ecology'
 import { dryPlant } from './flora/clearance'
+import { pool } from './flora/pools'
 import { canopy } from './canopy'
 import { bedStone, scatterStone, talus } from './alpine/talus'
 import { brokenStone } from './alpine/fracture'
@@ -106,6 +107,14 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     return y
   }
   const meshY = (x: number, z: number) => terrainMeshY(x, z, node)
+  // The ponds of a bog are painted on the ground. Whatever lay there would float.
+  const flooded = (x: number, z: number) => {
+    const soil = ecology(x, z)
+    if (!soil || soil.moisture < .4) return false
+    const y = altitude(x, z)
+    if (pool(x, z, y, 0, soil) <= .1) return false
+    return pool(x, z, y, Math.hypot(altitude(x + 2, z) - y, altitude(x, z + 2) - y) / 2, soil) > .1
+  }
   // Charge the original per-limb allowance during placement. Emit the
   // detailed shapes after scattering so they cannot starve later props.
   const wood: { shape: Timber; branch: boolean }[] = []
@@ -130,36 +139,48 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const radius = h * (0.48 + draw() * 0.53)
     // Keep the plot seed stable, even when a spray would overhang water.
     const shape = draw(), turn = draw()
-    if (!dryPlant(x, z) || nearSupply(x, z)) return
-    if (vertexCount() + 8 >= 65536 || indexCount() + 12 > 96000) return
+    if (!dryPlant(x, z) || nearSupply(x, z) || flooded(x, z)) return
+    const cards = tile === 1 ? 2 : 5
+    if (vertexCount() + 4 * cards >= 65536 || indexCount() + 6 * cards > 96000) return
     const u = tile / 4, i = positions.length / 3
     // Mid-range forest-floor grass tussocks encode their 14..120 m fade window
     // via a unit tilted normal (ny = 0.8 < 0.9), keeping full-range brush intact.
     const ny = midRange ? 0.8 : 1, nz = midRange ? 0.6 : 0
-    function card(a: number, rise: number, spread: number, lean: number) {
+    function card(a: number, rise: number, spread: number, lean: number, foot = 0) {
       // A narrow base opens into an inclined fan. The opposite face
       // grows away from the same root at a different height and azimuth.
       const dx = Math.cos(a) * radius, dz = Math.sin(a) * radius
       const width = tile === 1 ? .74 : .49
+      const rootX = x - dz * foot, rootZ = z + dx * foot
       const tipX = x - dz * lean, tipZ = z + dx * lean
       const j = positions.length / 3
       // The tips keep their height in the spare X of the normal, for understory.ts to press them down by.
-      vertex(x - dx * width, y, z - dz * width, .39, u + .012, .014, 0, ny, nz)
-      vertex(x + dx * width, y, z + dz * width, .45, u + .238, .014, 0, ny, nz)
+      vertex(rootX - dx * width, y, rootZ - dz * width, .39, u + .012, .014, 0, ny, nz)
+      vertex(rootX + dx * width, y, rootZ + dz * width, .45, u + .238, .014, 0, ny, nz)
       vertex(tipX + dx * spread, y + h * rise, tipZ + dz * spread, 1.44, u + .238, .489, h * rise, ny, nz)
       vertex(tipX - dx * spread, y + h * rise, tipZ - dz * spread, 1.7, u + .012, .489, h * rise, ny, nz)
       indices.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
-    card(angle, 1, .85, .4 + .24 * shape)
-    card(angle + 1.96 + .72 * turn, .71 + .23 * shape, .74, .65 + .18 * turn)
-    // Check the final footprint at GPU precision. Roll back both fans
+    if (tile === 1) {
+      card(angle, 1, .85, .4 + .24 * shape)
+      card(angle + 1.96 + .72 * turn, .71 + .23 * shape, .74, .65 + .18 * turn)
+    } else {
+      // A bush grows many stems from one root, and they part as they climb. Each fan of them is
+      // as wide as it is high, so its leaves keep their shape, and stands well above the level.
+      const full = h * .56 / radius
+      for (let k = 0; k < cards; k++) {
+        const own = (shape * 7.3 + turn * 3.1 + k * .618) % 1
+        card(angle + k * 2.51 + .7 * own, k ? .62 + .3 * own : 1, full * (.78 + .22 * own), full * (k ? .5 + .42 * own : .2), full * .1)
+      }
+    }
+    // Check the final footprint at GPU precision. Roll back every fan
     // together if a single corner enters a channel or supply shelter.
     for (let j = i * 3; j < positions.length; j += 3) {
       const px = Math.fround(positions[j]), pz = Math.fround(positions[j + 2])
       if (!dryPlant(px, pz) || nearSupply(px, pz)) {
         positions.length = normals.length = colors.length = i * 3
         uv.length = i * 2
-        indices.length -= 12
+        indices.length -= 6 * cards
         return
       }
     }
@@ -229,7 +250,8 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     !inland(u, v) &&
     apron(u, v) > 7 &&
     !barren(u, v) &&
-    !pads.some((s) => stripDistance(s, u, v) < 18)
+    !pads.some((s) => stripDistance(s, u, v) < 18) &&
+    !flooded(u, v)
   // Old forest is strewn with timber, so try more often where the trees close.
   const littered = [.25, .75].some(u => [.25, .75].some(v => crowns(left + u * size, top + v * size) > .4))
   for (let k = 0; k < (littered ? 84 : 28) && vertexCount() < 54000; k++) {
@@ -547,7 +569,7 @@ export function groundBatch(left: number, top: number, size: number, pieces?: Mi
     const boulderRoll = rng()
     if (boulderRoll < 0.028 && patch > 0.55) {
       const r = 0.4 + rng() * 1.47
-      if (!rocked) brokenStone(sink, stones, x, z, r)
+      if (!rocked && !flooded(x, z)) brokenStone(sink, stones, x, z, r)
       advance(8)
     }
     if (patch + rng() * 0.51 < 0.73 - 0.15 * riparian - 0.12 * woods) return

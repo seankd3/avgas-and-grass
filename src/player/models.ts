@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { buryLib, snowUniforms } from '../env/snowCover'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { surface } from './finishes'
 import { shotgun, revolver } from './weapons'
@@ -209,6 +210,7 @@ export function materials() {
     pine: std({ map: planks, bumpMap: planks, bumpScale: 0.0014, roughness: 0.82, roughnessMap: grain }),
     batten: std({ color: 0x6d4f2e, roughness: 0.85, roughnessMap: grain }),
     tarp: std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 }),
+    groundsheet: groundsheet(std({ color: 0x4d5235, roughness: 0.95, bumpMap: canvasWeave, bumpScale: 1.2 })),
     flash: new T.MeshBasicMaterial({
       color: 0xffddac,
       forceSinglePass: true,
@@ -427,6 +429,34 @@ export function crate(m: Materials) {
   return { root, handles }
 }
 
+/** Lets snow lie on a thing for as long as `open` is 1, as it lies on timber and roofs (src/env/snowCover.ts). */
+export function snowedOn<M extends T.Material>(paint: M, open: T.IUniform<number>) {
+  paint.userData.snowCap = 'inTheOpen>.5'
+  paint.onBeforeCompile = (shader) => {
+    shader.uniforms.inTheOpen = open
+    shader.fragmentShader = 'uniform float inTheOpen;\n' + shader.fragmentShader
+  }
+  return paint
+}
+
+// Laid on the ground, a dusting whitens it. Then it fades into the deeper snow that covers it, and
+// only what stands on it shows.
+function groundsheet<M extends T.Material>(paint: M) {
+  paint.transparent = true
+  paint.userData.snowCap = 'true'
+  paint.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, snowUniforms)
+    shader.vertexShader = buryLib + 'varying float sheetShows;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      sheetShows = 1.-smoothstep(.03,.06,snowDepth((modelMatrix*vec4(transformed,1.)).xz));`)
+    shader.fragmentShader = 'varying float sheetShows;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      if(sheetShows<=0.) discard;
+      diffuseColor.a *= sheetShows;`)
+  }
+  return paint
+}
+
 // Broken limbs in a loose bundle, or spruce boughs with the needles on.
 export function firewood(m: Materials, green = false) {
   const root = new T.Group()
@@ -493,15 +523,16 @@ export function shovel(m: Materials) {
   return { root, handle, support }
 }
 
-// A pair of bear paws, one on the other: steamed ash frames, rawhide lacing and a leather binding.
-export function snowshoes(m: Materials) {
+const shoeGap = 0.0095
+// A pair of bear paws, pressed one on the other and tied at both ends: steamed ash frames, rawhide lacing and a leather binding.
+export function snowshoes(m: Materials, pair = true) {
   const root = new T.Group()
   const edge = (t: number) => {
     // Round at the toe (-z) and drawn in to a short tail.
     const a = t * 2 * Math.PI, s = Math.sin(a), c = Math.cos(a)
     return [0.128 * s * (1 - 0.24 * Math.max(0, c) ** 1.5), 0.335 * c] as const
   }
-  for (const [side, y] of [[-1, -0.017], [1, 0.017]]) {
+  for (const [side, y] of pair ? [[-1, -shoeGap], [1, shoeGap]] : [[1, 0]]) {
     const rim = Array.from({ length: 28 }, (_, i) => {
       const [x, z] = edge(i / 28)
       return new T.Vector3(x, y + 0.018 * Math.max(0, -z / 0.335) ** 4, z)
@@ -532,7 +563,23 @@ export function snowshoes(m: Materials) {
     for (const s of [-1, 1]) rod(root, m.rubber, [s * 0.05, y + 0.013, -0.04], [s * 0.035 + side * 0.004, y + 0.013, 0.075], 0.0045, 0.0045, 5)
     boxAt(root, m.chrome, 0.043, y + 0.015, 0, 0.016, 0.004, 0.018)
   }
+  // A thong wound round both frames at the toe and the tail.
+  if (pair) for (const end of [-1, 1]) for (const x of [-0.009, 0, 0.009]) {
+    const turn = add(root, new T.TorusGeometry(1, 0.13, 5, 12), m.rubber, x, end < 0 ? 0.018 : 0, end * 0.335)
+    turn.rotation.y = Math.PI / 2
+    turn.scale.set(0.0115, 0.0205, 0.0155)
+  }
   bake(root, true)
+  if (pair) for (const side of [1, -1]) {
+    // Carried across the body with a hand under each end, palm up, the fingers closed round both near rims.
+    const grip = new T.Object3D(), z = side * 0.24, x = side > 0 ? 0.0764 : 0.0893
+    grip.name = side > 0 ? 'Right hold' : 'Left hold'
+    grip.position.set(-x, side > 0 ? 0 : 0.005, z)
+    grip.quaternion.setFromEuler(new T.Euler(0, -Math.PI / 2 + side * 0.38, 0))
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(0.3, 0, 0)))
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(0, 0, -side * Math.PI / 2)))
+    root.add(grip)
+  }
   return root
 }
 
@@ -607,7 +654,7 @@ export function tarp(m: Materials) {
   const rng = random(8)
   for (let i = 0; i < pos.count; i++) pos.setY(i, 0.012 + Math.max(0, Math.sin(pos.getX(i) * 7 + rng()) * 0.01))
   g.computeVertexNormals()
-  const o = new T.Mesh(g, m.tarp)
+  const o = new T.Mesh(g, m.groundsheet)
   o.receiveShadow = true
   return o
 }

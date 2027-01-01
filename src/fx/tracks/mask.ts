@@ -40,7 +40,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     glslVersion: T.GLSL3,
     vertexShader,
     fragmentShader,
-    uniforms: { ring: { value: new T.Vector4() } },
+    uniforms: { ring: { value: new T.Vector4() }, /** The point the marks are counted from, within the 64 m that torn ground repeats over. */ anchor: { value: new T.Vector2() } },
     // Marks that overlap keep the deeper one instead of adding up.
     blending: T.CustomBlending,
     blendEquation: T.MaxEquation,
@@ -54,7 +54,9 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
   mesh.frustumCulled = false
   const state = rings.map(({ texel, ceiling }, layer) => ({
     // Nothing but worn ground shows from so far away.
-    layer, texel, ceiling, marks: texel < 1, width: texel * size, i: NaN, j: NaN, drawn: false,
+    layer, texel, ceiling, marks: texel < 1,
+    // The finest moves with the next, a metre at a time.
+    step: Math.max(stride, 1 / texel), width: texel * size, i: NaN, j: NaN, drawn: false,
   }))
   type Ring = (typeof state)[number]
   let ax = 0, az = 0
@@ -84,7 +86,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
       const { rim, tone } = looks[m.ground]
       stroke(m.x, m.z, Math.sin(m.heading), Math.cos(m.heading), m.length, m.width, depth,
         shapes.indexOf(m.shape), rim, m.ground === 'snow' ? 1 : 0, tone,
-        m.shape === 'strip' && m.ground !== 'snow' && m.width > 0.12 ? 1 : 0)
+        m.shape === 'tyre' || m.shape === 'touch' || (m.shape === 'strip' && m.ground !== 'snow' && m.width > 0.12) ? 1 : 0)
     }
   }
   function send() {
@@ -100,6 +102,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     // All layers share one mip chain. Rebuild it once, after the last of them.
     target.texture.mipmapsAutoUpdate = last
     material.uniforms.ring.value.set(ring.i * ring.texel - ax, ring.j * ring.texel - az, 1 / ring.width, ring.texel)
+    material.uniforms.anchor.value.set(ax - 64 * Math.floor(ax / 64), az - 64 * Math.floor(az / 64))
     renderer.setRenderTarget(target, ring.layer)
     if (wipe) renderer.clear(true, false, false)
     renderer.render(mesh, camera)
@@ -119,7 +122,7 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     if (cutting && above < near) for (const m of store.within(eye.x - near, eye.z - near, eye.x + near, eye.z + near)) {
       // Only a deep mark that reaches in is worth its sines.
       if (m.depth < trenched || Math.hypot(m.x - eye.x, m.z - eye.z) > near + m.length || store.remaining(m) < trenched) continue
-      const sin = Math.sin(m.heading), cos = Math.cos(m.heading), side = m.width / 2 + 0.1
+      const sin = Math.sin(m.heading), cos = Math.cos(m.heading), side = m.width * (m.shape === 'gouge' ? 1 : 0.5) + 0.1
       for (let u = 0, end = false; !end; u += 0.5) {
         end = u >= m.length
         const x = m.x + sin * Math.min(u, m.length), z = m.z + cos * Math.min(u, m.length)
@@ -143,8 +146,8 @@ export function trackMask(renderer: T.WebGLRenderer, store: Store, worn?: Worn) 
     const all = store.stale || changed()
     const redraw: Ring[] = [], extend: Ring[] = []
     for (const ring of state) {
-      const near = above < ring.ceiling && (ring.marks || !!worn)
-      const i = corner(eye.x, ring.texel), j = corner(eye.z, ring.texel)
+      const near = above < ring.ceiling && (ring.marks || !!worn) && !(ring.texel < 0.01 && pace > trenchPace[0])
+      const i = corner(eye.x, ring.texel, size, ring.step), j = corner(eye.z, ring.texel, size, ring.step)
       const uniform = trackUniforms.trackRing.value[ring.layer]
       if (!near) {
         ring.i = NaN

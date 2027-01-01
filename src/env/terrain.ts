@@ -9,6 +9,7 @@ import { ridgeLighting, ridgeMap } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
+import { sodCut, sodFloor, sodTone, wheelPaths } from './turf'
 import { carpetLib, floorKind, floorTone, quiltFloor, quiltRead, turfPatch } from './flora/carpet'
 import { rockField } from './alpine/rocks'
 import { calving } from './alpine/calving'
@@ -27,8 +28,8 @@ import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/sh
 import { layingLib } from '../sim/lie'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
-import { farWaterLib } from './water/farWater'
-import { muskegBog, muskegFloor, muskegPool } from './flora/muskeg'
+import { farWaterLib, farWaterSky } from './water/farWater'
+import { muskegBog, muskegFloor, muskegPool, muskegSky } from './flora/muskeg'
 export { canopy } from './canopy'
 
 // Standalone terrain builds have no regional data module. Vite resolves
@@ -77,6 +78,8 @@ export function terrain(
     shader.uniforms.snowlineShiftM = { get value() { return season().snowlineShiftM } }
     shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
+    const tint = new T.Color()
+    shader.uniforms.foliageTint = { get value() { return tint.setHex(season().foliageTint) } }
     shader.uniforms.ridges = { value: ridges.map }
     Object.assign(shader.uniforms, trackUniforms)
     if (fields) {
@@ -167,21 +170,8 @@ export function terrain(
       ${pbrTerrainLib}
       ${slabs}
       ${strata}
-      // Where wheels have run along a field. Every landing takes its own line, so four paths
-      // wander over each other, part and fade. Most of the wear is where airplanes touch down.
-      // x: metres from the nearest path, y: the side of it, z: how worn it is.
-      vec3 wheelPaths(vec2 at, float halfLength){
-        vec3 best = vec3(9.,1.,0.);
-        float ends = smoothstep(.30,.75,abs(at.y)/halfLength);
-        for(int k=0;k<4;k++){
-          float own = float(k), sway = (.5+.75*own)*(landNoise(vec2(at.y/91.+19.*own,3.7*own))-.5)*2.6
-            +.55*(landNoise(vec2(at.y/21.+7.*own,11.+own))-.5);
-          float off = abs(at.x-sway)-1.07;
-          float worn = smoothstep(.34,.70,landNoise(vec2(at.y/63.-13.*own,own+.5))+.28*ends-.10*own+.10);
-          if(worn>.02 && abs(off)-.35*worn<best.x-.35*best.z) best = vec3(abs(off),sign(off)*sign(at.x-sway),worn);
-        }
-        return best;
-      }
+      ${wheelPaths}
+      ${sodTone}
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
@@ -285,6 +275,7 @@ export function terrain(
         float nearGround = 0., microShade = 1., screeNear = 0.;
         vec3 screeTone = vec3(1.);
         ${floorKind}
+        ${sodFloor}
         if(!submerged && dist<96.){
           vec2 scatter = vec2(2.4,-1.3)*(rough.b-.5)+vec2(.18,.44)*(grain.b-.5);
           vec2 shiftHere;
@@ -340,6 +331,7 @@ export function terrain(
           // Sand lies smooth, with nothing in it but a shell or two.
           if(kind==3.) grit = mix(grit,vec4(.5),.78*bareStrip);
           ${turfPatch}
+          ${sodCut}
           float edgeRise = grit.b-.5;
           if(mineral>.01 && mineral<.99){
             // Sample both litter and gravel layers in the thin transition band
@@ -377,7 +369,8 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
           gravel = heightSplat(gravel,edgeRise+.42*(grain.a-.5),contrast);
         }
-        float pool = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
+        float waterFar = 0.; // painted water that mirrors the sky
+        float pool = 0., flark = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., icy = 0.;
         // Level ground that frost has broken into a sheet of loose stones.
         float rubble = 0.;
@@ -465,6 +458,11 @@ export function terrain(
           // Roots hold soil and moss on any slope the forest can climb. Only the
           // faces too steep for it stay bare.
           rock *= 1.-.94*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5))*smoothstep(.54,.66,slope);
+          #ifdef TERRAIN_FIELDS
+            // The steep bed of a lake is water from afar, and no cliff.
+            float wetFar = region>0. && dist>200. ? textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a : 0.;
+            if(wetFar>.2) rock = min(rock,.999);
+          #endif
           if(rock<1. && extent<1.){
             ${muskegBog}
             // Warm, open benches carry crimson dwarf birch and bearberry.
@@ -688,6 +686,8 @@ export function terrain(
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
                   tree *= (.13+1.62*height)*(1.-.56*pocket);
+                  // While the stands of treeline.ts are drawn they hold the sun, and this is the shade between them.
+                  tree *= mix(.6,1.,smoothstep(3300.,4800.,dist));
                   crown = tree;
                   crownWeight = canopy;
                   moss = mix(moss,tree,canopy);
@@ -762,7 +762,7 @@ export function terrain(
               // Beyond the reach of drawn rivers, and where a coarse tile
               // misses a shore, the ground wears the water that lies on it.
               if(region>0. && dist>200.){
-                vec2 lying = farWater(p,pDx,pDy,textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a);
+                vec2 lying = farWater(p,pDx,pDy,wetFar);
                 float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
                 // The bank stays dark where waves and floods wet it.
                 soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);
@@ -785,6 +785,7 @@ export function terrain(
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
+                  waterFar = open*(1.-frozenWater)*(1.-broken)*mix(.55,1.,lake)*(1.-.92*gully);
                   pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken)*(1.-.92*gully));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.
@@ -796,6 +797,9 @@ export function terrain(
                   closeHollow *= 1.-open;
                 }
                 axis = normalize(mix(axis,vec3(0.,1.,0.),open*(1.-.9*gully)));
+                // A river runs on open over the beach.
+                shore *= 1.-open;
+                crag *= 1.-open;
                 crownWeight *= 1.-open;
                 rock *= 1.-open;
               }
@@ -811,6 +815,7 @@ export function terrain(
             crownWeight *= 1.-verge;
             // Ditches drain the ground a road stands on.
             pool *= 1.-verge;
+            waterFar *= 1.-verge;
             bog *= 1.-verge;
             soil = mix(soil,mix(vec3(.105,.098,.038),vec3(.185,.152,.066),rough.b+.5*(grain.b-.5)),.62*verge);
             float bedCover = (1.-smoothstep(way.y-.3-.5*foot,way.y+.3+.5*foot,off))*min(1.,2.*way.y/max(foot,.01))*step(off,900.);
@@ -848,7 +853,7 @@ export function terrain(
           if(kind>=2.){
             // A drag smooths the ice. Drifts and melt eat in from the sides and leave no straight edge.
             float worn = kind==4. ? 9.*(rough.b-.5)+7.*(grain.b-.5)+2. : kind==3. ? 9.*(rough.b-.5)+6.*(grain.b-.5)+1.5 : 2.5*(grain.b-.5);
-            float runway = 1.-smoothstep(kind>=3. ? -3. : -.5,kind>=3. ? 4. : 1.65,max(edge.x,edge.y)+worn);
+            float runway = 1.-smoothstep(kind>=3. ? -3. : -.5,kind>=3. ? 4. : 1.65,kind==2. ? mown : max(edge.x,edge.y)+worn);
             if(dist<28.) runway = heightSplat(runway,grit.b-groundHeight,nearGround);
             vec3 paths = wheelPaths(strip.xy+vec2(.05*(grain.b-.5),0.),strip.w-kind*1000.);
             float track = paths.x;
@@ -860,7 +865,7 @@ export function terrain(
             // Sand lies smooth. Relief meant for turf and stones would shade it in blue veins.
             if(kind==3.){ grain.rg = mix(grain.rg,vec2(.5),.8*runway); rough.rg = mix(rough.rg,vec2(.5),.8*runway); groundPbrNorm *= 1.-runway; }
             float wear = .15*paths.z*(1.-smoothstep(.05,.28,track))+.13*(1.-smoothstep(.5,3.8,delta.x));
-            vec3 runwayColor = kind==2. ? vec3(.215,.198,.078) : kind==3. ? vec3(.39,.319,.21)*(.84+.32*rough.b)*(.92+.16*grain.b) :
+            vec3 runwayColor = kind==2. ? sodTone(rough,grain,grit,paths,dist) : kind==3. ? vec3(.39,.319,.21)*(.84+.32*rough.b)*(.92+.16*grain.b) :
               kind==4. ? mix(vec3(.47,.60,.655),vec3(.60,.70,.745),smoothstep(.35,.65,.6*rough.b+.4*grain.b))*(.86+.28*grit.b) : stones*1.34;
             soil = mix(soil,runwayColor*(1.-wear-.23*rut),runway);
             surfaceRoughness = mix(surfaceRoughness,kind==4. ? .30+.34*grain.b : .9,runway);
@@ -920,6 +925,7 @@ export function terrain(
           cavity *= 1.-gravel;
           rock *= 1.-gravel;
           pool *= 1.-gravel;
+          waterFar *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
         if(closeSeen>0.){
@@ -966,7 +972,8 @@ export function terrain(
                              +.14*worldCurv+.20*rutDepth+.16*(.5-grain.b);
             float filled = smoothstep(.17,.24,depression+.10*moisture);
             float basin = smoothstep(.96,.997,slope)*(1.-smoothstep(.49,.59,grit.b));
-            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare;
+            // Further off a dip is smaller than a pixel, and would flash the sun as one white dot.
+            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare*(1.-smoothstep(11.,22.,dist));
           }
           float bankSlope = wet*(1.-smoothstep(.94,.985,slope));
           float dampBase = mix(max(surfaceRoughness,dryFloor),max(.54,filmRoughness),bankSlope);
@@ -1043,11 +1050,15 @@ export function terrain(
         outgoingLight += reflectedLight.directSpecular + reflectedLight.indirectSpecular;
         #ifdef WX_CLOUD_LIGHT
           ${mudSky}
+          ${muskegSky}
+          #ifdef TERRAIN_FIELDS
+            ${farWaterSky}
+          #endif
         #endif
-        if(pool>0.){
+        if(pool>flark){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
-          outgoingLight += pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
+          outgoingLight += (1.-flark/pool)*pool*vec3(.36,.49,.62)*(1.-waterFar)*(.02+.86*fresnel*fresnel);
         }
         ${
           devAov

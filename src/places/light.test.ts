@@ -4,10 +4,15 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { weather } from '../env/weather'
 import { lighting } from './light'
-import { siding } from './materials'
+import { clearPanes, groundMarks } from './marks'
+import { finish, siding } from './materials'
+import { lookAbout, standing } from './mirror'
+import { solid } from './solid'
+import { Yard } from './yard'
 
 function program(material: T.Material) {
-  const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
+  const base = material instanceof T.MeshLambertMaterial ? T.ShaderLib.lambert : material instanceof T.MeshBasicMaterial ? T.ShaderLib.basic : T.ShaderLib.standard
+  const shader = { ...base, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   material.onBeforeCompile(shader, {} as T.WebGLRenderer)
   return shader
 }
@@ -50,18 +55,18 @@ function expand(source: string): string {
 }
 
 it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
-  .each(['material', 'trim'])('compiles the weather-patched %s program in GLSL ES 3.00', variant => {
+  .each(['material', 'trim', 'marks', 'panes'])('compiles the weather-patched %s program in GLSL ES 3.00', variant => {
     const scene = new T.Scene()
     const { system } = weather(scene, new T.Texture())
     const material = siding(), trim = new T.MeshStandardMaterial()
     lighting(scene, material, trim, new T.Texture())
     const mapped = variant === 'material'
-    const m = mapped ? material : trim
+    const m = mapped ? material : variant === 'trim' ? trim : variant === 'marks' ? groundMarks(new T.Texture()) : clearPanes(new T.Texture())
     scene.add(new T.Mesh(new T.BufferGeometry(), m))
     system.update(new T.PerspectiveCamera())
     const shader = program(m)
     expect(shader.fragmentShader).toContain('wxIntegrate')
-    expect(shader.fragmentShader).toContain('pendantGlow')
+    expect(shader.fragmentShader).toContain(mapped || m === trim ? 'pendantGlow' : 'mirrored')
     for (const stage of ['vert', 'frag']) {
       const vertex = stage === 'vert'
       const input = `#version 300 es
@@ -80,8 +85,8 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
           #define USE_METALNESSMAP
           #define METALNESSMAP_UV uv
           #define USE_ROUGHNESSMAP
-          #define ROUGHNESSMAP_UV uv` : `#define USE_INSTANCING
-          #define USE_INSTANCING_COLOR`}
+          #define ROUGHNESSMAP_UV uv` : m === trim ? `#define USE_INSTANCING
+          #define USE_INSTANCING_COLOR` : ''}
         uniform mat4 viewMatrix, modelViewMatrix, projectionMatrix, modelMatrix;
         uniform mat3 normalMatrix;
         uniform vec3 cameraPosition;
@@ -100,3 +105,59 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)
     material.dispose()
     trim.dispose()
   })
+
+it('lights what stands before a lit window, and not the wall round it', () => {
+  const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, [])
+  yard.box(0xffffff, -0.1, 1.5, 0, 0.1, 3, 6, finish.paint)
+  yard.box(0xffffff, 1.6, 0.5, 0, 0.6, 1, 0.6, finish.paint)
+  yard.lamp(0.1, 2, 0, 0.8, [1, 0, 0])
+  yard.pool(0.1, 2, 0, 0.8, [1, 0, 0])
+  const { lamp } = yard.pieces().merged!.attributes
+  expect([...Array(24)].every((_, i) => lamp.getW(i) === 0)).toBe(true)
+  expect(lamp.getW(24)).toBeGreaterThan(0)
+  const { ground, pools } = yard.marks(() => 0)
+  expect(ground).toBeUndefined()
+  pools!.computeBoundingBox()
+  expect(pools!.boundingBox!.min.x).toBe(0)
+  expect(pools!.boundingBox!.max.x).toBeGreaterThan(3)
+})
+
+it('runs the grain along each stick whichever way it lies', () => {
+  for (const [w, h, d] of [[4, 0.2, 0.3], [0.2, 4, 0.3], [0.3, 0.2, 4]] as const) {
+    const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, [])
+    yard.box(0xffffff, 1, 2, 3, w, h, d, finish.beam)
+    const { uv } = yard.pieces().merged!.attributes
+    const sides = Array.from({ length: 24 }, (_, i) => [uv.getX(i), uv.getY(i)]).filter(([u]) => u < 60)
+    expect(sides).toHaveLength(16)
+    expect(Math.max(...sides.map(([u]) => u)) - Math.min(...sides.map(([u]) => u))).toBeCloseTo(4, 4)
+  }
+})
+
+it('keeps the nearest solid things for puddles to show, counted from the eye', () => {
+  const things = [solid(160, 0, -100, 4, 3, 2, 0.3), solid(108, 0, -100, 2, 1, 5), solid(400, 0, 0, 9, 9, 9)]
+  lookAbout(new T.Vector3(100, 1.6, -100), [things])
+  expect(standing.value[0].toArray()).toEqual([8, 0, 1, 2.5])
+  expect(standing.value[1].x).toBeCloseTo(-1.6)
+  expect(standing.value[2].z).toBe(0)
+  lookAbout(new T.Vector3(140, 1.6, -100), [things])
+  expect(standing.value[0].toArray().slice(2)).toEqual([2, 1])
+  expect(Math.atan2(standing.value[1].w, standing.value[1].z)).toBeCloseTo(0.3)
+})
+
+it('lays light on every place once, and tells it of each lamp that reaches there', () => {
+  const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, []), upstairs = yard.stand(0, 3, 0, 0)
+  for (const x of [0, 3, 40]) yard.pool(x, 2, 0)
+  upstairs.pool(0, 2, 0)
+  yard.adopt(upstairs, 3)
+  const { position, onLand, lamp0, aim0, aim1 } = yard.marks(x => x / 10).pools!.attributes
+  const corners = new Set<string>()
+  for (let i = 0; i < position.count; i += 4) {
+    const at = [position.getX(i), position.getY(i), position.getZ(i)].map(n => n.toFixed(2)).join()
+    expect(corners.has(at), at).toBe(false)
+    corners.add(at)
+    // The ground slopes, and the floor over it does not.
+    expect(position.getY(i)).toBeCloseTo((onLand.getX(i) ? position.getX(i) / 10 : 3) + 0.03)
+    if (Math.hypot(position.getX(i) - 1.5, position.getZ(i)) < 2 && onLand.getX(i)) expect([aim0.getW(i), aim1.getW(i)]).toEqual([1, 1])
+    if (position.getX(i) > 20) expect([lamp0.getX(i), aim1.getW(i)]).toEqual([40, 0])
+  }
+})

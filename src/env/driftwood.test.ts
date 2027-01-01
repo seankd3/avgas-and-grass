@@ -22,10 +22,10 @@ function stranded(vertices: number, triangles: number) {
 }
 
 it('keeps lifted bark and splinters connected, inside the checked log length', () => {
-  const log = stranded(180, 200)
+  const log = stranded(560, 640)
   const { points, normals, uv, distance, indices, axis } = log
   expect(log.ok).toBe(true)
-  expect(stranded(180, 200)).toEqual(log)
+  expect(stranded(560, 640)).toEqual(log)
   expect(Math.min(...distance)).toBeGreaterThanOrEqual(0)
   expect(Math.max(...distance)).toBeLessThanOrEqual(9.86 + .001)
   const butt = uv.findIndex(([u]) => u === -20)
@@ -50,7 +50,7 @@ it('keeps lifted bark and splinters connected, inside the checked log length', (
   }
   // No partially emitted shard if either buffer runs out.
   const solid = indices.length - (points.length - extra) * 3
-  for (const limited of [stranded(extra + 3, 200), stranded(180, solid / 3 + 3)]) {
+  for (const limited of [stranded(extra + 3, 640), stranded(560, solid / 3 + 3)]) {
     expect(limited.points).toEqual(points.slice(0, extra))
     expect(limited.indices).toEqual(indices.slice(0, solid))
   }

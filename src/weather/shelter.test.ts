@@ -60,7 +60,7 @@ it('drops rain and snow indoors before they reach the screen', () => {
   precipitation(scene, weather)(new T.PerspectiveCamera())
   const { material } = scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
   expect(material.uniforms.wxRoofs.value).toBe(1)
-  expect(material.vertexShader).toContain('|| wxBlocked(cameraPosition+p)>.5) gl_Position=vec4(2.,2.,2.,1.)')
+  expect(material.vertexShader).toContain('if(wxBlocked(cameraPosition+p)<.5) gl_Position=')
 })
 
 it('keeps a parked airplane as dry as the pilot beside it', () => {

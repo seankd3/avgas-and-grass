@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { enrol } from './rehearsal'
 import { fullscreen } from './upscale'
 
 /**
@@ -46,6 +47,7 @@ export function solidScene() {
     uniforms: { colour: { value: null }, depth: { value: null }, row: { value: row }, clip: { value: clip } },
   })
   const quad = new FullScreenQuad(material)
+  const leave = enrol(quad)
   /** The copy, or nothing when the picture is drawn straight to the canvas and has no depth to read. */
   function take(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera): T.Texture | undefined {
     const world = renderer.getRenderTarget() as T.WebGLRenderTarget | null
@@ -83,6 +85,7 @@ export function solidScene() {
   return {
     take,
     dispose() {
+      leave()
       copy?.dispose()
       material.dispose()
       quad.dispose()

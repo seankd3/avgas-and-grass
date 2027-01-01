@@ -116,6 +116,12 @@ export const stickFeel = (airspeed: number) => clamp(28.3 / Math.max(airspeed, 1
 // rate it builds rudder against a steady slip (per radian per second).
 const coordination = { vref: 30, lead: 0.4, roll: 0.5, slip: 10, yaw: 0.6, rate: 10, hold: 6 }
 
+// The feet on held brakes, tuned on this model by stopping from 10 to 40 kt on both tyres, the stick
+// at rest and held back, in calm and crosswind (tests/brakes.test.ts): the tailwheel's height off the ground at which they
+// begin to let up and are off, m, how far ahead they feel it coming, s, over its arm, m; and how
+// hard the heels and the pedals check a swing, per rad/s, and how fast they bring it back, 1/s.
+const heavy = { light: 0.1, off: 1.1, lead: 0.4, arm: 5, hold: 5, heel: 8, pedal: 8 }
+
 // The heels on the brakes from one brake button and the rudder the pilot is holding: both heels
 // alike with the feet even, and the more rudder, the less on the other side's heel, as a pilot
 // rocks onto the heel of the pedal being pushed. Even at full rudder the other heel keeps a third,
@@ -164,6 +170,9 @@ export class Plane {
   // Heel brake pressure, left and right, 0 to 1. A foot squeezes a Cub's brakes on over a quarter
   // second and lets them off a little faster, so a tap of the brake button only touches them.
   brakes = [0, 0]
+  course: number | null = null // the heading held brakes are keeping
+  tailUp = 0 // the tailwheel's height off the ground, m
+  struck: Damage.Struck | null = null // what a tree, a building or an animal holds, its cost still to pay
   flaps = 0 // flap lever, 0 up to 1 full
   flap = 0 // flap position, follows the lever
   alpha = 0 // the fuselage's angle of attack
@@ -332,7 +341,8 @@ export class Plane {
   restore({ air, ...saved }: Partial<ReturnType<Plane['snapshot']>>) {
     this.floats = this.skis = false // saves from before them do not say
     this.rested = null
-    this.anchor = null
+    this.anchor = this.course = this.struck = null
+    this.tailUp = 0
     this.sim.hulls.forget()
     Object.assign(this, saved)
     this.refit()
@@ -368,7 +378,8 @@ export class Plane {
     // Keep event counters monotonic so repositioning cannot trigger a touchdown.
     for (const wheel of this.wheelContacts) Object.assign(wheel, wheelContact(), { impacts: wheel.impacts })
     this.sunk.fill(0)
-    this.rested = null
+    this.tailUp = 0
+    this.rested = this.course = this.struck = null
     this.sim.track.reset()
   }
   reset(from = 0, approach = false) {
@@ -580,15 +591,32 @@ export class Plane {
     if (this.crash) c = { ...neutral, rpm: 0 }
     const dt = step
     const track = this.sim.track
+    const ms = this.refit()
+    this.struck = track.settle(this.damage, this.struck, [this.vx, this.vy, this.vz], ms.mass)
     const broken = Damage.effects(this.damage)
     this.input = c
     this.sim.stepped = { load: this.load, damage: this.damage }
-    const ms = this.refit()
     const craft = this.craft
     const mass = ms.mass
     const weight = mass * g
-    // The brakes work the wheels only; power against one held wheel pivots the plane around it.
+    // The pilot's feet: the pedals, or the stick's sideways push on its own at a taxi, when the
+    // ailerons have no air to work with and a turn is all it can mean.
+    let rudder = clamp(c.rudder, -1, 1)
+    if (this.ground) rudder = clamp(rudder + clamp(c.roll, -1, 1) * (1 - smooth(0.02, 0.3, Math.abs(rudder))) * (1 - smooth(6, 9, this.groundSpeed)), -1, 1)
+    // The brakes work the wheels only; power against one held wheel pivots the plane around it. A
+    // button is all or nothing, so the feet do with it what a pilot's do: let up as the tail comes
+    // off the ground, unless the stick is pushed for that, and with the pedals even check each swing
+    // with the other heel and a little rudder before it grows into a ground loop.
+    const even = this.ground && !this.floats && this.gear.brake ? 1 - smooth(0.02, 0.3, Math.abs(rudder)) : 0
     const heels = [c.brakeLeft ?? Number(c.brake), c.brakeRight ?? Number(c.brake)]
+    const both = even * Math.min(heels[0], heels[1])
+    this.course = both ? (this.course ?? this.heading) : null
+    const swing = both * (this.yawRate + heavy.hold * (this.heading - (this.course ?? this.heading)))
+    const tail = this.tailUp - heavy.lead * heavy.arm * this.pitchRate
+    const press = 1 - smooth(heavy.light, heavy.off, tail) * smooth(-0.8, -0.2, c.pitch)
+    heels[0] *= press * clamp(1.03 + heavy.heel * swing)
+    heels[1] *= press * clamp(1.03 - heavy.heel * swing)
+    rudder = clamp(rudder - heavy.pedal * swing, -1, 1)
     this.brakes = this.brakes.map((b, i) => toward(b, clamp(heels[i]), dt * (heels[i] > b ? 4 : 6)))
     const brakes = [...this.brakes, 0]
     this.throttle = clamp(this.throttle + c.power * dt * 0.67)
@@ -601,7 +629,6 @@ export class Plane {
     // more of it slow, where the down aileron's drag yaws the nose away hardest. Then it trims out
     // the slip that is left, steady slip included. The pilot's own rudder takes over from it
     // smoothly, for a slip or a skid on purpose.
-    let rudder = clamp(c.rudder, -1, 1)
     const k = coordination
     const assist = this.coordinate && !this.ground ? (1 - smooth(0.02, 0.3, Math.abs(rudder))) * smooth(10, 18, this.speed) : 0
     if (assist > 0) {
@@ -813,6 +840,19 @@ export class Plane {
         const ground = top > bed ? bed
           : top + displacement(surface, wx, wz, this.groundSpeed) * this.gear.bumps * (1 - 0.7 * smooth(0, 0.2, wheel.snow)) + this.going[i].rise - this.sunk[i]
         const x = (ground - (this.y + at[1])) * n[1] + s.radius
+        if (i === 2) this.tailUp = Math.max(0, -x)
+        if (track.buckling[i] > 0) {
+          // A leg going over gives way slowly, and takes some of the fall with it.
+          const whole = Gear.gear(this.fitted)[i], at = world(whole.at), arm = sub(at, centre)
+          const down = -dot(spinning(arm), n)
+          if (down > 0 && ground - (this.y + at[1]) + whole.radius > 0) {
+            const load = Math.min(Damage.buckle.force, (0.5 * effective(arm, n) * down) / dt)
+            const force = scale(n, load)
+            track.buckling[i] -= load * down * dt
+            for (let k = 0; k < 3; k++) F[k] += force[k]
+            torque(arm, force)
+          }
+        }
         const was = this.gearCompression[i] > 0
         this.gearCompression[i] = Math.max(0, x)
         // Standing it works its way in. Rolling, it meets new ground every hand's breadth.
@@ -832,7 +872,8 @@ export class Plane {
         working += Math.abs(rate)
         impact = Math.max(impact, rate)
         if (!was) Damage.touch(this.damage, track, i, rate, this.gear.sink, s.at, !this.skis)
-        const load = Math.max(0, Gear.springForce(s, x) + s.damper * rate)
+        // A leg springs along the airframe's up. On its side or its back a wreck has no legs under it.
+        const load = Math.max(0, Gear.springForce(s, x) * smooth(0, 0.5, dot(u, n)) + s.damper * rate)
         wheel.load = load
         const mire = waterDepth > 0 ? { depth: 0, drag: 0 } : Soft.wallow(load, craft.gear.contacts[i], surface, this.going[i], this.groundSpeed)
         this.sunk[i] += (mire.depth - this.sunk[i]) * settle
@@ -864,7 +905,12 @@ export class Plane {
       Damage.contacts(this.damage, track, {
         world,
         position: [this.x, this.y, this.z],
-        velocity: (arm) => spinning(sub(arm, cg)),
+        velocity: (arm) => {
+          const at = sub(arm, cg)
+          const roll = (M[0] * dt) / Ixx, pitch = (M[1] * dt) / Iyy, yaw = (M[2] * dt) / Izz
+          const w: V3 = [roll * f[0] + pitch * r[0] - yaw * u[0], roll * f[1] + pitch * r[1] - yaw * u[1], roll * f[2] + pitch * r[2] - yaw * u[2]]
+          return add(add(spinning(at), scale(F, dt / mass)), cross(w, at))
+        },
         push: (arm, force) => {
           for (let k = 0; k < 3; k++) F[k] += force[k]
           torque(sub(arm, cg), force)
@@ -1058,7 +1104,7 @@ export class Plane {
 
     const touching = contacts.length > 0 || wading || (airframe && track.touching.size > 0)
     if (touching && !this.ground) this.touchdown = impact
-    track.feel([this.vx, this.vy, this.vz], dt, touching)
+    track.feel([this.vx, this.vy, this.vz], [f, u, r], dt)
     if (c.empty) {
       track.injury = 0
       track.fatal = false

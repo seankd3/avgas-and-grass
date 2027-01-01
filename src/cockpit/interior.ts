@@ -1,9 +1,9 @@
 import * as T from 'three'
-import { sightZ } from '../airframe/planform'
+import { sightX, sightZ } from '../airframe/planform'
 import { rad, type Plane } from '../flight'
 import type { Readout } from '../systems'
 import type { ControlMotion } from '../airframe/controls'
-import { bake, box, group, mesh, rod, sphere } from '../shapes'
+import { bake, block, box, group, knob, mesh, rod, sphere } from '../shapes'
 import { canvas, floorboards, stringerHeights, texture, type Finishes } from './materials'
 import type { CockpitControls } from './interaction'
 import { placards, selectorAngles, type Placard } from './placards'
@@ -96,7 +96,10 @@ function footwell(root: T.Group, fixed: T.Group, m: Finishes) {
       16,
     )
   sphere(grip, m.metal, 0, 0.291, -0.327, 0.026, 0.022, 0.026)
-  rod(grip, m.red, [0, 0.3, -0.329], [0, 0.317, -0.329], 0.01)
+  // The transmit button stands in a turned collar, its face dished by the thumb.
+  knob(grip, m.rim, [0, 0.302, -0.329], [0, 0.3145, -0.329], 0.0128, 0.0122, 0.0016)
+  mesh(grip, new T.LatheGeometry([[0, 0.3172], [0.005, 0.3176], [0.0073, 0.3184], [0.0086, 0.3183], [0.0093, 0.3172], [0.0095, 0.3155], [0.0095, 0.312]]
+    .reverse().map(([x, y]) => new T.Vector2(x, y)), 28), m.red, 0, 0, -0.329)
   for (let j = 0; j < 6; j++)
     rod(grip, m.seal, [0, 0.267 + j * 0.003, -0.332], [0, 0.269 + j * 0.003, -0.332], 0.025)
   const pitchStick = hinge(stick, 'Stick', [0, -0.315, -0.335], new T.Vector3(1, 0, 0))
@@ -130,7 +133,7 @@ function controls(
   const throttle = group(parent, -0.34, 0.17, -0.153)
   rod(throttle, m.metal, [0, 0, 0], [0.067, 0.137, 0], 0.009)
   sphere(throttle, m.seal, 0.069, 0.146, 0, 0.037, 0.037, 0.037)
-  rod(throttle, m.metal, [0.103, 0.146, 0], [0.107, 0.146, 0], 0.012)
+  knob(throttle, m.metal, [0.1, 0.146, 0], [0.1075, 0.146, 0], 0.0125, 0.0115, 0.0018)
   throttle.name = 'Throttle'
   bake(throttle, true)
 
@@ -141,12 +144,12 @@ function controls(
   label(housing, 'valve', 0.168, 0.16, 0.001, 0, 0).rotation.y = side
   for (const y of [-0.07, 0.07])
     for (const z of [-0.074, 0.074]) rod(housing, m.metal, [0, y, z], [0.004, y, z], 0.004, 0.003, 6)
-  rod(housing, m.metal, [0, 0, 0], [0.013, 0, 0], 0.027, 0.022, 16)
+  knob(housing, m.metal, [0, 0, 0], [0.013, 0, 0], 0.027, 0.022)
   const bracket = group(parent)
   bracket.position.copy(housing.position)
   bracket.rotation.copy(housing.rotation)
   const selector = group(bracket, 0.025)
-  box(selector, m.seal, 0, 0.014, 0, 0.026, 0.081, 0.024)
+  block(selector, m.seal, 0, 0.014, 0, 0.026, 0.081, 0.024, 0.005)
   box(selector, m.stitch, 0.014, 0.037, 0, 0.003, 0.029, 0.006)
   interaction.bind('fuelSelector', selector, [0, 0, 0], 0.043, (s) => {
     selector.rotation.x = selectorAngles[s.fuelSelector]
@@ -154,14 +157,14 @@ function controls(
 
   label(fixed, 'friction', 0.143, 0.036, -0.35, 0.103, -0.2).rotation.y = side
   box(fixed, m.pad, -0.36, 0.051, -0.2, 0.018, 0.152, 0.154)
-  rod(fixed, m.metal, [-0.37, 0.044, -0.2], [-0.331, 0.044, -0.2], 0.014)
+  knob(fixed, m.metal, [-0.37, 0.044, -0.2], [-0.331, 0.044, -0.2], 0.014)
   const friction = group(parent, -0.351, 0.044, -0.2)
-  rod(friction, m.seal, [0, 0, 0], [0.035, 0, 0], 0.031, 0.032, 24)
+  knob(friction, m.seal, [0, 0, 0], [0.035, 0, 0], 0.031, 0.032, 0.003)
   for (let i = 0; i < 16; i++) {
     const a = (i * Math.PI) / 8
     const y = Math.sin(a) * 0.031,
       z = Math.cos(a) * 0.031
-    rod(friction, m.seal, [0.006, y, z], [0.034, y, z], 0.003)
+    rod(friction, m.seal, [0.006, y, z], [0.031, y, z], 0.003, 0.003, 8)
   }
   box(friction, m.stitch, 0.036, 0.016, 0, 0.002, 0.027, 0.004)
   interaction.bind('throttleFriction', friction, [0.03, 0, 0], 0.033, (s) => {
@@ -169,15 +172,15 @@ function controls(
   })
 
   // Interior handle on the lower half of the starboard clamshell.
-  rod(fixed, m.metal, [0.369, 0.242, -0.126], [0.316, 0.242, -0.126], 0.019)
-  box(fixed, m.rim, 0.354, 0.211, -0.128, 0.028, 0.097, 0.13)
+  knob(fixed, m.metal, [0.369, 0.242, -0.126], [0.316, 0.242, -0.126], 0.019, 0.018, 0.0025)
+  block(fixed, m.rim, 0.354, 0.211, -0.128, 0.028, 0.097, 0.13, 0.003)
   label(fixed, 'latch', 0.12, 0.028, 0.339, 0.187, -0.128).rotation.y = -side
   label(fixed, 'door', 0.21, 0.042, 0.348, 0.268, 0.174).rotation.y = -side
   box(fixed, m.rim, 0.36, 0.104, 0.241, 0.014, 0.077, 0.196)
   label(fixed, 'limits', 0.19, 0.066, 0.352, 0.104, 0.241).rotation.y = -side
   const latch = group(parent, 0.313, 0.242, -0.126)
-  rod(latch, m.metal, [0, 0, 0], [0, 0, 0.12], 0.011)
-  rod(latch, m.seal, [0, 0, 0.056], [0, 0, 0.124], 0.015)
+  knob(latch, m.metal, [0, 0, -0.012], [0, 0, 0.12], 0.0115, 0.0105, 0.004)
+  knob(latch, m.seal, [0, 0, 0.056], [0, 0, 0.126], 0.0145, 0.0155, 0.004)
   interaction.bind('doorLatched', latch, [0, 0, 0.065], 0.047, (s) => {
     latch.rotation.x = s.doorLatched ? 0 : -0.92
   })
@@ -185,16 +188,16 @@ function controls(
   rod(fixed, m.frame, [-0.32, 1.018, 0.094], [-0.219, 1.018, 0.094], 0.014)
   rod(fixed, m.rim, [-0.224, 1.026, 0.094], [-0.224, 0.99, 0.094], 0.034, 0.026, 20)
   rod(crank, m.metal, [0, 0.012, 0], [0, -0.021, 0], 0.012)
-  rod(crank, m.metal, [0, -0.021, 0], [0.081, -0.021, 0], 0.009)
-  rod(crank, m.seal, [0.081, -0.021, 0], [0.081, -0.068, 0], 0.012, 0.016, 16)
-  for (const y of [-0.024, -0.065]) rod(crank, m.metal, [0.081, y, 0], [0.081, y - 0.004, 0], 0.016)
+  knob(crank, m.metal, [-0.012, -0.021, 0], [0.093, -0.021, 0], 0.009, 0.009, 0.004)
+  knob(crank, m.seal, [0.081, -0.021, 0], [0.081, -0.068, 0], 0.012, 0.016, 0.003)
+  for (const y of [-0.024, -0.065]) knob(crank, m.metal, [0.081, y, 0], [0.081, y - 0.004, 0], 0.016)
   rod(crank, m.rim, [0.081, -0.068, 0], [0.081, -0.072, 0], 0.009, 0.008, 6)
   interaction.bind('trim', crank, [0.036, -0.03, 0], 0.046)
   // Keep the ratchet next to the seat and dog-leg the grip inboard,
   // over the pilot's thigh and clear of the throttle quadrant.
   const lever = group(parent, -0.288, 0.124, 0.132)
   box(fixed, m.rim, -0.328, 0.105, 0.132, 0.071, 0.116, 0.145)
-  rod(fixed, m.metal, [-0.35, 0.124, 0.132], [-0.27, 0.124, 0.132], 0.022, 0.022, 12)
+  knob(fixed, m.metal, [-0.35, 0.124, 0.132], [-0.27, 0.124, 0.132], 0.022, 0.022, 0.0025)
   for (let i = 0; i < 4; i++) {
     const a = (30 + i * 12) * rad
     const y = 0.124 + 0.092 * Math.sin(a),
@@ -204,9 +207,14 @@ function controls(
   }
   rod(lever, m.metal, [0, 0, 0], [0, 0, -0.185], 0.016, 0.011)
   rod(lever, m.metal, [0, 0, -0.185], [0.085, 0, -0.264], 0.011)
-  rod(lever, m.seal, [0.085, 0, -0.254], [0.085, 0, -0.372], 0.019, 0.021, 16)
-  for (const z of [-0.257, -0.364]) rod(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.007], 0.022)
-  rod(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.01)
+  sphere(lever, m.metal, 0, 0, -0.185, 0.0118, 0.0118, 0.0118)
+  // A moulded grip with shallow finger rings, a ferrule at each end and the ratchet's push button.
+  const grip = [[0.0195, 0], [0.0205, 0.004]]
+  for (let i = 0; i < 6; i++) for (const [r, d] of [[0.0208, 0.002], [0.0208, 0.0125], [0.0197, 0.0155]]) grip.push([r, 0.006 + i * 0.0172 + d])
+  grip.push([0.0212, 0.112], [0.0195, 0.117], [0.0165, 0.119])
+  mesh(lever, new T.LatheGeometry(grip.map(([r, d]) => new T.Vector2(r, d)), 40).rotateX(-Math.PI / 2), m.seal, 0.085, 0, -0.254)
+  for (const z of [-0.255, -0.3685]) knob(lever, m.metal, [0.085, 0, z], [0.085, 0, z - 0.0055], 0.0222, 0.0222, 0.0018, 0.00005)
+  knob(lever, m.metal, [0.085, 0, -0.371], [0.085, 0, -0.387], 0.0105, 0.0098, 0.0032, 0.00005)
   box(fixed, m.rim, -0.358, 0.222, 0.078, 0.014, 0.045, 0.249)
   label(fixed, 'flaps', 0.241, 0.037, -0.35, 0.222, 0.078).rotation.y = side
   interaction.bind('flaps', lever, [0.085, 0, -0.316], 0.065)
@@ -371,33 +379,33 @@ function glazing(fixed: T.Group, m: Finishes, label: Placard) {
       rod(fixed, m.metal, [s * dx, 0.99, -0.557], [s * dx, 0.99, -0.545], 0.005, 0.005, 6)
     // Tank outlet fittings and protected glass fuel sight tube.
     const z = sightZ
-    box(fixed, m.rim, s * 0.376, 0.903, z, 0.034, 0.206, 0.066)
-    label(fixed, 'sight', 0.06, 0.18, s * 0.357, 0.903, z).rotation.y = (-s * Math.PI) / 2
+    block(fixed, m.rim, s * 0.376, 0.903, z, 0.034, 0.206, 0.071, 0.003)
+    label(fixed, 'sight', 0.066, 0.18, s * 0.357, 0.903, z).rotation.y = (-s * Math.PI) / 2
     for (const y of [0.82, 0.986]) {
-      rod(fixed, m.metal, [x, y, z], [s * 0.327, y, z], 0.011, 0.011, 6)
-      rod(fixed, m.rim, [s * 0.327, y - 0.014, z], [s * 0.327, y + 0.014, z], 0.014, 0.014, 6)
+      rod(fixed, m.metal, [x, y, z], [s * sightX, y, z], 0.009)
+      knob(fixed, m.metal, [s * sightX, y - 0.013, z], [s * sightX, y + 0.013, z], 0.0125, 0.0125, 0.002)
+      // The packing nut that squeezes the seal on the tube.
+      const end = y + (y < 0.9 ? 0.0145 : -0.0145)
+      rod(fixed, m.metal, [s * sightX, end - 0.004, z], [s * sightX, end + 0.004, z], 0.0118, 0.0118, 6)
+      for (const d of [-0.026, 0.026]) knob(fixed, m.metal, [s * 0.358, y, z + d], [s * 0.354, y, z + d], 0.0035)
     }
-    for (const y of [0.814, 0.989]) {
-      rod(fixed, m.metal, [s * 0.372, y, z + 0.024], [s * 0.354, y, z + 0.024], 0.004, 0.004, 6)
-      rod(fixed, m.metal, [s * 0.372, y, z - 0.024], [s * 0.354, y, z - 0.024], 0.004, 0.004, 6)
-    }
-    rod(fixed, m.glass, [s * 0.327, 0.829, z], [s * 0.327, 0.978, z], 0.01)
     // src/systems/sight.ts draws the fuel standing in each tube.
-    rod(fixed, m.stitch, [s * 0.32, 0.834, z + 0.003], [s * 0.32, 0.972, z + 0.003], 0.0009)
+    rod(fixed, m.glass, [s * sightX, 0.829, z], [s * sightX, 0.978, z], 0.0082, 0.0082, 20)
   }
   // Port sliding pane and starboard top-hinged sash, latched to the sill.
   rod(window, m.rim, [-0.384, 0.33, 0.092], [-0.384, 1.009, 0.092], 0.009)
   for (const z of [-0.333, 0.09]) {
-    rod(window, m.metal, [-0.395, 0.351, z], [-0.346, 0.351, z], 0.009)
-    rod(window, m.rim, [-0.346, 0.34, z], [-0.346, 0.398, z], 0.009)
+    knob(window, m.metal, [-0.395, 0.351, z], [-0.341, 0.351, z], 0.0095, 0.009, 0.002)
+    knob(window, m.seal, [-0.346, 0.351, z], [-0.346, 0.4, z], 0.0075, 0.0095, 0.004)
   }
   rod(window, m.rim, [0.377, 0.347, -0.862], [0.377, 0.994, -0.529], 0.006)
   rod(window, m.rim, [0.377, 0.994, -0.529], [0.377, 0.994, 0.338], 0.006)
   rod(window, m.rim, [0.377, 0.994, 0.338], [0.377, 0.347, 0.338], 0.006)
   rod(window, m.rim, [0.377, 0.347, -0.862], [0.377, 0.347, 0.338], 0.006)
   for (const z of [-0.31, 0.205]) {
-    rod(window, m.metal, [0.38, 0.349, z], [0.333, 0.349, z], 0.011)
-    rod(window, m.rim, [0.333, 0.349, z], [0.333, 0.36, z + 0.087], 0.01)
+    // A cast boss on the sash carries the turned lever, thicker toward the finger end.
+    knob(window, m.metal, [0.38, 0.349, z], [0.328, 0.349, z], 0.0125, 0.0115, 0.0022)
+    knob(window, m.rim, [0.335, 0.348, z - 0.006], [0.333, 0.3605, z + 0.088], 0.0068, 0.0092, 0.0042)
   }
   rod(fixed, m.frame, [-0.392, 1.015, 0.665], [0.392, 1.015, 0.665], 0.016)
   box(fixed, m.yellow, 0, 1.025, 0.769, 0.796, 0.044, 0.21)

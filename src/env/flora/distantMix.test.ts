@@ -5,7 +5,7 @@ import { distantRoots } from '../treeline'
 import { distantCrown, groveSite } from './distantMix'
 
 const site: Ecology = {
-  canopy: 0.8, burn: 0, high: 0, blackSpruce: 0.5, birch: 0.1, aspen: 0.2, balsamPoplar: 0.3, willow: 0, alder: 0,
+  canopy: 0.8, burn: 0, high: 0, blackSpruce: 0.5, birch: 0.1, aspen: 0.2, balsamPoplar: 0.3, willow: 0, alder: 0, grown: 1,
 }
 
 it('preserves the chosen grove, vigour, slope and canopy lift in the existing Float32 slot', () => {
@@ -61,7 +61,7 @@ it('keeps every distant root and draws real hardwood variety along Otter Bar', (
     expect(trees.length).toBe((roots.length / 3) * 2)
     for (let i = 0; i < trees.length; i += 2) {
       ids.add(Math.floor(trees[i]))
-      expect(trees[i + 1]).toBeGreaterThan(3)
+      expect(trees[i + 1]).toBeGreaterThan(2) // the lowest stand near the last trees
     }
   }
   for (const id of [species.aspen.start, species.poplar.start, species.birch.start]) expect(ids).toContain(id)

@@ -1,13 +1,19 @@
-import { inland, worldReady } from '../worldsim'
+import survey from '../survey.json'
+import { chart, freshwaterKind, heldSize, inland, region, worldReady } from '../worldsim'
 import { altitude, clamp, random, strips } from '../land'
 import { nameSurvey } from '../names'
 import { layLabels, type Style } from '../names/labels'
 // Feet per meter; imported here instead of from the flight model so flight edits don't reload the page.
 const ft = 3.28084
+import { labelBox, placeFields } from './fieldLabels'
+import type { Plate } from './chart'
+import { coast, shorelines, strands, surveyed, within, type Shoreline } from './shorelines'
 import { bottom, height, margin, nm, projection, runwayHeadings, top, width, type Field } from './course'
 
 const sheet = new OffscreenCanvas(width, height)
-const c = sheet.getContext('2d', { alpha: false })!
+// Kept in ordinary memory. A busy graphics card can drop a canvas this size, and the print comes out black.
+const kept = { willReadFrequently: true } as const
+const c = sheet.getContext('2d', { alpha: false, ...kept })!
 const { project, scale, x0, y0 } = projection(strips)
 const rng = random(1997)
 const ink = '#253b47', paper = '#f3e6c5', plum = '#803854'
@@ -18,25 +24,20 @@ const interval = scale > 0.15 ? 100 : 500
 function relief() {
   const w = (width - 2 * margin) / 2, h = (bottom - top) / 2
   const tile = new OffscreenCanvas(w, h)
-  const ctx = tile.getContext('2d')!
+  const ctx = tile.getContext('2d', kept)!
   const raster = ctx.createImageData(w, h)
-  const gps = new OffscreenCanvas(w, h)
-  const mask = gps.getContext('2d')!.createImageData(w, h)
   const levels = new Float32Array(w * h)
   const tints = [[180, 203, 160], [206, 216, 165], [236, 218, 168],
     [224, 191, 145], [203, 164, 129], [197, 180, 157], [238, 232, 217]]
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x
     const u = (margin + 2 * x - x0) / scale, v = (top + 2 * y - y0) / scale
-    const a = worldReady && inland(u,v) > 0.05 ? 0 : altitude(u,v) * ft
+    const a = worldReady && freshwaterKind(u, v) === 'lake' && inland(u, v) > 0.05 ? 0 : altitude(u,v) * ft
     levels[i] = a
     const west = x ? levels[i - 1] : a, north = y ? levels[i - w] : a
     const water = a <= 0
     const band = Math.floor(a / interval)
     const edge = water !== (west <= 0) || water !== (north <= 0)
-    if (water || edge) {
-      mask.data.set([23, 41, 28, edge ? 193 : 76], i * 4)
-    }
     const contour = band !== Math.floor(west / interval) || band !== Math.floor(north / interval)
     const shade = water ? 0 : clamp((2 * a - west - north) * scale * 4, -32, 32)
     const light = shade + rng() * 10 - 5 - (edge ? 64 : !water && contour ? (band % 5 ? 27 : 55) : 0)
@@ -46,8 +47,44 @@ function relief() {
   }
   ctx.putImageData(raster, 0, 0)
   c.drawImage(tile, margin, top, 2 * w, 2 * h)
-  gps.getContext('2d')!.putImageData(mask, 0, 0)
-  return gps.transferToImageBitmap()
+}
+
+type Placed = { x0: number; y0: number; scale: number }
+function banks(to: OffscreenCanvasRenderingContext2D, lines: readonly Shoreline[], { x0, y0, scale }: Placed) {
+  to.beginPath()
+  for (const line of lines) {
+    to.moveTo(x0 + line[0] * scale, y0 + line[1] * scale)
+    for (let i = 2; i < line.length; i += 2) to.lineTo(x0 + line[i] * scale, y0 + line[i + 1] * scale)
+  }
+}
+/** Every creek a pilot could follow, in ink. The sea and lakes under them have their tint already. */
+function rivers() {
+  c.save()
+  c.beginPath()
+  c.rect(margin, top, width - 2 * margin, bottom - top)
+  c.clip()
+  c.lineJoin = 'round'
+  const edge = surveyed(region!)
+  for (const [basin, weight, color] of [[1.2, 0.5, '#5f9fb4b0'], [6, 1.3, '#4a90a8d0'], [18, 2, '#3f87a1']] as const) {
+    const lines = shorelines(region!, basin)
+    banks(c, lines, { x0, y0, scale })
+    c.fillStyle = '#7ec1cf'
+    c.fill()
+    banks(c, strands(lines, (x, z) => within(edge, x, z)), { x0, y0, scale })
+    c.strokeStyle = color
+    c.lineWidth = weight
+    c.stroke()
+  }
+  c.restore()
+}
+/** Water in one tint over a stretch of country, for the moving map to lay its banks over. */
+function tint(lines: readonly Shoreline[], left: number, top: number, w: number, h: number, scale: number, hole?: { left: number; top: number }): Plate {
+  const plate = new OffscreenCanvas(Math.round(w * scale), Math.round(h * scale)), to = plate.getContext('2d', kept)!
+  banks(to, lines, { x0: -left * scale, y0: -top * scale, scale })
+  to.fillStyle = '#17291c'
+  to.fill()
+  if (hole) to.clearRect((hole.left - left) * scale, (hole.top - top) * scale, heldSize * scale, heldSize * scale)
+  return { image: plate.transferToImageBitmap(), left, top, scale }
 }
 
 function line(x: number, y: number, dx: number, dy: number) {
@@ -110,30 +147,46 @@ function furniture() {
   c.restore()
 }
 
-// Reserve the symbols before placing type. Prefer labels toward the interior,
-// but swap sides or stagger them when multiple strips share a valley.
+// Reserve the symbols before placing type.
 const occupied = strips.map(field => ({ ...project(field), halfWidth: 37, halfHeight: 38 }))
-occupied.push({ x: 181, y: top + 140, halfWidth: 98, halfHeight: 114 })
+const rose = { x: 181, y: top + 140, halfWidth: 98, halfHeight: 114 }
+occupied.push(rose)
 
-function location(x: number, y: number, span: number) {
-  const sign = x < width / 2 ? 1 : -1
-  const halfWidth = span / 2
-  for (const offset of [0, -36, 36, -72, 72]) {
-    for (const side of [sign, -sign]) {
-      const cx = x + (45 + halfWidth) * side, cy = y + offset
-      if (cx - halfWidth < margin || cx + halfWidth > width - margin || cy < top + 48 || cy > bottom - 48) continue
-      if (occupied.some(o => Math.abs(cx - o.x) < halfWidth + o.halfWidth + 6 &&
-          Math.abs(cy - o.y) < 53 + o.halfHeight)) continue
-      occupied.push({ x: cx, y: cy, halfWidth, halfHeight: 47 })
-      return { side, offset }
+function airfields() {
+  const fields = strips.map(field => {
+    const name = field.name.toUpperCase(), info = Math.round(field.y * ft) + '′  ' + runwayHeadings(field)
+    c.font = 'bold 45px sans-serif'
+    const wide = c.measureText(name).width
+    c.font = 'bold 35px monospace'
+    return { field, name, info, ...project(field), span: Math.min(450, Math.max(wide, c.measureText(info).width)) }
+  })
+  const labels = placeFields(fields, [rose], { left: margin, right: width - margin, top, bottom })
+  c.save()
+  for (const [i, { away, x, y, align }] of labels.entries()) if (away) {
+    c.strokeStyle = plum
+    c.lineWidth = 3
+    const at = fields[i], side = align === 'left' ? 1 : -1
+    line(at.x + 20 * side, at.y + 26 * Math.sign(y - at.y), x - 6 * side - at.x - 20 * side, y - at.y - 26 * Math.sign(y - at.y))
+  }
+  for (const { field, x, y } of fields) airfield(field, x, y)
+  c.lineJoin = 'round'
+  c.strokeStyle = '#f8f0d9'
+  for (const [i, label] of labels.entries()) {
+    const { x, y, size, align } = label
+    occupied.push(labelBox(label))
+    c.textAlign = align
+    c.lineWidth = 11 * size
+    for (const [k, text] of [fields[i].name, fields[i].info].entries()) {
+      c.font = k ? `bold ${35 * size}px monospace` : `bold ${45 * size}px sans-serif`
+      c.fillStyle = k ? ink : '#692540'
+      c.strokeText(text, x, y + (k * 42 - 8) * size, 450 * size)
+      c.fillText(text, x, y + (k * 42 - 8) * size, 450 * size)
     }
   }
-  occupied.push({ x: x + (45 + halfWidth) * sign, y, halfWidth, halfHeight: 47 })
-  return { side: sign, offset: 0 }
+  c.restore()
 }
 
-function airfield(field: Field) {
-  const { x, y } = project(field)
+function airfield(field: Field, x: number, y: number) {
   const size = Math.max(44, field.length * scale)
   c.save()
   c.translate(x, y)
@@ -148,21 +201,6 @@ function airfield(field: Field) {
   c.fillStyle = plum
   c.fillRect(-8, -size / 2, 16, size)
   c.restore()
-  const name = field.name.toUpperCase(), info = Math.round(field.y * ft) + '′  ' + runwayHeadings(field)
-  c.font = 'bold 45px sans-serif'
-  const nameWidth = c.measureText(name).width
-  c.font = 'bold 35px monospace'
-  const { side, offset } = location(x, y, Math.min(450, Math.max(nameWidth, c.measureText(info).width)))
-  c.textAlign = side === 1 ? 'left' : 'right'
-  c.lineJoin = 'round'
-  c.lineWidth = 12
-  c.strokeStyle = '#f8f0d9'
-  for (const [i, text] of [name, info].entries()) {
-    c.font = i ? 'bold 35px monospace' : 'bold 45px sans-serif'
-    c.fillStyle = i ? ink : '#692540'
-    c.strokeText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
-    c.fillText(text, x + 45 * side, y + offset - 2 + i * 42, 450)
-  }
 }
 
 const type: Record<Style, { font: string; ink: string }> = {
@@ -269,11 +307,26 @@ if (worldReady) await worldReady
 const names = nameSurvey()
 c.fillStyle = paper
 c.fillRect(0, 0, width, height)
-const water = relief()
+relief()
+if (region) rivers()
 furniture()
-strips.forEach(airfield)
+airfields()
 landNames()
 notes()
 age()
 const bitmap = sheet.transferToImageBitmap()
-self.postMessage({ sheet: bitmap, water, names }, { transfer: [bitmap, water] })
+// What the moving map shows close in and from further off. Past the surveyed square it has the chart of the whole country.
+const near: Shoreline[] = [], far: Shoreline[] = [], tints: Plate[] = []
+if (region && chart) {
+  const here = surveyed(region), close = shorelines(region, 3), { map } = survey, all = coast(chart, map)
+  const inner = surveyed(region, 0), country = { left: map.west, top: map.north, right: map.west + map.cols * map.cell, bottom: map.north + map.rows * map.cell }
+  const beyond = strands(all, (x, z) => !within(inner, x, z) && within(country, x, z)), kept = (x: number, z: number) => within(here, x, z)
+  near.push(...strands(close, kept), ...beyond)
+  far.push(...strands(shorelines(region, 18), kept), ...beyond)
+  // As far past the map as the scope can see from its edge.
+  const pad = 92000
+  tints.push(tint(all, map.west - pad, map.north - pad, map.cols * map.cell + 2 * pad, map.rows * map.cell + 2 * pad, 0.004, region),
+    tint(close, region.left, region.top, heldSize, heldSize, 0.034))
+}
+const buffers = new Set([...near, ...far].map(l => l.buffer))
+self.postMessage({ sheet: bitmap, tints, near, far, names }, { transfer: [bitmap, ...tints.map(t => t.image), ...buffers] as Transferable[] })

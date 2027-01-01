@@ -100,3 +100,24 @@ it('ignores the mirror and cabin passes, and returns for a texture still downloa
   for (let k = 0; k < 200; k++) f.frame()
   expect(f.log.slice(3)).toEqual(['camp map 0'])
 })
+
+it('builds the shadow shader of a thing that has its own', () => {
+  const f = flight()
+  f.place('camp', 0, -3000)
+  const mesh = f.scene.children[0].children[0] as T.Mesh, shadow = new T.MeshDepthMaterial(), compiled: unknown[] = []
+  mesh.castShadow = true
+  mesh.customDepthMaterial = shadow
+  const renderer = { initTexture() {}, compile: (o: T.Mesh) => compiled.push(o.material) } as unknown as T.WebGLRenderer
+  for (let k = 0; k < 50; k++) f.scene.onBeforeRender(renderer, f.scene, f.camera, null as never, null as never, null as never)
+  expect(compiled).toEqual([mesh.material, shadow])
+  // The same faces the shadow map itself will draw.
+  expect(shadow.side).toBe(T.BackSide)
+})
+
+it('leaves out what is only there to cast a shadow', () => {
+  const f = flight()
+  f.place('camp', 0, -3000)
+  f.scene.children[0].children[0].layers.set(2)
+  for (let k = 0; k < 50; k++) f.frame()
+  expect(f.log).toEqual([])
+})

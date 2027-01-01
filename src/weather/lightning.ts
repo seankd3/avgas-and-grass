@@ -90,55 +90,92 @@ export class Lightning {
   }
 }
 
+/** Out from a corner between two legs run on the screen, so that neither is pinched. A fold gets no long spike. */
+export const cornerLib = /* glsl */ `
+  vec2 corner(vec2 a, vec2 b){
+    vec2 n=vec2(-a.y-b.y,a.x+b.x);
+    float l=length(n);
+    return l<1e-4 ? vec2(-a.y,a.x) : n/l*min(3.,2./l);
+  }
+`
+
 const channels = 5, trunk = 16, limbs = 5, twigs = 6
-/** Forked channels from the cloud base at y = 1 to the ground at y = 0, as ribbons the shader widens. */
+/** How far below the top the channel comes out of the cloud, m. */
+const shrouded = 260
+/**
+ * Forked channels from the cloud base at y = 1 to the ground at y = 0, as ribbons the shader widens.
+ * A channel is as crooked close up as it is from afar, and the trunk glares: a wide ribbon follows it.
+ */
 export function boltGeometry() {
-  const rng = random(9031), position: number[] = [], along: number[] = [], edge: number[] = [], index: number[] = []
+  const rng = random(9031), position: number[] = [], before: number[] = [], after: number[] = [], edge: number[] = [], index: number[] = []
   const starts: number[] = []
   const wander = () => rng() * 2 - 1
-  function leg(a: T.Vector3, b: T.Vector3, bright: number) {
-    const n = position.length / 3
-    for (const [p, side] of [[a, -1], [a, 1], [b, 1], [b, -1]] as const) {
-      position.push(p.x, p.y, p.z)
-      along.push(b.x - a.x, b.y - a.y, b.z - a.z)
-      edge.push(side, bright)
+  /** Break every leg twice, each time by about the same share of its length. */
+  function jagged(path: T.Vector3[], times = 2): T.Vector3[] {
+    if (!times) return path
+    const finer = [path[0]]
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], bend = 0.24 * a.distanceTo(b)
+      finer.push(new T.Vector3((a.x + b.x) / 2 + bend * wander(), (a.y + b.y) / 2 + 0.3 * bend * wander(), (a.z + b.z) / 2 + bend * wander()), b)
     }
-    index.push(n, n + 1, n + 2, n, n + 2, n + 3)
+    return jagged(finer, times - 1)
+  }
+  /** Neighbouring pieces share their corners, so the ribbon neither gaps nor doubles up at a bend. */
+  function ribbon(path: T.Vector3[], bright: (share: number) => number, halo = 0) {
+    path.forEach((p, i) => {
+      const leg = (j: number) => path[j + 1].clone().sub(path[j]).toArray()
+      const a = leg(Math.max(0, i - 1)), b = leg(Math.min(path.length - 2, i)), n = position.length / 3
+      for (const side of [-1, 1]) {
+        position.push(p.x, p.y, p.z)
+        before.push(...a)
+        after.push(...b)
+        edge.push(side, bright(i / (path.length - 1)), halo)
+      }
+      if (i) index.push(n - 2, n - 1, n + 1, n - 2, n + 1, n)
+    })
   }
   for (let c = 0; c < channels; c++) {
     starts.push(index.length)
     const main = [new T.Vector3(0, 1, 0)]
     for (let i = 1; i <= trunk; i++)
       main.push(new T.Vector3(main[i - 1].x + 0.035 * wander(), 1 - i / trunk, main[i - 1].z + 0.035 * wander()))
-    for (let i = 1; i <= trunk; i++) leg(main[i - 1], main[i], 1)
+    ribbon(main, () => 1, 1)
+    ribbon(jagged(main), () => 1)
     for (let l = 0; l < limbs; l++) {
-      let at = main[2 + Math.floor(rng() * (trunk - 5))]
+      const from = 2 + Math.floor(rng() * (trunk - 5)), limb = [main[from]]
       const lean = new T.Vector3(wander(), 0, wander()).normalize().multiplyScalar(0.03 + 0.03 * rng())
-      for (let i = 0; i < twigs && at.y > 0.08; i++) {
-        const next = new T.Vector3(at.x + lean.x + 0.02 * wander(), at.y - 0.02 - 0.035 * rng(), at.z + lean.z + 0.02 * wander())
-        leg(at, next, 0.55 * (1 - i / twigs))
-        at = next
+      for (let i = 0; i < twigs && limb[i].y > 0.08; i++) {
+        const { x, y, z } = limb[i]
+        limb.push(new T.Vector3(x + lean.x + 0.02 * wander(), y - 0.02 - 0.035 * rng(), z + lean.z + 0.02 * wander()))
       }
+      if (limb.length > 1) ribbon(jagged(limb), share => 0.5 * (1 - share))
     }
   }
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
-  geometry.setAttribute('along', new T.Float32BufferAttribute(along, 3))
-  geometry.setAttribute('edge', new T.Float32BufferAttribute(edge, 2))
+  geometry.setAttribute('before', new T.Float32BufferAttribute(before, 3))
+  geometry.setAttribute('after', new T.Float32BufferAttribute(after, 3))
+  geometry.setAttribute('edge', new T.Float32BufferAttribute(edge, 3))
   geometry.setIndex(index)
   return { geometry, starts: [...starts, index.length] }
 }
 
 // The light a strike throws on the cloud around it, laid over the finished sky. Changing the
 // light the clouds are marched with would throw their history away on every stroke.
+// It reads wxField, which the air (fog.ts) declares.
 export const skyFlash = /* glsl */ `
   uniform vec4 wxStrike; // where the channel leaves the cloud, and how bright it is now
   vec3 wxFlashOn(vec3 d,float cloud){
     if(wxStrike.w<=0.) return vec3(0.);
     vec3 to=wxStrike.xyz-cameraPosition;
     float away=length(to), facing=max(0.,dot(d,to/away));
-    float core=pow(facing,24.)*.9+pow(facing,3.)*.35+.12;
-    return vec3(.72,.80,1.)*(wxStrike.w*cloud*core/(1.+away*away/3.6e7));
+    // The base of the cloud is lit in a pool round the channel, and every fold in it shows.
+    float t=abs(to.y)/max(.02,to.y>0. ? d.y : -d.y);
+    vec2 at=cameraPosition.xz+d.xz*t, out_=at-wxStrike.xz;
+    float lod=max(0.,log2(t*t/max(100.,abs(to.y))*1e-4));
+    float folds=.62*textureLod(wxField,at/5200.,lod).b+.38*textureLod(wxField,at/1700.,lod+1.6).b;
+    float pool=smoothstep(.25,.75,folds)*1.3/(1.+dot(out_,out_)/9e5);
+    return vec3(.72,.80,1.)*(wxStrike.w*cloud*(pool+pow(facing,3.)*.24+.1)/(1.+away*away/3.6e7));
   }
 `
 
@@ -148,29 +185,36 @@ export function lightningSky(scene: T.Scene, lightning: Lightning, ground: (x: n
   const strike = new T.Vector4(0, 0, 0, 0), foot = new T.Vector4()
   const material = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending,
-    uniforms: { foot: { value: foot }, turn: { value: new T.Vector2() }, glow: { value: 0 } },
+    uniforms: { foot: { value: foot }, turn: { value: new T.Vector2() }, glow: { value: 0 }, hidden: { value: 0 } },
     vertexShader: /* glsl */ `
-      attribute vec3 along;
-      attribute vec2 edge;
+      attribute vec3 before, after; // the legs that meet here
+      attribute vec3 edge; // side, brightness, and 1 for the glare round it
       uniform vec4 foot;
       uniform vec2 turn;
-      varying vec2 side;
+      uniform float hidden;
+      varying vec3 side;
       vec3 set(vec3 p){ return vec3(p.x*turn.x-p.z*turn.y,p.y,p.x*turn.y+p.z*turn.x)*foot.w; }
+      ${cornerLib}
+      // Which way a leg runs across the picture, as seen from here.
+      vec2 way(vec3 leg, vec3 eye){
+        vec3 run=mat3(viewMatrix)*set(leg);
+        return normalize(eye.xy*run.z-run.xy*eye.z+vec2(1e-5,0.));
+      }
       void main(){
-        side=edge;
+        // It comes out of the cloud with no cut end.
+        side=vec3(edge.x,edge.y*(1.-smoothstep(1.-hidden,1.,position.y)),edge.z);
         vec4 eye=viewMatrix*vec4(foot.xyz+set(position),1.);
-        vec3 run=mat3(viewMatrix)*set(along);
-        vec2 across=normalize(vec2(-run.y,run.x)+vec2(1e-5,0.));
+        vec2 across=corner(way(before,eye.xyz),way(after,eye.xyz));
         // The channel is a hand wide. What the eye sees is its glare, a pixel or two at any range.
-        eye.xy+=across*edge.x*max(1.5,-eye.z*.0016)*mix(.5,1.,edge.y);
+        eye.xy+=across*edge.x*mix(max(1.2,-eye.z*.0013)*mix(.55,1.,edge.y),max(14.,-eye.z*.02),edge.z);
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: /* glsl */ `
-      varying vec2 side;
+      varying vec3 side;
       uniform float glow;
       void main(){
         float a=1.-abs(side.x);
-        gl_FragColor=vec4(vec3(.80,.86,1.)*(glow*side.y*(a*a*2.5+a*.4)),1.);
+        gl_FragColor=vec4(vec3(.80,.86,1.)*(glow*side.y*mix(a*a*3.4+a*.4,a*a*a*.16,side.z)),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -195,8 +239,8 @@ export function lightningSky(scene: T.Scene, lightning: Lightning, ground: (x: n
         shown = s
         const y = ground(s.x, s.z), c = Math.min(channels - 1, Math.floor(s.shape * channels))
         geometry.setDrawRange(starts[c], starts[c + 1] - starts[c])
-        // Start inside the cloud, so the top never shows as a cut end.
         foot.set(s.x, y, s.z, s.base + 120 - y)
+        material.uniforms.hidden.value = Math.min(0.6, shrouded / foot.w)
         const turn = s.shape * channels * 2 * Math.PI
         material.uniforms.turn.value.set(Math.cos(turn), Math.sin(turn))
         strike.set(s.x, s.base + 150, s.z, light)

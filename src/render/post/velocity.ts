@@ -27,6 +27,10 @@ const batchShader = /* glsl */ `
   }
 `
 
+let attach: ((m: T.Material, object: T.Object3D) => void) | undefined
+/** Give a material its motion output before its first draw, so that what is compiled ahead is what will be drawn. */
+export const prepareMotion = (m: T.Material, object: T.Object3D) => attach?.(m, object)
+
 // Attach just before the first colour draw, after weather/terrain shader
 // customisation. Streamed tiles and replacement materials need no scene walk.
 export function velocity(renderer: T.WebGLRenderer, texel: T.Vector2, jitter: T.Vector2, eye: T.Vector3) {
@@ -126,9 +130,12 @@ export function velocity(renderer: T.WebGLRenderer, texel: T.Vector2, jitter: T.
     if (moving) tracked.add(m)
   }
   const tracked = new WeakSet<T.Material>()
+  const own = attach = (m: T.Material, object: T.Object3D) => {
+    if (!bindings.has(m)) bind(m, object)
+  }
   function draw(c: T.Camera, scene: T.Scene, g: T.BufferGeometry, m: T.Material, o: T.Object3D, group: T.GeometryGroup) {
     if (c === camera) {
-      if (!bindings.has(m)) bind(m, o)
+      own(m, o)
       if (tracked.has(m)) {
         let record = previous.get(o)
         if (!record) {
@@ -142,9 +149,9 @@ export function velocity(renderer: T.WebGLRenderer, texel: T.Vector2, jitter: T.
         // sharing paint (notably animal limbs). The same program is still bound.
         if (last === m) {
           const props = renderer.properties.get(m) as {
-            currentProgram: { getUniforms(): { setValue(gl: WebGLRenderingContext, name: string, value: T.Matrix4): void } }
+            currentProgram?: { getUniforms(): { setValue(gl: WebGLRenderingContext, name: string, value: T.Matrix4): void } }
           }
-          props.currentProgram.getUniforms().setValue(renderer.getContext(), 'taaPrior', prior)
+          props.currentProgram?.getUniforms().setValue(renderer.getContext(), 'taaPrior', prior)
         }
       }
     }
@@ -179,6 +186,7 @@ export function velocity(renderer: T.WebGLRenderer, texel: T.Vector2, jitter: T.
   }
   function dispose() {
     end()
+    if (attach === own) attach = undefined
     for (const restore of bindings.values()) restore()
   }
   return { begin, end, dispose }

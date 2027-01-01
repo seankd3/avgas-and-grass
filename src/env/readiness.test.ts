@@ -62,7 +62,6 @@ it('waits for undispatched plots, worker replies, attachment and the final shado
       stands.update(camera)
     }
     expect(stands.pending()).toBe(0)
-    shadows.update(camera)
     expect(shadows.pending()).toBeGreaterThan(0)
     for (let i = 0; i < 50; i++) shadows.update(camera)
     expect(shadows.pending()).toBe(0)

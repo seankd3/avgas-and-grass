@@ -28,11 +28,13 @@ function shaderHaze(source: string) {
     .map(name => source.slice(source.indexOf(name + '(')).match(/^[^]*?\n  \}/)![0]).join('\n')
   const blend = source.slice(source.indexOf('vec3 clearAir='), source.indexOf('// Apply low-altitude'))
   const run = new Function('smoothstep', 'v', `
-    const {exp,max,min,abs}=Math, mix=(a,b,t)=>a+(b-a)*t, {ch,limit,backdrop:sky}=v;
+    // One channel at a time, so the light is grey.
+    const dot=a=>a, {exp,max,min,abs}=Math, mix=(a,b,t)=>a+(b-a)*t, {ch,limit,backdrop:sky}=v;
     const cameraPosition={y:v.y}, d={y:v.slope}, solar={y:v.sun??.5}, wxHaze={w:v.overcast??0};
-    const wxLight=v.light??1, haze=1, aerial=1, gain=1, skyScatter=()=>sky;
+    const wxLight=v.light??1, haze=1, aerial=1, gain=1, wxAirBefore=()=>sky, lit=1;
     let surface=v.surface;
     ${js(functions)}
+    const land=wxDrawnLand(limit);
     ${js(blend)}
     return {air:clearAir,color:surface*through+scatter,through};`)
   return (v: Values) => run(smooth, v) as { air: number; color: number; through: number }

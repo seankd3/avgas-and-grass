@@ -1,6 +1,7 @@
 import type { Season } from '../wilderness/seasons'
 import { cascades } from './water/cascades'
-import { reflection } from '../render/reflection'
+import { reflection, reflectLayer } from '../render/reflection'
+import { casterLayer } from '../render/shadows'
 import { eyeClip, solidScene } from '../render/solids'
 import { sunkenReach } from './water/sunken'
 import { closeUniforms } from './close/seat'
@@ -8,7 +9,7 @@ import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
 import { channelGeometry } from './water/channel'
-import { vertexShader, fragmentShader } from './water/shader'
+import { vertexShader, fragmentShader, paintedMiddle } from './water/shader'
 import { waterTextures } from './water/textures'
 import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
@@ -87,7 +88,7 @@ export function glacialRiver(
   const water = new Reflector(new T.BufferGeometry(), {
     textureWidth: reflectionWidth,
     textureHeight: Math.round(reflectionWidth * 9 / 16),
-    multisample: 0,
+    multisample: 4,
     shader: {
       name: 'Glacial river',
       uniforms: {
@@ -123,7 +124,7 @@ export function glacialRiver(
     waterLight(next, sunlight, storm, climate, sunWater, bedSun)
   })
   Object.assign(material.uniforms, closeUniforms, textures.uniforms, {
-    windMap, windScale, discharge, headSea,
+    windMap, windScale, discharge, headSea, paintedMiddle,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
   // The water shares the weather's name for this map. See shader.ts.
@@ -135,6 +136,7 @@ export function glacialRiver(
   material.uniforms.time = { value: 0 }
   material.uniforms.stageM = { value: 0 }
   material.uniforms.freeze = { value: false }
+  material.uniforms.rain = { value: 0 }
   const snow = lakeSnow(material)
   let showSnow: (() => void) | undefined
   const solids = solidScene(), solidReach = { value: 0 }
@@ -217,6 +219,24 @@ export function glacialRiver(
     }
     nearest = next
   }
+  // The airplane shows in the water it floats on or skims, down to the hull line.
+  let airplane: T.Object3D | undefined
+  const mirrored: T.Object3D[] = [], masks: number[] = []
+  function mirror(o: T.Object3D) {
+    // Neither the cabin nor its glass tells from below.
+    if (!o.visible || o.userData.interior) return
+    if (o instanceof T.Mesh && !(o.material as T.Material).transparent && !(o.layers.mask & 1 << casterLayer)) {
+      mirrored.push(o)
+      masks.push(o.layers.mask)
+      o.layers.enable(reflectLayer)
+    }
+    for (const child of o.children) mirror(child)
+  }
+  function showAirplane() {
+    airplane ??= scene.children.find(o => o.userData.aircraft)
+    if (!airplane || airplane.position.y - nearest > 25 || airplane.position.distanceToSquared(eye) > 14400) return
+    mirror(airplane)
+  }
   // Render at renderStateStack depth 0 before the world pass so the mirror
   // shares renderState[0] (preventing lights.state.version program thrash) and
   // avoids breaking out of the MSAA HDR world render target mid-pass.
@@ -229,7 +249,10 @@ export function glacialRiver(
       windMap.value = spectrum.texture
     }
     swell.render(renderer, material.uniforms.time.value)
+    showAirplane()
     renderReflection(renderer, targetScene, camera)
+    for (let i = 0; i < mirrored.length; i++) mirrored[i].layers.mask = masks[i]
+    mirrored.length = masks.length = 0
   }
   // The water is the first thing drawn over the finished opaque scene that
   // needs to look into it. High over the water nothing is copied.
@@ -246,7 +269,7 @@ export function glacialRiver(
         ['position', 3],
         ['flow', 4],
         ['lane', 2],
-        ['response', 1],
+        ['response', 2],
       ],
       true,
       524288,
@@ -360,6 +383,7 @@ export function glacialRiver(
       const local = sea.wind[4]
       headSea.value = .5 - .5 * T.MathUtils.clamp((.46 * local.x + .89 * local.y) / Math.max(1, local.length()), -1, 1)
       swell.update(time, eye, sea.wind[4])
+      material.uniforms.rain.value = Math.min(1, weather.conditions.rain)
       storm = Math.max(weather.conditions.rain, weather.conditions.snow)
       spray(eye, sea.wind.some(w => w.lengthSq() > 100))
     }

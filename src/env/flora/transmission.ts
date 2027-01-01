@@ -28,13 +28,13 @@ export const crownHue = /* glsl */ `
     float own=fract(1.79*angle+tint.y*7.31);
     if(id>=14.) return vec3(1.);
     if(id>=8.) {
-      // The stand sets how far the season has gone. Turn that from orange to
-      // the clear gold of birch and poplar, with some trees still green.
+      // The stand sets how far the season has gone. Turn that from green
+      // through lemon to the clear gold of birch and poplar, each tree a little ahead or behind.
       float ratio=tint.x/max(.001,tint.y), turned=clamp((ratio-1.27)/1.1,0.,1.);
-      float gold=clamp(.5+.6*turned+.8*(own-.5),0.,1.);
+      float gold=clamp(.16+turned+.7*(own-.5),0.,1.);
       return 1.2*vec3(mix(.8,1.32,gold)/ratio,mix(1.02,.93,gold),mix(.95,1.1,gold));
     }
-    vec3 needles=mix(vec3(.74,.86,1.02),vec3(1.12,1.07,.80),own);
+    vec3 needles=mix(vec3(.88,.93,.99),vec3(1.14,1.06,.82),own);
     return id<4. ? needles : needles*vec3(.88,.92,.96);
   }
 `

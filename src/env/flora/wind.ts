@@ -5,9 +5,12 @@ import { species } from '../boughs'
 
 // One wind for everything that grows. A pose depends only on where a plant
 // stands, the clock and how far the air has drifted, never on the frame.
-type Air = Pick<Atmosphere, 'time' | 'slush'> & Partial<Pick<Atmosphere, 'advectionX' | 'advectionZ'>> & {
+type Air = Pick<Atmosphere, 'time' | 'slush'> & Partial<Pick<Atmosphere, 'advectionX' | 'advectionZ' | 'lying'>> & {
   conditions: Pick<Atmosphere['conditions'], 'wx' | 'wz' | 'gust' | 'snow' | 'temp'>
 }
+// The least that ever stirs over the trees, in metres a second: a leaf
+// trembles and a spruce tip nods in air nobody would call wind.
+const lightAir = 3.4
 const still: Air = { time: 0, slush: 0, conditions: { wx: 0, wz: 0, gust: 0, snow: 0, temp: 15 } }
 
 /** Metres between gusts. The airplane's own gusts are cut from the same noise (Atmosphere.windAt). */
@@ -53,7 +56,8 @@ export const lattice = /* glsl */ `
 export const plantMotion = /* glsl */ `
   // Columns: the wind over the ground, its gusts and how freely plants move;
   // its bearing, the clock and the propeller's blast; how far the air has
-  // drifted and which way the blast blows; where it blows from.
+  // drifted and which way the blast blows; where it blows from, and the snow
+  // that lies on what grows.
   uniform mat4 plantAir, plantAirBefore;
   // Height of the view in pixels.
   uniform float plantLines;
@@ -173,23 +177,29 @@ export class PlantWind {
 
   /** Once a frame, before anything that grows is drawn. */
   update() {
-    const { conditions: { wx, wz, gust, snow, temp }, time, slush } = this.air
+    const { conditions: { wx: windX, wz: windZ, gust: gusting, snow, temp }, time, slush } = this.air
+    // Light air comes in slow puffs that back and veer. It gives way to the
+    // weather's own wind, so the airplane never flies through it.
+    const lull = clamp(1 - Math.hypot(windX, windZ) / (1.5 * lightAir))
+    const puff = lull * lightAir * (1 + .3 * Math.sin(time * .19) + .25 * Math.sin(time * .083 + 1)), way = .9 + .6 * Math.sin(time * .021)
+    const wx = windX + puff * Math.cos(way), wz = windZ + puff * Math.sin(way), gust = Math.max(gusting, .8 * lull)
     const passed = time - this.last
     this.last = time
     // The very gusts the airplane flies through, where the weather keeps count of them.
     const { advectionX, advectionZ } = this.air
     if (advectionX !== undefined && advectionZ !== undefined) this.drift.set(advectionX / gustSpan, advectionZ / gustSpan)
-    else if (passed > 0) this.drift.set(this.drift.x + wx * passed / gustSpan, this.drift.y + wz * passed / gustSpan)
+    else if (passed > 0) this.drift.set(this.drift.x + windX * passed / gustSpan, this.drift.y + windZ * passed / gustSpan)
     const speed = Math.max(1, Math.hypot(wx, wz))
     // Snow weighs a plant down and frozen sap stiffens it.
     const give = this.motion * (1 - .55 * clamp(Math.max(slush, .7 * snow))) * (.65 + .35 * smooth(-12, -1, temp))
+    const load = Math.max(snow, .85 * smooth(0, .12, this.air.lying?.x ?? 0))
     const { plantAir: now, plantAirBefore: before } = this.uniforms
     before.value.copy(now.value)
     now.value.set(
       wx, wx / speed, this.drift.x, this.hub.x,
       wz, wz / speed, this.drift.y, this.hub.y,
       gust, time % wrap, this.aft.x, this.hub.z,
-      give, this.wash, this.aft.z, 0,
+      give, this.wash, this.aft.z, load,
     )
     if (Number.isNaN(passed)) before.value.copy(now.value)
   }

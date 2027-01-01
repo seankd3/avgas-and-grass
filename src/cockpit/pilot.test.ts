@@ -9,7 +9,7 @@ import { CockpitControls } from './interaction'
 import { gps } from '../nav/gps'
 import type { Finishes } from './materials'
 
-it('keeps one seated pilot and clears the career clipboard throughout the chart lift', () => {
+it('keeps one seated pilot, with the work orders on one thigh and the chart lifting off the other', () => {
   // Exercise the real meshes without printing a map in a worker.
   // Any other 2D drawing (the chart's canvas stow tab) is a no-op.
   const calls: Record<string, unknown> = {
@@ -35,25 +35,11 @@ it('keeps one seated pilot and clears the career clipboard throughout the chart 
     expect(body.visible).toBe(true)
     expect(clipboard.visible).toBe(true)
     const board = nav.children[0]
-    root.updateMatrixWorld()
-    const toPad = clipboard.matrixWorld.clone().invert()
-    const point = new T.Vector3()
-    function extent(part: T.Object3D, sign: number) {
-      let edge = -Infinity
-      part.traverse((o) => {
-        if (!(o instanceof T.Mesh)) return
-        const matrix = new T.Matrix4().multiplyMatrices(toPad, o.matrixWorld)
-        const position = o.geometry.attributes.position
-        for (let i = 0; i < position.count; i++)
-          edge = Math.max(edge, sign * point.fromBufferAttribute(position, i).applyMatrix4(matrix).z)
-      })
-      return sign * edge
-    }
-    const highest = extent(clipboard, 1)
+    const box = (part: T.Object3D) => new T.Box3().setFromObject(part)
     for (let step = 0; step <= 20; step++) {
       map.pose(step / 20, true)
-      root.updateMatrixWorld()
-      expect(extent(board, -1)).toBeGreaterThan(highest)
+      root.updateMatrixWorld(true)
+      expect(box(board).min.x).toBeGreaterThan(box(clipboard).max.x)
     }
     pad.dispose()
     expect(pad.group.parent).toBeNull()
@@ -170,8 +156,8 @@ it('keeps seat geometry watertight within budget, clears shoulder straps from vi
     // Verify CARB HEAT legend at (-375, 80) is unobstructed from the seated eye with GPS mounted.
     instrumentPanel(root, fixed, finishes, controls, () => new T.Mesh())
     gps(root)
-    const front = fixed.children.find((c) => c.rotation.x < -0.3)!
-    const fasciaMesh = front.children.find((c) => (c as T.Mesh).geometry?.type === 'ShapeGeometry') as T.Mesh
+    const front = root.getObjectByName('Panel board')!
+    const fasciaMesh = front.children.find((c) => ((c as T.Mesh).material as T.MeshStandardMaterial).roughnessMap)!
     const occluders: T.Object3D[] = []
     root.traverse((o) => { if (o instanceof T.Mesh && o !== fasciaMesh) occluders.push(o) })
     const eye = new T.Vector3(0, 0.795, -0.088)

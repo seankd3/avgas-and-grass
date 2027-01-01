@@ -222,6 +222,6 @@ export function buildPoles(shell: Yard, near: Yard, poles: readonly Post[], drop
 export function footings(yard: Yard, spots: readonly [number, number][], size: number, land: Land, at: (u: number, v: number) => Point) {
   for (const [u, v] of spots) {
     const p = at(u, v), foot = land.ground(p.x, p.z) - buried - yard.s.y
-    yard.box(0x554339, u, (foot + 0.12) / 2, v, size, 0.12 - foot, size, f.boards)
+    yard.box(0x554339, u, (foot + 0.12) / 2, v, size, 0.12 - foot, size, f.beam)
   }
 }

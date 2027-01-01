@@ -86,15 +86,25 @@ export const sierraOptics = /* glsl */ `
   // The long and short fields share the FFT clock, but have distinct periods.
   // Always anchor phase in world metres. Wind reversals blend seed populations
   // instead of rotating the texture around the origin of the 44 km map.
-  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float dist, float force, float gust, float open, vec2 swell, out vec2 longSlope){
+  vec2 surfaceWind(vec2 p, vec2 dx, vec2 dy, float side, float dist, float force, float gust, float open, vec2 swell, out vec2 longSlope){
     longSlope = swell;
     if(force <= .001) return longSlope;
     float nearWater = 1.-smoothstep(20.,68.,dist);
     float scale = float(textureSize(windMap,0).x)/wavelength.x;
     float lod = .5*log2(max(1.,scale*scale*max(dot(dx,dx),dot(dy,dy))));
-    vec2 macro = textureLod(windMap,p/wavelength.x,max(.55*nearWater,lod)).rg-.5;
+    vec2 macro = side<1.2 ? textureLod(windMap,p/wavelength.x,max(.55*nearWater,lod)).rg-.5 : vec2(0.);
+    // From afar one print of the waves would show in rows. Lay a longer one
+    // across it, and let both go as they shrink to a few pixels.
+    float woven = smoothstep(.10,.45,side);
+    if(woven>0. && side<1.2){
+      const mat2 across = mat2(.0154,.0056,-.0056,.0154);
+      macro = mix(macro,.75*(macro+textureLod(windMap,across*p,max(0.,lod-1.2)).rg-.5),woven);
+      macro *= 1.-smoothstep(.35,1.2,side);
+    }
     vec2 q = p + .16*macro;
-    vec2 micro = textureGrad(windMap,q/wavelength.y,dx/wavelength.y,dy/wavelength.y).ba-.5;
+    float shortWaves = 1.-smoothstep(.4,1.2,side);
+    vec2 micro = vec2(0.);
+    if(shortWaves>0.) micro = shortWaves*(textureGrad(windMap,q/wavelength.y,dx/wavelength.y,dy/wavelength.y).ba-.5);
     vec2 fine = vec2(0.);
     if(dist < 160.){
       const mat2 rotation = mat2(.891,.454,-.454,.891)/.962;
@@ -103,7 +113,8 @@ export const sierraOptics = /* glsl */ `
     }
     const mat2 chop = mat2(.2079,.9781,-.9781,.2079);
     const mat2 chart = chop*mat2(2.3,0.,1.32,1.24)/${periods[0]};
-    vec4 crossing = textureGrad(windMap,chart*(q+.124*micro+.016*fine),chart*dx,chart*dy)-.5;
+    vec4 crossing = vec4(0.);
+    if(shortWaves>0.) crossing = shortWaves*(textureGrad(windMap,chart*(q+.124*micro+.016*fine),chart*dx,chart*dy)-.5);
     // Exposed shoulders catch short ripples. The lee stays reflective.
     float facing = (1.-2.*headSea)*dot(macro,vec2(.46,.89));
     // On open water the shoulders are those of the drawn waves.
@@ -212,10 +223,33 @@ export const sierraOptics = /* glsl */ `
     return f*(.43+.57*smoothstep(.0,.13,path));
   }
 
+  vec3 dropHash(vec2 cell, float beat){
+    uvec3 q = uvec3(ivec3(cell,beat))*uvec3(1597334677u,3812015801u,2798796415u);
+    uint h = (q.x^q.y^q.z)*1597334677u;
+    h = (h^(h>>15u))*2246822519u;
+    return vec3(h&1023u,(h>>10u)&1023u,(h>>20u)&1023u)/1023.;
+  }
+  // Sun on waves too small to see. A pixel holds few facets that face the sun,
+  // so a few flash and most stay dark. share is how much of the glint's middle
+  // is left here: far out the flashes are rare and stand alone. The mean is one.
+  float sparkle(vec2 p, float size, float share){
+    float level = log2(max(.02,size)), part = smoothstep(.25,.75,fract(level)), sum = 0.;
+    // The wider the pixel, the more of them it holds and the steadier it shines.
+    float steep = mix(.84,.62,share)*(1.-.3*smoothstep(1.,6.,size));
+    for(int k=0;k<2;k++){
+      float weight = k==0 ? 1.-part : part, octave = floor(level)+float(k);
+      if(weight<=0.) continue;
+      vec3 h = dropHash(floor(mat2(.766,.643,-.643,.766)*p*exp2(-octave)+7.*octave),octave);
+      float phase = abs(2.*fract(h.x+time*(.05+.13*h.y))-1.);
+      sum += weight*pow(phase+.0015,-steep);
+    }
+    return (1.-steep)*sum;
+  }
+
   // Reflect the finite solar disk in a rough interface. Include the
   // subpixel normal variance so highlights narrow continuously toward us.
   vec3 directSun(vec3 V,vec3 N,vec2 longSlope,float windForce,float lake,float rough,
-                 float arcFresnel,float sunRange,vec2 pixelX,vec2 pixelY){
+                 float unseen,float arcFresnel,float sunRange,vec2 pixelX,vec2 pixelY){
     if(direct<=0.) return vec3(0.);
     float nv=waterClamp(dot(N,V));
     float nl=waterClamp(dot(N,sun));
@@ -225,100 +259,85 @@ export const sierraOptics = /* glsl */ `
     float s=.00465;
     vec3 closest=normalize(sun+toRay*min(1.,s*inversesqrt(max(.000001,dot(toRay,toRay)))));
     vec3 H=normalize(V+closest);
-    float nh=waterClamp(dot(N,H));
+    // Short ripples ride on the drawn waves. Near the eye each one takes the sun
+    // for itself, so the glint falls apart into them. Once they are finer than a
+    // pixel, which a low look comes to sooner, only their spread and sparkle are left.
+    float area=abs(pixelX.x*pixelY.y-pixelX.y*pixelY.x);
+    float span=sqrt(max(dot(pixelX,pixelX),dot(pixelY,pixelY))),side=area/max(.000001,span);
+    float far=lake*smoothstep(.15,.5,sqrt(area));
+    float activity=lake*min(1.,windForce)*(1.-smoothstep(.06,.41,rough))*(1.-far);
+    // Mild elongation along the channel keeps the sun in small,
+    // broken groups on the flats. The columns scale the two world
+    // axes by 1.217 and .997 before the fixed rotation.
+    const mat2 turn=mat2(.73441,-.67871,.67871,.73441);
+    const mat2 coord=mat2(.8936473,-.8258702,.6769428,.7324977);
+    const float size=2.51;
+    vec4 facets=vec4(0.);
+    if(activity>.0001 && (sunRange<90. || V.y>.065 && V.y<.676)) facets=textureGrad(windMap,coord*world.xz/size,
+                             coord*pixelX/size,coord*pixelY/size)-.5;
+    vec2 rip=transpose(turn)*facets.ba;
+    vec2 slope=rip*(2.82*min(windForce,1.13));
+    vec3 facet=normalize(N+vec3(slope.x,0.,slope.y));
+    vec3 seen=normalize(N+.55*activity*(1.-smoothstep(12.,90.,sunRange))*vec3(slope.x,0.,slope.y));
+    float nh=waterClamp(dot(seen,H));
     float hv=waterClamp(dot(H,V));
     float fresnel=.0204+.9796*pow(1.-hv,5.);
     // Estimate unresolved slope variance from the pixel footprint.
-    float area=abs(pixelX.x*pixelY.y-pixelX.y*pixelY.x);
-    float aa=rough*rough+min(.0034,.0006*area*windForce);
+    float aa=rough*rough+min(.0034,.0006*area*windForce)*(1.-far)+1.5*far*unseen;
     // Area-preserving anisotropic GGX. Align the longer unresolved slope
     // distribution with the short-band wind (0.26 rad from +z). Leave the
     // river's impact-driven foam isotropic. The width ratio is empirical.
     float ratio=1.+.208*lake*min(1.,windForce)*(1.-rough);
     vec3 tangent=vec3(.25708,0.,.96639);
-    tangent-=dot(tangent,N)*N;
+    tangent-=dot(tangent,seen)*seen;
     float along=dot(tangent,H);
     float residual=max(0.,1.-nh*nh);
     float along2=min(residual,along*along/max(.001,dot(tangent,tangent)));
     float dn=along2/ratio+(residual-along2)*ratio+nh*nh*aa;
     float D=aa/(3.14159265*dn*dn);
     float mask = smoothstep(.001,.09,nl)*smoothstep(.0,.047,nv);
-    float reflection=min(25.,D*fresnel*mix(.238,.183,lake)/max(.19,nv));
-    // Much of the reflected light at dusk comes from the arc of sky
-    // immediately around the sun, broad across the horizon and narrow in
-    // elevation. Keep this separate from the bright unscattered disk.
+    float reflection=min(25.,D*fresnel*mix(mix(.238,.183,lake),.32,far)/max(.19,nv));
+    if(far>0. && reflection>.0004) reflection*=mix(1.,sparkle(world.xz,pow(span,.6)*pow(side,.4),sqrt(aa/dn)),far);
+    // Much of the light a river or the ice reflects at dusk comes from the arc of
+    // sky immediately around the sun, broad across the horizon and narrow in
+    // elevation. Open water has that arc in its mirror already.
     float spread=max(sunWater.z,climate.x);
     // High sun needs none of the low sky terms.
     float close=smoothstep(.143,.34,V.y);
-    float haze=0.,cluster=1.,fringe=0.,altitude=R.y;
-    if(spread>0.){
-      vec3 source=R;
-      float bank=0.,core=1.,halo=0.;
-      if(lake>.0){
-        // A long face redirects the solar arc and the many little
-        // specular points riding it. Compute once per fragment using
-        // the filtered slope. No second reflection render is involved.
-        vec3 face=normalize(mix(vec3(0.,1.,0.)+vec3(longSlope.x,0.,longSlope.y),N,.092));
-        vec3 groupRay=reflect(-V,face);
-        source=mix(R,groupRay,.74*lake);
-        altitude=mix(R.y,groupRay.y,.77*lake);
-        float tilt=groupRay.y-sun.y;
-        float across=dot(groupRay.xz,sun.zx*vec2(1.,-1.));
-        float wing=smoothstep(.028,.232,abs(across));
-        float side=2.2606893*exp(-201.24*tilt*tilt-15.*across*across)*wing*smoothstep(.08,.28,source.y);
-        core=exp(-108.*(1.-waterClamp(dot(groupRay,sun))));
-        cluster=.14+1.23*core+19.*side*wing;
-        fringe=2.8*side*spread;
-        bank=smoothstep(.112,.29,V.y)*lake*spread;
-        float offset=source.y-sun.y;
-        halo=.072*core*smoothstep(.0,.19,groupRay.y)+.33*side*exp(-71.*offset*offset);
-      }
-      float phi=waterClamp(dot(normalize(source.xz+.00001),normalize(sun.xz+.00001)));
+    float haze=0.;
+    if(spread>0. && lake<1.){
+      float phi=waterClamp(dot(normalize(R.xz+.00001),normalize(sun.xz+.00001)));
       // The angular falloff of four sky components can share a single
       // logarithm. Keep the broad haze even behind a tree in silhouette.
-      float horizon=lake*(1.-smoothstep(.125,.291,V.y));
-      float elev=source.y-.61*sun.y;
-      float widthFactor=1.-.216*horizon+.64*lake;
-      vec4 horizontal=vec4(15.,29.+92.*close,68.*widthFactor,76.*widthFactor+119.*close);
+      float elev=R.y-.61*sun.y;
+      vec4 horizontal=vec4(15.,29.+92.*close,68.,76.+119.*close);
       vec4 vertical=vec4(48.,723.+2090.*close,12.,215.+660.*close);
       vec4 haloLight=exp2(log2(max(.000001,phi))*horizontal-(1.442695*elev*elev)*vertical);
-      // Broaden the arc over the range of slopes around each face.
-      // The 1:2:1 weights give an RMS spread of .081 when the wind
-      // and morning sky are at full strength.
-      float roughArc=lake*sunWater.z*min(1.,windForce);
-      float incidence=mix(V.y,altitude,.18*roughArc);
-      float shift=.11455*roughArc;
-      vec3 elevations=vec3(incidence-shift,incidence,incidence+shift);
-      vec3 arc=1.-smoothstep(.084,.223+.019*lake,elevations);
-      float distanceFade=mix(arc.y,.5*(arc.x+arc.z),.5)*(1.+1.24*lake);
-      haze=dot(haloLight,vec4(.255,3.92,3.51*distanceFade,3.47*(1.+.14*horizon)))
-           *(arcFresnel*2.15+.024)*spread;
-      haze=haze*(1.-bank*.903*(1.-core))+bank*halo;
+      haze=dot(haloLight,vec4(.255,3.92,3.51*(1.-smoothstep(.084,.223,V.y)),3.47))*(arcFresnel*2.15+.024)*spread;
+      // A tree can block the solar disk without hiding the surrounding sky.
+      haze*=(1.-lake)*(.49+.51*beam)*smoothstep(-.084,.122,R.y);
     }
-    // A tree can block the solar disk without hiding the surrounding sky.
-    float penumbra=mix(.49+.51*beam,1.,.316*lake)*smoothstep(-.084,.122,altitude);
-    penumbra*=1.-lake*(.45+.215*close);
-    // Mask the diffuse arc separately from the solar disc.
-    penumbra*=1.-.79*lake*(1.-smoothstep(.045,.21,altitude));
     float clear=mix(1.,.58,spread);
-    float shoulder=(.51+.122*lake)*pow(nh,320.)*(.124+.68*fresnel);
+    float shoulder=(1.-far)*(.51+.122*lake)*pow(nh,320.)*(.124+.68*fresnel);
     // A second population of short facets reflects the solar disc in
     // isolated flashes. Their orientation follows the wave clock in
     // world space. The position of the reflection follows the half-vector.
     float flashes=0.;
-    float activity=lake*min(1.,windForce)*(1.-smoothstep(.06,.41,rough))
-                   *(1.-smoothstep(750.,1800.,sunRange));
     float blend=activity*spread;
     if(activity>.0001 && V.y>.065 && V.y<.676) {
-      // Mild elongation along the channel keeps the sun in small,
-      // broken groups on the flats. The columns scale the two world
-      // axes by 1.217 and .997 before the fixed rotation.
-      const mat2 turn=mat2(.73441,-.67871,.67871,.73441);
-      const mat2 coord=mat2(.8936473,-.8258702,.6769428,.7324977);
-      const float size=2.51;
-      vec4 facets=textureGrad(windMap,coord*world.xz/size,
-                             coord*pixelX/size,coord*pixelY/size)-.5;
-      vec2 rip=transpose(turn)*facets.ba;
+      float cluster=1.,fringe=0.;
+      if(spread>0.){
+        // A long face redirects the many little specular points riding it, out
+        // to both sides of a low sun.
+        vec3 face=normalize(mix(vec3(longSlope.x,1.,longSlope.y),N,.092));
+        vec3 groupRay=reflect(-V,face);
+        float tilt=groupRay.y-sun.y;
+        float across=dot(groupRay.xz,sun.zx*vec2(1.,-1.));
+        float wing=smoothstep(.028,.232,abs(across));
+        float flare=2.2606893*exp(-201.24*tilt*tilt-15.*across*across)*wing*smoothstep(.08,.28,mix(R.y,groupRay.y,.74*lake));
+        cluster=.14+1.23*exp(-108.*(1.-waterClamp(dot(groupRay,sun))))+19.*flare*wing;
+        fringe=2.8*flare*spread;
+      }
       // The coarse band at the same footprint estimates which side
       // of a ripple train faces the wind. The sheltered side receives
       // fewer flashes, with a neutral gain halfway through a wind turn.
@@ -326,8 +345,6 @@ export const sierraOptics = /* glsl */ `
       float flank=windSide*dot(facets.rg,vec2(.46,.89));
       float glitter=mix(1.,2.66*smoothstep(-.104,.184,flank),
                         .71*spread*abs(windSide));
-      vec2 slope=rip*(2.82*min(windForce,1.13));
-      vec3 facet=normalize(N+vec3(slope.x,0.,slope.y));
       float alignment=waterClamp(dot(facet,H));
       // Integrate a broader lobe as one pixel covers more of the small
       // waves. Preserve its projected power while reducing aliasing.
@@ -350,16 +367,19 @@ export const sierraOptics = /* glsl */ `
       float flankLight=spread*smoothstep(.037,.169,dot(H.xz,H.xz))
                       *smoothstep(.074,.257,V.y)*smoothstep(.70,2.12,sunRange);
       float glint=(.686*fringe+3.17*flankLight)*exp(-(181.-99.*flankLight)*(1.-alignment));
-      flashes=glitter*weight*activity*exposed*(cluster*edge*energy/aa2*spot*spot+glint);
+      // Under a high sun a lone facet far off its wave would be a stray spark.
+      flashes=mix(smoothstep(.93,.99,dot(N,H)),1.,spread)*glitter*weight*activity*exposed*(cluster*edge*energy/aa2*spot*spot+glint);
     }
     // Share direct sunlight between the two populations. The smooth
     // mirror, scattered skylight and foam never get a glitter texture.
     reflection*=1.-(.942+.04*close)*blend;
-    haze*=(1.-.71*close*blend)*(1.+lake*.085*(1.-close));
-    float dist=1.-.79*smoothstep(47.,135.,sunRange);
+    float dist=1.-.79*(1.-far)*smoothstep(47.,135.,sunRange);
     vec3 warmth=mix(vec3(1.,.956,.908),vec3(1.,.489,.173),climate.x);
+    #ifdef WX_CLOUD_LIGHT
+      // The daylight that will tint all of the water is red at dusk already.
+      warmth*=dot(wxLight,vec3(.3,.6,.1))/max(wxLight,vec3(.001));
+    #endif
     float glint=flashes*(1.-.312*lake*spread*close)+(reflection+shoulder)*mask*clear;
-    haze*=1.+.257*(1.-close)*lake*spread;
     if(climate.w>.5){
       // Direct glints reflect at H, including when the pixel normal
       // misses the disc. Use the analyser relative to the unfiltered
@@ -373,6 +393,6 @@ export const sierraOptics = /* glsl */ `
       float projected=clamp(upCross*upCross/max(1.e-6,1.-upView*upView),0.,z);
       glint*=1.+1.88*h*(2.*projected-z)/(h*h+z*z);
     }
-    return warmth*(glint*beam*direct+haze*penumbra*direct)*dist*(1.-.987*climate.y)*smoothstep(.0,.14,sun.y);
+    return warmth*(glint*beam*direct+haze*direct)*dist*(1.-.987*climate.y)*smoothstep(.0,.14,sun.y);
   }
 `

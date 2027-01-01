@@ -34,12 +34,16 @@ export function placards() {
       const dx = -Math.sin(angle),
         dy = -Math.cos(angle)
       const color = label === 'OFF' ? '#ff8151' : cream
-      text(label, x + 200 + dx * 160, 200 + dy * 160, 32, label.length > 2 ? 84 : 42, color)
+      // Stand the word off its own mark by as much as it is wide in that direction.
+      c.font = 'bold 27px sans-serif'
+      const wide = Math.min(66, c.measureText(label).width)
+      const out = 131 + (Math.abs(dx) * wide) / 2 + Math.abs(dy) * 11
+      text(label, x + 200 + dx * out, 200 + dy * out, 27, wide, color)
       c.save()
       c.translate(x + 200, 200)
       c.rotate(-angle)
       c.fillStyle = color
-      c.fillRect(-4, -137, 8, 33)
+      c.fillRect(-3.5, -125, 7, 22)
       c.restore()
     }
     if (name === 'FUEL') {
@@ -67,11 +71,25 @@ export function placards() {
   for (let i = 0; i <= 12; i++) {
     const y = 462 - i * 34.33
     c.fillStyle = ink
-    c.fillRect(812, y, i % 3 ? 28 : 42, 5)
-    c.fillRect(956 - (i % 3 ? 28 : 42), y, i % 3 ? 28 : 42, 5)
-    if (!(i % 3)) text(['E', '¼', '½', '¾', 'F'][i / 3], 884, y, 42, 54, ink)
+    // The tube covers the middle. Marks run up beside it, numbers on one side and strokes on the other.
+    c.fillRect(916, y - 1.5, i % 3 ? 18 : 40, i % 3 ? 3 : 5)
+    if (i % 3) c.fillRect(840, y - 1.5, 12, 3)
+    else text(['E', '¼', '½', '¾', 'F'][i / 3], 831, y + 1, 37, 40, ink)
   }
-  text('IDLE   ◀      T H R O T T L E      ▶   OPEN', 400, 439, 35, 755)
+  // Arrows are drawn: not every machine has them in its letters.
+  function arrow(x: number, y: number, way: number, size: number) {
+    c.fillStyle = cream
+    c.beginPath()
+    c.moveTo(x + way * size, y)
+    c.lineTo(x - way * size * 0.7, y - size * 0.8)
+    c.lineTo(x - way * size * 0.7, y + size * 0.8)
+    c.fill()
+  }
+  text('IDLE', 78, 439, 35, 110)
+  text('T H R O T T L E', 400, 439, 35, 420)
+  text('OPEN', 716, 439, 35, 120)
+  arrow(158, 438, -1, 14)
+  arrow(642, 438, 1, 14)
   for (let i = 0; i <= 30; i++) {
     c.fillStyle = cream
     c.fillRect(99 + 20 * i, i % 5 ? 490 : 474, 3, i % 5 ? 11 : 27)
@@ -100,9 +118,18 @@ export function placards() {
   text('MODEL     PA–18–150', 768, 689, 36, 445)
   text('REG.    N72AK          ENGINE    O–320', 768, 737, 25, 450)
   text('FUEL     ' + tanks.length + ' × ' + tanks[0].gal + ' U.S. GAL      100 LL', 768, 780, 24, 430)
-  text('LOCK     /     RELEASE  ↗', 224, 866, 37, 407)
+  text('LOCK   /   RELEASE', 206, 866, 37, 330)
+  c.save()
+  c.translate(398, 865)
+  c.rotate(-Math.PI / 4)
+  c.fillStyle = cream
+  c.fillRect(-19, -2.5, 24, 5)
+  arrow(9, 0, 1, 10)
+  c.restore()
   text('SECURE BAGGAGE BEFORE FLIGHT', 736, 865, 35, 525)
-  text('◀    NOSE  TRIM    ▶', 256, 967, 43, 468)
+  text('NOSE  TRIM', 256, 967, 43, 300)
+  arrow(68, 966, -1, 17)
+  arrow(444, 966, 1, 17)
   text('LATCH WINDOW BEFORE FLIGHT', 768, 969, 32, 465, ink)
   const rng = random(93)
   for (let i = 0; i < 6000; i++) {

@@ -38,12 +38,13 @@ export function dress(u: number, v: number, y: number, nx: number, ny: number, n
   biome[at + 1] = Math.min(100, apron(u, v))
   if (y > 2.4 && y < lastTree) {
     const c = ecology(u, v, y, biome[at], Math.max(Math.abs(nx), Math.abs(nz)) / ny, nz)
-    biome[at + 2] = c.canopy
+    // Young trees at the edge of a clearing shade the floor less than old ones, so it darkens step by step.
+    biome[at + 2] = c.canopy * c.grown
     // Signed mix in the existing grove channel. Negative is low river brush.
     const brush = c.willow + c.alder
     trees[at] = hardwoods(c) * (1 - brush) - brush
     trees[at + 1] = c.burn
-    trees[at + 3] = c.clearing ?? 0
+    trees[at + 3] = (c.clearing ?? 0) + c.canopy * (1 - c.grown)
   }
   biome[at + 3] = ice(u, v)
 }

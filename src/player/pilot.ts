@@ -4,9 +4,13 @@ import { pilot } from '../cockpit/pilot'
 import { smooth } from '../land'
 import { group } from '../shapes'
 import { anchors } from './anchors'
+import { bolt } from './clothing'
 import type { Grasp } from './glove'
 import { arm } from './hands'
 import type { Materials } from './models'
+
+/** Climbing out, when this body leaves the view, and climbing in, when it comes into it, s. */
+export const gone = 2.19, come = 0.36
 
 type Climb = { dir: 'in' | 'out'; t: number }
 
@@ -20,13 +24,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
   // before the binocular picker tests the remaining cabin hardware.
   body.raycast = () => false
   body.visible = false
-  const { lap, belt, legs } = pilot(body, m.fabric, m.leather)
+  const cloth = bolt(m.fabric)
+  const { lap, belt, legs, moved, bow } = pilot(body, m.fabric, m.leather, cloth)
   const stick = aircraft.getObjectByName('Stick')!, throttle = aircraft.getObjectByName('Throttle')!
   const limbs = legs.map(leg => {
     const name = leg.side < 0 ? 'Left' : 'Right'
     const pedal = aircraft.getObjectByName(name + ' pedal')!
     const brake = aircraft.getObjectByName(name + ' brake')!
-    const hand = arm(m.glove, m.fabric, leg.side, true)
+    const hand = arm(m.glove, m.fabric, leg.side, cloth)
     body.add(hand.assembly)
     hand.root.name = name + ' glove'
     leg.shoe.name = name + ' boot'
@@ -57,6 +62,18 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     } else reach = { target, time: 0 }
   }
 
+  // Nobody sees down his own collar. As the head turns the body bends to stay behind it: to the far side of a
+  // side window, and forward to look back, out over the shoulders
+  // and clear of the flap lever.
+  const bent = new T.Matrix4()
+  function follow(camera: T.Camera, climb: Climb | null) {
+    camera.getWorldDirection(tmp).applyQuaternion(aircraft.getWorldQuaternion(rotation).invert()).setY(0).normalize()
+    // Climbing in, the seat swings under the eyes before they have come round to the front.
+    if (climb?.dir === 'in') return bow(eye.x - 0.2 * tmp.x, eye.z - 0.2 * tmp.z, smooth(0.9, 1.2, climb.t) * (1 - smooth(1.9, 2.5, climb.t)))
+    const [x, , z] = anchors.seat.eye, much = smooth(0.8, 1.6, Math.abs(Math.atan2(tmp.x, -tmp.z)))
+    return bow(x - 0.12 * tmp.x + 0.05 * Math.max(0, tmp.z), z - 0.1 * tmp.z, much * (climb ? 1 - smooth(0, 0.5, climb.t) : 1))
+  }
+
   function seatedPose() {
     lap.position.set(0, 0.114, 0)
     lap.rotation.y = 0
@@ -72,7 +89,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       const dy = bar.y - heel.y, dz = heel.z - bar.z
       shoe.rotation.set(Math.atan2(dy, dz) + Math.asin(0.019 / Math.hypot(dy, dz)), 0, 0)
       leg.sit(travel)
-      shoulder.set(side * 0.202, 0.586, 0.112)
+      shoulder.set(side * 0.196, 0.515, 0.13)
       elbow.set(side * 0.263, 0.339, 0.067)
     }
     const r = right.hand.root, l = left.hand.root
@@ -84,7 +101,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     l.rotation.set(-0.21, -0.24 + smooth(-0.14, -0.36, l.position.z) * 0.38, -1.34, 'YXZ')
     left.elbow.z += (l.position.z + 0.25) * 0.77
     left.elbow.x = -0.29
-    left.shoulder.set(-0.219, 0.564, 0.163)
+    left.shoulder.set(-0.196, 0.513, 0.146)
   }
 
   // Open the hand in transit, then curl the joints as the palm settles.
@@ -145,9 +162,9 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const turn = 1 - smooth(1.08, 1.98, t)
     const plant = smooth(0.36, 0.87, t)
     const stepUp = smooth(0.59, 1.14, t)
-    body.visible = t > 0.36
+    body.visible = t > come
     belt.visible = t > 2.39
-    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.59, eye.z), turn)
+    lap.position.lerp(tmp.set(eye.x + 0.13, eye.y - 0.64, eye.z), turn)
     lap.rotation.y = turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg
@@ -181,7 +198,7 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
     const turn = smooth(0.32, 1.13, t), down = smooth(1.5, 2.17, t)
     const shift = smooth(0.48, 1.45, t)
     belt.visible = t < 0.32
-    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.54, eye.z), shift)
+    lap.position.lerp(tmp.set(eye.x - 0.11, eye.y - 0.61, eye.z), shift)
     lap.rotation.y = -turn * Math.PI / 2
     for (const { leg, hand, elbow, shoulder } of limbs) {
       const { side, hip, knee, shoe } = leg
@@ -211,7 +228,14 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
       hand.root.quaternion.slerp(first ? rotation : braceRotation, plant)
       elbow.lerp(tmp.set(eye.x + (first ? -0.16 : 0.22), eye.y - 0.39 - 0.22 * release, eye.z + side * (first ? 0.29 : 0.46)), plant)
     }
-    body.visible = t < 2.19
+    body.visible = t < gone
+  }
+
+  // Cut the coat to the pilot at the controls.
+  seatedPose()
+  for (const { leg, hand, elbow, shoulder } of limbs) {
+    leg.pose()
+    hand.dress(elbow, shoulder, moved())
   }
 
   return {
@@ -226,16 +250,19 @@ export function flightSuit(aircraft: T.Object3D, controls: CockpitControls, m: P
         else leave(climb.t)
       }
       const point = touch(dt)
+      const coat = follow(camera, climb)
+      bent.copy(moved()).invert().premultiply(coat)
       for (const { leg, hand, elbow, shoulder, rest } of limbs) {
         if (!climb && (!point || hand !== reach?.hand)) hand.flex(rest)
         leg.pose()
-        hand.dress(elbow, shoulder)
+        hand.dress(elbow, shoulder.applyMatrix4(bent), coat)
       }
     },
     dispose() {
       controls.onReach = undefined
       body.removeFromParent()
       body.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
+      cloth.dispose()
     },
   }
 }

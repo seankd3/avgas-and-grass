@@ -25,7 +25,6 @@ it('explores, points at a nearby animal and calls once, then returns to the plan
   const { dog, frame, advance } = walk()
   advance(135)
   expect(dog.mode).toBe('exploring')
-  expect(dog.stride).toBeGreaterThan(0)
   frame.danger = { x: dog.x + 56, z: dog.z }
   advance()
   expect(dog.mode).toBe('exploring')
@@ -33,15 +32,45 @@ it('explores, points at a nearby animal and calls once, then returns to the plan
   advance()
   expect(dog.mode).toBe('alert')
   expect(dog.speed).toBe(0)
-  expect(dog.yaw).toBeCloseTo(Math.atan2(-40, 30))
   expect(dog.bark).toBe(true)
-  advance()
+  // It swings round to face it instead of finding itself turned.
+  let last = dog.yaw
+  for (let i = 0; i < 45; i++) {
+    advance()
+    expect(Math.abs(dog.yaw - last)).toBeLessThan(0.25)
+    last = dog.yaw
+  }
+  expect(Math.cos(dog.yaw - Math.atan2(frame.danger.x - dog.x, frame.danger.z - dog.z))).toBeGreaterThan(0.99)
   expect(dog.bark).toBe(false)
   frame.walking = false
   advance()
   expect(dog.mode).toBe('aboard')
   frame.walking = true
   frame.danger = undefined
+  advance()
+  expect(dog.mode).toBe('following')
+})
+
+it('noses round a few places while the pilot stands about, then sits and in the end lies down', () => {
+  const { dog, frame, advance } = walk(), seen = new Set<string>()
+  let still = 0, wandered = 0
+  for (let i = 0; i < 30 * 22; i++) {
+    advance()
+    if (dog.mode !== 'exploring') continue
+    seen.add(dog.pastime)
+    if (dog.speed) wandered++
+    else still++
+    expect(dog.speed).toBeLessThan(1.2)
+  }
+  expect([...seen].sort()).toEqual(['look', 'sniff', 'wander'])
+  expect(wandered).toBeGreaterThan(30)
+  expect(still).toBeGreaterThan(wandered)
+  advance(30 * 12)
+  expect(dog.pastime).toBe('sit')
+  advance(30 * 26)
+  expect(dog.pastime).toBe('lie')
+  expect(dog.speed).toBe(0)
+  frame.player = { x: 4, z: 0 }
   advance()
   expect(dog.mode).toBe('following')
 })
@@ -125,4 +154,25 @@ it('finds its way out of a U-shaped wall to a player on the other side', () => {
     expect(clear(dog.x, dog.z)).toBe(true)
   }
   expect(seconds).toBeLessThan(15)
+})
+
+it('goes round a shrub on its way, and through a thicket that has no way round', () => {
+  const walk = (thicket: (x: number, z: number) => boolean) => {
+    const dog = new Companion(), ground = { height: () => 5, depth: () => 0, clear: () => true, shelter: () => undefined, thicket }
+    dog.mode = 'following'
+    dog.y = 5
+    const frame = { player: { x: 0, y: 6, z: 10 }, exit: { x: 0, y: 5, z: 0 }, walking: true, weather: { temp: 12, rain: 0, snow: 0 } }
+    let inside = 0
+    for (let i = 0; i < 60 * 8; i++) {
+      dog.step(1 / 60, frame, ground)
+      if (thicket(dog.x, dog.z)) inside++
+    }
+    return { inside, left: Math.hypot(dog.x, 10 - dog.z) }
+  }
+  const one = walk((x, z) => Math.hypot(x - 0.05, z - 4) < 0.6)
+  expect(one.inside).toBe(0)
+  expect(one.left).toBeLessThan(3)
+  const hedge = walk((_, z) => Math.abs(z - 4) < 0.5)
+  expect(hedge.inside).toBeGreaterThan(0)
+  expect(hedge.left).toBeLessThan(3)
 })

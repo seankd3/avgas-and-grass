@@ -16,7 +16,7 @@ export interface Sheet {
   mesh: T.Mesh
   draw(fn: (c: CanvasRenderingContext2D) => void): void
 }
-// A sheet of paper whose canvas can be redrawn. Faint self-light keeps it readable in porch shade.
+// A sheet of paper whose canvas can be redrawn.
 export function sheet(parent: T.Object3D, w: number, h: number, cw: number, ch: number): Sheet {
   const el = document.createElement('canvas')
   el.width = cw
@@ -27,7 +27,7 @@ export function sheet(parent: T.Object3D, w: number, h: number, cw: number, ch: 
   map.anisotropy = 8
   const mesh = new T.Mesh(
     new T.PlaneGeometry(w, h),
-    new T.MeshStandardMaterial({ map, roughness: 0.92, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.16 }),
+    new T.MeshStandardMaterial({ map, roughness: 0.92 }),
   )
   mesh.receiveShadow = true
   parent.add(mesh)

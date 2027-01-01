@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 // @ts-ignore Node typings are omitted from the browser project.
 import { gunzipSync } from 'node:zlib'
 import { afterAll, expect, it } from 'vitest'
-import { falls } from './land'
-import { homeRegion, moveRegion, region, type Region } from './worldsim'
+import { bank, falls } from './land'
+import { homeRegion, inland, moveRegion, region, type Region } from './worldsim'
 
 const read = async (name: string) => new Uint8Array(gunzipSync(await readFile(`public/worldsim/${name}.bin`)))
 afterAll(() => moveRegion(read, 0, 0), 900000)
@@ -23,6 +23,20 @@ it('leaves no hump of rock for a steep stream to be drawn over', () => {
       expect(r.head[i], `${x} ${z}`).toBeLessThanOrEqual(about.reduce((sum, n) => sum + r.head[i + n], 0) / about.length + 30)
     }
   }
+})
+
+it('lets a river cross its beach into the sea', () => {
+  // From the last reach of the river by Spruce Creek, straight down to the edge of the sea.
+  let x = -210, z = -460, steps = 0
+  for (; bank(x, z) > 4; steps++) {
+    expect(steps).toBeLessThan(12)
+    const wet = [-8, -4, 0, 4, 8].flatMap(j => [-8, -4, 0, 4, 8].map(i => inland(x + i, z + j)))
+    expect(Math.max(...wet), `${x} ${z}`).toBeGreaterThan(0)
+    const dx = bank(x + 6, z) - bank(x - 6, z), dz = bank(x, z + 6) - bank(x, z - 6), l = Math.hypot(dx, dz)
+    x -= 4 * dx / l
+    z -= 4 * dz / l
+  }
+  expect(steps).toBeGreaterThan(2)
 })
 
 it('settles streams alike whichever squares are held, so land made by two threads meets', async () => {

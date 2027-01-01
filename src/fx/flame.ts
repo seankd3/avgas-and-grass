@@ -180,7 +180,7 @@ const boxFragment = /* glsl */ `
     if (travel <= 0. || P <= 0.) discard;
     float pace = travel / size / float(${STEPS}), optical = ${THICK} * travel / float(${STEPS});
     vec3 light = vec3(0.);
-    float clear = 1., last = 0., lastFuel = 0.;
+    float clear = 1., hidden = 0., last = 0., lastFuel = 0.;
     for (int i = 0; i <= ${STEPS}; i++) {
       vec3 p = vEye + detail * (start + pace * float(i));
       vec2 r = 2. * p.xz;
@@ -191,19 +191,23 @@ const boxFragment = /* glsl */ `
       float f = frontOf(g.r, n.a, v);
       if (i > 0) {
         float sheet = sheetOf(last, f, widthOf(v)) * smoothstep(.002, .059, max(g.r, lastFuel));
-        float flash = flashOf(g.g), gate = gateOf(v, length(r));
+        // Each tongue ends at its own height, the outer ones first, so the top is all points.
+        float flash = flashOf(g.g + .1), gate = gateOf(v * (1. + 1.1 * max(0., n.y - .42) + .9 * dot(r, r)), length(r));
         gate *= smoothstep(vWindow.x, vWindow.x + .1, p.y) * (1. - smoothstep(vWindow.y - .15, vWindow.y, p.y));
         float heat = heatOf(sheet, flash, v, g.r, wet);
         float cover = coverOf(optical, densityOf(gate, sheet, flash), P);
-        vec3 tint = mix(vec3(.62, .045, .004), vec3(1., .27, .03), smoothstep(0., .55, heat));
-        tint = mix(tint, vec3(1., .7, .27), pow(smoothstep(.47, 1., heat), 1.6));
-        light += clear * cover * tint * (.58 + .77 * heat) * (.7 + .3 * P);
+        // Soot glows by its heat, steeply: straw where it is hottest, and a dim orange where it cools.
+        vec3 tint = mix(vec3(1., .3, .035), vec3(1., .47, .08), smoothstep(0., .45, heat));
+        tint = mix(tint, vec3(1., .74, .33), smoothstep(.4, .95, heat));
+        light += clear * cover * tint * (.3 + 2.5 * heat * heat) * (.7 + .3 * P);
+        // It is light, not paint. Only the sooty heart of it hides what stands behind.
+        hidden += clear * cover * (.04 + .5 * heat * heat);
         clear *= 1. - cover;
         if (clear < .004) break;
       }
       last = f; lastFuel = g.r;
     }
-    gl_FragColor = vec4(light * 2.6, 1. - clear);
+    gl_FragColor = vec4(light * 2.6, hidden);
   }`
 
 const spriteVertex = /* glsl */ `

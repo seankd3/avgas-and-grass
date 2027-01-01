@@ -308,7 +308,7 @@ it('grows on the real land, open to the body that walks and the airplane that la
 }, slow)
 
 it('stays within its draws and triangles', () => {
-  const material = new T.MeshStandardMaterial(), wear = new T.Texture()
+  const material = new T.MeshStandardMaterial()
   const count = (root: T.Group) => root.children.reduce((sum, o) => {
     const m = o as T.InstancedMesh
     return sum + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 * (m.isInstancedMesh ? m.count : 1)
@@ -319,13 +319,14 @@ it('stays within its draws and triangles', () => {
     const t0 = performance.now(), v = planVillage(site, land)!, t1 = performance.now()
     const y = yards(site), far = new T.Group(), close = new T.Group()
     buildVillage(y.shell, y.near, y.smoke, v, land)
-    y.shell.shade(close, wear, y.near)
+    y.shell.shade(close, { ground: material, pools: material }, y.near)
     y.shell.bake(far, material, material, true)
     y.near.bake(close, material, material, false)
     const t2 = performance.now(), n = homes(v).length
     report.push(`${site.name}: ${n} homes, ${v.lots.length} lots, road ${v.road.length.toFixed(0)} m, far ${far.children.length} draws ${Math.round(count(far))} tris, near ${close.children.length} draws ${Math.round(count(close))} tris, ${y.solids.length} solids, ${y.smoke.length} smoke, ${services(v).length} drops, plan ${(t1 - t0).toFixed(0)} ms, build ${(t2 - t1).toFixed(0)} ms`)
     expect(far.children.length).toBeLessThanOrEqual(2)
-    expect(close.children.length).toBeLessThanOrEqual(3)
+    // The last is lamplight, drawn only after dark.
+    expect(close.children.length).toBeLessThanOrEqual(4)
     expect(count(far)).toBeLessThan(9000 + 3500 * v.lots.length)
     expect(count(close)).toBeLessThan(60000 + 16000 * v.lots.length)
     for (const g of [far, close]) for (const m of g.children as T.Mesh[]) {
@@ -341,5 +342,4 @@ it('stays within its draws and triangles', () => {
     for (const site of real()) writeFileSync(`${out}/${site.name.toLowerCase().replace(/ /g, '-')}.svg`, drawPlan(planVillage(site)!))
   }
   material.dispose()
-  wear.dispose()
 }, slow)

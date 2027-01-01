@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { treat } from '../airframe/paint'
+import { smooth } from '../land'
 import { size, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { laying, lieAt, pitch, type Lie } from '../sim/lie'
 import { canopyAt } from '../worldsim'
@@ -41,7 +43,7 @@ export function laySnow(eye: { x: number; z: number }, { fresh, blowX, blowZ }: 
   frame.y = (j - 0.5) * pitch
 }
 
-const buryLib = /* glsl */ `
+export const buryLib = /* glsl */ `
   uniform sampler2D snowShare;
   uniform vec4 snowFrame;
   float snowDepth(vec2 p){
@@ -123,12 +125,14 @@ export const tipSnow = (tip: string, root: string) =>
  * Snow lying on solid things: roofs, drums, logs and rocks. The weather pass (src/weather/sky.ts)
  * draws it on materials with \`userData.snowCap\`, which is GLSL for whether this pixel is solid.
  */
-export const capLib = /* glsl */ `
+const capShape = /* glsl */ `
   // A dusting takes the flats. A hand's depth lies on all but the steep sides.
   float snowCap(float up, float depth, float rough){
     float edge = mix(.95,.5,smoothstep(.003,.1,depth))+.3*(rough-.5);
     return smoothstep(0.,.012,depth)*smoothstep(edge-.12,edge+.08,up);
   }
+`
+export const capLib = capShape + /* glsl */ `
   // Its colour, and how much of it there is.
   vec4 wxCap(vec3 at, float up){
     float depth = max(wxLying.x,.012*wxSnow);
@@ -147,3 +151,61 @@ export function capSurface(fragment: string, solid: string, at: string, roofs: b
     }
     ${hook}`)
 }
+
+type Fallen = { lying: { x: number }; slush: number; speed: number }
+/** Snow lying on the airplane, m. It gathers while the airplane stands and goes with the wind of moving. */
+export class Load {
+  readonly uniform = { value: 0 }
+  private ground = NaN
+  update({ lying: { x: ground }, slush, speed }: Fallen, roofed: boolean, dt: number) {
+    const still = 1 - smooth(3, 15, speed), caught = roofed ? 0 : still, was = this.ground
+    let load = this.uniform.value
+    // Whatever came down on the ground, over a minute or a night, came down on the airplane beside it,
+    // unless it stood under a roof. What thaws there thaws here.
+    if (ground > (was >= 0 ? was : 0)) load += caught * (ground - (was >= 0 ? was : 0))
+    else if (ground < was) load *= ground / was
+    this.ground = ground
+    // Snow still falling dusts it before there is any depth to measure.
+    load += Math.max(0, 0.014 * slush * caught - load) * (1 - Math.exp(-dt / 6))
+    this.uniform.value = load * Math.exp((-dt * (1 - still)) / 2.5)
+  }
+}
+export const airplaneSnow = new Load()
+
+// The weather pass gives the outer paint the airplane's own axes for its mud (src/fx/mud.ts), so
+// the snow keeps its place on the skin too. Paint drawn without that pass takes none.
+const loadLib = /* glsl */ `
+  #ifdef WX_CLOUD_LIGHT
+    uniform float wxLoad;
+    ${capShape}
+  #endif
+`
+const loadOnto = /* glsl */ `
+  float wxPowder=0.;
+  #ifdef WX_CLOUD_LIGHT
+    vec3 wxUp=inverseTransformDirection(normal,viewMatrix);
+    #ifdef SKIN_LINED
+      if(!gl_FrontFacing) wxUp.y=0.; // none inside the fuselage
+    #endif
+    if(wxLoad>.0005 && wxUp.y>.2){
+      vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*mat3(wxMudFrame);
+      vec2 st=at.xz+vec2(.31,.57)*at.y;
+      float lump=.6*textureLod(wxField,st*.61,0.).b+.4*textureLod(wxField,st*3.3,0.).b;
+      // Smooth paint sheds what lies steep, however much falls.
+      wxPowder=snowCap(wxUp.y,min(wxLoad,.045),.5+1.5*(lump-.5));
+      // Thin at its edges, where the paint shows through, and duller there than in the middle.
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.9)*(.86+.28*lump),wxPowder);
+      roughnessFactor=mix(roughnessFactor,.88,wxPowder);
+      metalnessFactor*=1.-wxPowder;
+    }
+  #endif
+`
+/** Lets snow lie on an outer paint of the airplane, and on every paint later made from it. */
+export const loaded = <M extends T.MeshStandardMaterial>(paint: M): M => treat(paint, 'snow-load', (shader) => {
+  shader.uniforms.wxLoad = airplaneSnow.uniform
+  shader.fragmentShader = loadLib + shader.fragmentShader.replace('#include <lights_physical_fragment>', `${loadOnto}
+      #include <lights_physical_fragment>
+      #ifdef USE_CLEARCOAT
+        material.clearcoat*=1.-wxPowder;
+      #endif`)
+})

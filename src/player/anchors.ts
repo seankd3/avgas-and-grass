@@ -39,6 +39,8 @@ export const anchors = {
   // path the head takes through the door, from outside in.
   outside: [1.2, 0, 0.55] as Point, // behind the rear lift strut
   offFloat: [1.75, 0, 0.55] as Point, // the same, clear of the float
+  // Where else to come out if there is no room there: behind the wing, ahead of it, and beyond the tail.
+  wayOut: [[1.1, 0, 1.6], [1.5, 0, -2.6], [-1.1, 0, 1.6], [2.4, 0, 5.4]] as Point[],
   doorway: [
     [0.92, 0.36, 0.09],
     [0.36, 0.58, 0.02],
@@ -67,6 +69,7 @@ export const anchors = {
   },
   // Main wheels, for swapping tires on foot.
   wheels,
+  tire: radius,
   // The gascolator's quick drain, poking out under the lower cowl just right of centre and ahead
   // of the firewall (station −24): clear of the gear legs, the prop, the door and the cargo pod.
   sump: at([-27, -17.5, 4]),

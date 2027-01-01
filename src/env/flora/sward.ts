@@ -21,11 +21,13 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
   const bent = coarse && !tall && !inner, shoots = bent ? 5 : coarse ? 6 : 12
   const rng = random(82409)
   // Enough joints that none shows as an elbow to somebody kneeling, and most on the recurved leaf.
+  // No joint may turn by much more than a tenth of a right angle. A leaf with fewer of them is straighter.
+  const turn = .065
   const arcs = [
-    { segments: 5, sweep: .82, length: 1.5 },
+    { segments: 4, sweep: .82, length: 1.5 },
     { segments: 5, sweep: 1.05, length: 1.32 },
-    { segments: 6, sweep: 1.56, length: 1.34 },
-    { segments: 3, sweep: .65, length: 1.02 },
+    { segments: 9, sweep: 1.56, length: 1.34 },
+    { segments: 2, sweep: .65, length: 1.02 },
   ]
   for (let i = 0; i < shoots; i++) {
     // Tall leaves are combed one way by the wind, short ones fan out all round.
@@ -60,14 +62,15 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
       // Two bent leaves break the silhouette above four low blades.
       // Keep the tip narrow and the lower fan broad at grazing angles.
       const h = (i < 2 ? 1.07 : .54) + .42 * size, offset = .28 + .55 * lean
-      if (i < 2) {
+      if (i < 2 || bent) {
         // An even arc from the foot to the tip, so that no joint shows as an elbow.
-        const n = bent ? 4 : 2, start = .06, end = 2 * Math.atan2(offset, h + sunk) - start
+        const n = !bent ? 2 : i < 2 ? 5 : 2, chord = Math.atan2(offset, h + sunk)
+        const start = Math.max(.06, chord - n * turn), end = 2 * chord - start
         for (let j = 0; j <= n; j++) {
           const t = j / n, pitch = start + (end - start) * t
           const out = offset * (Math.cos(start) - Math.cos(pitch)) / (Math.cos(start) - Math.cos(end))
           const y = (h + sunk) * (Math.sin(pitch) - Math.sin(start)) / (Math.sin(end) - Math.sin(start)) - sunk
-          if (j < n) pair(t, out, y, pitch, .9 + .5 * t - 1.35 * t * t, .49 + 1.05 * t)
+          if (j < n) pair(t, out, y, pitch, 1 - .2 * t - .6 * t * t, .49 + 1.05 * t)
           else vertex(t, out, y, pitch, 0, 1.46)
         }
       } else {
@@ -77,19 +80,20 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
     } else if (i < arcs.length || (tall && i !== 5)) {
       // Sample the arc at equal lengths. This keeps the change of angle
       // small through the shoulder even where the last tip curls down.
-      const { sweep, length } = arcs[i % arcs.length], n = tall ? i < 5 ? 4 : i < 8 ? 3 : 2 : arcs[i].segments
-      const start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
+      const { sweep: whole, length } = arcs[i % arcs.length], n = tall ? i < 5 ? 4 : i < 8 ? 3 : 2 : arcs[i].segments
+      const sweep = Math.min(whole, n * 2.6 * turn), start = .12 + .22 * lean, radius = (length + .2 * size) / sweep
       for (let j = 0; j <= n; j++) {
         const t = j / n, pitch = start + sweep * t
         const offset = radius * (Math.cos(start) - Math.cos(pitch))
         const h = radius * (Math.sin(pitch) - Math.sin(start)) - sunk
         const light = .52 + .93 * t
-        if (j < n) pair(t, offset, h, pitch, .94 + .6 * t - 1.45 * t * t, light)
+        if (j < n) pair(t, offset, h, pitch, 1 - .15 * t - .62 * t * t, light)
         else vertex(t, offset, h, pitch, 0, light)
       }
     } else if (i === 5) {
       const h = .74 + .58 * size, tip = .14 + .22 * lean
       pair(0, 0, -sunk, .14, .68, .59)
+      if (!tall) pair(.42, tip * .34, h * .5, .2, .5, 1.05)
       pair(.79, tip, h, .29, .34, 1.54)
       vertex(.87, tip * 1.13, h + .1, .36, -.61, 1.86)
       vertex(1, tip * 1.45, h + .28, .47, 0, 2.05)
@@ -110,12 +114,14 @@ function blades({ coarse, reach, inner, broad, tall }: Layer) {
     }
     habit[2 * i + 1] = tilt
   }
+  // The plainer tall leaves would show their joints at arm's length. The full ones have that ground to themselves.
+  const from = tall && coarse && !inner ? 3 : inner
   const g = new T.InstancedBufferGeometry()
   for (const [key, data] of Object.entries({ position: positions, color: colors, normal: normals, blade }))
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3))
   g.setAttribute('section', new T.Float32BufferAttribute(sections, 4))
   g.setAttribute('habit', new T.Float32BufferAttribute(habit, 2))
-  g.setAttribute('horizon', new T.Float32BufferAttribute(Float32Array.from({ length: positions.length / 3 * 2 }, (_, i) => i % 2 ? inner : reach), 2))
+  g.setAttribute('horizon', new T.Float32BufferAttribute(Float32Array.from({ length: positions.length / 3 * 2 }, (_, i) => i % 2 ? from : reach), 2))
   g.setIndex(indices)
   return g
 }

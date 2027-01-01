@@ -84,18 +84,21 @@ export function logBed(surface: Surface) {
     crossings(ax, x + dx)
     crossings(az, z + dz)
     crossings(ax - az, x + dx - z - dz)
+    // Thin poles and stout boles alike, and any side of them up.
+    const girth = length * (.66 + .62 * (roll * 7.3 % 1))
     // Avoid burying the trunk entirely and leaving isolated branch tips.
-    if (dip + ridge > .026 * length) return false
-    const girth = length * (.87 + .22 * roll)
-    obj.position.set(x, (left + right) * .5 + .011 * girth - dip, z)
+    if (dip + ridge > .024 * girth) return false
+    obj.position.set(x, (left + right) * .5 + .0095 * girth - dip, z)
     obj.rotation.z = Math.atan2(right - left, length)
-    obj.rotateX((roll - .5) * .94)
+    obj.rotateX(roll * 2 * Math.PI)
     obj.scale.set(Math.hypot(length, right - left), girth, girth)
     return true
   }
 }
 
-export type CoverPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array; limb?: Limb }
+// A fallen log also tells how high its middle lies, how much its far end rises above that, and its girth.
+type Bole = Limb & { y: number; rise: number; girth: number }
+export type CoverPlot = { count: number; meshIdx: Uint8Array; matrices: Float32Array; limb?: Bole }
 const [iLogs, iAlder, iWillow] = [9, 10, 11]
 
 /**
@@ -114,10 +117,24 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
     }
     return true
   }
+  // Moss beside a log climbs onto it, and lies along its back in a thin pad.
+  function padBole(x: number, z: number, scale: number, boles: Bole[]) {
+    for (const { x: mx, z: mz, dx, dz, y, rise, girth } of boles) {
+      const half = Math.hypot(dx, dz), t = ((x - mx) * dx + (z - mz) * dz) / (half * half)
+      const aside = Math.abs((x - mx) * dz - (z - mz) * dx) / half
+      if (aside > .42 || Math.abs(t) > .86) continue
+      const r = girth * (.0262 - .00625 * (t + 1))
+      obj.position.set(mx + t * dx, y + t * rise + .8 * r, mz + t * dz)
+      obj.rotation.set(0, Math.atan2(-dz, dx), Math.atan2(rise, half))
+      obj.scale.set((2.2 + 4.5 * scale) * r, .6 * r, 1.75 * r)
+      return true
+    }
+    return false
+  }
   const bed = plantBed(surface)
   const slope = (x: number, z: number) => Math.hypot(surface(x + 8, z) - surface(x, z + 8), surface(x + 8, z + 8) - surface(x, z)) / 11.3
   // The moss of the fine grid grows about the logs of the coarse one, here and next door.
-  const fallenLogs = new Map<string, Limb | undefined>()
+  const fallenLogs = new Map<string, Bole | undefined>()
   function limbAt(u: number, v: number) {
     const key = u + ' ' + v
     if (!fallenLogs.has(key)) {
@@ -128,14 +145,14 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
   }
   function lay(u: number, v: number, inner: boolean, count = inner ? density.inner : density.outer): CoverPlot {
       const scratchIdx = new Uint8Array(count), scratchMat = new Float32Array(count * 16)
-      const limbs: Limb[] = []
+      const limbs: Bole[] = []
       if (inner) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
         const limb = limbAt(u + i, v + j)
         if (limb) limbs.push(limb)
       }
       bed.begin(u * 8, v * 8)
       let n = 0
-      let limb: Limb | undefined
+      let limb: Bole | undefined
       const relief = inner && localRelief(u * 8, v * 8, surface)
       // Half a plot diagonal + half the longest log + the moss fringe.
       const nearby = inner && limbs.filter((l) => (l.x - u * 8 - 4) ** 2 + (l.z - v * 8 - 4) ** 2 < 11 ** 2)
@@ -171,7 +188,7 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
         const pond = habitat ? pool(x, z, y, slope(u * 8, v * 8), habitat) : 0
         if (pond > .4) continue
         obj.rotation.set(0, angle, 0)
-        let meshIdx: number
+        let meshIdx: number, onBole: boolean | undefined = false
         if (!inner && i === 0 && (habitat?.canopy ?? canopy(x, z)) > 0.43 && angle < 2.7) {
           meshIdx = iLogs
           const length = 2.85 + scale ** 1.55 * 4.35
@@ -184,7 +201,8 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
           })) continue
           const candidate = { x, z, dx, dz }
           if (!seatLog(obj, candidate, length, roll)) continue
-          limb = candidate
+          obj.updateMatrix()
+          limb = { ...candidate, y: obj.position.y, rise: .5 * obj.matrix.elements[1], girth: obj.scale.y }
         } else if (!inner && i < 6 && (habitat
           ? roll < habitat.alder + habitat.willow
           : shore < 88 && y < 145 && heath + roll * 0.27 > 0.63)) {
@@ -209,7 +227,7 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
           const flower = group === plant.fireweed
           const bush = group === plant.dwarf || group === plant.berry
           const h = cushion
-            ? 0.105 + scale * 0.15
+            ? 0.065 + scale * 0.085
             : flower
               ? 0.58 + scale * 0.66
               : inner
@@ -222,9 +240,10 @@ export function coverPlots(surface: Surface, prints: Float32Array[]) {
               : h * (flower ? 0.88 : bush ? 1.36 : inner ? 2.3 : 1.7)
           obj.position.set(x, y, z)
           obj.scale.set(width, h, width)
+          onBole = group === plant.moss && nearby && padBole(x, z, scale, nearby)
         }
         obj.updateMatrix()
-        if (meshIdx < iLogs) bed.seat(obj.matrix, cushionSlot(inner, roll) ? 0.02 : 0.045)
+        if (meshIdx < iLogs && !onBole) bed.seat(obj.matrix, cushionSlot(inner, roll) ? 0.02 : 0.045)
         scratchMat.set(obj.matrix.elements, n * 16)
         // Only shoreline or near-supply plots need vertex checks. Use the packed basis
         // as well as the packed root for rotated sprays and fallen limbs.

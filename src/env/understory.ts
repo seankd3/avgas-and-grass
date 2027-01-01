@@ -103,7 +103,8 @@ export function understory(branches: T.Texture, shadows: T.Texture, relief: PbrT
           float filtered = smoothstep(1.,6.,max(footprint.x,footprint.y));
           diffuseColor.rgb *= spray.rgb / mix(1.,max(.38,spray.a),filtered);
           float edge = abs(fract(vMapUv.x*4.)-.5);
-          float root = smoothstep(.018,.105,vMapUv.y + (spray.g-.1)*.28);
+          // Grass thins out at its foot. The stems of a bush go into the ground whole.
+          float root = vMapUv.x>.5 ? 1. : smoothstep(.018,.105,vMapUv.y + (spray.g-.1)*.28);
           float tip = 1.-smoothstep(.446,.488,vMapUv.y);
           diffuseColor.a *= smoothstep(.06,.69,spray.a)*mix(.15,1.,root)
             *tip*(1.-smoothstep(.36,.452,edge));

@@ -290,7 +290,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           snowOn=smoothstep(.02,.3,lying)*smoothstep(0.,.2,up-1.12+.62*lying+1.5*(snowLump-.5));
         }
         if(onSprig.z>.5) {
-          float along=onSprig.x, side=abs(onSprig.y), shape, cover=1.;
+          float along=onSprig.x, side=abs(onSprig.y), shape;
           vec2 fine=fwidth(onSprig.xy);
           float metres=(length(dFdx(vViewPosition))+length(dFdy(vViewPosition)))/max(1.e-6,length(dFdx(onSprig.xy))+length(dFdy(onSprig.xy)));
           if(onSprig.z<1.5) {
@@ -315,9 +315,8 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             float mid=(lot+.5)/onLeaves, spread=1.05-.85*mid*mid-.35*fract(own*41.7);
             shape=max(own<.08 || (deep+.5)/ranks>spread ? -1. : 1.-dot(leaf,leaf),along<.9 ? min(1.,(.035-side)*12.) : -1.);
             leafInside=clamp(shape,0.,1.);
-            // Too small to tell apart, leaves are only a thinner cover.
-            float oval=(1.02-.8*along*along-side)*2.;
-            cover=mix(1.,.75,smoothstep(.35,.9,blur));
+            // Too small to tell apart, leaves run together, over no more than they cover.
+            float oval=(.80-.68*along*along-side)*2.;
             shape=mix(shape,oval,smoothstep(.35,.9,blur));
             // A pale rib with veins off it, each leaf folded a little and held its own way, and no two the same.
             float near=1.-smoothstep(.15,.6,blur), veins=1.-smoothstep(.03,.1,blur), vein=fract(2.6*leaf.y-2.2*abs(leaf.x))-.5;
@@ -335,8 +334,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             leafInside=clamp(4.*frond.x,0.,1.);
             leafHeight=.012*metres*frond.y;
             diffuseColor.rgb*=frond.z;
-            cover=frond.w;
-            shape=clamp(frond.x/max(24.*fine.x+4.*fine.y,.0001)+.5,0.,1.);
+            shape=clamp(frond.x/max(frond.w*fine.x+4.*fine.y,.0001)+.5,0.,1.);
           } else if(onSprig.z<3.5 || onSprig.z>5.5) {
             // A leaf seen aslant is narrow one way only, so go by the area of a pixel on it.
             vec2 px=dFdx(onSprig.xy), py=dFdy(onSprig.xy);
@@ -354,7 +352,6 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
               blur=smoothstep(.2,.5,pixel);
               leaf.x=mix(leaf.x,palmSpot(onSprig.xy),blur);
             }
-            cover=mix(1.,.8,blur);
             leafInside=clamp(9.*leaf.x,0.,1.);
             float near=1.-smoothstep(.02,.07,pixel);
             leafHeight=near*.055*metres*leaf.y;
@@ -378,7 +375,7 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
           }
           // The edges stay green.
           snowOn*=smoothstep(-.1,.3,leafInside+1.2*(snowLump-.5));
-          diffuseColor.a*=mix(cover,1.,snowOn)*shape;
+          diffuseColor.a*=shape;
           if(diffuseColor.a<.05) discard;
         }
       `)

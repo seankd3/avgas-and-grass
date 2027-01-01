@@ -1094,7 +1094,7 @@ export function terrain(
       `,
         )
   }
-  const tiles = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record)
+  const tiles = stream(scene, material, waterPool, understory(branches, shadows, pbr.normal), ridges.record, stands)
   const rocks = rockField(scene, pbr, fields && { ...fields, snowlineShiftM: { get value() { return season().snowlineShiftM } } }), strewn = shoreField(scene, pbr)
   const fronts = calving(scene, pbr)
   material.addEventListener('dispose', fronts.dispose)

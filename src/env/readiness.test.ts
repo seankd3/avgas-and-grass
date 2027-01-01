@@ -4,6 +4,8 @@ import { plotSize, streamStands } from './stands'
 import { crownArrival, StandCover } from './flora/standCover'
 import { plant } from './plant'
 import { smooth } from '../land'
+import * as survey from '../worldsim'
+import { landMoved } from '../roam'
 import { shadeField } from './shade'
 import { sceneReadiness } from './readiness'
 import { viewOrder } from './viewOrder'
@@ -49,6 +51,40 @@ it('allows analytic scenes to settle without claiming a loaded survey', () => {
   expect(scene.ready()).toMatchObject({ settled: true, surveyLoaded: false })
   scene.rendered(false, 1, 0, true)
   expect(scene.ready().settled).toBe(false)
+})
+
+it('spends the first jobs on woods across a clearing and reuses the survey through a turn', () => {
+  const asked: [number, number][] = []
+  vi.stubGlobal('Worker', class {
+    postMessage({ i, j }: { i?: number; j?: number }) {
+      if (i !== undefined && j !== undefined) asked.push([i, j])
+    }
+    terminate() {}
+  })
+  const density = vi.spyOn(survey, 'canopyAt').mockImplementation((_, z) => z >= plotSize ? 1 : 0)
+  const cards = new T.PlaneGeometry(), material = new T.MeshBasicMaterial()
+  try {
+    const stands = streamStands(new T.Scene(), [], cards, material, [])
+    const eye = new T.Vector3(plotSize / 2, 100, plotSize / 2)
+    const view = new T.Vector3(0, 0, -1)
+    stands.update(eye, view)
+    expect(asked).toContainEqual([0, 2])
+    expect(asked).not.toContainEqual([0, -2])
+    expect(stands.stems(0, -1)).toBeDefined()
+    expect(density).toHaveBeenCalled()
+    density.mockClear()
+    stands.update(eye, view.negate())
+    expect(density).not.toHaveBeenCalled()
+    for (const moved of landMoved) moved()
+    stands.update(eye, view)
+    expect(density).toHaveBeenCalled()
+    expect(asked.length).toBe(8)
+  } finally {
+    cards.dispose()
+    material.dispose()
+    density.mockRestore()
+    vi.unstubAllGlobals()
+  }
 })
 
 it('waits for undispatched plots, worker replies, attachment and the final shadow upload', () => {

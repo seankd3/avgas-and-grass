@@ -18,6 +18,7 @@ import {
 } from '../treeline'
 import { groveAtlas, groveSpan } from './groves'
 import { canopyLift } from './distantMix'
+import { StandCover } from './standCover'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -122,9 +123,9 @@ it('keeps stable, bounded quadrants clear of water, strips and barren land', () 
   }
 })
 
-function program() {
+function program(stands?: StandCover) {
   const scene = new T.Scene()
-  const material = treelineMaterial()
+  const material = treelineMaterial(stands)
   const points = new T.Points(new T.BufferGeometry(), material)
   weather(scene, new T.Texture()).system.update(new T.PerspectiveCamera())
   scene.add(points)
@@ -133,6 +134,33 @@ function program() {
   points.geometry.dispose()
   return { material, shader }
 }
+
+it('keeps groves over undelivered forest and hands them back without changing the near or far limits', () => {
+  const stands = new StandCover()
+  const { material, shader } = program(stands)
+  material.dispose()
+  expect(shader.uniforms.plotGap.value).toBe(stands.gaps)
+  expect(shader.uniforms.plotOrigin.value).toBe(stands.origin)
+  // Execute the production fade with a controlled share of individual trees.
+  const visibility = shader.vertexShader.match(/float reach=min\([^]*?(?=if\(visibility<)/)![0]
+  const seen = new Function('smoothstep', 'd', 'height', 'arrived', 'active', `
+    const {min,max}=Math, tree={x:1,y:height}, plotOrigin={z:active}, position={xz:[0,0]}
+    const arrivingCrown=()=>arrived, fract=x=>x-Math.floor(x), mix=(a,b,t)=>a+(b-a)*t
+    let visibility
+    ${visibility.replaceAll('float ', 'let ')}
+    return visibility
+  `).bind(null, land.smooth)
+  for (const h of [8, 16, 25]) {
+    for (const d of [200, 420, 650, 1100, 1600, 2000, 4200, 5000]) {
+      const settled = seen(d, h, 1, 0)
+      expect(seen(d, h, 1, 1)).toBe(settled)
+      const waiting = seen(d, h, 0, 1)
+      if (d <= 300 || d >= 2000) expect(waiting).toBe(settled)
+      if (d >= 650 && d < 2000) expect(waiting).toBeCloseTo(1)
+      expect(seen(d, h, .5, 1)).toBeCloseTo((settled + waiting) / 2)
+    }
+  }
+})
 
 it('keeps capped and full-sized stands embedded through the raised-canopy handover', () => {
   const { material, shader } = program()

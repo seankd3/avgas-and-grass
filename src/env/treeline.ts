@@ -3,6 +3,7 @@ import { altitude, bank, random } from '../land'
 import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { crownSampling } from './crowns'
 import { canopyLift, distantCrown, groveGround, groveSite } from './flora/distantMix'
+import { crownArrival, StandCover } from './flora/standCover'
 import { groveAtlas, groveSpan, krummholz } from './flora/groves'
 import { exteriorTile } from './perimeter'
 import { crownRange } from './plant'
@@ -47,7 +48,7 @@ export function bindGroveViewport(points: T.Points, material: T.PointsMaterial) 
   }
 }
 
-export function treelineMaterial() {
+export function treelineMaterial(stands = new StandCover()) {
   const { map, relief } = groveAtlas()
   const groveViewport = { value: new T.Vector2(540, 42) }
   const material = new T.PointsMaterial({ alphaToCoverage: true })
@@ -59,6 +60,7 @@ export function treelineMaterial() {
   }
   material.addEventListener('dispose', release)
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, stands.uniforms)
     shader.uniforms.groveColor = { value: map }
     shader.uniforms.groveRelief = { value: relief }
     shader.uniforms.groveViewport = groveViewport
@@ -68,7 +70,7 @@ export function treelineMaterial() {
       varying vec3 lit, upperLight;
     `
     shader.vertexShader =
-      vars + canopyLift + groveGround + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
+      vars + canopyLift + groveGround + crownArrival + 'attribute vec2 tree; uniform vec3 wxSun; uniform vec2 groveViewport;\n' +
       shader.vertexShader
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
@@ -77,6 +79,13 @@ export function treelineMaterial() {
           // its groves come in just before they do.
           float reach=min(${crownRange}.,280.+88.*tree.y);
           visibility=smoothstep(max(650.,.62*reach),max(950.,.9*reach),d)*(1.-smoothstep(3700.,${groveFar}.,d));
+          // Keep a wooded skyline when the pilot turns towards a stand
+          // still being planted. Its own plot releases each grove as the
+          // individual crowns come in. Never put clumps in the foreground.
+          if(plotOrigin.z>0. && d>300. && d<.9*${crownRange}.) {
+            float pending=1.-arrivingCrown(position.xz,fract(tree.x*31.7),d);
+            visibility=mix(visibility,1.,pending*smoothstep(300.,650.,d));
+          }
           if(visibility<.03) {
             gl_Position=vec4(2.,2.,2.,1.);
             return;

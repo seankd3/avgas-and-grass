@@ -1,7 +1,7 @@
 import { brokenStems } from '../trees/broken'
 import * as T from 'three'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
-import { landAt, region, workerName } from '../worldsim'
+import { canopyAt, landAt, region, workerName } from '../worldsim'
 import { discharge, enlist, landMoved } from '../roam'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
@@ -387,10 +387,10 @@ export function streamStands(
     return false
   }
   const arrival = (x: number, z: number) => plots.get(key(x, z))?.arrived
-  const offsets: { a: number; b: number; d: number }[] = []
+  const offsets: { a: number; b: number; d: number; cost: number }[] = []
   const ring = crownRing, keep = (ring + 1) ** 2
   for (let a = -ring; a <= ring; a++)
-    for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b })
+    for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b, cost: 1 })
   offsets.sort((a, b) => a.d - b.d)
   const heading = new T.Vector2()
   function prioritize(p: T.Vector3, i: number, j: number, view?: T.Vector3) {
@@ -401,9 +401,23 @@ export function streamStands(
     heading.set(x, z)
     const remaining = offsets.splice(Math.max(9, next))
     for (const off of remaining) {
-      const dx = (i + off.a + 0.5) * size - p.x, dz = (j + off.b + 0.5) * size - p.z
+      const u = i + off.a, v = j + off.b
+      if (plots.has(key(u, v))) {
+        off.d = 0
+        continue
+      }
+      const cx = (u + .5) * size, cz = (v + .5) * size
+      if (!next) {
+        // Sample the four quarters once per plot crossing or new survey.
+        // An open valley can wait up to twice as far as a forested slope.
+        // Even empty plots must still arrive for shade and collision queries.
+        const r = size / 4
+        off.cost = 2 - .25 * (canopyAt(cx - r, cz - r) + canopyAt(cx + r, cz - r) +
+          canopyAt(cx - r, cz + r) + canopyAt(cx + r, cz + r))
+      }
+      const dx = cx - p.x, dz = cz - p.z
       const d = Math.hypot(Math.max(0, Math.abs(dx) - size / 2), Math.max(0, Math.abs(dz) - size / 2))
-      off.d = viewOrder(d, dx, dz, view, 2 * size)
+      off.d = off.cost * viewOrder(d, dx, dz, view, 2 * size, 2)
     }
     remaining.sort((a, b) => a.d - b.d)
     offsets.push(...remaining)

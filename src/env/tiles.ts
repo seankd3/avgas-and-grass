@@ -10,6 +10,7 @@ import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { ridgesOf } from './ridges'
 import { viewOrder } from './viewOrder'
+import type { StandCover } from './flora/standCover'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { seat } from './close/seat'
@@ -154,6 +155,7 @@ export function stream(
   waterPool: WaterPool,
   brushMaterial: T.Material,
   recordRoot: (geometry: T.BufferGeometry) => void,
+  stands?: StandCover,
 ) {
   const terrainBuckets = new Map<number, TerrainBucket>()
   const dirtyTerrainBuckets = new Set<number>()
@@ -246,7 +248,7 @@ export function stream(
     // A point stands for a whole grove, raised onto the canopy.
     { up: 48, down: 8, out: 40 },
   )
-  const treelineMat = treelineMaterial()
+  const treelineMat = treelineMaterial(stands)
   const treelinePoints = new T.Points(treelinePool.geometry, treelineMat)
   treelinePoints.renderOrder = 2
   treelinePoints.layers.enable(reflectLayer)

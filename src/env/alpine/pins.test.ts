@@ -76,3 +76,34 @@ it('moves only edges, and hangs the skirt from where they went', () => {
   }
   edgeNodes.forEach((node, k) => expect(out.position[3 * (row * row + k) + 1]).toBeCloseTo(out.position[3 * node + 1] - 5, 5))
 })
+
+it('covers a new walking position before the terrain worker answers', () => {
+  let requests = 0
+  vi.stubGlobal('Worker', class {
+    postMessage(m: { id?: number }) { if (m.id !== undefined) requests++ }
+    terminate() {}
+  })
+  const scene = new T.Scene()
+  const water = { add: () => null, addFromTerrain: () => null, setVisible() {}, remove() {}, flush() {} }
+  const material = new T.MeshBasicMaterial(), brush = new T.MeshBasicMaterial()
+  const update = stream(scene, material, water as never, brush, () => {})
+  try {
+    update(new T.Vector3(0, 600, 0))
+    const x = -160, z = -2600
+    update(new T.Vector3(x, altitude(x, z) + 1.65, z))
+    const tiles = drawn(scene)
+    // The eye is right on a tile seam. Check the ground on both sides.
+    for (const dx of [-1, 1]) {
+      const tile = tiles.find(t => x + dx > t.x && x + dx < t.x + t.size && z >= t.z && z < t.z + t.size)
+      expect(tile).toBeDefined()
+      console.log('First walking frame, terrain spacing (m)', tile!.size / cells)
+      expect(tile!.size / cells).toBeLessThanOrEqual(2)
+    }
+    expect(requests).toBeGreaterThan(0)
+    expect(update.pendingTiles()).toBeGreaterThan(0)
+  } finally {
+    material.dispose()
+    brush.dispose()
+    vi.unstubAllGlobals()
+  }
+}, 120000)

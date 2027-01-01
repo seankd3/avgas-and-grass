@@ -578,7 +578,7 @@ export function stream(
       for (const name of ['biome', 'grove', 'lie'] as const) land.pool.writeAttr(land.handle, name, worn[name])
     }
   }
-  function build(t: Tile, result?: FinishedTile, visible = true) {
+  function build(t: Tile, result?: FinishedTile, visible = true, deferCrowns = false) {
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
@@ -629,7 +629,7 @@ export function stream(
     if (t.size === 2048 && !exteriorTile(t.x, t.z, t.size)) {
       const d = distance(t, last)
       if (result?.crowns) attachCrowns(t, result.crowns, d < groveVisibleRange)
-      else if (!result && d < grovePrefetchRange) attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
+      else if (!result && !deferCrowns && d < grovePrefetchRange) attachCrowns(t, tileGroves(t.x, t.z), d < groveVisibleRange)
     }
     if (result) {
       if (result.water) {
@@ -795,12 +795,18 @@ export function stream(
     if (cut !== trenches.version) tread()
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
+    const jumped = !initial && last.distanceToSquared(p) > 48 ** 2
     last.copy(p)
     // In flight a few pieces are owed at a time. After a jump the whole land is, and until it comes far
     // ranges stand as flat facets, so take in more of what the worker has ready.
     const budget = performance.now() + (worker ? (pendingTiles > 120 ? 3 : 0.8) : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     low = closeUp(0, height)
+    // After a large move a coarse triangle can put a walking observer
+    // underground. Cover both sides of a seam before the first draw.
+    // Normal walking and low flight keep their asynchronous frame budget.
+    const arrival = jumped && height < 12
+    const footing = 8
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
@@ -882,6 +888,17 @@ export function stream(
         size,
         parent: t,
       }))
+      if (arrival && d <= footing && t.size > 32) {
+        // Switch all four siblings together down to 2 m spacing. Leave
+        // crowns, brush and the finer surface to their usual queues.
+        for (const child of t.children) {
+          if (child.built) continue
+          const result = results.get(child)
+          jobs?.drop(child)
+          results.delete(child)
+          build(child, result, false, true)
+        }
+      }
       const ready = t.children.every((c) => c.built)
       setTileVisible(t, !ready)
       if (!ready) {
@@ -939,8 +956,8 @@ export function stream(
       // time on the horizon. After a jump the whole land does, so lay it quickly, the nearest first.
       bare.sort((a, b) => a.d - b.d)
       const laid = performance.now() + (bare.length > 40 ? 6 : 0)
-      bare.forEach(({ id, t }, k) => {
-        if (!initial && k && performance.now() > Math.max(budget, laid)) pendingTiles++
+      bare.forEach(({ id, t, d }, k) => {
+        if (!initial && k && !(arrival && d <= footing) && performance.now() > Math.max(budget, laid)) pendingTiles++
         else plantRoot(id, t)
       })
       roots.forEach((t) => visit(t))

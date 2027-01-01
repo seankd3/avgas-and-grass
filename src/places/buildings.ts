@@ -174,6 +174,19 @@ function eaves(
 }
 
 const surround = 0.065
+/** The green and blue of a pane with a lamp behind it, and of one without. Its red picks the curtains. */
+export const litPane = 0xc4ce, darkPane = 0xc420
+/** Nobody is home behind one window in four. The others light the yard before them. */
+export function roomLight(shell: Yard, near: Yard, x: number, y: number, z: number, width: number, height: number, side: number) {
+  if (width <= 2 && random(Math.imul(Math.round(x * 91 + z * 37), 2654435761))() < 0.24) return false
+  if (y < 3.2) {
+    const aim: [number, number, number] = side ? [0, 0, side] : [1, 0, 0], at = [x + 0.14 * aim[0], y, z + 0.14 * aim[2]] as const, power = 0.7 * width * height
+    for (const batch of [shell, near]) batch.lamp(...at, power, aim)
+    near.pool(...at, power, aim)
+  }
+  return true
+}
+
 export function windowFrame(
   shell: Yard,
   yard: Yard,
@@ -203,14 +216,8 @@ export function windowFrame(
   pane(black, 0.03, 0, 0, width + 0.21, height + 0.22, 0.09)
   pane(trim, surround, 0, 0, width + 0.15, height + 0.14, 0.08, f.frame)
   const tint = Math.round(180 + 62 * Math.sin(3.73 * x + 1.63 * z))
-  // Nobody is home behind one window in four. The others light the yard before them.
-  const bay = yard.s.type === 'base', lit = !bay && (width > 2 || random(Math.imul(Math.round(x * 91 + z * 37), 2654435761))() > 0.24)
-  if (lit && y < 3.2) {
-    const aim: [number, number, number] = side ? [0, 0, side] : [1, 0, 0], at = [x + 0.14 * aim[0], y, z + 0.14 * aim[2]] as const, power = 0.7 * width * height
-    for (const batch of [shell, yard]) batch.lamp(...at, power, aim)
-    yard.pool(...at, power, aim)
-  }
-  pane((tint << 16) | (bay || lit ? 0xc4ce : 0xc420), 0.109, 0, 0, width, height, 0.025, bay ? f.bayGlass : f.curtain)
+  const bay = yard.s.type === 'base', lit = !bay && roomLight(shell, yard, x, y, z, width, height, side)
+  pane((tint << 16) | (bay || lit ? litPane : darkPane), 0.109, 0, 0, width, height, 0.025, bay ? f.bayGlass : f.curtain)
   // Projecting stops, putty line and flashing catch the sky at grazing angles.
   for (const k of sides) {
     pane(0x534a3b, 0.124, k * (width / 2 - 0.008), 0, 0.018, height, 0.011)
@@ -723,7 +730,7 @@ export function hangar(shell: Yard, near: Yard) {
   }
   sign(near, f.warning, front + 0.158, 2.38, z + 4.02, 0.93, 0.169)
   // After dark the open door throws its light out across the gravel.
-  shell.pool(front + 0.3, 2.6, z, 11, [1, 0, 0])
+  shell.pool(front + 0.3, 3.2, z, 18, [1, 0, 0])
   shell.box(iron, front, 6.4, z, 0.4, 0.22, 23.46)
   near.box(0x8b8172, front + 0.238, 6.222, z, 0.154, 0.058, 23.49, f.rust)
   near.box(0x9fa19a, front + 0.221, 6.554, z, 0.397, 0.064, 23.56, f.paint).rotation.z = -0.125

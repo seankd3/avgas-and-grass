@@ -24,12 +24,13 @@ type Packed = { boxes?: Pieces['boxes']; merged?: Bare; panes?: Bare }
 export type Cluster = { x: number; z: number; radius: number; pieces: Packed }
 export type Raised = { id: number; shell: Packed; marks?: Bare; pools?: Bare; clusters: Cluster[]; loose: Solid[]; smoke: Flue[]; buffers: ArrayBuffer[] }
 
-export const patchCell = 2.5
+/** Lots lie on even ground. A harbour steps down to its beach, and what is laid on it must follow. */
+const patchCell = 2.5, beachCell = 1
 const spot = (...at: number[]) => at.map(n => Math.round(n * 20)).join()
-export function patchOf({ center, radius }: Street): Patch {
-  const side = Math.ceil(2 * (radius + 12) / patchCell) + 1
-  const reach = (side - 1) * patchCell / 2
-  return { x: center.x - reach, z: center.z - reach, cell: patchCell, side, heights: new Float32Array(side * side) }
+export function patchOf({ center, radius, harbor }: Street & { harbor?: Harbor }): Patch {
+  const cell = harbor ? beachCell : patchCell, side = Math.ceil(2 * (radius + 12) / cell) + 1
+  const reach = (side - 1) * cell / 2
+  return { x: center.x - reach, z: center.z - reach, cell, side, heights: new Float32Array(side * side) }
 }
 export function landOn({ x, z, cell, side, heights }: Patch): Land {
   return {

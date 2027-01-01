@@ -143,3 +143,17 @@ it('keeps the nearest solid things for puddles to show, counted from the eye', (
   expect(standing.value[0].toArray().slice(2)).toEqual([2, 1])
   expect(Math.atan2(standing.value[1].w, standing.value[1].z)).toBeCloseTo(0.3)
 })
+
+it('draws pools of light that overlap once, each piece with every lamp that reaches it', () => {
+  const pieces = (...at: number[]) => {
+    const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, [])
+    for (const x of at) yard.pool(x, 2, 0)
+    return yard.marks().pools!.attributes
+  }
+  const alone = pieces(0), two = pieces(0, 3), apart = pieces(0, 40)
+  expect([...alone.aim1.array].every(n => n === 0)).toBe(true)
+  expect([...apart.aim1.array].every(n => n === 0)).toBe(true)
+  // Whoever's piece it is, it knows both lamps.
+  for (let i = 0; i < two.position.count; i++) if (Math.hypot(two.position.getX(i) - 1.5, two.position.getZ(i)) < 2)
+    expect([two.lamp0.getX(i), two.lamp1.getX(i)].sort(), `${two.position.getX(i)}`).toEqual([0, 3])
+})

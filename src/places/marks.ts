@@ -4,23 +4,37 @@ import { groundRelief } from '../env/tundra'
 import { surfaces } from '../render/post/surface'
 import { mudLib } from '../weather/groundResponse'
 import { mirrorLib, standing, standingLib } from './mirror'
+import { shared } from './yard'
 
 /** The colour of a bare bulb of power 1. */
-export const bulb = 'vec3(1.2,.73,.35)'
+export const bulb = 'vec3(1.05,.79,.52)'
+
+const each = (line: (i: number) => string) => Array.from({ length: shared }, (_, i) => line(i)).join('\n')
 
 /** Everything a yard lays on the ground is drawn with these: what lies there, and what lamps light after dark. */
 export type Marks = { ground: T.Material; pools: T.Material }
 
-// Marks ride the ground worked out nearby, and come toward the eye along its own line of sight, since
-// far ground is drawn coarser than they were laid on: a hand's width close by and a few metres at 2 km.
+// Marks ride the ground worked out nearby, and come toward the eye along its own line of sight. On a
+// floor that is a hand's width. The ground is drawn in other triangles than they were laid on, so
+// there they come as far as if they lay 5 cm higher, and a few metres more at 2 km, where it is coarse.
 const ride = /* glsl */ `
-  float away=length(mvPosition.xyz);
-  gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.04,.12/max(away,.01)+min(.003,away*.000001))),1.);`
+  float away=length(mvPosition.xyz), above=dot(viewMatrix[1].xyz,-mvPosition.xyz);
+  float nearer=onLand>.5 ? .05/max(above,.5) : .12/max(away,.01);
+  gl_Position=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.06,nearer+min(.003,away*.000001))),1.);`
 const seated = /* glsl */ `
   if(onLand>.5){
     vec3 foot=(modelMatrix*vec4(transformed,1.)).xyz;
     transformed.y+=closeLift(foot.xz,distance(cameraPosition,foot));
   }`
+
+// Water stands where the ground is low, in the same places under every mark. Its level falls as the
+// soil dries. Metres or so of depth, below 0 on dry ground.
+const water = /* glsl */ `
+  float depthAt(vec2 p, float rained){
+    vec2 bent=p+1.5*(vec2(mudSwell(p*.47),mudSwell(p*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
+    return .5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)-mix(.75,.56,smoothstep(0.,.7,rained));
+  }
+`
 
 /** The one material of all marks on the ground. */
 export function groundMarks(field: T.Texture) {
@@ -45,7 +59,7 @@ export function groundMarks(field: T.Texture) {
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n dirtUV=position.xz; spillUV=uv-.5;\n${seated}`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${ride}`)
     shader.fragmentShader =
-      'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform highp sampler2DArray bed;\n' + mudLib + standingLib + mirrorLib +
+      'varying vec2 dirtUV, spillUV; uniform sampler2D wear; uniform highp sampler2DArray bed;\n' + mudLib + standingLib + mirrorLib + water +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `
@@ -55,6 +69,11 @@ export function groundMarks(field: T.Texture) {
     vec2 lean=vec2(0.);
     vec2 dirtDx=dFdx(dirtUV), dirtDy=dFdy(dirtUV);
     float foot=max(length(dirtDx),length(dirtDy));
+    float rained=0., frozen=0.;
+    #ifdef WX_CLOUD_LIGHT
+      rained=max(wxHaze.z,.85*wxLying.y);
+      frozen=step(1e-4,wxLain.w);
+    #endif
     if(diffuseColor.b>.4){
       // It holds on the crowns of the stones and has washed out from between them.
       vec4 broad=texture2D(wear,dirtUV*.31), close=texture2D(wear,vec2(.8*dirtUV.x-.6*dirtUV.y,.6*dirtUV.x+.8*dirtUV.y)*1.9);
@@ -63,10 +82,7 @@ export function groundMarks(field: T.Texture) {
       float laid=diffuseColor.a;
       diffuseColor.a=smoothstep(.36,.66,held+(laid-.74)*.62)*min(1.,laid*1.5)*.86;
       diffuseColor.rgb*=.72+.34*close.b+.3*(stone.a-.5);
-      #ifdef WX_CLOUD_LIGHT
-        diffuseColor.rgb*=1.-.35*max(wxHaze.z,.85*wxLying.y);
-        diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
-      #endif
+      diffuseColor.rgb*=1.-.35*rained;
     }else if(spillUV.y < -1.){
       // Broken, offset tread blocks fade to their mean under minification.
       vec2 dirt=texture2D(wear,dirtUV*.38).rb;
@@ -75,6 +91,8 @@ export function groundMarks(field: T.Texture) {
       float print=cos(phase*6.283185)*(1.-smoothstep(.1,.56,fwidth(phase)));
       float cut=smoothstep(.14,.86,dirt.x+.54*dirt.y-.23);
       diffuseColor.a*=cut*(1.+.27*print)*(1.-smoothstep(.24,.49,flank));
+      // No track shows on water.
+      if(diffuseColor.a>.01) diffuseColor.a*=1.-smoothstep(-.02,.01,depthAt(dirtUV,rained));
     }else if(diffuseColor.r>0.){
       // Crushed stone in packed fines, the same as a runway's. Its edge is wherever stones still lie
       // close: each one stands whole, and they thin out into the grass over a few metres.
@@ -89,7 +107,9 @@ export function groundMarks(field: T.Texture) {
         if(foot<.04) small=mix(small,textureGrad(bed,vec3(vec2(dirtUV.x*.83-dirtUV.y*.56,dirtUV.x*.56+dirtUV.y*.83)*1.27,1.),dirtDx*1.27,dirtDy*1.27),1.-smoothstep(.015,.04,foot));
       }
       float patchy=.45*(dirt.r-.5)+.3*(dirt.a-.5)+.3*(fleck.r-.5);
-      diffuseColor.a=smoothstep(.36-.1*(1.-seen),.52+.1*(1.-seen),worn+patchy*(1.3-.7*worn)+seen*1.1*(diffuseColor.r<.1 ? .5-grit.b : grit.b-.5)*(1.-.6*worn))*smoothstep(0.,.12,worn);
+      // Mud has no edge of its own. It thins to a film over the stones it does not bury.
+      float mud=1.-smoothstep(.1,.125,diffuseColor.r), blur=max(1.-seen,1.6*mud);
+      diffuseColor.a=smoothstep(.36-.1*blur,.52+.1*blur,worn+patchy*(1.3-.7*worn)+seen*mix(1.1*(grit.b-.5),.8*(.5-grit.b),mud)*(1.-.6*worn))*smoothstep(0.,.12,worn);
       vec3 tone=diffuseColor.rgb*(1.+.42*(dirt.r-.5)+.3*(fleck.a-.5)+.22*(fleck.b-.5));
       // Wheels and boots press the stones into the fines, so they stand proud only here and there.
       float loose=smoothstep(.38,.66,.5+.9*(dirt.b-.5)*.5+.7*(fleck.r-.5)+.6*(dirt.r-.5)+.35*(.75-worn));
@@ -98,21 +118,14 @@ export function groundMarks(field: T.Texture) {
       tone*=1.+vec3(.22,.07,-.12)*(grit.a-.5)*(.4+.6*loose);
       lean=(grit.rg-.5)*mix(.5,1.3,loose)+vec2(.83*(small.r-.5)+.56*(small.g-.5),.83*(small.g-.5)-.56*(small.r-.5))*.8;
 
-      // Water stands where the ground is low. Its level falls as the soil dries, and leaves a dark rim.
-      float rained=0., frozen=0.;
-      #ifdef WX_CLOUD_LIGHT
-        rained=max(wxHaze.z,.85*wxLying.y);
-        frozen=step(1e-4,wxLain.w);
-      #endif
-      float depth=-1.;
-      // Marks that overlap are damp in the same places. Only thin ones, as under a roof, hold no water.
-      if(diffuseColor.a>0.){
-        vec2 bent=dirtUV+1.5*(vec2(mudSwell(dirtUV*.47),mudSwell(dirtUV*.47+17.))-.5), turned=vec2(.77*bent.x-.64*bent.y,.64*bent.x+.77*bent.y);
-        float low=.5*mudSwell(bent*.21)+.3*mudSwell(turned*.37+3.1)+.2*mudSwell(bent.yx*.83+5.3)+.02*(fleck.r-.5);
-        depth=low-mix(.75,.56,smoothstep(0.,.7,rained));
-      }
+      float depth=diffuseColor.a>0. ? depthAt(dirtUV,rained)+.02*(fleck.r-.5) : -1.;
+      // It leaves a dark rim.
       float damp=smoothstep(-.15,-.015,depth+.05*(grit.b-.5));
-      float puddle=smoothstep(-.004-.1*min(foot,.4),.006+.1*min(foot,.4),depth+.035*(.5-grit.b)*seen)*smoothstep(.5,.56,worn);
+      // Boots and wheels have pressed the hollows. Little worn ground, as under a roof, holds no water,
+      // and there a mark gives way to whatever lies under it, so that no mark cuts the water of another.
+      float soft=.006+.1*min(foot,.4), lie=depth+.035*(.5-grit.b)*seen;
+      float puddle=smoothstep(-soft,soft,lie-.34*(1.-smoothstep(.3,.84,worn)));
+      diffuseColor.a*=1.-smoothstep(-soft,soft,lie);
       tone*=mix(1.,mix(.68,.5,smoothstep(0.,.5,rained)),damp);
       lean*=1.-.45*damp;
       if(puddle>0.){
@@ -146,13 +159,14 @@ export function groundMarks(field: T.Texture) {
         #endif
         tone*=1.-mirror;
         shine=above*mirror;
-        diffuseColor.a=mix(diffuseColor.a,1.,puddle*step(.4,worn));
+        diffuseColor.a=mix(diffuseColor.a,1.,puddle);
       }
       diffuseColor.rgb=tone;
     }
     #ifdef WX_CLOUD_LIGHT
-      // Snow buries marks as it buries the ground they lie on.
-      if(diffuseColor.b<=.4) diffuseColor.a*=1.-smoothstep(.01,.07,wxLying.x);
+      // Snow buries marks as it buries the ground they lie on: between the stones while it falls, then all.
+      float snowed=max(.62*wxSnow,smoothstep(.12,.62,10.*wxLying.x+.3*min(1.,40.*wxLying.x)));
+      if(snowed>0.) diffuseColor.a*=1.-smoothstep(.34,.66,snowed+3.2*snowed*(1.-snowed)*.9*(texture2D(wear,dirtUV*.61).b-.4));
     #endif
     `,
       )
@@ -164,8 +178,8 @@ export function groundMarks(field: T.Texture) {
 
 /**
  * Lamplight on whatever lies under it. The picture already holds that ground in the last light of the
- * sky, so it is only made brighter by as much as the lamp outshines the sky: every plank, stone and
- * blade keeps its own colour. What stands in the way throws its shadow outward.
+ * sky, so it is only made brighter by as much as the lamp outshines what sky and moon still reach it:
+ * every plank, stone and blade keeps its own colour. What stands in the way throws its shadow outward.
  */
 export function lampPools(afterDark: T.IUniform<number>) {
   const mat = new T.ShaderMaterial({
@@ -185,52 +199,70 @@ export function lampPools(afterDark: T.IUniform<number>) {
     visible: false,
     uniforms: Object.assign(T.UniformsUtils.clone(T.UniformsLib.lights), closeUniforms, { afterDark, standing }),
     vertexShader: closeLib + closeLift + /* glsl */ `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       attribute float onLand;
-      attribute vec4 lampAt, lampAim;
-      varying vec3 way, here;
-      varying vec4 aim;
-      varying float reachM;
+      ${each(i => `attribute vec4 lamp${i}, aim${i};`)}
+      varying vec3 here;
+      flat varying vec4 at[${shared}], aim[${shared}];
       void main(){
         vec3 transformed=position;
-        way=mat3(modelMatrix)*(lampAt.xyz-position);
-        aim=vec4(mat3(modelMatrix)*lampAim.xyz,lampAim.w);
-        reachM=lampAt.w;
+        ${each(i => `at[${i}]=vec4((modelMatrix*vec4(lamp${i}.xyz,1.)).xyz-cameraPosition,lamp${i}.w);
+        aim[${i}]=vec4(mat3(modelMatrix)*aim${i}.xyz,aim${i}.w);`)}
         ${seated}
-        here=(modelMatrix*vec4(transformed,1.)).xyz-cameraPosition;
+        vec4 worldPosition=modelMatrix*vec4(transformed,1.);
+        here=worldPosition.xyz-cameraPosition;
         vec4 mvPosition=modelViewMatrix*vec4(transformed,1.);
+        vec3 transformedNormal=viewMatrix[1].xyz;
+        #include <shadowmap_vertex>
         ${ride}
       }`,
     fragmentShader: /* glsl */ `
       #include <common>
+      #include <packing>
       #include <lights_pars_begin>
+      #include <shadowmap_pars_fragment>
+      #include <shadowmask_pars_fragment>
       uniform float afterDark;
-      varying vec3 way, here;
-      varying vec4 aim;
-      varying float reachM;
+      varying vec3 here;
+      flat varying vec4 at[${shared}], aim[${shared}];
       ${standingLib}
-      void main(){
-        float gap=dot(way,way), far=sqrt(gap);
-        vec3 toLamp=way/far;
+      // What one lamp throws on level ground here. \`glow\` in yard.ts reckons it alike.
+      float glow(vec4 at,vec4 aim){
+        vec3 way=at.xyz-here;
+        float gap=dot(way,way), up=way.y*inversesqrt(gap);
         // A shaded bulb throws its light down. A window or an open door is a wide light that faces out.
-        float power=aim.w, lit;
-        if(dot(aim.xyz,aim.xyz)>.01) lit=max(0.,-dot(toLamp,normalize(aim.xyz)))*max(0.,toLamp.y);
-        else lit=max(0.,toLamp.y)*smoothstep(-.18,.12,toLamp.y);
-        lit*=power/(.16+gap)*(1.-smoothstep(.45,1.,length(way.xz)/reachM));
-        if(lit<=0.) discard;
+        float lit=max(0.,up)*(dot(aim.xyz,aim.xyz)>.01 ? max(0.,-dot(way,normalize(aim.xyz)))*inversesqrt(gap) : smoothstep(-.18,.12,up));
+        return lit*aim.w/(.16+gap)*(1.-smoothstep(.45,1.,length(way.xz)/max(at.w,.01)));
+      }
+      void main(){
+        float lit[${shared}], sum=0.;
+        for(int i=0;i<${shared};i++){ lit[i]=aim[i].w>0. ? glow(at[i],aim[i]) : 0.; sum+=lit[i]; }
+        // Pools that overlap are added up once, in the one whose lamp is the strongest here.
+        if(lit[0]<=.0004) discard;
+        for(int i=1;i<${shared};i++) if(lit[i]>lit[0]) discard;
+        float grain=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5, reached=0.;
         vec3 side;
-        // The edge of a shadow softens with the size of the light: a hand for a bulb, a yard for a window.
-        vec3 across=normalize(vec3(toLamp.z,.001,-toLamp.x))*(dot(aim.xyz,aim.xyz)>.01 ? .45 : .12);
-        float open=0., grain=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5;
-        for(int i=-2;i<=2;i++) open+=.2*step(far,standingAlong(here,normalize(way+across*(float(i)+grain)*.4),side));
+        for(int i=0;i<${shared};i++) if(lit[i]>.03*sum){
+          vec3 way=at[i].xyz-here;
+          float far=length(way), open=0.;
+          // The edge of a shadow softens with the size of the light: a hand for a bulb, a yard for a window.
+          vec3 across=normalize(vec3(way.z,.001,-way.x))*(dot(aim[i].xyz,aim[i].xyz)>.01 ? .45 : .12);
+          for(int k=-2;k<=2;k++) open+=.2*step(far,standingAlong(here,normalize(way+across*(float(k)+grain)*.4),side));
+          reached+=lit[i]*(.12+.88*open);
+        }
         vec3 sky=vec3(1e-4);
         #if NUM_HEMI_LIGHTS > 0
           sky+=hemisphereLights[0].skyColor;
         #endif
         #if NUM_DIR_LIGHTS > 0
-          sky+=.6*directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y);
+          vec3 moon=directionalLights[0].color*max(0.,(vec4(directionalLights[0].direction,0.)*viewMatrix).y)*getShadowMask();
+          #ifdef WX_CLOUD_LIGHT
+            moon*=wxDirect(cameraPosition+here);
+          #endif
+          sky+=moon;
         #endif
-        vec3 lamp=${bulb}*3.*PI*lit*(.12+.88*open);
-        gl_FragColor=vec4(afterDark*lamp/sky,0.);
+        gl_FragColor=vec4(afterDark*${bulb}*4.5*PI*reached/sky,0.);
       }`,
   })
   // It moves nothing, so the ground keeps its own word on that.

@@ -131,7 +131,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     if (!reading && nearest) reading = { site: nearest, patch: patchOf(nearest.street), row: 0 }
     if (!reading) return
     const { patch, site } = reading
-    for (let k = 0; k < 10 && reading.row < patch.side; k++, reading.row++)
+    for (let k = 0; k < 900 && reading.row < patch.side; k += patch.side, reading.row++)
       for (let i = 0; i < patch.side; i++)
         patch.heights[reading.row * patch.side + i] = surveyAltitude(patch.x + i * patch.cell, patch.z + reading.row * patch.cell)
     if (reading.row < patch.side) return

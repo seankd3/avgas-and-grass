@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { localPoint, type Strip } from '../land'
+import { localPoint, smooth, type Strip } from '../land'
 import { reflectLayer } from '../render/reflection'
 import type { Obstacle } from '../world'
 import type { Marks } from './marks'
@@ -20,6 +20,8 @@ type Lamp = { at: T.Vector3; power: number; aim?: T.Vector3 }
 /** How near something must stand to a porch bulb to be lit, and the longest way to a lamp that is kept, m. */
 const lampReach = 5
 export const lampSpan = 32
+/** How many lamps light one place on the ground at most. */
+export const shared = 4
 export type Parts = Pick<Yard, 'box' | 'rod' | 'shape'>
 
 const instancedDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
@@ -303,7 +305,7 @@ export class Yard {
       for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0)
       return merged
     }
-    const laid = { ground: join(this.footprints), pools: join(this.lit) }
+    const laid = { ground: join(this.footprints), pools: join(shareLight(this.lit)) }
     this.footprints = []
     this.lit = []
     return laid
@@ -396,6 +398,65 @@ export class Yard {
   }
 }
 
+type Pool = { at: T.Vector4; aim: T.Vector4; level: number | undefined; cells: T.Vector3[][]; faces: boolean }
+/** What a lamp throws on level ground at a place, as the pools' own shader reckons it. */
+function glow({ at, aim, faces }: Pool, p: T.Vector3) {
+  const x = at.x - p.x, y = at.y - p.y, z = at.z - p.z, gap = x * x + y * y + z * z, far = Math.sqrt(gap), up = y / far
+  const lit = Math.max(0, up) * (faces ? Math.max(0, -(x * aim.x + y * aim.y + z * aim.z) / far / Math.hypot(aim.x, aim.y, aim.z)) : smooth(-0.18, 0.12, up))
+  return (lit * aim.w) / (0.16 + gap) * (1 - smooth(0.45, 1, Math.hypot(x, z) / at.w))
+}
+
+/**
+ * Pools of light make what lies under them brighter, so two that overlap would do it twice over. Each
+ * piece is told what other lamps reach it, and is drawn only where its own is the strongest.
+ */
+function shareLight(patches: T.BufferGeometry[]) {
+  const pools = patches.map((patch): Pool => {
+    const { position, lampAt, lampAim } = patch.attributes, index = patch.index!, cells: T.Vector3[][] = []
+    const corner = (i: number) => new T.Vector3().fromBufferAttribute(position, index.getX(i))
+    // A plane's cells are two triangles each: a b d, b c d.
+    for (let i = 0; i < index.count; i += 6) cells.push([corner(i), corner(i + 1), corner(i + 4), corner(i + 2)])
+    const aim = new T.Vector4().fromArray(lampAim.array)
+    return { at: new T.Vector4().fromArray(lampAt.array), aim, faces: Math.hypot(aim.x, aim.y, aim.z) > 0.1, cells, level: patch.userData.floor ? position.getY(0) : undefined }
+  })
+  const out: T.BufferGeometry[] = []
+  pools.forEach((own, n) => {
+    const near = pools.filter((o) => o !== own && Math.hypot(o.at.x - own.at.x, o.at.z - own.at.z) < o.at.w + own.at.w &&
+      (own.level === undefined ? o.level === undefined : o.level !== undefined && Math.abs(o.level - own.level) < 0.3))
+    const points: number[] = [], lamps = Array.from({ length: 2 * shared }, () => [] as number[]), index: number[] = []
+    for (const cell of own.cells) {
+      const spots = [...cell, cell[0].clone().add(cell[2]).multiplyScalar(0.5)], here = spots.map(p => glow(own, p))
+      if (here.every(l => l < 0.0004)) continue
+      const others = near.map(pool => { const there = spots.map(p => glow(pool, p)); return { pool, most: Math.max(...there), over: there.every((l, k) => l > 1.3 * here[k]) } })
+        .filter(o => o.most > 0.0004).sort((a, b) => b.most - a.most)
+      // Another lamp outshines it all over this piece.
+      if (others.some(o => o.over)) continue
+      const first = points.length / 3, lit = [own, ...others.slice(0, shared - 1).map(o => o.pool)]
+      for (const p of cell) {
+        points.push(p.x, p.y, p.z)
+        for (let i = 0; i < shared; i++) {
+          lamps[2 * i].push(...lit[i]?.at ?? [0, 0, 0, 0])
+          lamps[2 * i + 1].push(...lit[i]?.aim ?? [0, 0, 0, 0])
+        }
+      }
+      index.push(first, first + 1, first + 3, first + 1, first + 2, first + 3)
+    }
+    if (!points.length) return
+    const piece = new T.BufferGeometry()
+    piece.setAttribute('position', new T.Float32BufferAttribute(points, 3))
+    piece.setAttribute('normal', new T.Float32BufferAttribute(points.length, 3))
+    for (let i = 0; i < shared; i++) {
+      piece.setAttribute('lamp' + i, new T.Float32BufferAttribute(lamps[2 * i], 4))
+      piece.setAttribute('aim' + i, new T.Float32BufferAttribute(lamps[2 * i + 1], 4))
+    }
+    piece.setIndex(index)
+    piece.userData.floor = patches[n].userData.floor
+    out.push(piece)
+  })
+  for (const patch of patches) patch.dispose()
+  return out
+}
+
 export type Pieces = { boxes?: { matrices: Float32Array; colors: Float32Array }; merged?: T.BufferGeometry; panes?: T.BufferGeometry }
 export type Laid = { ground?: T.BufferGeometry; pools?: T.BufferGeometry }
 
@@ -446,6 +507,7 @@ export function layMarks(parent: T.Group, { ground, pools }: Laid, materials: Ma
   if (pools) {
     // It lights the marks too, so it is drawn after them.
     const mesh = new T.Mesh(pools, materials.pools)
+    mesh.receiveShadow = true
     mesh.renderOrder = 1
     parent.add(mesh)
   }

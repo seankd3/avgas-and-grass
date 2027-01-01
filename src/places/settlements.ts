@@ -3,7 +3,7 @@ import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { churn, lay } from './airfield'
-import { cabin, drums, lampPost, leanTo, sign, type Flue } from './buildings'
+import { cabin, darkPane, drums, lampPost, leanTo, litPane, roomLight, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { plankWalls } from './cladding'
 import { block, loft, plate, stone, vessel, type Spot } from './loft'
@@ -174,7 +174,8 @@ export function mine(shell: Yard, near: Yard) {
       near.box(iron, -35, 0.244, z + side * 1.26, 13.4, 0.32, 0.25)
       for (const u of [-40, -37, -34, -31]) {
         near.box(iron, u, 1.91, z + side * 1.89, 1.51, 1.05, 0.092)
-        near.box((((170 + 9 * u + 7 * z + side) & 127) << 16) | 0xd2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
+        const lit = roomLight(shell, near, u, 1.91, z + side * 1.95, 1.35, 0.91, side)
+        near.box((((170 + 9 * u + 7 * z + side) & 127) << 16) | (lit ? litPane : darkPane), u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
       }
     }
     near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)

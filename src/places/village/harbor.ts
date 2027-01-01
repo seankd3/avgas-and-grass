@@ -351,9 +351,9 @@ function fuelDock(shell: Yard, near: Yard, set: Set, ground: (u: number, v: numb
 /** Everything a season leaves about: pots, web, hauled-out boats, vans, a net loft and the trucks. */
 function yard(shell: Yard, near: Yard, set: Set, ground: (u: number, v: number) => number, land: Land, seed: number, rng: () => number) {
   set(0, 0, 0, 0, a => {
-    a.path([{ x: -30.5, z: -49 }, { x: -30.5, z: 49 }], 34, 0.96, [0.2, 0.168, 0.128], 2.4)
-    a.path([{ x: -40, z: 2 }, { x: -29, z: 8 }, { x: -24, z: 22 }, { x: -19, z: 26 }], 4.6, 0.62, [0.115, 0.092, 0.066], 1.8)
-    a.path([{ x: -30, z: 8 }, { x: -25, z: -8 }, { x: -22, z: -34 }], 4, 0.55, [0.115, 0.092, 0.066], 1.8)
+    a.path([{ x: -30.5, z: -49 }, { x: -30.5, z: 49 }], 34, 0.96, [0.2, 0.168, 0.128], 1)
+    a.path([{ x: -40, z: 2 }, { x: -29, z: 8 }, { x: -24, z: 22 }, { x: -19, z: 26 }], 4.6, 0.62, [0.115, 0.092, 0.066], 1)
+    a.path([{ x: -30, z: 8 }, { x: -25, z: -8 }, { x: -22, z: -34 }], 4, 0.55, [0.115, 0.092, 0.066], 1)
     // Where the trucks come up from the road, swing round and go down to the wharf.
     const line = (...at: [number, number][]) => new T.SplineCurve(at.map(p => new T.Vector2(...p)))
     a.tracks(line([-44, 2], [-37, 3.2], [-31, 9], [-26.4, 18], [-21.5, 25.4]), 0.82, 0.5)

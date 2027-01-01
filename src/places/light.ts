@@ -581,14 +581,24 @@ float night=afterDark;
     vec3 inv=1./v, out3=max((vec3(-9.,0.,-.01)-p)*inv,(vec3(9.,4.4,11.4)-p)*inv);
     float t=min(out3.x,min(out3.y,out3.z));
     vec3 h=p+v*t, tone;
+    float blur=.5*length(fwidth(ray));
     float gleam=0.;
+    vec3 pale=vec3(0.);
     if(t==out3.y){
       tone=v.y<0. ? vec3(.16,.155,.145)*(.8+.4*texture2D(wear,h.xz*.4).r) : vec3(.15,.12,.09)*(.7+.5*step(.12,abs(fract(h.z*.8)-.5)));
       gleam=v.y<0. ? .35 : 0.;
     }else{
       float w=t==out3.x ? h.z : h.x;
+      float wide=t*blur;
       tone=mix(vec3(.36,.37,.33),vec3(.24,.19,.14),smoothstep(1.35,1.4,h.y))*(.82+.25*step(.05,abs(fract(w*4.)-.5)));
-      if(t==out3.z && abs(fract(w/4.6)-.5)<.13 && h.y>1.6 && h.y<2.7) tone=vec3(.9)*step(.03,abs(abs(fract(w/4.6)-.5)-.065));
+      // Windows in the far wall, each of six small panes gone grey with steam. Only the day shines in.
+      vec2 bay=vec2((fract(w/4.6)-.5)*4.6,h.y-2.15), rim=vec2(.6,.55)-abs(bay);
+      if(t==out3.z && min(rim.x,rim.y)>0.){
+        vec2 bar=abs(fract(vec2(bay.x/.4+.5,bay.y/.55))-.5)*vec2(.4,.55);
+        float clear=smoothstep(-wide,wide,.18-bar.x)*smoothstep(-wide,wide,.253-bar.y)*smoothstep(0.,.05+wide,min(rim.x,rim.y));
+        tone=mix(vec3(.17,.15,.12),vec3(.03,.035,.04),clear);
+        pale=skyTint*day*clear*(.3+.25*texture2D(wear,bay*.7).r);
+      }
     }
     for(int i=0;i<2;i++){
       float z=3.4+4.*float(i), s=(z-p.z)*inv.z;
@@ -606,6 +616,10 @@ float night=afterDark;
         if(e.y>.9 && e.y<1.18 && box>.2 && box<.72){ t=front; h=e; tone=i==0 ? vec3(.12,.22,.33) : vec3(.42,.40,.34); gleam=0.; }
       }
     }
+    // Years of brine and boots.
+    bool level=abs(t-out3.y)<1e-4;
+    vec2 worn=level ? h.xz : vec2(h.x+h.z,h.y);
+    tone*=.66+.34*texture2D(wear,worn*.6).r+.34*texture2D(wear,worn*vec2(2.3,.5)).g*(level ? .6 : 1.)+.3*(texture2D(wear,worn*1.9).b-.5);
     // Day comes in at the door and thins out over the floor. After dark the lamps carry the whole room.
     float open=1./(1.+.16*h.z*h.z+.12*h.x*h.x);
     vec3 from=skyTint*day*(.42*open*(h.y<.02 ? 1. : .62)+.05);
@@ -625,7 +639,7 @@ float night=afterDark;
       if(s<t+.2) glow+=vec3(1.,.72,.42)*(3.4*smoothstep(.12,.08,off)+.06/(.12+off*off*6.));
       if(s<t && off<.24 && (p+v*s).y>bulb.y+.05){ tone=vec3(.1,.13,.12); }
     }
-    outgoingLight=tone*(from+night*(lampLight*3.6+vec3(.2,.13,.075)))+night*glow+gleam*(night*vec3(.5,.34,.19)*.7+skyTint*day*.09*open);
+    outgoingLight=pale+tone*(from+night*(lampLight*3.6+vec3(.2,.13,.075)))+night*glow+gleam*(night*vec3(.5,.34,.19)*.7+skyTint*day*.09*open);
   }
   if(coat==${f.roof} || coat==${f.tin}){
     // Sheet metal carries the sky, most of all along the roof, and flares when the sun lies right.

@@ -1,6 +1,6 @@
 // Money, prices and reputation. The ledger is the record of what happened; balances and
 // standing are derived from it and from job history.
-import type { CustomerId } from './cast'
+import type { CustomerId } from './customers'
 import { cub, type Equipment } from './loadsheet'
 import { damaged, estimate, intact, type State as Damage } from '../sim/damage'
 import { capacity } from '../systems/electrics'

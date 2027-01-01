@@ -70,8 +70,9 @@ describe('settings with the controller alone', () => {
   })
   it('steps every comfort setting round to where it began, and saves it', () => {
     const d = desk()
+    expect(d.page.choices.map(([title]) => title)).not.toContainEqual(expect.stringMatching(/^Voices/))
     const before = { ...d.comfort.now }
-    for (const [name, times] of [['Text size', 3], ['Head motion', 2], ['Flashing lights', 2], ['Voices volume', 6], ['Engine volume', 6], ['World volume', 6]] as const) {
+    for (const [name, times] of [['Text size', 3], ['Head motion', 2], ['Flashing lights', 2], ['Engine volume', 6], ['World volume', 6]] as const) {
       d.choose(name)
       expect(d.comfort.now).not.toEqual(before)
       expect(createComfort(d.store).now).toEqual(d.comfort.now)
@@ -108,7 +109,7 @@ describe('comfort', () => {
   it('ignores damaged saves and holds volumes in range', () => {
     const read = (text: string) => createComfort({ getItem: () => text, setItem() {}, removeItem() {} }).now
     expect(read('oops')).toEqual(read('{}'))
-    expect(read('{"text":"Huge","voices":9,"engine":null,"reducedFlashing":true}')).toMatchObject({ text: 'Normal', voices: 1, engine: 1, reducedFlashing: true })
+    expect(read('{"text":"Huge","voices":9,"engine":null,"reducedFlashing":true}')).toMatchObject({ text: 'Normal', engine: 1, reducedFlashing: true })
   })
   it('starts with a steady head on a computer that asks for less motion', () => {
     expect(createComfort(undefined, true).now.reducedMotion).toBe(true)
@@ -122,13 +123,12 @@ describe('comfort', () => {
     expect(Math.max(...steps.map(Math.abs))).toBeLessThan(0.005)
     expect([light[0], light.at(-1)]).toEqual([0, 0])
   })
-  it('sets voices, engine and world apart in the mix', () => {
+  it('sets engine and world apart in the mix', () => {
     const { ctx, calls } = fakeAudio()
     const mix = new Mixer(ctx)
     calls.length = 0
-    mix.balance({ voices: 0.2, engine: 0.4, world: 0.6 })
+    mix.balance({ engine: 0.4, world: 0.6 })
     const level = (n: AudioNode) => calls.filter((c) => c.node === (n as unknown as { id: string }).id).at(-1)?.args[0]
-    expect([mix.bus.radio, mix.bus.people, mix.voices].map(level)).toEqual([0.2, 0.2, 0.2])
     expect(level(mix.bus.engine)).toBe(0.4)
     expect([mix.bus.environment, mix.bus.effects].map(level)).toEqual([0.6, 0.6])
     expect(level(mix.input)).toBeUndefined()

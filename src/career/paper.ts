@@ -1,7 +1,7 @@
 // Everything the player reads is paper in the world: work orders, the kneeboard pad, the logbook,
 // the ledger, the calendar, the squawk sheet and cargo tags. Each draws into a 2D canvas that
 // becomes a texture on a mesh.
-import { customers } from './cast'
+import { customers } from './customers'
 import { clockText, dateText, daylight, monthName, date, startMinutes } from './clock'
 import { minimumCeilingFt, isService, service, squawks, forSale, upgrades, workOrder, engineHealth, type Upgrade } from './economy'
 import { estimate, names } from '../sim/damage'

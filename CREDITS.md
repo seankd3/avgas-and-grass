@@ -1,9 +1,9 @@
-# Gravel & Gasoline credits
+# Avgas and Grass credits
 
 ## [Sierra Water by Rehan](https://patch.gg/rehan/sierra-water)
 
 We adapted the MIT-licensed v1.2.0 spectrum, optics, caustics and controls
-to TypeScript and Three.js for Gravel & Gasoline. The water now responds to
+to TypeScript and Three.js for Avgas and Grass. The water now responds to
 local wind, river discharge, glacial sediment, weather and seasonal ice.
 The block's scene names remain available as preset metadata.
 

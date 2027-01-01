@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Repeatable performance benchmark harness for Gravel & Gasoline.
+// Repeatable performance benchmark harness for Avgas and Grass.
 // Measures a fixed route (60 s), cockpit look-around (15 s) and walk (30 s)
 // with frame-interval histograms, main-thread time, per-pass GPU time
 // (EXT_disjoint_timer_query_webgl2), draw calls, triangles, GC pauses, and long tasks.

@@ -1,28 +1,24 @@
-// The shared mix. Every game sound goes into one of five buses; the mixer places them inside or
+// The shared mix. Every game sound goes into one of three buses; the mixer places them inside or
 // outside the cabin, through the pilot's headset or not, and keeps the master from clipping.
 //
 //   engine       engine and propeller (exterior sources)
 //   environment  airframe wind, tires, weather on the fabric, wildlife (exterior sources)
 //   effects      cockpit sounds: stall horn, switches, clicks (interior sources)
-//   radio        radio and dispatcher voices (in the headset, or the cabin speaker without one)
-//   people       someone talking near the player (an exterior source), at the voices level
 //
 // Inside, exterior sources pass through the fabric and firewall (highs drop), then the small
 // cabin (boomy low end, very short reflections). Interior sources skip the transmission and go
-// straight into the cabin. A headset muffles the cabin and puts the radio straight in your ears.
+// straight into the cabin. A headset muffles the cabin.
 // The master runs a gentle high shelf, a compressor, a fast limiter and a soft clipper; `input`
-// feeds it directly for sounds that are already placed (the radio's static).
+// feeds it directly for sounds that are already placed.
 
 import type { Levels } from '../ui/comfort'
 
-export const buses = ['engine', 'environment', 'effects', 'radio', 'people'] as const
+export const buses = ['engine', 'environment', 'effects'] as const
 export type Bus = (typeof buses)[number]
 
 export class Mixer {
   readonly bus: Record<Bus, GainNode>
   readonly master: GainNode
-  /** `input` at the voices level: the career radio, which places its own sound. */
-  readonly voices: GainNode
   /** Straight into the master chain (EQ, compressor, limiter), skipping the cabin. */
   readonly input: GainNode
   /** What the ground does to sound heard outdoors: flat over gravel, duller over snow. */
@@ -32,8 +28,6 @@ export class Mixer {
   private effectsOut: GainNode
   private bare: GainNode
   private muffled: GainNode
-  private radioDirect: GainNode
-  private speaker: GainNode
   private nodes: AudioNode[] = []
   private inside = 1
   private headset = false
@@ -53,14 +47,12 @@ export class Mixer {
         n.Q.value = q
         n.gain.value = g
       })
-    this.bus = { engine: gain(), environment: gain(), effects: gain(), radio: gain(), people: gain() }
+    this.bus = { engine: gain(), environment: gain(), effects: gain() }
 
     // Master: compressor, limiter, soft clip, volume. Browsers add their own makeup gain after
     // a DynamicsCompressor (3.5 dB and 1.7 dB for these settings, measured in Chrome); the trims
     // take it back out so the compressor only ever turns things down. Peaks land near -3 dBFS.
     const pre = (this.input = gain())
-    this.voices = gain()
-    this.voices.connect(pre)
     // Below 28 Hz headphones only waste headroom; the firing pulses at idle stay as harmonics.
     const subsonic = filter('highpass', 28, 0.6)
     // A gentle shelf takes the edge off anything still fizzing above 6 kHz.
@@ -99,7 +91,6 @@ export class Mixer {
     const exterior = gain()
     this.bus.engine.connect(exterior)
     this.bus.environment.connect(exterior)
-    this.bus.people.connect(exterior)
     this.outside = gain(0)
     this.ground = filter('highshelf', 1500)
     exterior.connect(this.ground).connect(this.outside).connect(pre)
@@ -137,16 +128,6 @@ export class Mixer {
       .connect(this.muffled)
       .connect(pre)
 
-    // Radio: in the headset, or through the overhead speaker into the cabin.
-    this.radioDirect = gain(0)
-    this.bus.radio.connect(this.radioDirect).connect(pre)
-    this.speaker = gain(1)
-    this.bus.radio
-      .connect(filter('highpass', 380, 0.7))
-      .connect(filter('peaking', 1800, 1.2, 5))
-      .connect(filter('lowpass', 4200, 0.7))
-      .connect(this.speaker)
-      .connect(room)
     this.set(1, false, true)
   }
 
@@ -186,8 +167,6 @@ export class Mixer {
       // The headset takes away about 15 dB of cabin noise; the game gives some of it back so the
       // engine is still the main thing you hear.
       to(this.muffled.gain, h * 0.7)
-      to(this.radioDirect.gain, h)
-      to(this.speaker.gain, 1 - h)
     }
     if (masterChanged) to(this.master.gain, this.muted ? 0 : this.volume)
     this.appliedInside = clamped
@@ -203,7 +182,6 @@ export class Mixer {
       now ? node.gain.setValueAtTime(value, t) : node.gain.setTargetAtTime(value, t, 0.05)
     to(this.bus.engine, levels.engine)
     for (const node of [this.bus.environment, this.bus.effects]) to(node, levels.world)
-    for (const node of [this.bus.radio, this.bus.people, this.voices]) to(node, levels.voices)
   }
 
   /** Re-applies volume and mute. */

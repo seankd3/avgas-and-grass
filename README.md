@@ -1,4 +1,4 @@
-# Gravel & Gasoline
+# Avgas and Grass
 
 An Alaskan bush-flying sandbox set in 1997. Start at Spruce Creek in N72AK. Fly anywhere, explore on foot, build equipment or take optional freight jobs from the office board. See [Sandbox and optional work](docs/CAREER.md).
 
@@ -43,7 +43,7 @@ The browser must expose the pad with its standard gamepad mapping. If audio stay
 | Reset current flight / pause | R / Esc | Menu → Restart / Menu |
 | Controls / sound | H / M | View / on-screen audio button |
 
-**Settings**, on the title and pause menus, changes any of these buttons and keys, the text size, head motion, flashing lights and the voices, engine and world volumes. A controller works all of it. Menu and Escape always pause.
+**Settings**, on the title and pause menus, changes any of these buttons and keys, the text size, head motion, flashing lights and the engine and world volumes. A controller works all of it. Menu and Escape always pause.
 
 A cassette player sits on the dash and another on the hangar workbench. Put the dot on a key and press **A** or **Enter** (**E** on foot). Press Eject twice to change the tape.
 
@@ -51,15 +51,15 @@ A cassette player sits on the dash and another on the hangar workbench. Put the 
 
 Three.js draws the aircraft and procedural landscape. The flight model runs at 120 fixed steps per simulated second. It flies N72AK, a PA-18-150 Super Cub compiled from its parts list, by strip aerodynamics and a blade-element propeller, checked against the owner's handbook ([docs/FLIGHT-DYNAMICS.md](docs/FLIGHT-DYNAMICS.md)). Rapier queries check the airframe and walking player against obstacles. Terrain contact uses a shared height function. Wheel changes last for the current session. Best times are stored in the browser per direction and practice mode.
 
-This build covers one airplane and two strips. It has a tire swap, basic engine and wind audio, approximate collisions, and a limited walking area around the plane. Full aircraft assembly, structural damage, and weather are outside this prototype.
+The sandbox has no scripted cast or spoken dialogue. With cockpit power on, press **N** to select a waypoint and **J** to read weather and strip conditions. Use **Shift+J** for a freight hold or diversion and **Shift+U** to return freight.
 
 ## Live play loop
 
-`npm run live` serves the game at [127.0.0.1:5178](http://127.0.0.1:5178/) with a handheld crew radio for developing while someone plays. While the mic is on, the whole session is recorded and transcribed (`live/transcribe.py`). Silero VAD finds speech. Pauses under 2.5 s stay inside a note, and a sentence left unfinished waits up to 8 s for its end, so a note is a whole thought. Each note is saved with a screenshot and the game state from when it began to `.live/log.jsonl`. Every day also gets `.live/sessions/<date>/` with the mic as one Opus file a minute (`audio/`) and a timestamped transcript (`transcript.jsonl` and `transcript.md`). Speech while the radio talks or the game tab is hidden goes only to the transcript. Press **V** or **D-pad ←** to turn the mic off or on. The browser asks for mic permission once.
+`npm run live` serves the game at [127.0.0.1:5178](http://127.0.0.1:5178/) with a handheld crew radio for developing while someone plays. While the mic is on, the whole session is recorded and transcribed (`live/transcribe.py`). Silero VAD finds speech. Pauses under 2.5 s stay inside a note, and a sentence left unfinished waits up to 8 s for its end, so a note is a whole thought. Each note is saved with a screenshot and the game state from when it began to `.live/log.jsonl`. Every day also gets `.live/sessions/<date>/` with the mic as one Opus file a minute (`audio/`) and a timestamped transcript (`transcript.jsonl` and `transcript.md`). Speech while the game tab is hidden goes only to the transcript. Press **V** or **D-pad ←** to turn the mic off or on. The browser asks for mic permission once.
 
 On foot, press **J** or **D-pad ↑** to raise or lower the radio. Updates raise it automatically when your hands are free. If you’re carrying something, the LCD waits until you put it down. In the cockpit, glance at the right window sill. The lamp is green while listening, red while recording, amber while waiting, sending or reporting a fault, and dark with the mic off.
 
-Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. Use `ask "TEXT"` for a question. The set chirps once and flashes briefly. The question stays on the LCD until `clear` dismisses it. The backlight turns off after one reading cycle. Updates and questions are read aloud after the player stops speaking. A code swap keeps the set and its message. After a full reload, click or press a key to restore sound.
+Use `node live/say.mjs working "TEXT"`, `done "TEXT"` or `idle` to post status. Use `ask "TEXT"` for a question. The set chirps once and flashes briefly. The question stays on the LCD until `clear` dismisses it. The backlight turns off after one reading cycle. Updates and questions appear as text. A code swap keeps the set and its message. After a full reload, click or press a key to restore sound.
 
 Whisper large-v3-turbo on the desktop's GPU transcribes, with the game's vocabulary from `live/asr/vocabulary.txt` as its prompt. `live/asr/deploy.sh` installs or updates that service (`gg-asr`, about 1 GB of GPU memory, reachable only over Tailscale). Stop it with `ssh sean-desktop systemctl --user stop gg-asr`, or `disable --now` to keep it off. When the desktop does not answer within a few seconds, Parakeet TDT 0.6B v2 transcribes on this machine and the desktop is tried again 30 s later. Set `GG_ASR_URL` to use another service.
 

@@ -379,7 +379,7 @@ const shared = title === 'world-sim-shared'
 const requested = typeof location !== 'undefined' && (onPage || chartWorker || title?.startsWith('world-sim'))
 
 export async function readPlane(name: string) {
-  const response = await fetch(`/worldsim/${name}.bin`)
+  const response = await fetch(`${import.meta.env.BASE_URL}worldsim/${name}.bin`)
   if (!response.ok || !response.body) throw Error(`Missing world survey data: ${name}`)
   const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
   return new Uint8Array(await new Response(stream).arrayBuffer())

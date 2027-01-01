@@ -1,5 +1,5 @@
 [Unit]
-Description=Gravel & Gasoline live speech-to-text (Whisper on the GPU, tailnet only)
+Description=Avgas and Grass live speech-to-text (Whisper on the GPU, tailnet only)
 
 [Service]
 ExecStart=%h/.local/share/gg-asr/run.sh

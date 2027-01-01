@@ -78,8 +78,8 @@ export function createPbrTerrain(full = true): PbrTerrain {
   let ready: Promise<boolean> = Promise.resolve(true)
   if (typeof document !== 'undefined' && typeof createImageBitmap === 'function' && typeof fetch === 'function') {
     ready = Promise.all([
-      decodeStrip('/textures/terrain/albedo.webp', full),
-      decodeStrip('/textures/terrain/normal.webp', full),
+      decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/albedo.webp`, full),
+      decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/normal.webp`, full),
     ])
       .then(([aStrip, nStrip]) => {
         if (disposed) return false

@@ -242,7 +242,7 @@ export const trailGap = (x: number, z: number) => trails ? trails.gap(x, z) : In
 
 // Loaded with the land by whoever loads that: the game, and the workers that plant trees and brush.
 export const trailsReady = worldReady && loadTrails(async () => {
-  const response = await fetch('/wildlife/trails.bin')
+  const response = await fetch(`${import.meta.env.BASE_URL}wildlife/trails.bin`)
   if (!response.ok || !response.body) throw Error('Missing game trails')
   return new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
 })

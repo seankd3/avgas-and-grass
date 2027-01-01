@@ -435,6 +435,7 @@ export function viewport(host: HTMLElement, hands: Hands, readout: HTMLElement) 
     materials.dispose()
     environment.dispose()
     renderer.dispose()
+    renderer.forceContextLoss()
   })
   function frame(id?: string) {
     const box = new T.Box3()

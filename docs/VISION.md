@@ -1,10 +1,10 @@
-# Gravel & Gasoline: direction
+# Avgas and Grass: direction
 
 Design decisions, newest first.
 
 ## 2026-12-29 Open sandbox
 
-Let the player set the goal. Flight, exploration, construction and repairs stand on their own. Work orders are optional. Keep radio reports about traffic, weather and conditions. Leave out named characters, scripted scenes, surprise assignments and campaign endings.
+Let the player set the goal. Flight, exploration, construction and repairs stand on their own. Work orders are optional. Show weather and strip conditions as text on request. Keep the game free of spoken dialogue and background chatter. Leave out named characters, scripted scenes, surprise assignments and campaign endings.
 
 ## 2026-12-16 Workshop and field
 

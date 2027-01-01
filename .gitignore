@@ -3,6 +3,4 @@ dist/
 artifacts/
 *.log
 .live/
-/tools/voices/.job.json
-/tools/voices/.files
 __pycache__/

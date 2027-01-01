@@ -7,7 +7,7 @@ import { browserStore, type Store } from './store'
 
 export const textSizes = { Normal: 1, Large: 1.25, Largest: 1.5 } as const
 export type TextSize = keyof typeof textSizes
-export const volumes = ['voices', 'engine', 'world'] as const
+export const volumes = ['engine', 'world'] as const
 export type Volume = (typeof volumes)[number]
 export type Levels = Record<Volume, number> // each 0..1
 
@@ -15,7 +15,6 @@ const defaults = {
   text: 'Normal' as TextSize,
   reducedMotion: false,
   reducedFlashing: false,
-  voices: 1, // the radio and people talking
   engine: 1, // engine and propeller
   world: 1, // everything else: wind, weather, animals, guns, footsteps, the tape player
 }

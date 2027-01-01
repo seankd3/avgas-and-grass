@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Unified deterministic visual scorecard & alternating A-B-B-A GPU/CPU benchmark
-// for Gravel & Gasoline, driven cleanly through window.__gg.stage (no source patching).
+// for Avgas and Grass, driven cleanly through window.__gg.stage (no source patching).
 //
 // Usage:
 //   node tools/capture/scorecard.mjs --mode shots --url http://127.0.0.1:5177/ --out artifacts/scorecard

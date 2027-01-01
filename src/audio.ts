@@ -96,7 +96,7 @@ type Voice = {
 /**
  * The airplane's sound and the game's shared mix. Engine, prop, airframe, tires and the stall
  * warning are synthesized live in an AudioWorklet; the mixer places them in the cabin or outside.
- * Other systems plug their own nodes into `bus('environment')`, `bus('radio')` and so on.
+ * Other systems plug their own nodes into `bus('environment')`, `bus('effects')` and so on.
  */
 export class Sound {
   private ctx?: BaseAudioContext
@@ -126,7 +126,7 @@ export class Sound {
   private _muted = false
   private _headset = false
   private _volume = 1
-  private _levels: Readonly<Levels> = { voices: 1, engine: 1, world: 1 }
+  private _levels: Readonly<Levels> = { engine: 1, world: 1 }
   private readonly planeAt = new Vector3()
   private readonly planeTurn = new Quaternion()
   private readonly headAt = new Vector3()
@@ -184,9 +184,9 @@ export class Sound {
       this.mix.refresh()
     }
   }
-  /** The player's levels for voices, the engine and everything else (src/ui/comfort.ts). */
-  set levels({ voices, engine, world }: Readonly<Levels>) {
-    this._levels = { voices, engine, world }
+  /** The player's levels for the engine and everything else (src/ui/comfort.ts). */
+  set levels({ engine, world }: Readonly<Levels>) {
+    this._levels = { engine, world }
     this.mix?.balance(this._levels)
   }
   /** Whether the pilot wears a headset in the cabin (off by default). Taken off outside. */

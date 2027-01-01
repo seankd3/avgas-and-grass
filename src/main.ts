@@ -215,12 +215,8 @@ const career = createCareer(scene, {
   storage: localStorage,
   // A wreck or a mauling is not somewhere to come back to.
   parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
-  muted: () => sound.muted,
-  radioOut: () => sound.mixer?.voices,
   radioPowered: () => systems.read.busPowered,
   engineRunning: () => systems.running,
-  // Hold radio lines while the crew radio is listening or speaking.
-  quiet: () => !live?.talking,
   season: world.season,
   fixedWeather: () => autoWeather() ? undefined : world.weather.conditions,
   cloudDrift: () => ({ x: world.weather.driftX, z: world.weather.driftZ }),
@@ -604,7 +600,6 @@ if (carried.live && !(radio && carried.live instanceof radio))
 const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
 // Lightning crackles on every radio that is on and near enough.
 world.weather.lightning.onStrike = (s) => {
-  career.strike(s)
   live?.radio.strike(s, sound.context, sound.bus('effects'))
 }
 // Records the flight path and view to .live/tracks for the evolution video (tools/evolution).
@@ -620,13 +615,6 @@ const recorder = import.meta.env.VITE_LIVE
       binoculars,
     }))
   : undefined
-if (live)
-  // The crew radio's voice: over VHF into the headset in the cockpit, from the set on the glove outside.
-  live.output = () => {
-    const ctx = sound.context,
-      node = sound.bus(cockpit && mode === 'flight' ? 'radio' : 'people')
-    return ctx && node ? { ctx, node } : undefined
-  }
 if (live)
   live.state = () => ({
     mode,
@@ -889,7 +877,7 @@ function dialog(
   visible('overlay', true)
   $('eyebrow').textContent = subtitle
   $('heading').textContent = title
-  if (name === 'orders' || name === 'settings') $('detail').textContent = detail
+  if (name === 'orders' || name === 'settings' || name === 'report') $('detail').textContent = detail
   else $('detail').innerHTML = detail
   $('options').replaceChildren(
     ...choices.map(([caption, action], i) => {
@@ -962,10 +950,9 @@ function help() {
       ['GPS page', f('KeyG'), fx('a') + ' on PAGE'],
       ['Next waypoint', f('KeyN'), fx('a') + ' on WPT'],
       ['Plot / erase job', f('KeyP'), fx('a') + ' on ENT / raised chart'],
-      ['Flight Service at GPS waypoint', f('KeyJ'), '—'],
+      ['Weather at GPS waypoint', f('KeyJ'), '—'],
       ['Parked: hold / divert freight for waypoint', 'Shift + ' + f('KeyJ'), '—'],
       ['At origin: return waypoint freight', 'Shift + ' + f('KeyU'), '—'],
-      ['Crew radio microphone', f('KeyV'), fx('left')],
       ['Controls', f('KeyH'), fx('view')],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
@@ -1246,8 +1233,12 @@ on('keydown', (e) => {
   if (k === 'KeyR') return launch(from, practice)
   if (k === 'KeyC' && mode === 'flight') changeView()
   if (mode === 'flight' && cockpit) {
-    if (k === 'KeyJ') return career.flightService(nav.waypoint(), e.shiftKey ? 'hold' : 'report')
-    if (k === 'KeyU' && e.shiftKey) return career.flightService(nav.waypoint(), 'return')
+    if (k === 'KeyJ' || (k === 'KeyU' && e.shiftKey)) {
+      const action = k === 'KeyU' ? 'return' : e.shiftKey ? 'hold' : 'report'
+      const report = career.flightService(nav.waypoint(), action)
+      if (report) dialog('report', 'N72AK', action === 'report' ? 'Weather' : 'Freight', report, [['Back', resume]])
+      return
+    }
     if (k === 'KeyK') toggleChart()
     if (k === 'KeyG') nav.page()
     if (k === 'KeyN') nav.nextWaypoint()
@@ -2374,7 +2365,12 @@ function saveField() {
 // The flight and the career are one save, so a reload of any length picks both up together. A live
 // session goes straight back to it; otherwise the title offers it.
 const reloadKey = 'gg-reload'
-on('pagehide', () => {
+// Give the next page the GPU memory now, unless the browser is keeping this page alive.
+on('pagehide', (event) => {
+  if (!event.persisted) {
+    renderer.dispose()
+    renderer.forceContextLoss()
+  }
   if (mode === 'home') return
   saveField()
   try {
@@ -2573,6 +2569,11 @@ if (!carried.scene) {
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.
 for (const key of Object.keys(carried)) delete (carried as Record<string, unknown>)[key]
 visible('loading', false)
+canvas.addEventListener('webglcontextlost', () => {
+  $('loading').textContent = 'Graphics interrupted. If the view stays blank, close other 3D apps and reload.'
+  visible('loading', true)
+})
+canvas.addEventListener('webglcontextrestored', () => visible('loading', false))
 raf = requestAnimationFrame(frame)
 if (live && import.meta.hot) {
   const hot = import.meta.hot

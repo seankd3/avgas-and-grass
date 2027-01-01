@@ -27,14 +27,6 @@ export const monthName = (minutes: number) =>
     date(minutes).getUTCMonth()
   ]
 
-// Numbers used in weather and traffic reports.
-const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
-  'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
-const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty']
-export function number(n: number): string {
-  if (n <= 20) return words[n]
-  return tens[Math.floor(n / 10)] + (n % 10 ? '-' + words[n % 10] : '')
-}
 // Sunrise and sunset in local hours for the career date, from the solar declination.
 export function daylight(minutes: number) {
   const d = date(minutes)

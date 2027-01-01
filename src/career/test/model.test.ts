@@ -66,7 +66,6 @@ describe('career', () => {
     expect(c.state.log.length).toBeGreaterThan(0)
     expect(c.state.log[0].to).toBe(to.name)
     expect(c.hours).toBeGreaterThan(0)
-    expect(c.events.some((e) => e.type === 'say')).toBe(false)
   })
   it('routes the GPS to the next leg of the work in hand', () => {
     const c = make()

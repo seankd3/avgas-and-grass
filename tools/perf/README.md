@@ -1,6 +1,6 @@
 # Performance Benchmark Harness
 
-Repeatable headless Chromium + Vulkan GPU benchmark for Gravel & Gasoline.
+Repeatable headless Chromium + Vulkan GPU benchmark for Avgas and Grass.
 
 ## Scenarios
 

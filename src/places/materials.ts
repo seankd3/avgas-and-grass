@@ -118,7 +118,7 @@ export function siding(): T.MeshStandardMaterial {
 
   async function load(name: 'albedo' | 'normal' | 'orm', placeholder: T.Texture) {
     try {
-      const response = await fetch(`/textures/places/${name}.webp`)
+      const response = await fetch(`${import.meta.env.BASE_URL}textures/places/${name}.webp`)
       if (!response.ok || disposed) return
       // WebGL ignores UNPACK_FLIP_Y_WEBGL for ImageBitmap sources.
       const bitmap = await createImageBitmap(await response.blob(), {

@@ -1,4 +1,4 @@
-// Gravel & Gasoline engineering core: real materials, real parts, recursive assemblies, free 3D
+// Avgas and Grass engineering core: real materials, real parts, recursive assemblies, free 3D
 // placement, and one shared physical simulation derived from all of it. Headless and pure: no
 // rendering, UI or browser storage (enforced by tools/verify-boundaries.mjs).
 

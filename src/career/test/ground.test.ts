@@ -6,15 +6,11 @@ import { strips } from '../../land'
 import { tires } from '../../sim/gear'
 import { firm, wallow, type Going } from '../../sim/soft'
 import { baseline } from '../../wilderness/seasons'
-import { sampleFront } from '../../weather/fronts'
-import { chatter } from '../chatter'
-import { at } from '../clock'
 import { advice, describe, drags, phrase, stuck, survey, words, type Spot, type State } from '../ground'
 import { cub, loadSheet, stock } from '../loadsheet'
 import { Career, freshState } from '../model'
 import { loadRows } from '../paper'
 import { placesFrom } from '../places'
-import { rng } from '../rng'
 import { flat } from './fixtures'
 
 const places = placesFrom(strips), named = (name: string) => places.find((p) => p.name === name)!
@@ -93,33 +89,13 @@ it('finds ruts beside the middle of the strip once they have frozen', () => {
   expect(describe(p, survey(p, (x, z, reach) => tracks.at(x, z, true, reach))).state).toBe('ruts')
 })
 
-const fair = { ...sampleFront(1997, at(3, 13), 0, 0, 0), windX: 0, windZ: 0, gusts: 0, visibilityM: 12000, ceilingM: 2500, temperatureC: 8, rain: 0, snow: 0, cover: 0.2, icingRisk: 0, trend: 'steady' as const }
-it('puts the truth about the strip ahead on the radio, first of all the one the work goes to', () => {
-  const crust = told(() => ({ fresh: 0.15, crust: 0.9 })), bar = named('Otter Bar')
-  const calls = Array.from({ length: 600 }, (_, i) =>
-    chatter(rng(i * 7919 + 11), places, at(3, 13), () => fair, [], (p) => (p === bar ? crust : told(() => ({}))), bar))
-  const ground = calls.filter((c) => c.key.startsWith('ground:'))
-  expect(ground.length).toBeGreaterThan(50)
-  expect(ground.length).toBeLessThan(250)
-  expect(ground.every((c) => c.text.includes('Otter Bar') && c.text.includes('Breakable crust.'))).toBe(true)
-  expect(ground.every(c => c.text.includes(advice(crust)!))).toBe(true)
-  const spoken = (s: string) => s.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean)
-  for (const c of ground) expect(spoken(c.parts!.join(' '))).toEqual(spoken(c.text))
-})
-it('says nothing of the ground when nobody can tell, and nothing of an easy strip nobody is going to', () => {
-  for (const ground of [undefined, () => told(() => ({}))])
-    for (let i = 0; i < 300; i++) expect(chatter(rng(i), places, at(3, 13), () => fair, [], ground).key).not.toMatch(/^ground:/)
-})
-
-it('follows a weather report with the surface only when it calls for care', () => {
-  const say = (going: Partial<Going>) => {
-    const c = new Career(places, freshState(1997), { altitude: flat }), bar = named('Otter Bar')
-    c.events = []
+it('adds surface advice to the text report only when the strip calls for care', () => {
+  const c = new Career(places, freshState(1997), { altitude: flat }), bar = named('Otter Bar')
+  const report = (going: Partial<Going>) =>
     c.flightService(bar, 'report', { x: 0, z: 0, ground: true } as never, told(() => going))
-    return c.events.flatMap((e) => (e.type === 'say' ? [e.text] : []))
-  }
-  expect(say({})).toHaveLength(1)
-  expect(say({ fresh: 0.3 })[1]).toBe('Pilot report, Otter Bar. Deep loose snow. Skis, or go in light.')
+  const fair = report({})
+  expect(fair).toContain('Otter Bar, ')
+  expect(report({ fresh: 0.3 })).toBe(fair + ' Deep loose snow. Skis, or go in light.')
 })
 
 it('adds one line to the load sheet when the ground matters, red when this load would stay put', () => {

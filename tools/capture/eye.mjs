@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fast persistent visual capture & Mini-Argus inspector daemon for Gravel & Gasoline.
+// Fast persistent visual capture & Mini-Argus inspector daemon for Avgas and Grass.
 // Keeps one headless ANGLE-GL Chrome page + Vite dev server warm so shader and
 // terrain tweaks capture in ~1.5-3 s instead of 45 s cold starts.
 //

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fast AST architecture and branch-ownership verifier for Gravel & Gasoline.
+// Fast AST architecture and branch-ownership verifier for Avgas and Grass.
 // Adapted from felixpy/tailfin's source-boundaries + verify-repo pattern, powered by Vite 8's OXC parser.
 //
 // Usage:
@@ -120,6 +120,7 @@ const srcFiles = listFiles('src').filter(
 )
 
 const errors = []
+if (existsSync('public/voices')) errors.push('Remove the obsolete voice pack before shipping the game.')
 const runtimeGraph = new Map()
 const headlessModules = new Set(['flight.ts', 'sim', 'career', 'engineering'])
 const browserStores = new Set(['localStorage', 'sessionStorage', 'indexedDB', 'caches'])
@@ -183,6 +184,10 @@ for (const file of srcFiles) {
   }
 
   walk(parsed.program, null, (node, parent) => {
+    if (node.type === 'Identifier' && (node.name === 'speechSynthesis' || node.name === 'SpeechSynthesisUtterance')) {
+      errors.push(`${file}: game reports must stay text-only`)
+    }
+
     if (
       (node.type === 'ImportDeclaration' ||
         node.type === 'ExportNamedDeclaration' ||

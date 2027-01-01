@@ -1,8 +1,8 @@
 // The career itself: clock, money, jobs, cargo, logbook, the airplane's condition and what the
 // world remembers. No three.js here, so it runs in tests and on the server alike. The 3D layer
-// feeds it samples and player actions and turns its events into props, paper and radio.
+// feeds it samples and player actions and turns its events into props and paperwork.
 import type { Kill } from '../wildlife/kills'
-import { customers, type CustomerId, type SpeakerId } from './cast'
+import { customers, type CustomerId } from './customers'
 import { at, day as dayOf, hour, startMinutes } from './clock'
 import {
   balance, compact, crashDamage, delivered as freshPlane, drumDose, equipment, isService, service, giveUpAfter, landingWear, openingBalance,
@@ -16,7 +16,7 @@ import { fieldMinutes, fieldRepair, fieldWork, intact, type FieldWork } from '..
 import { contaminate, healthy, readWear } from '../systems/maintenance'
 import type { Conditions } from '../weather/atmosphere'
 import { frontConditions, sampleFront, type FrontCue, type Station as WeatherStation } from '../weather/fronts'
-import { groundReport, weatherReport } from './chatter'
+import { groundReport, weatherReport } from './reports'
 import type { Ground } from './ground'
 import type { CustomStrip, PlacedBuild } from '../build/state'
 
@@ -109,9 +109,7 @@ export interface CareerState {
   brokenTrees?: number[][]
 }
 
-export type Transmitter = { x: number; z: number } | 'sky'
 export type CareerEvent =
-  | { type: 'say'; speaker: SpeakerId; text: string; from: Transmitter; urgent: boolean }
   | { type: 'spawn'; cargo: Cargo }
   | { type: 'remove'; id: string }
   | { type: 'moved'; cargo: Cargo }
@@ -408,10 +406,8 @@ export class Career {
   flightService(place: Place, action: 'report' | 'hold' | 'return', plane: ParkedPlane, ground?: Ground) {
     if (action === 'report') {
       const text = weatherReport(place, this.state.minutes, this.weatherAt.bind(this))
-      this.events.push({ type: 'say', speaker: 'fss', text, from: 'sky', urgent: true })
-      const surface = ground && groundReport(place, ground)
-      if (surface) this.events.push({ type: 'say', speaker: 'fss', text: surface.text, from: 'sky', urgent: true })
-      return
+      const surface = ground && groundReport(ground)
+      return surface ? text + ' ' + surface : text
     }
     // In kneeboard order, one eligible consignment per call.
     let text = dispatch.denied
@@ -420,7 +416,7 @@ export class Career {
       text = action === 'return' ? dispatch.return : dispatch[a.extension!]
       break
     }
-    this.events.push({ type: 'say', speaker: 'fss', text, from: 'sky', urgent: true })
+    return text
   }
 
   // A pass only affects jobs whose direct track crosses its vicinity.

@@ -1,5 +1,5 @@
 import type { Season, SeasonName } from '../wilderness/seasons'
-// Career and missions for Gravel & Gasoline. One entry point for main.ts:
+// Career and missions for Avgas and Grass. One entry point for main.ts:
 //
 //   const career = createCareer(scene, { strips, altitude, storage: localStorage })
 //   career.attachCockpit(aircraftModel.root)
@@ -8,12 +8,11 @@ import type { Season, SeasonName } from '../wilderness/seasons'
 //   job freight is carried on foot:  career.freight (see ./freight)
 //
 // Everything the player sees is in the world: slips on the office corkboard, the kneeboard in
-// the cockpit, the logbook and cash box on the counter, loads on the pad, and the radio.
+// the cockpit, the logbook and cash box on the counter, and loads on the pad.
 import type { CustomStrip, PlacedBuild } from '../build/state'
 import * as T from 'three'
-import { callsign } from './cast'
 import type { Conditions } from '../weather/atmosphere'
-import { chatter, type Weather } from './chatter'
+import type { Weather } from './reports'
 import { clockText, dark, dateText, daylight, day, hour } from './clock'
 import { engineHealth, squawks, upgrades, workOrder } from './economy'
 import type { FieldWork } from '../sim/damage'
@@ -27,11 +26,8 @@ import { shopCelsius, systemsNotes } from './paper'
 import { placeAt, placesFrom, type Place, type StripLike } from './places'
 import { freight } from './freight'
 import { cargoMesh, fuelStand, release, type Target } from './props'
-import { Radio, type Ear, type Transmission } from './radio'
-import { mix, rng } from './rng'
 import { resurvey } from './resurvey'
 import * as saves from './save'
-import type { Strike } from '../voice/fx'
 import type { Going } from '../sim/soft'
 
 export type { Target } from './props'
@@ -53,9 +49,6 @@ export interface CareerDeps {
   aircraft?: () => Omit<LiveLoad, 'roll'> & { wx: number; wz: number; temperatureC: number; wetness: number; going?: Going; skis?: boolean; power: number }
   fuel?: FuelPort // the flight model's tanks; the career keeps its own gauge otherwise
   machine?: machine.Machine // the live systems, whose wear the career saves (./machine)
-  quiet?: () => boolean // false while the crew radio or the player is speaking
-  muted?: () => boolean
-  radioOut?: () => AudioNode | undefined // the game mix input for radio static and voices (own context otherwise)
   radioPowered?: () => boolean // the aircraft radio has bus power (master on); always on otherwise
   engineRunning?: () => boolean
   season?: (name?: SeasonName, lowWater?: boolean) => Season
@@ -115,7 +108,6 @@ export function planeSample(world: Pick<WorldState, 'mode' | 'plane' | 'eye'>, r
 export type Notice = { type: 'refueled'; liters: number; place?: string }
 export interface Snapshot {
   state: CareerState
-  radio: Transmission[]
 }
 
 export function createCareer(scene: T.Scene, deps: CareerDeps) {
@@ -196,15 +188,12 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     })
   stands.matrixAutoUpdate = false
   stands.matrixWorldAutoUpdate = false
-  const radio = new Radio({ altitude: deps.altitude, quiet: deps.quiet, muted: deps.muted, output: deps.radioOut })
   const listeners = new Set<(e: CareerEvent) => void>()
   let pad: ReturnType<typeof kneeboard> | undefined
   let lastPaper = '', paperIn = 0
   let looked: { strip: Place; spots: Spot[] } | undefined, lookIn = 0 // the strip underfoot, for the load sheet
   let plane: PlaneState | undefined
   let hovered: Target | undefined
-  let chatterIn = 300 // a flight opens with only the airplane to hear
-  const recent: string[] = [] // the last few chatter calls, so the next says something else
   let dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
   let saveIn = 0
   let lastDay = -1
@@ -220,9 +209,6 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
   function handle(e: CareerEvent) {
     if (e.type === 'spawn' || e.type === 'moved' || e.type === 'remove' || e.type === 'job') revision++
     switch (e.type) {
-      case 'say':
-        radio.say(e)
-        break
       case 'spawn':
       case 'moved':
       case 'remove':
@@ -262,19 +248,6 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
     const wind = w.windKt ?? 6,
       vis = w.visibilityKm ?? 16
     return 1 + Math.max(0, Math.min(1, (wind - 15) / 25)) * 0.3 + (vis < 5 ? 0.2 : 0)
-  }
-
-  function ear(world: WorldState): Ear {
-    const p = world.plane
-    // The aircraft radio needs bus power; the office set is on the mains.
-    const powered = deps.radioPowered?.() ?? true
-    if (world.mode === 'flight') return powered ? { kind: 'cockpit', at: { x: p.x, y: p.y, z: p.z } } : { kind: 'none' }
-    if (world.mode === 'walk' && world.eye) {
-      const at = { x: world.eye.x, y: world.eye.y, z: world.eye.z }
-      if (world.eye.distanceTo(shack.position) < 16) return { kind: 'office', at }
-      if (powered && Math.hypot(world.eye.x - p.x, world.eye.z - p.z) < 7) return { kind: 'door', at: { x: p.x, y: p.y, z: p.z } }
-    }
-    return { kind: 'none' }
   }
 
   const ray = new T.Raycaster(),
@@ -400,20 +373,6 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       hovered = next
       shack.hover(next?.object)
     }
-    radio.ear = ear(world)
-    radio.update()
-    if (radio.ear.kind === 'cockpit' && radio.idle) {
-      chatterIn -= dt
-      if (chatterIn < 0) {
-        const r = rng(mix(model.state.seed, 'chatter', Math.floor(model.state.minutes)))
-        chatterIn = 45 + r() * 70
-        const line = chatter(r, places, model.state.minutes, model.weatherAt.bind(model), recent,
-          groundAt, model.leg(plane.x, plane.z))
-        recent.push(line.key)
-        if (recent.length > 6) recent.shift()
-        radio.say({ speaker: line.speaker, text: line.text, from: line.from, urgent: false })
-      }
-    }
     // The squawk sheet follows the airplane on the ground: the wear it flew home with, a sump
     // drained on foot. Checked every couple of seconds, redrawn only when the notes change.
     wearIn -= dt
@@ -502,13 +461,12 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
         }
       },
     },
-    // Lightning, as the aircraft and office radios hear it (weather/lightning.ts `onStrike`).
-    strike: (s: Strike) => radio.strike(s),
     flightService(waypoint: number, action: 'report' | 'hold' | 'return') {
       const place = places[waypoint]
-      if (!plane || !place || radio.ear.kind !== 'cockpit' || deps.radioPowered?.() === false) return
-      model.flightService(place, action, plane, groundAt(place))
+      if (!plane || !place || deps.radioPowered?.() === false) return
+      const report = model.flightService(place, action, plane, groundAt(place))
       drain()
+      return report
     },
     note: loaded.note,
     // Lines the player has not been told yet, about the save or the land under it.
@@ -544,7 +502,7 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const { slot } = loaded
       loaded = saves.load(store, seed)
       if (loaded.slot !== slot) passedOver()
-      this.restore({ state: loaded.state, radio: [] })
+      this.restore({ state: loaded.state })
     },
     /** Why progress here is not being kept, if it isn't. */
     trouble: () => trouble,
@@ -619,35 +577,30 @@ export function createCareer(scene: T.Scene, deps: CareerDeps) {
       const parked = deps.parked?.()
       return {
         state: structuredClone({ ...model.state, parked: parked && JSON.parse(JSON.stringify(parked)) }),
-        radio: radio.snapshot(),
       }
     },
     restore(s: Snapshot) {
       model = new Career(places, settle(saves.migrate(structuredClone(s.state), seed)), options)
       push()
       revision++
-      // Old queues can contain scripted lines even on Flight Service.
-      radio.restore(s.state.version === saves.currentVersion ? s.radio : [])
       dirty = { board: true, money: true, log: true, plane: true, memory: true, calendar: true, pad: true }
     },
     save: persist,
     // Start over: a new career from a fresh seed.
     reset(newSeed = Date.now() % 100000) {
       const { stamp } = model.state // the new career takes the place of this one
-      this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed), stamp }, radio: [] })
+      this.restore({ state: { ...saves.migrate({ version: 0, times: {} }, newSeed), stamp } })
       persist()
     },
     // Saving is snapshot's: another write here would leave what it carried behind.
     dispose() {
       playing = false
       letGo()
-      radio.dispose()
       shack.dispose()
       release(stands)
       pad?.dispose()
       listeners.clear()
     },
-    callsign,
     fuelCapacity: () => deps.fuel?.capacityL ?? (model.kit.longRange ? cub.longRangeFuelL : cub.fuelL),
   }
 }

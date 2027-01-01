@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import { message, scroll, type Message } from './display'
 import { transceiver, type Finishes } from './model'
-import { crackle, type Strike } from '../voice/fx'
+import { crackle, type Strike } from './crackle'
 
 export type Pilot = { viewRig: T.Group; finishes: Finishes; handsFree: boolean }
 const standby = message('CREW   CH 07', 'STANDBY')
@@ -12,7 +12,6 @@ export class Inbox {
   private work?: Message
   private last = standby
   private fault?: Message
-  private talking?: Message
   private manual = false
   protected available = false
   private elapsed = 0
@@ -62,24 +61,11 @@ export class Inbox {
     this.question = text ? message('REPLY BY VOICE', text) : undefined
   }
 
-  // Speech is independent of the hands. A queued update can overtake
-  // a silent working line when its voice starts while the set is up.
-  speaking(line?: Message) {
-    this.talking = line
-    if (!line || this.question || !this.available) return
-    const index = this.queue.indexOf(line)
-    if (index >= 0) this.queue.splice(index, 1)
-    // If the player talked for longer than the display interval, bring
-    // the update back for the read-out. Never resurrect a cleared ask.
-    this.current = line
-    this.elapsed = 0
-  }
-
   tick(dt: number) {
     this.available = true
     this.elapsed += dt
     if (this.question) return
-    if (this.current && this.elapsed >= this.current.duration && this.current !== this.talking) {
+    if (this.current && this.elapsed >= this.current.duration) {
       this.last = this.current
       this.current = undefined
     }

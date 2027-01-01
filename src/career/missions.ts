@@ -1,6 +1,6 @@
 // Routine paid work: the economic backbone. Each day's board is generated from the career seed,
 // so the same career always sees the same slips.
-import { customers, type CustomerId } from './cast'
+import { customers, type CustomerId } from './customers'
 import { at, day as dayOf } from './clock'
 import { fare, rates, type Quote } from './economy'
 import { cub, maxTakeoffKg, usefulPayload, type Equipment } from './loadsheet'

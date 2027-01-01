@@ -163,7 +163,7 @@ describe('tabs', () => {
     carried.state.version = 3
     carried.radio = [{ speaker: 'fss', text: 'Scripted rescue', from: 'sky', urgent: true, queued: 0 }]
     tab.restore(carried)
-    expect(tab.snapshot().radio).toEqual([])
+    expect(tab.snapshot()).not.toHaveProperty('radio')
     expect(tab.model().state.version).toBe(currentVersion)
   })
 

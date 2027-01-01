@@ -15,6 +15,13 @@ const blueprints: [string, () => Assembly][] = [
 ]
 
 describe('serialization', () => {
+  test('opens pre-rename drawings and writes the new format without changing parts', () => {
+    const drawing = toDocument(cargoRackBlueprint())
+    expect(drawing.format).toBe('avgas-and-grass/assembly')
+    const old = { ...drawing, format: 'gravel-and-gasoline/assembly' }
+    expect(toDocument(deserializeAssembly(old))).toEqual(drawing)
+  })
+
   test.each(blueprints)('%s round-trips to identical compiled physics', (_, make) => {
     const original = make()
     const text = serializeAssembly(original)

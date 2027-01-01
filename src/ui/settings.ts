@@ -3,14 +3,14 @@
 import type { Xbox } from '../gamepad'
 import { button } from '../gamepad'
 import { printed, rows, type Bindings, type Device, type Place } from './bindings'
-import { textSizes, type createComfort, type TextSize, type Volume } from './comfort'
+import { volumes, textSizes, type createComfort, type TextSize } from './comfort'
 
 export type Choice = [caption: string, act: () => void]
 /** Shows one page. `back` is where B or Escape goes. `at` is the choice to select, or -1 for none. */
 export type ShowPage = (title: string, copy: string, choices: Choice[], back: () => void, at?: number) => void
 
 const steps = [1, 0.8, 0.6, 0.4, 0.2, 0]
-const volumeNames: Record<Volume, string> = { voices: 'Voices', engine: 'Engine', world: 'World' }
+const volumeNames = { engine: 'Engine', world: 'World' }
 const line = (name: string, value: string) => name + '   ·   ' + value
 
 export function createSettings(
@@ -43,7 +43,7 @@ export function createSettings(
       [line('Head motion', c.reducedMotion ? 'Reduced' : 'Full'), step(6, () => comfort.set({ reducedMotion: !c.reducedMotion }))],
       [line('Flashing lights', c.reducedFlashing ? 'Reduced' : 'Full'), step(7, () => comfort.set({ reducedFlashing: !c.reducedFlashing }))],
     ]
-    for (const [i, v] of (['voices', 'engine', 'world'] as const).entries())
+    for (const [i, v] of volumes.entries())
       choices.push([
         line(volumeNames[v] + ' volume', c[v] ? Math.round(c[v] * 100) + '%' : 'Off'),
         step(8 + i, () => comfort.set({ [v]: steps.find((s) => s < c[v] - 0.01) ?? 1 })),

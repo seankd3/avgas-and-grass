@@ -28,7 +28,7 @@ let sheets: Sheets | undefined
 const decoding: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
 
 async function sheet(name: string, full: boolean) {
-  const response = await fetch(`/textures/flora/${name}.webp`)
+  const response = await fetch(`${import.meta.env.BASE_URL}textures/flora/${name}.webp`)
   if (!response.ok) throw Error(`Plant sheet ${name}: ${response.status}`)
   const blob = await response.blob()
   if (full) return createImageBitmap(blob, decoding)

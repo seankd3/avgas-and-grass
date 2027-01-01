@@ -2,10 +2,7 @@
 // session and turns each utterance into a note with a screenshot and game state. It also shows
 // what the developer is working on.
 import { CrewRadio, type Pilot } from './radio'
-import { message, type Message } from './radio/display'
-import { voices as bank } from './voice/bank'
-import { crewVoice } from './voice/library'
-import { transmit } from './voice/fx'
+import { message } from './radio/display'
 import { browserStore } from './voice/store'
 import { Uplink } from './voice/uplink'
 
@@ -95,16 +92,12 @@ export class Live {
   private busy = 0 // utterances the server is still transcribing
   private shotAt = 0
   private shotWanted = false
-  private saying = '' // the line the radio is reading aloud, so its echo is not taken as a note
   private lapsed = 0
   private status: Status = { working: '', done: [] }
   readonly radio: CrewRadio
   private readonly cleanup: (() => void)[] = []
   // Game state sent with the audio. The game replaces it when its code is swapped.
   state: () => unknown = () => null
-  get talking() {
-    return this.hearing || this.speaking > 0
-  }
 
   constructor(private readonly canvas: HTMLCanvasElement, pilot: Pilot) {
     this.radio = new CrewRadio(pilot.finishes)
@@ -130,16 +123,12 @@ export class Live {
     import.meta.hot?.on('gg:status', onStatus)
     import.meta.hot?.on('gg:heard', onHeard)
     import.meta.hot?.on('gg:busy', onBusy)
-    const talk = setInterval(() => this.pump(), 250)
     this.cleanup.push(() => {
       removeEventListener('pointerdown', gesture)
       removeEventListener('keydown', gesture)
       import.meta.hot?.off('gg:status', onStatus)
       import.meta.hot?.off('gg:heard', onHeard)
       import.meta.hot?.off('gg:busy', onBusy)
-      clearInterval(talk)
-      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
-      this.onAir?.()
       this.radio.dispose()
     })
     const initial = this.status
@@ -160,87 +149,22 @@ export class Live {
   dispose() {
     this.close()
     for (const f of this.cleanup) f()
-    this.rendered.clear()
-    this.lines.length = 0
     this.batch.length = 0
     this.shotCanvas = undefined
     this.state = () => null
-    this.output = () => undefined
   }
 
   private update(s: Status) {
     const latest = s.done[0]
     if (s.working !== this.status.working) this.radio.working(s.working)
     if (latest && latest.at !== this.status.done[0]?.at)
-      this.say('Update landed. ' + latest.text, this.radio.receive(message('UPDATE LANDED', latest.text)))
-    if (s.ask !== this.status.ask) {
-      this.radio.ask(s.ask)
-      if (s.ask) this.say(s.ask)
-    }
+      this.radio.receive(message('UPDATE LANDED', latest.text))
+    if (s.ask !== this.status.ask) this.radio.ask(s.ask)
     this.status = s
     this.render()
   }
 
-  // The crew radio reads messages aloud. The voice can reach the mic past the page's echo
-  // cancellation, so audio sent while it speaks carries the line, and the server keeps that echo
-  // out of the notes.
-  // Lines wait until the player has been quiet for a moment, so the radio never talks over them.
-  // The voice is rendered on the desktop (live/tts.ts) and played over VHF through the game's mix;
-  // speech synthesis says it if that fails.
-  private speaking = 0
-  private lines: { text: string; screen?: Message }[] = []
   private lastVoice = 0
-  private rendered = new Map<string, { done: boolean; at: number; buffers?: AudioBuffer[] }>()
-  private onAir?: () => void
-  // Where the crew radio's voice plays, set by main.ts: the game's audio context and a bus.
-  output: () => { ctx: BaseAudioContext; node: AudioNode } | undefined = () => undefined
-  private say(text: string, screen?: Message) {
-    this.lines.push({ text, screen })
-    this.voice(text)
-  }
-  private voice(text: string) {
-    const out = this.output()
-    if (!out || this.rendered.has(text)) return
-    const r: { done: boolean; at: number; buffers?: AudioBuffer[] } = { done: false, at: performance.now() }
-    this.rendered.set(text, r)
-    void bank.line(out.ctx, 'crew', crewVoice, text).then((b) => ((r.buffers = b), (r.done = true)))
-  }
-  private pump() {
-    if (!this.lines.length || this.speaking || performance.now() - this.lastVoice < 1500) return
-    this.voice(this.lines[0].text)
-    const r = this.rendered.get(this.lines[0].text)
-    if (r && !r.done && performance.now() - r.at < 45000) return // still rendering on the desktop
-    const next = this.lines.shift()!
-    this.rendered.delete(next.text)
-    const out = this.output()
-    if (r?.buffers && out) {
-      const sent = transmit(out.ctx, out.node, r.buffers)
-      this.onAir = sent.stop
-      void sent.done.then(() => {
-        this.speaking = Math.max(0, this.speaking - 1)
-        if (!this.speaking) this.saying = ''
-        this.radio.speaking()
-      })
-      this.radio.speaking(next.screen)
-      this.speaking++
-      this.saying = next.text
-      return
-    }
-    if (typeof speechSynthesis === 'undefined') return
-    const line = new SpeechSynthesisUtterance(next.text)
-    const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
-    line.voice = voices.find((v) => v.localService) ?? voices[0] ?? null
-    line.rate = 1.05
-    line.onend = line.onerror = () => {
-      this.speaking = Math.max(0, this.speaking - 1)
-      if (!this.speaking) this.saying = ''
-      this.radio.speaking()
-    }
-    this.radio.speaking(next.screen)
-    this.speaking++
-    this.saying = next.text
-    speechSynthesis.speak(line)
-  }
 
   private get wanted() {
     try {
@@ -347,14 +271,13 @@ export class Live {
     return this.shotWanted
   }
 
-  // The whole session goes to the server, which finds the speech in it. Audio heard while the
-  // radio talks or the tab is hidden is marked, so the server keeps it out of the notes.
+  // Mark hidden-tab audio so it stays out of developer notes.
   private listen(block: Float32Array, from: number) {
     this.clock ??= { start: Date.now() - (block.length / from) * 1000, samples: 0, rate: from }
     this.batch.push(block)
     if (this.batch.reduce((n, b) => n + b.length, 0) >= from * batch) this.upload()
     const now = performance.now()
-    if (!this.speaking && !document.hidden) {
+    if (!document.hidden) {
       let sum = 0
       for (const v of block) sum += v * v
       const { on, start } = this.gate.voiced(Math.sqrt(sum / block.length))
@@ -364,7 +287,7 @@ export class Live {
         this.shotWanted = true
       }
     }
-    const hearing = !this.speaking && now - this.lastVoice < hangover * 1000
+    const hearing = now - this.lastVoice < hangover * 1000
     if (hearing !== this.hearing) {
       this.hearing = hearing
       this.render()
@@ -385,7 +308,6 @@ export class Live {
       /* State is optional context. */
     }
     const headers: Record<string, string> = { 'x-live-state': encodeURIComponent(JSON.stringify(state)) }
-    if (this.saying) headers['x-live-radio'] = encodeURIComponent(this.saying)
     this.uplink.send({ at, hidden: document.hidden, audio, headers })
   }
 

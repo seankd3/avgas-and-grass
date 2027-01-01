@@ -39,17 +39,11 @@ describe('physical crew radio', () => {
     expect(scroll(q, q.duration)).toBe(0)
   })
 
-  it('keeps a delayed read-out visible through speech and lets the pilot recall it', () => {
+  it('lets the pilot recall an update after the display goes dark', () => {
     const radio = new Inbox()
     const line = radio.receive(message('UPDATE LANDED', 'Light fixed'))
     radio.tick(0)
     radio.tick(8)
-    expect(radio.raised).toBe(false)
-    radio.speaking(line)
-    radio.tick(8)
-    expect(radio.raised).toBe(true)
-    radio.speaking()
-    radio.tick(0.1)
     expect(radio.raised).toBe(false)
     radio.toggle()
     expect(radio.raised).toBe(true)
@@ -76,18 +70,17 @@ describe('physical crew radio', () => {
     expect(radio.alert).toBe(false)
   })
 
-  it('lights only one reading cycle while held, speaking or awaiting an answer', () => {
+  it('lights only one reading cycle while held or awaiting an answer', () => {
     const radio = new Inbox()
     radio.toggle()
     radio.tick(0)
     expect(radio.brightness).toBe(0)
     const line = radio.receive(message('UPDATE LANDED', 'Light fixed'))
-    radio.speaking(line)
+    radio.tick(0)
     expect(radio.brightness).toBeGreaterThan(0)
     radio.tick(5)
     expect(radio.brightness).toBe(0)
     expect(radio.line).toBe(line)
-    radio.speaking()
     radio.ask('Can you still read the entire last line of this question?')
     const question = radio.line
     radio.tick(question.duration - 0.2)
@@ -113,8 +106,6 @@ describe('physical crew radio', () => {
       const radio = new CrewRadio(finishes)
       const line = radio.receive(message('UPDATE LANDED', 'First'))
       radio.frame(10, true, false, pilot, plane)
-      radio.speaking(line)
-      radio.speaking()
       radio.working('Second')
       expect(pilot.viewRig.children).toHaveLength(0)
       pilot.handsFree = true

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { strips } from '../../land'
 import { presets, type Conditions } from '../../weather/atmosphere'
 import { sampleFront } from '../../weather/fronts'
-import { chatter, weatherReport } from '../chatter'
+import { weatherReport } from '../reports'
 import { giveUpAfter } from '../economy'
 import { Career, freshState, type Sample } from '../model'
 import { placesFrom } from '../places'
@@ -41,17 +41,13 @@ it('uses the named station, all four local time digits and real wind, pressure a
   const c = setup()
   const pass = { ...dest, name: 'Needle Pass', x: 2950, z: -9400, y: 857 }
   c.state.minutes = 2020
-  c.flightService(pass, 'report', park())
-  const text = weatherReport(pass, 2020, c.weatherAt.bind(c))
-  expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', from: 'sky', text })
-  expect(text).toContain('Needle Pass weather, zero niner four zero local.')
-  expect(text).toContain('Altimeter three zero zero four. In one hour, deteriorating. Visibility five two one one meters.')
+  const text = c.flightService(pass, 'report', park())
+  expect(text).toContain('Needle Pass, 09:40 local.')
+  expect(text).toContain('Altimeter 30.04 inHg. In one hour, deteriorating with 5211 m visibility.')
   expect(text).not.toEqual(weatherReport(home, 2020, c.weatherAt.bind(c)))
-  const ambient = chatter(() => 0, [pass], 2020, c.weatherAt.bind(c))
-  expect(ambient.text).toBe(text)
   const fixed = setup(presets.rain)
   expect(weatherReport(home, 1860, fixed.weatherAt.bind(fixed))).toContain(
-    'Wind three two zero at ten. Visibility six two five meters. Ceiling eight two seven feet. Rain. Temperature nine')
+    'Wind 320° at 10 kt. Visibility 625 m. Ceiling 827 ft. Rain. 9 °C.')
 })
 
 it('restores a gradual weather override and lets it expire back to the seeded field', () => {
@@ -250,7 +246,7 @@ it('keeps the dispatch choice tied to the requested destination and the cargo th
   c.flightService(dest, 'return', park())
   expect(c.state.active).toHaveLength(1)
   fly(c)
-  c.flightService(dest, 'return', park())
+  const report = c.flightService(dest, 'return', park())
   expect(c.state.active).toHaveLength(0)
-  expect(c.events.at(-1)).toMatchObject({ speaker: 'fss', text: 'Freight returned. Good call.' })
+  expect(report).toBe('Freight returned. Good call.')
 })

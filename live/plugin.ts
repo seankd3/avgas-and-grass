@@ -2,7 +2,6 @@
 // live/transcribe.py records the session, cuts it into utterances and transcribes them. Each
 // utterance becomes a note in .live/log.jsonl, with the game state and a frame from when it began.
 // The developer posts status lines (live/say.mjs), which are pushed to the game's crew radio panel.
-// The game asks for voices it has no clip for at /__live/tts (live/tts.ts).
 import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -10,16 +9,12 @@ import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { parse, voiceCache } from './tts.ts'
 
 export type Status = { working: string; ask?: string; done: { text: string; at: number }[] }
 export type Heard = { id: string; at: string; text: string; note: boolean; audio: string | null; again?: boolean }
 const keepDone = 6
 const maxBody = 8 * 1024 * 1024
 const python = process.env.GG_LIVE_PYTHON ?? join(homedir(), '.local/share/gg-live/.venv/bin/python')
-// The Kokoro service on the home desktop (docs/VOICES.md), and where its clips are kept.
-const ttsUrl = process.env.GG_TTS_URL ?? 'http://sean-desktop:8796'
-const ttsCache = process.env.GG_TTS_CACHE ?? join(homedir(), '.cache/gg-voices')
 
 function body(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -133,7 +128,6 @@ export function live(): Plugin {
         /* First session. */
       }
       const send = (event: string, data: unknown) => server.ws.send(event, data)
-      const speak = voiceCache(ttsUrl, ttsCache)
       const states = new Timeline<unknown>(240) // about four minutes at one a second
       const frames = new Timeline<Buffer>(24)
       // Only one tab streams at a time; another takes over once this one ends or goes quiet.
@@ -223,27 +217,6 @@ export function live(): Plugin {
           () => reply(413),
         )
         function handle(data: Buffer) {
-          if (kind === 'tts') {
-            let line
-            try {
-              line = parse(JSON.parse(data.toString()))
-            } catch {
-              /* Not JSON. */
-            }
-            if (!line) return reply(400)
-            speak(line).then(
-              (audio) => {
-                res.statusCode = 200
-                res.setHeader('content-type', 'audio/ogg')
-                res.end(audio)
-              },
-              (error: Error) => {
-                server.config.logger.warn('[live] voice: ' + error.message)
-                reply(502)
-              },
-            )
-            return
-          }
           if (kind === 'shot') {
             writeFileSync(join(notes, id + '.jpg'), data)
             if (id.startsWith('tl-')) frames.add(Date.now(), data) // time-lapse frames are screenshots too

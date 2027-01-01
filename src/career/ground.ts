@@ -1,5 +1,5 @@
 // What a pilot would tell you about the snow and mud on a strip. It is read from the same going the
-// wheels roll through (src/sim/soft.ts), so what the radio and the load sheet say is what you land in.
+// wheels roll through (src/sim/soft.ts), so what the report and the load sheet say is what you land in.
 import { tires } from '../sim/gear'
 import { sticky, wallow, type Going } from '../sim/soft'
 import { sampleSurface, type Surface } from '../surface'
@@ -21,7 +21,7 @@ export interface Ground {
   held: number
 }
 
-/** How each is said, on the radio and on the load sheet. */
+/** Labels for strip reports and the load sheet. */
 export const words: Record<State, string> = {
   boggy: 'Boggy', sticky: 'Wet and sticky', soaked: 'Soaked and soft', drifted: 'Drifted deep', crust: 'Breakable crust', wet: 'Wet heavy snow',
   deep: 'Deep loose snow', settled: 'Old soft snow', glazed: 'Glazed over', scoured: 'Blown bare and hard', ruts: 'Ruts set hard', dusted: 'Thin snow', firm: 'Firm',

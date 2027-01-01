@@ -9,7 +9,8 @@ import {
 } from './graph'
 import type { Pose } from './math'
 
-export const ASSEMBLY_FORMAT = 'gravel-and-gasoline/assembly'
+export const ASSEMBLY_FORMAT = 'avgas-and-grass/assembly'
+const LEGACY_FORMAT = 'gravel-and-gasoline/assembly'
 export const ASSEMBLY_VERSION = 1
 
 type SPart = { type: string; params: Record<string, ParamValue> }
@@ -187,7 +188,7 @@ export function deserializeAssembly(input: string | unknown): Assembly {
     }
   }
   const d = obj(doc, '$', ['format', 'version', 'assembly'])
-  if (d.format !== ASSEMBLY_FORMAT) bad('$.format', `expected "${ASSEMBLY_FORMAT}"`)
+  if (d.format !== ASSEMBLY_FORMAT && d.format !== LEGACY_FORMAT) bad('$.format', `expected "${ASSEMBLY_FORMAT}"`)
   if (d.version !== ASSEMBLY_VERSION) bad('$.version', `unsupported version ${String(d.version)}`)
   return load(d.assembly, '$.assembly')
 }

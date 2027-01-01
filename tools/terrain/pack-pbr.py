@@ -44,7 +44,7 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 
 
 def fetch_json(url: str):
-    req = urllib.request.Request(url, headers={"User-Agent": "gravel-and-gasoline-asset-builder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "avgas-and-grass-asset-builder/1.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode())
 
@@ -52,7 +52,7 @@ def fetch_json(url: str):
 def download(url: str, dest: str):
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
         return dest
-    req = urllib.request.Request(url, headers={"User-Agent": "gravel-and-gasoline-asset-builder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "avgas-and-grass-asset-builder/1.0"})
     with urllib.request.urlopen(req, timeout=60) as r:
         with open(dest, "wb") as f:
             f.write(r.read())

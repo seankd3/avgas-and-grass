@@ -685,7 +685,7 @@ float night=afterDark;
   if(coat==${f.lamp}) outgoingLight+=vec3(3.1,1.83,.82)*night;
   if(coat==${f.porch}){
     float across=abs(fract(vMapUv.y*4.)-.5);
-    outgoingLight+=night*vec3(1.17,.56,.18)*diffuseColor.rgb*(.42+.58*max(0.,face.y))
+    outgoingLight+=night*${bulb}*diffuseColor.rgb*(.42+.58*max(0.,face.y))
                   *(1.-smoothstep(.12,.5,across));
   }
 #endif

@@ -274,8 +274,8 @@ export function mine(shell: Yard, near: Yard) {
   for (const z of [-36, -26, 22, 31]) {
     near.box(iron, -28.1, 2.72, z, 0.24, 0.12, 0.16, f.paint)
     shell.box(0xffe2b0, -28.08, 2.64, z, 0.13, 0.05, 0.11, f.lamp)
-    for (const yard of [shell, near]) yard.lamp(-27.7, 2.6, z)
-    shell.pool(-27.7, 2.6, z)
+    for (const yard of [shell, near]) yard.lamp(-27.7, 2.6, z, 1.6)
+    shell.pool(-27.7, 2.6, z, 1.6)
   }
 }
 

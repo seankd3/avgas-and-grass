@@ -145,9 +145,10 @@ export function groundMarks(field: T.Texture) {
         if(foot<.25){
           // What stands about is known only as boxes. Looked for a little to each side, they lose their edges.
           vec3 side, sky=above;
+          float grain=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));
           above=vec3(0.);
           for(int i=0;i<5;i++){
-            float met=standingAlong(at,normalize(r+.035*(float(i)-2.)*vec3(-r.z,0.,r.x)),side);
+            float met=standingAlong(at,normalize(r+.035*(float(i)+grain-2.5)*vec3(-r.z,0.,r.x)),side);
             vec3 wall=vec3(.075,.07,.062);
             #ifdef WX_CLOUD_LIGHT
               wall=vec3(.18,.165,.145)*(wxLight*wxAirColor(0.)*.42+1.3*smoothstep(-.01,.12,wxSun.y)*max(0.,dot(side,wxSun))*(1.-wxHaze.w));

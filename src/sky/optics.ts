@@ -171,6 +171,8 @@ export const bows = /* glsl */ `
     float x=opticAngle(d,-wxSun);
     // Nothing is drawn inside the bow that the falling rain does not already show.
     if(x>62. || x<24. || wxThick.z>=1. || disc.r<=0.) return vec3(0.);
+    // The cloud's shade fades out as the sun sets. A closed deck still keeps that last light out.
+    float open=mix(1.-wxHaze.w,1.,smoothstep(0.,.06,wxSun.y));
     vec3 sent=${read('rain')}*smoothstep(24.,36.,x);
     float from=span.x, reach=min(span.y-span.x,14000.), through=1., light=0.;
     for(int i=0;i<9;i++){
@@ -186,7 +188,7 @@ export const bows = /* glsl */ `
       through*=(1.-rain)*exp(-max(here.a,wxHaze.x)*width);
       if(through<.02) break;
     }
-    return ${beam}*disc*gain*(1.-wxThick.z)*sent*light*(1.-smoothstep(.6,.8,wxSnow));
+    return ${beam}*disc*(gain*open*(1.-wxThick.z))*sent*light*(1.-smoothstep(.6,.8,wxSnow));
   }
   // Sunlit cloud below: faint rings about the place the airplane's own shadow falls, and a wide pale
   // bow. Only a thick bank of even drops shows them, and only while its top is close.

@@ -262,6 +262,8 @@ function drown<M extends T.Material>(material: M, land?: Cover) {
   return material
 }
 
+/** About where the outer feet of a rock stand, from its middle. */
+const footprint = '.6*length(instanceMatrix[0].xyz)'
 const stoneDrop = sunkStone('length(instanceMatrix[0].xyz)')
 
 export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
@@ -351,7 +353,7 @@ export function rockMaterial(pbr: Pick<PbrTerrain, 'albedo' | 'normal'>) {
         `)
   }
   material.userData.snowCap = 'true'
-  return bury(seat(material, 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop)
+  return bury(seat(material, 'instanceMatrix[3].xyz', footprint), 'instanceMatrix[3]', stoneDrop)
 }
 
 /** One plot to lay: of 8 m where it is fine, and of boulders alone where it is far. */
@@ -463,7 +465,7 @@ const capacity = { near: 420, far: 2600, scree: 5200, held: 300, heldFar: 1300 }
 
 export function rockField(scene: T.Scene, pbr: Pick<PbrTerrain, 'albedo' | 'normal'>, land?: Cover) {
   const material = drown(rockMaterial(pbr), land)
-  const cast = drown(bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz'), 'instanceMatrix[3]', stoneDrop), land)
+  const cast = drown(bury(seat(new T.MeshDepthMaterial(), 'instanceMatrix[3].xyz', footprint), 'instanceMatrix[3]', stoneDrop), land)
   // Every kind is cut once, before the first frame. A mesh takes up whichever
   // shape is in sight, so there are never more draws than shapes of one kind.
   const details = { near: 7, far: 2, scree: 1 }

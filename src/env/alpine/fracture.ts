@@ -298,7 +298,8 @@ export function rest(
     foot.fromArray(feet, k).multiply(scale).applyQuaternion(turn)
     low = Math.min(low, surveyAltitude(x + foot.x, z + foot.z) - foot.y)
   }
-  const y = low - Math.min(0.03, 0.1 * size)
+  // A large one has worked itself in, and on a slope the ground has crept down against it.
+  const y = low - Math.min(0.03, 0.1 * size) - size * smooth(0.4, 1, size) * (0.07 + 0.16 * smooth(0.2, 0.8, slope))
   // Too broken a place for it to settle: it would stand on its tips, or most
   // of it would vanish.
   if (y - ground > 0.88 * size) return

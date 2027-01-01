@@ -57,8 +57,9 @@ export const closeSample = /* glsl */ `
  * Stand whatever a material draws on the ground worked out nearby. \`root\` is
  * GLSL for the world position of its foot. A shadow is drawn from the sun, so a
  * depth material measures from the pilot's eye instead of from its own camera.
+ * Something broad gives half its width in `span`, and settles toward the lowest ground under it.
  */
-export function seat<M extends T.Material>(material: M, root: string) {
+export function seat<M extends T.Material>(material: M, root: string, span?: string) {
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey
   const eye = material instanceof T.MeshDepthMaterial ? 'closeEye' : 'cameraPosition'
@@ -68,10 +69,17 @@ export function seat<M extends T.Material>(material: M, root: string) {
     shader.vertexShader = 'uniform vec3 closeEye;\n' + closeLib + closeLift + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vec3 foot = ${root};
-      mvPosition += viewMatrix*vec4(0.,closeLift(foot.xz,distance(${eye},foot)),0.,0.);
+      float footRange = distance(${eye},foot), footLift = closeLift(foot.xz,footRange);
+      ${span ? `float footSpan = ${span};
+      if(footSpan>.2 && footRange<160.) {
+        float least = footLift;
+        for(int k=0;k<4;k++) least = min(least,closeLift(foot.xz+footSpan*(k<2 ? vec2(float(2*k-1),0.) : vec2(0.,float(2*k-5))),footRange));
+        footLift = mix(footLift,least,.85);
+      }` : ''}
+      mvPosition += viewMatrix*vec4(0.,footLift,0.,0.);
       gl_Position = projectionMatrix*mvPosition;
     `)
   }
-  material.customProgramCacheKey = function () { return key.call(this) + '|seat' }
+  material.customProgramCacheKey = function () { return key.call(this) + '|seat' + (span ?? '') }
   return material
 }

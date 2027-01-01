@@ -229,6 +229,8 @@ export const iceGround = /* glsl */ `
       if(dist<5200. && pull>.52){
         // Where it is torn hardest the slabs split again the other way, into seracs.
         vec3 cross2 = iceSplit(cutAt,120.,1.25,-.14+fast,stream4,false,across2,cutRun2);
+        // From high up two sets read as crossed strokes of ink, so only the wider one is left.
+        cross2.xy *= 1.-smoothstep(900.,2400.,dist);
         blockIce = smoothstep(.55,.75,pull);
         if(cross2.x>cut.x){ cut = cross2; across = across2; cutRun = cutRun2; }
       }
@@ -245,6 +247,8 @@ export const iceGround = /* glsl */ `
     cut.x -= 1.05*cut.y*(1.-smoothstep(mix(.62,.70,upClose),mix(.80,.81,upClose),slope));
     float grainAcross = abs(dot(pDx,across))+abs(dot(pDy,across))+.0008;
     float crack = cut.y>0. ? smoothstep(-.7*grainAcross,.7*grainAcross,cut.x)*min(1.,2.*cut.y/grainAcross)*iceVis : 0.;
+    // Kilometres off, drifts close the lone cracks of the snowfields.
+    crack *= 1.-.85*neve*smoothstep(1800.,5000.,dist);
     // Follow the sightline down to whichever wall it meets.
     vec3 over = normalize(vec3(across.x,-dot(axis.xz,across)/max(axis.y,.2),across.y));
     float run = dot(sight,over), offWall = run*cut.z>0. ? cut.x : 2.*cut.y-cut.x;
@@ -305,6 +309,14 @@ export const iceGround = /* glsl */ `
     firn *= .97+.22*(rough.b-.5)+.26*(flutes.b-.5)+.20*(grain.b-.5)-.10*smoothstep(.72,1.,winters)*(1.-smoothstep(ela+120.,ela+420.,ground.y));
     ice = mix(ice,firn,neve);
     ice = mix(ice,mix(vec3(.20,.37,.47),ice,.35+.4*neve),.72*iceCleft);
+    // The slabs of a steep face are lost to the eye at a few kilometres. What is left of them are the steps
+    // where the ice has broken across, blue and in shade, running out to either side.
+    float away = smoothstep(1800.,4500.,dist)*steepIce*(1.-.55*neve);
+    if(away>.01){
+      float stepped = ground.y/150.+5.*(broad.b-.5)+1.8*(rough.b-.5)+.5*(grain.b-.5);
+      float face = smoothstep(.58,.92,.5+.5*sin(6.2832*stepped))*smoothstep(.44,.58,.65*rough.b+.35*flutes.b);
+      ice = mix(ice,vec3(.215,.365,.455),.62*away*face);
+    }
 
     // What a pilot sees from low over it. Most of the ice is a quiet white crust. Here and there
     // melt has worn long channels down it, wet, blue and dirty in the bed.
@@ -374,6 +386,7 @@ export const iceGround = /* glsl */ `
     // A lip lets the light through before it lets go.
     ice = mix(ice,vec3(.60,.74,.79),.16*lip);
     vec3 wallTone = mix(iceWall(down,cut.y,cutRun,foot,foot/max(abs(run),.06)),vec3(.006,.030,.055),floorOf);
+    wallTone = mix(wallTone,vec3(.13,.29,.39),.65*smoothstep(1500.,6000.,dist));
     // Snow still bridges the narrow ones above the snow line.
     ice = mix(ice,wallTone,crack);
     // Clear water in a trough it has melted for itself: pale blue where it is thin, deep blue over the middle.

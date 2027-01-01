@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { crownAtlas } from './canopy'
 import { stream } from './tiles'
+import { count as patchVerts, row } from './patch'
 import { sunlight } from './weather'
 import { shadeSpan } from './shade'
 import { understory } from './understory'
@@ -99,7 +100,12 @@ export function terrain(
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
       varyings + closeLib + closeLift + trenchLib +
       canopyLift +
-      shader.vertexShader.replace(
+      shader.vertexShader.replace('#include <project_vertex>', `
+        #include <project_vertex>
+        // The cut side of a tile hangs inside the ground, to close what gap is left beside it. Kilometres off,
+        // depths hundreds of metres apart are stored as one, and it would stand before the slope that hides it.
+        if(gl_VertexID%${patchVerts}>=${row * row}) gl_Position.z += 4e-6*gl_Position.w;
+      `).replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>

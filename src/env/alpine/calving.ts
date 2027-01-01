@@ -463,7 +463,7 @@ export function iceMaterial(pbr: Pick<PbrTerrain, 'normal'>, cliff: boolean) {
       tone *= 1.+.55*mottled+.10*(iceLook.z-.5);
       // A tower of an icefall is the ice around it, broken open: blue inside, and only its top has weathered.
       float broken = step(.1,iceSnow);
-      tone = mix(tone,mix(tone*vec3(.74,.79,.86),vec3(.145,.275,.445)*(1.+1.5*mottled),.86*steepness),broken);
+      tone = mix(tone,mix(tone*vec3(.74,.79,.86),vec3(.225,.375,.525)*(1.+1.5*mottled),.78*steepness),broken);
       tone = mix(tone,mix(vec3(.80,.845,.885),vec3(.62,.68,.735),broken),iceSnow*smoothstep(mix(.15,.5,broken),mix(.6,.85,broken),iceN.y+.5*mottled));
       // Rain and sun bleach the top of a wall in long runs. Fresh blue shows below.
       tone *= mix(vec3(1.),vec3(1.13,1.07,1.03),steepness*smoothstep(4.,30.,iceOver+14.*mottled)*step(iceOver,200.));

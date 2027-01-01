@@ -1,11 +1,12 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { altitude, bank, noise, random } from '../land'
+import { bank, ecology as soil, noise, random, surveyAltitude, type altitude } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
 import { ecology, hardwoods, lastTree, steepest } from './ecology'
 import { trailGap } from '../wildlife/trails'
+import { pool } from './flora/pools'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
 // rolling set of plots shares the same renderers and ground shadow field.
@@ -61,7 +62,12 @@ export function sampleStem(
   else tint.setRGB(0.69 + young * 0.28, 0.91, 0.81)
   tint.multiplyScalar(0.76 + rng() * 0.47)
   const angle = rng() * 6.28
-  return worn ? undefined : { x, y, z, h, w, d: w, width, id, tint, angle }
+  if (worn) return
+  // Nothing alive stands out in a bog pond. A drowned trunk may. Ponds lie level
+  // and open, so most trees need not ask.
+  const wet = kind !== species.snag && site.canopy < 0.5 && slope < 0.1 && soil(x, z)
+  if (wet && pool(x, z, y, slope, { ...wet, canopy: site.canopy }) > 0.02) return
+  return { x, y, z, h, w, d: w, width, id, tint, angle }
 }
 
 // Flat Float32 layout per stem: [x, y, z, h, width, id, angle, r, g, b, core].
@@ -92,7 +98,9 @@ export function plant(i: number, j: number) {
   const trees: Stem[] = []
   scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, stemStep, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
-    const stem = sampleStem(x, z, altitude, rng)
+    // By the survey, as in a worker: the page also knows the bumps underfoot, and
+    // with those it would plant trees on a marsh too low for them.
+    const stem = sampleStem(x, z, surveyAltitude, rng)
     if (stem && !siteClearing(x, z)) trees.push(stem)
   })
   return trees

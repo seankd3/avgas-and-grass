@@ -29,7 +29,9 @@ At each 120 Hz step, the weather provides wind at the airplane reference point. 
 
 The local air changes each strip’s angle of attack and lift before forces are summed. Near peak lift the fabric drums on that side. The controller uses the stronger side’s area-weighted signal. The stall horn still follows the worst strip. Drumming starts 0.04 rad before the section peak and reaches full strength 0.08 rad beyond it, with reduced response at low dynamic pressure. The cue levels are design choices. They add no forces or programmed wing drop.
 
-The samples are stored with the flight inputs for exact replay. This is a sparse approximation of a prescribed wind field. It can miss an eddy between stations. It does not solve the air around the aircraft or leave a wake behind it. The tests in `tests/airflow.test.ts` check direction, symmetry, separation, recovery and a rain encounter. They do not establish the real Cub’s gust response.
+Ridge flow uses surveyed terrain. Wing ground effect uses the survey above 12 m of clearance, blends in local relief from 12 to 4 m, and uses full local detail below 4 m. This keeps late terrain tiles from changing the airborne approach. Surface contacts still require the same detailed ground for a matched test.
+
+The samples are stored with the flight inputs for exact replay within a matching JavaScript runtime and terrain state. This is a sparse approximation of a prescribed wind field. It can miss an eddy between stations. It does not solve the air around the aircraft or leave a wake behind it. The tests in `tests/airflow.test.ts` check direction, symmetry, separation, recovery and a rain encounter. They do not establish the real Cub’s gust response.
 
 ## Handbook checks
 
@@ -71,3 +73,9 @@ The spin is an incipient spin. With pro-spin controls held, it turns into a spir
 - **Brakes:** heel brakes of about 250 N m at the axle. This estimate and the 0.6 gravel grip limit for the mains keep a full-back-stick stop controllable with the smaller rolling radii. They hold a run-up, not a full-power static run. They are weaker on the big tundra tyres, so a braked-wheel pivot needs more room. Braking hard with the tail up can put the airplane on its nose. Brake after the tail is down.
 - **Tyre grip:** each tyre has one grip limit, shared between braking and cornering. Side grip peaks at about 8° of slip on the mains and 3° on the tailwheel, then falls to 0.8 of the peak as the tyre slides (`sideGrip` in `src/sim/gear.ts`, judgement). A hard swerve at 35 kt with the pedals centred becomes a full ground loop. Quick rudder still catches it (`tests/tyres.test.ts`).
 - **Parked:** with nobody aboard the airplane keeps standing in the wind. It skips its steps only when it is still, the engine is stopped and the wind is under 3 m/s, so calm air leaves its pose bit-identical. Chocks lock a main wheel up to the ground's grip. Three rope tie-downs pull like nylon, and their stakes draw at 4,500 N (`src/sim/mooring.ts`). Tied, it rides out 25 m/s on the beam. At 35 m/s the stakes pull (`tests/parked.test.ts`). At idle it holds on level gravel. At 900 rpm it rolls away unless chocked.
+
+### Checking a developer tape
+
+In the development build, call `await __gg.tape.start()`, fly, then save the JSON from `__gg.tape.stop()`. Use a tape recorded by a trusted local build. Run `CHROME=/path/to/chrome node tools/replay-browser.mjs path/to/tape.json` with the same browser version. It reports the first mismatch or confirms every physics step. The command starts a temporary loopback server and closes it afterward.
+
+The Node test with `GG_TAPE` compares every digit, too. Different JavaScript engines can return different last bits for the same `Math.atan2` or `Math.exp` arguments. Use the recording engine to investigate before attributing a mismatch to the airplane. A practice export contains 10 Hz samples for analysis. It cannot reconstruct all 120 physics steps each second.

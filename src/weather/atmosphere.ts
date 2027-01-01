@@ -1,5 +1,5 @@
 import { Vector3, Vector4, type IUniform } from 'three'
-import { altitude, bank, blend, clamp, noise, smooth } from '../land'
+import { bank, blend, clamp, noise, smooth, surveyAltitude } from '../land'
 import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
 import { Lightning } from './lightning'
 import { Shelters } from './shelter'
@@ -314,11 +314,12 @@ export class Atmosphere {
     // Air tumbles inside cloud, gently in fair cumulus and hard in a storm cell.
     const cloud = immersion(cloudExtinction(c, x, y, z, this.driftX, this.driftZ))
     if (!v && !c.gust && !c.convection && !cloud) return out.set(0, 0, 0)
-    const ground = Math.max(0, altitude(x, z))
+    // Ridge flow must not change when a camera loads finer ground detail.
+    const ground = Math.max(0, surveyAltitude(x, z))
     const h = Math.max(0, y - ground)
     const dx = c.wx / Math.max(1, v),
       dz = c.wz / Math.max(1, v)
-    const upstream = altitude(x - 220 * dx, z - 220 * dz)
+    const upstream = surveyAltitude(x - 220 * dx, z - 220 * dz)
     const slope = clamp((ground - upstream) / 220, -0.7, 0.7)
     const lee = smooth(12, 100, upstream - ground) * Math.exp(-h / 430)
     const shear = windShear(y, h)

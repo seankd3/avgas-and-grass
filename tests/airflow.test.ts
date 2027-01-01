@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, rad, step } from '../src/flight'
+import { setCloseRelief } from '../src/land'
 import { Atmosphere } from '../src/weather/atmosphere'
 
 const still = { x: 0, y: 0, z: 0 }
@@ -16,6 +17,17 @@ function approach(heading = 0) {
 }
 
 describe('air across the Cub', () => {
+  it('keeps a gust in place as the camera streams in finer terrain', () => {
+    const p = new Plane(), air = new Atmosphere()
+    p.reset(0, true)
+    air.set('rain', 0)
+    const before = air.windAt(p.x, p.y, p.z)
+    try {
+      setCloseRelief(() => 0.18)
+      expect(air.windAt(p.x, p.y, p.z)).toEqual(before)
+    } finally { setCloseRelief() }
+  })
+
   it('keeps the uniform-wind trajectory identical, including in a bank', () => {
     const a = approach(), b = approach()
     const wind = { x: 5, y: -2, z: 3 }

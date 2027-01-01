@@ -1,6 +1,6 @@
 import { baseline, type Season } from './wilderness/seasons'
 import { contact } from './wilderness/water'
-import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
+import { clamp, localPoint, runway, smooth, strips, surveyAltitude, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, type Fitted, type Wheels } from './sim/gear'
@@ -675,7 +675,13 @@ export class Plane {
       pq = this.pitchRate,
       yr = this.yawRate
 
-    const reach = this.y - this.clearance - contact(this.x, this.z, this.season).top // height above the terrain
+    // The wing feels terrain on the scale of its span. Fine surface tiles
+    // stream in between frames and must not change the lift during final.
+    // Blend in that relief near the ground. Contacts still use the full detail.
+    const survey = contact(this.x, this.z, this.season, surveyAltitude(this.x, this.z)).top
+    const above = this.y - this.clearance - survey
+    const reach = above < 12 ? this.agl : above
+    const wingClearance = reach + (above - reach) * smooth(4, 12, above)
     const o = this.sim.aero.evaluate({
       velocity: [along, up, side],
       windOffsets: typeof this.weather.wind === 'object' ? this.weather.wind.offsets : undefined,
@@ -684,7 +690,7 @@ export class Plane {
       air,
       ice: this.weather.ice ?? 0,
       vgs: this.vgs,
-      height: Math.max(0, reach) + this.clearance + craft.wing.height,
+      height: Math.max(0, wingClearance) + this.clearance + craft.wing.height,
       surfaces: {
         aileron: this.aileron * broken.aileron,
         elevator: shapeStick(this.elevator) * stickFeel(V) * broken.elevator,

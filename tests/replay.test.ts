@@ -66,3 +66,21 @@ it('replays the transition between spatial wind, a single reading and shelter', 
   }
   expect(replay(JSON.parse(JSON.stringify(recorder.tape)))).toBeUndefined()
 })
+
+it('keeps airborne ground effect independent of detailed terrain arriving between frames', async () => {
+  const { setCloseRelief } = await import('../src/land')
+  const p = new Plane()
+  p.reset(0, true)
+  const tape = new TapeRecorder(p)
+  const agl = p.agl
+  try {
+    for (let i = 0; i < 24; i++) {
+      if (i === 12) setCloseRelief(() => 0.18)
+      tape.before(p, neutral)
+      p.tick(neutral)
+      tape.after(p)
+    }
+  } finally { setCloseRelief() }
+  expect(agl).toBeGreaterThan(20)
+  expect(replay(tape.tape)).toBeUndefined()
+})

@@ -1,7 +1,7 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { altitude, bank, noise, random } from '../land'
+import { bank, noise, random, surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
 import { ecology, hardwoods, lastTree, steepest } from './ecology'
@@ -19,7 +19,7 @@ export type Stem = Obstacle & { id: number; tint: T.Color; width: number; angle:
 export function sampleStem(
   x: number,
   z: number,
-  surface: typeof altitude,
+  surface: typeof surveyAltitude,
   rng: () => number,
 ): Stem | undefined {
   const y = surface(x, z)
@@ -92,7 +92,10 @@ export function plant(i: number, j: number) {
   const trees: Stem[] = []
   scatter(i * size, j * size, (i + 1) * size, (j + 1) * size, stemStep, (x, z) => {
     if (x >= flyway.left && x < flyway.right && z >= flyway.top && z < flyway.bottom) return
-    const stem = sampleStem(x, z, altitude, rng)
+    // The worker only sees the survey. Using live ground relief on the
+    // main thread would change the random sequence for the rest of a
+    // plot and lift the same roots twice when seat() places the mesh.
+    const stem = sampleStem(x, z, surveyAltitude, rng)
     if (stem && !siteClearing(x, z)) trees.push(stem)
   })
   return trees

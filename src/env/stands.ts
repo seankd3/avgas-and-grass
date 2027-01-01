@@ -7,7 +7,7 @@ import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
 import { behindRidges } from './ridges'
-import { StandCover } from './flora/standCover'
+import { crownRing, StandCover } from './flora/standCover'
 import { plainCrown } from './crowns'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
@@ -62,10 +62,10 @@ export function streamStands(
   cards: T.BufferGeometry,
   far: T.Material,
   near: T.InstancedMesh[],
+  cover = new StandCover(),
 ) {
   const plain = plainCrown(cards)
   const plots = new Map<number, Plot>()
-  const cover = new StandCover()
   let changed = false
   const cells = new Map<number, SuperCell>()
   const dirtyCells = new Set<SuperCell>()
@@ -81,7 +81,6 @@ export function streamStands(
   }
   const matrix = new T.Matrix4(),
     color = new T.Color()
-  let gone: { x: number; z: number }[] = [...brokenStems.all()]
   const key = (i: number, j: number) => i * 1024 + j
   const cellCoord = (n: number) => Math.floor(n / CELL_PLOTS)
   // Only the immediate neighbourhood participates in collisions. Prepare
@@ -388,7 +387,7 @@ export function streamStands(
   }
   const arrival = (x: number, z: number) => plots.get(key(x, z))?.arrived
   const offsets: { a: number; b: number; d: number }[] = []
-  const ring = Math.ceil(crownRange / size), keep = (ring + 1) ** 2
+  const ring = crownRing, keep = (ring + 1) ** 2
   for (let a = -ring; a <= ring; a++)
     for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
@@ -484,17 +483,13 @@ export function streamStands(
         }
       }
     },
-    /** Redraw the stands that lost a tree or got one back. */
-    fell() {
-      const now = [...brokenStems.all()]
-      for (const { x, z } of [...gone, ...now]) {
-        const cell = cells.get(key(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)))
-        if (!cell) continue
-        cell.rebuild = true
-        cell.pending.length = 0
-        dirtyCells.add(cell)
-      }
-      gone = now
+    /** Redraw the cell that lost a tree or got one back. */
+    fell(x: number, z: number) {
+      const cell = cells.get(key(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)))
+      if (!cell) return
+      cell.rebuild = true
+      cell.pending.length = 0
+      dirtyCells.add(cell)
     },
     close(p: T.Vector3) {
       for (let i = Math.floor((p.x - 54) / size); i <= Math.floor((p.x + 54) / size); i++)

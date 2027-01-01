@@ -12,6 +12,8 @@ import { groundModels } from './boughs'
 import { capacity, groundPlots } from './flora/cover'
 import { castShade, castStones, shadeField, shadeSpan } from './shade'
 import { sunlight } from './weather'
+import { brokenStems } from '../trees/broken'
+import { packStems } from './plant'
 import { plotSize } from './stands'
 import { groundBatch, type MicroPiece } from './groundBatch'
 import { wade } from './water/lakeMargin'
@@ -34,6 +36,37 @@ it('casts shadows across plot seams and clears the reused slot after travelling'
   field.update(pos.set(0, 0, 0))
   expect(shade()).toBeLessThan(128)
   field.texture.dispose()
+})
+
+it.each(['permanent', 'streamed'])('releases the shade of a broken %s crown across a seam until restored', source => {
+  const saved = brokenStems.save(), sun = sunlight.clone()
+  const tree = { x: -1, y: 20, z: 12, width: 7, h: 17, id: 1, angle: 2 }
+  const stems = packStems([{ ...tree, w: 2, d: 2, tint: new T.Color() }])
+  const field = shadeField(
+    (_x, _z, _r, visit) => { if (source === 'permanent') visit(tree) },
+    (i, j) => source === 'streamed' && i === -1 && j === 0 ? stems : [],
+  )
+  const eye = new T.Vector3()
+  const { data, width } = field.texture.image
+  const light = () => [data![2 * (8 * width + 9)], data![2 * (8 * width) + 1]]
+  try {
+    sunlight.set(-1, .5, 0).normalize()
+    field.update(eye)
+    const standing = light()
+    expect(Math.max(...standing)).toBeLessThan(255)
+    brokenStems.add({ ...tree, at: .3, heading: 1 })
+    field.fell(tree.x, tree.z)
+    field.update(eye)
+    expect(light()).toEqual([255, 255])
+    brokenStems.restore(saved)
+    field.fell(tree.x, tree.z)
+    field.update(eye)
+    expect(light()).toEqual(standing)
+  } finally {
+    brokenStems.restore(saved)
+    sunlight.copy(sun)
+    field.texture.dispose()
+  }
 })
 
 it('shades the ground beside loose stones, and draws again only the plots where they changed', () => {

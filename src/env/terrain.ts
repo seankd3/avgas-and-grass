@@ -89,8 +89,7 @@ export function terrain(
     shader.uniforms.patterns = { value: patterns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
-    shader.uniforms.plotOrigin = { value: stands.origin }
-    shader.uniforms.plotGap = { value: stands.gaps }
+    Object.assign(shader.uniforms, stands.uniforms)
     shader.uniforms.bed = { value: bed }
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal

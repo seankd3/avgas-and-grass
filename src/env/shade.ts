@@ -2,6 +2,7 @@ import * as T from 'three'
 import { plotSize } from './stands'
 import { STEM_STRIDE } from './plant'
 import { sunlight } from './weather'
+import { brokenStems } from '../trees/broken'
 
 type Crown = { x: number; z: number; h: number; width: number }
 type Visit = (tree: Crown) => void
@@ -106,6 +107,9 @@ export function shadeField(
     const uStride = alongX ? 1 : width, vStride = alongX ? width : 1
     let stamped = false
     function stamp(tree: Crown) {
+      // The falling halves cast their own shadows. Retire both the old
+      // upright silhouette and the overhead shelter under its branches.
+      if (brokenStems.has(tree.x, tree.z)) return
       const h = tree.h * scale
       if (h <= 0) return
       const x = (tree.x - left) * scale - .5, z = (tree.z - top) * scale - .5
@@ -238,6 +242,16 @@ export function shadeField(
   return {
     texture,
     pending: () => offsets.length - cursor + Number(dirtyOuter > 0),
+    fell(x: number, z: number) {
+      // Exactly the receiving plots which can read this stand in bake().
+      const u = Math.floor(x / plotSize), v = Math.floor(z / plotSize)
+      for (let i = u - 1; i <= u + 1; i++) for (let j = v - 1; j <= v + 1; j++) {
+        const slot = wrap(i) * side + wrap(j)
+        if (owners.get(slot) !== plotOf(i, j)) continue
+        owners.delete(slot)
+        cursor = 0
+      }
+    },
     update(p: T.Vector3) {
       shadow.set(sunlight.x, Math.max(0.16, sunlight.y), sunlight.z).normalize()
       if (!(bakedSun.dot(shadow) >= 0.999)) {

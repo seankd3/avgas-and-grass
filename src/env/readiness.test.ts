@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { plotSize, streamStands } from './stands'
-import { StandCover } from './flora/standCover'
+import { crownArrival, StandCover } from './flora/standCover'
+import { plant } from './plant'
+import { smooth } from '../land'
 import { shadeField } from './shade'
 import { sceneReadiness } from './readiness'
 
@@ -98,6 +100,31 @@ it('keeps the canopy in world coordinates and fades only the plots that arrived'
   cover.update(-5, 2, 1000, false, ready)
   expect(lookup(-4, 3)).toBe(0)
   expect(lookup(-5, 2)).toBe(1)
+})
+
+it('reveals a delivered forest one crown at a time across a moving plot boundary', () => {
+  const cover = new StandCover()
+  const trees = plant(-2, -16)
+  const body = crownArrival.match(/float crownShare\([^)]+\)\{([^}]+)\}/)![1]
+  const share = new Function('smoothstep', 'gap', 'seed', 'range', body.replaceAll('float ', 'let ')).bind(null, smooth)
+  const arrival = (i: number, j: number) => i === -2 && j === -16 ? 100 : undefined
+  let last = 0
+  for (let frame = 0; frame <= 26; frame++) {
+    cover.update(-2, frame < 10 ? -12 : -13, 100 + frame * 1000 / 60, frame === 0, arrival)
+    const width = Math.sqrt(cover.gaps.length)
+    const k = (-16 - cover.origin.y) * width - 2 - cover.origin.x
+    const gap = cover.gaps[k]
+    expect(cover.gaps[k + 1]).toBe(1)
+    // No solid can disappear within walking or wing-strike distance.
+    expect(share(gap, .9, 52)).toBe(1)
+    const visible = trees.filter(t => share(gap, (t.angle * 13.73) % 1, 600) >= .5).length
+    if (!frame) expect(visible).toBe(0)
+    expect(visible).toBeGreaterThanOrEqual(last)
+    expect(visible - last).toBeLessThan(trees.length * .15)
+    last = visible
+  }
+  expect(last).toBe(trees.length)
+  expect(cover.fading).toBe(false)
 })
 
 it('refills the worker on slow frames and admits ready collision plots ahead of the queue', () => {

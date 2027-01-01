@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 import * as T from 'three'
-import { altitude, approach } from '../land'
+import { altitude, approach, setCloseRelief } from '../land'
 import type { Obstacles } from '../world'
 import { scatter } from './scatter'
+import { plantPacked, STEM_STRIDE } from './plant'
 import { streamStands } from './stands'
 import { patch } from './tiles'
 import { treeline } from './treeline'
@@ -23,6 +24,18 @@ it('owns each warped root once across plot seams, independent of streaming order
   for (const axis of [0, 1]) {
     const edges = plots.filter((p) => Math.abs(Number(p.split(',')[axis]) % 8) < 1)
     expect(edges.length).toBeGreaterThan(plots.length * 0.08)
+  }
+})
+
+it('plants the same trees, including height and girth, before and after close ground arrives', () => {
+  const plots = () => [[-2, -16], [-1, -18], [-4, -5], [1, -9]].map(([i, j]) => plantPacked(i, j))
+  const survey = plots()
+  expect(survey[0].length).toBeGreaterThan(200 * STEM_STRIDE)
+  try {
+    setCloseRelief((x, z) => .4 * Math.cos(x / 8) * Math.cos(z / 13))
+    expect(plots()).toEqual(survey)
+  } finally {
+    setCloseRelief()
   }
 })
 

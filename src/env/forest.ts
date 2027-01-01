@@ -4,6 +4,7 @@ import { lastSoil } from './ecology'
 import * as T from 'three'
 import { cardTransmission, crownHue, crownShelter, standLight, transmission } from './flora/transmission'
 import { stemHeight, stemLean, stemMatrix } from './flora/standForm'
+import { crownArrival, StandCover } from './flora/standCover'
 import { crownColor, crownGeometry, crownHeight, crownSampling, crownUV, row, sprayRow } from './crowns'
 import { scatter } from './scatter'
 import { capacity, coverReach, groundPlots } from './flora/cover'
@@ -12,7 +13,7 @@ import { temporalSurface } from '../render/post/surface'
 import { reflectLayer } from '../render/reflection'
 import { random } from '../land'
 import { crownRange, felled, flyway, streamStands } from './stands'
-import { brokenStems } from '../trees/broken'
+import { brokenStems, type BrokenStem } from '../trees/broken'
 import type { Obstacle } from '../world'
 import { bakeCrowns } from './flora/crownBake'
 import { PlantWind, plantMotion } from './flora/wind'
@@ -99,7 +100,7 @@ export class CardLight {
 type CrownSheet = { color: T.Texture; relief: T.Texture }
 export function crownsMaterial(
   { color, relief, oblique, leaves }: CrownSheet & { oblique: CrownSheet; leaves?: T.Texture }, wind = new PlantWind(),
-  shade?: T.IUniform<T.Texture | null>, light = new CardLight(),
+  shade?: T.IUniform<T.Texture | null>, light = new CardLight(), stands = new StandCover(),
 ) {
   const mat = new T.MeshBasicMaterial({ map: color, alphaToCoverage: true, side: T.DoubleSide })
   temporalSurface(mat, { previousPosition: 'priorCrown', reactive: .015 })
@@ -110,14 +111,14 @@ export function crownsMaterial(
     shader.uniforms.leafSheet = { value: leaves ?? color }
     shader.uniforms.obliqueColor = { value: oblique.color }
     shader.uniforms.obliqueRelief = { value: oblique.relief }
-    Object.assign(shader.uniforms, wind.uniforms, light.uniforms)
+    Object.assign(shader.uniforms, wind.uniforms, light.uniforms, stands.uniforms)
     shader.uniforms.sun = { value: sunlight }
     if (shade) shader.uniforms.treeShade = shade
-    const vars = cardTransmission + 'varying vec2 secondUV; varying vec2 weights; varying vec4 obliqueAB; varying vec4 obliqueC; flat varying vec3 obliqueWeights; flat varying vec4 obliqueTiles; flat varying vec2 lastTile; flat varying float kind; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint; flat varying float slender; varying float standBeam; varying vec2 inTree;\n'
+    const vars = cardTransmission + 'varying vec2 secondUV; varying vec2 weights; varying vec4 obliqueAB; varying vec4 obliqueC; flat varying vec3 obliqueWeights; flat varying vec4 obliqueTiles; flat varying vec2 lastTile; flat varying float kind, arrival; varying float visibility; flat varying vec2 heading; flat varying vec3 leafTint; flat varying float slender; varying float standBeam; varying vec2 inTree;\n'
     shader.vertexShader =
       vars +
       'uniform sampler2D treeShade;\n' + crownHue + standLight +
-      crownUV + obliqueViews + obliqueUV + plantMotion + `
+      crownUV + obliqueViews + obliqueUV + plantMotion + crownArrival + `
       // Upright, the card is a side of the tree. Seen from above it faces the
       // eye and spans the height and the breadth of the crown together.
       vec3 cardOffset(vec3 view, vec3 right, float w, float h, bool tilted) {
@@ -150,7 +151,10 @@ export function crownsMaterial(
       mat2 rotate=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
       float relief=1.-smoothstep(86.,168.,dist);
       float fade=${fade};
-      visibility=smoothstep(0.,.56,fade)*(1.-smoothstep(.86*reach,reach,dist));
+      // Thin each silhouette in place as the terrain yields its canopy.
+      // The root and angle stay fixed through camera turns and reflections.
+      arrival=arrivingCrown(root.xz,fract(angle*13.73),dist);
+      visibility=arrival*smoothstep(0.,.56,fade)*(1.-smoothstep(.86*reach,reach,dist));
       if(visibility<.03) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
@@ -361,7 +365,7 @@ export function crownsMaterial(
       // stay open at every distance.
       float openness=.85*mix(1.,magnified,isConifer);
       float airy=clamp((sampleColor.a+.8*(rawAlpha-solid)-.26)*2.+.5,0.,1.)*smoothstep(0.,.6,visibility);
-      coverage=mix(coverage,airy,openness);
+      coverage=mix(coverage,airy,openness)*arrival;
       if(visibility<.03 || coverage<.05) discard;
       diffuseColor*=vec4(sampleColor.rgb/max(.23,sampleColor.a),coverage);
       surface/=max(.02,covered);
@@ -707,7 +711,8 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const cards = crownGeometry()
   const crownShade: T.IUniform<T.Texture | null> = { value: null }
   const light = new CardLight()
-  const far = crownsMaterial({ ...crowns, leaves: detail.map }, wind, crownShade, light)
+  const standCover = new StandCover()
+  const far = crownsMaterial({ ...crowns, leaves: detail.map }, wind, crownShade, light, standCover)
   const close = branchMaterial(detail, wind, undefined, crownShade)
   const cast = branchShadow(wind)
   close.addEventListener('dispose', () => cast.dispose())
@@ -752,9 +757,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     return { stand, mesh }
   })
   let brokenAt = -1
+  let gone = new Set<BrokenStem>()
   // Allow for displaced plots around the edge of the near ring.
   const near = models.map((g) => batch(g, close, 512))
-  const surrounding = streamStands(scene, obstacles, cards, far, near)
+  const surrounding = streamStands(scene, obstacles, cards, far, near, standCover)
   const nearby = treeIndex(stands)
   const shadows = shadeField(nearby, surrounding.stems)
   crownShade.value = shadows.texture
@@ -785,7 +791,14 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
       if (brokenAt !== brokenStems.version) {
         brokenAt = brokenStems.version
         for (const { stand, mesh } of distant) plantCards(stand, mesh, brokenStems)
-        surrounding.fell()
+        const now = new Set(brokenStems.all())
+        const redraw = ({ x, z }: BrokenStem) => {
+          surrounding.fell(x, z)
+          shadows.fell(x, z)
+        }
+        for (const tree of now) if (!gone.has(tree)) redraw(tree)
+        for (const tree of gone) if (!now.has(tree)) redraw(tree)
+        gone = now
         last.x = Infinity
       }
       surrounding.update(camera)

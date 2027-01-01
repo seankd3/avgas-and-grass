@@ -14,9 +14,11 @@ class Air extends Atmosphere {
 }
 function fly(p: Plane, air: Atmosphere, from: number, to: number) {
   for (let i = from; i < to; i++) {
-    air.advance(step, p)
-    p.sampleWind(air.wind, (x, y, z) => air.windAt(x, y, z))
+    const points = p.airStations()
+    air.advance(step, p, points)
+    p.sampleWind(air.wind, (x, y, z) => air.windAt(x, y, z), points)
     p.weather.ice = air.icing
+    p.weather.surfaceIce = air.surfaceIce
     p.tick(controls(i))
   }
 }
@@ -44,6 +46,7 @@ describe('a flight carried over a reload', () => {
   it.each([['a gusty approach', airborne], ['a roll on the gravel', () => new Plane()]])('goes on exactly: %s', (_, make) => {
     const p = make(), air = new Air()
     air.icing = 0.3
+    air.surfaceIce.left = .51
     fly(p, air, 0, 600)
     const [q, next] = reload(p, air)
     const { x, z } = p

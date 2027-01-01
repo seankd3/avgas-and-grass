@@ -1,5 +1,6 @@
 import { Vector3, Vector4, type IUniform } from 'three'
 import { bank, blend, clamp, noise, smooth } from '../land'
+import type { Stations, SurfaceIce } from '../sim/icing'
 import { cloudExtinction, immersion } from './cloudField'
 import { fallLag, fallingShare, rainSpeed, snowSpeed } from './fall'
 import { airFloor, flowSample, ridgeFlow, windShear } from './ridge'
@@ -159,6 +160,7 @@ export function surfaceVisibility(
   return out
 }
 
+const icingStations = ['root', 'left', 'right', 'tail'] as const
 const airSample = () => ({ cloud: 0, above: 0, rain: 0, snow: 0, liquid: 0, visibility: 0, temp: 0 })
 
 export class Atmosphere {
@@ -187,8 +189,17 @@ export class Atmosphere {
   time = 0
   /** The front anywhere in the region. Without it the weather here is the weather everywhere. */
   regional: () => Regional | undefined = () => undefined
-  icing = 0
+  private bodyIce = 0
+  readonly surfaceIce: SurfaceIce = { root: 0, left: 0, right: 0, tail: 0 }
+  private readonly stationAir = airSample()
+  get icing() { return this.bodyIce }
+  // Setting one load explicitly (including a legacy save) coats the whole aircraft.
+  set icing(value: number) {
+    const ice = this.surfaceIce
+    this.bodyIce = ice.root = ice.left = ice.right = ice.tail = clamp(value)
+  }
   icingRate = 0
+  pitotRate = 0
   wetness = 0
   slush = 0
   /** Snow lying on the ground, m, how soaked the soil is, and which way the snow has blown (src/fx/tracks/exposure.ts). */
@@ -300,18 +311,26 @@ export class Atmosphere {
   }
 
   // The gusts' place in time and what the airframe has picked up, so neither jumps on a reload.
+  private airState() {
+    const { time, advectionX, advectionZ, driftX, driftZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots } = this
+    return { time, advectionX, advectionZ, driftX, driftZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots }
+  }
   carry() {
-    const { time, advectionX, advectionZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots } = this
-    return { time, advectionX, advectionZ, icing, wetness, slush, film, condensation, mudWheels, mudBody, mudGlass, mudBoots }
+    return { ...this.airState(), surfaceIce: { ...this.surfaceIce } }
   }
   resume(carried: Partial<ReturnType<Atmosphere['carry']>>) {
-    for (const k of Object.keys(this.carry()) as (keyof ReturnType<Atmosphere['carry']>)[])
+    const state = this.airState()
+    for (const k of Object.keys(state) as (keyof typeof state)[])
       if (Number.isFinite(carried[k])) this[k] = carried[k]!
+    for (const k of Object.keys(this.surfaceIce) as (keyof SurfaceIce)[]) {
+      const saved = carried.surfaceIce?.[k]
+      if (saved !== undefined && Number.isFinite(saved)) this.surfaceIce[k] = clamp(saved)
+    }
   }
 
   resetAircraft() {
     this.slip = this.aircraftAir.rain = 0
-    this.icing = this.icingRate = this.slush = this.film = this.condensation = 0
+    this.icing = this.icingRate = this.pitotRate = this.slush = this.film = this.condensation = 0
     this.mudWheels = this.mudBody = this.mudGlass = this.mudBoots = 0
   }
 
@@ -362,7 +381,9 @@ export class Atmosphere {
     const lag = c.rain + c.snow > 0 ? fallLag(c, y) : 0
     const rain = c.rain > 0 ? c.rain * (1 - above) * fallingShare(c, u, v, lag, rainSpeed) : 0
     const snow = c.snow > 0 ? c.snow * (1 - above) * fallingShare(c, u, v, lag, snowSpeed) : 0
-    const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley), snow * 0.13)
+    // Dry flakes can collect as slush on the windshield. Only the liquid
+    // fraction of mixed precipitation feeds droplet icing.
+    const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley))
     out.cloud = cloud
     out.above = above
     out.rain = rain
@@ -373,7 +394,12 @@ export class Atmosphere {
     return out
   }
 
-  advance(dt: number, plane: Position & { speed: number; slip?: number }) {
+  private rateAt(at: Position, speed: number) {
+    const air = this.sample(at, this.stationAir)
+    return air.liquid && !this.shelters.at(at) ? icingRate(air.temp, air.liquid, speed) : 0
+  }
+
+  advance(dt: number, plane: Position & { speed: number; slip?: number }, stations?: Stations<Position> & { pitot: Position }) {
     const c = this.conditions
     if (this.elapsed < this.duration) {
       this.elapsed = Math.min(this.duration, this.elapsed + dt)
@@ -396,7 +422,19 @@ export class Atmosphere {
     if (this.shelters.at(plane)) air.rain = air.snow = air.liquid = 0
     const { temp, liquid, rain, snow } = air
     this.icingRate = icingRate(temp, liquid, plane.speed)
-    this.icing = iceAfter(this.icing, this.icingRate, temp, dt)
+    this.bodyIce = iceAfter(this.bodyIce, this.icingRate, temp, dt)
+    const ice = this.surfaceIce
+    // A wingtip can enter cloud before the cabin, or be sticking out
+    // from under a roof. No extra weather queries for a clean warm wing.
+    const cold = temp < .1 && temp > -28.1
+    this.pitotRate = stations && cold ? this.rateAt(stations.pitot, plane.speed) : this.icingRate
+    if (cold || ice.root || ice.left || ice.right || ice.tail) {
+      for (const key of icingStations) {
+        const at = stations?.[key] ?? plane
+        const rate = stations && cold ? this.rateAt(at, plane.speed) : this.icingRate
+        ice[key] = iceAfter(ice[key], rate, c.temp - .0065 * at.y, dt)
+      }
+    }
     const follow = (a: number, b: number, rise: number, fall: number) =>
       blend(a, b, 1 - Math.exp(-dt / (a < b ? rise : fall)))
     this.wetness = follow(this.wetness, c.rain, 9, 150)

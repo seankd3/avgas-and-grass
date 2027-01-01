@@ -6,7 +6,11 @@ import { baseRelief } from './finish'
 import { hinge, loft } from './skin'
 import type { ControlMotion } from './controls'
 import { anchors } from './lights'
-import { cap, dihedral, hingeZ, leadingZ, liftStruts, round, section, span, tipStart, tipZ } from './planform'
+import {
+  cap, dihedral, hingeRadius as radius, noseZ, sparZ, sparStart, sparEnd, panelSteps, panelChord,
+  leadingZ, liftStruts, round, section, span, tipStart, tipZ, type Panel,
+} from './planform'
+import { pitotHead } from '../sim/parts/n72ak'
 import { rad } from '../flight'
 
 // One bay of doped fabric. Offset stitches are pressed through the pinked tape.
@@ -125,25 +129,17 @@ export function ribFinish(m: Finishes) {
 
 // Cut the bays at a constant aircraft Z, including where the root and tip
 // change chord. Each movable surface has its own rolled nose and end ribs.
-const radius = 0.043,
-  noseZ = hingeZ - radius,
-  sparZ = noseZ - 0.012
 function panel(
   parent: T.Group,
   tape: T.Material,
   s: number,
   stations: number[],
-  part: 'wing' | 'end' | 'control',
+  part: Panel,
 ) {
   const moving = part === 'control'
-  const count = moving ? 14 : 22
+  const count = panelSteps(part)
   function sample(x: number, i: number, side: number): [number, number, number, number, number] {
-    const leading = section(x, 0, side).z
-    const length = section(x, 1, side).z - leading
-    const f = 0.5 - 0.5 * Math.cos((i * Math.PI) / count)
-    const start = moving ? (noseZ - leading) / length : 0
-    const end = part === 'wing' ? (sparZ - leading) / length : 1
-    const t = start + (end - start) * f
+    const t = panelChord(x, i, part)
     let { y, z } = section(x, t, side)
     if (moving && z < noseZ + radius) {
       const center = (y + section(x, t, -side).y) / 2
@@ -238,9 +234,9 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
       }
     for (let i = 0; i <= 15; i++) stations.push(tipStart + round * Math.sin((i * Math.PI) / 30))
     const between = (a: number, b: number) => [a, ...stations.filter((x) => x > a && x < b), b]
-    panel(body, tape, s, between(0.397, 0.56), 'end')
-    panel(body, tape, s, between(0.56, 4.7), 'wing')
-    panel(body, tape, s, between(4.7, span), 'end')
+    panel(body, tape, s, between(0.397, sparStart), 'end')
+    panel(body, tape, s, between(sparStart, sparEnd), 'wing')
+    panel(body, tape, s, between(sparEnd, span), 'end')
     for (const [a, b, flap] of [
       [0.57, 2.81, true],
       [2.83, 4.69, false],
@@ -410,20 +406,21 @@ export function wings(body: T.Group, root: T.Group, m: Finishes, tape: T.Materia
         mesh(body, new T.TorusGeometry(0.055, 0.004, 6, 24), m.seal, x, h, leadingZ - 0.018).scale.y =
           0.82
       }
-      const pitot = section(2.32, 0.165, -1)
-      fairing(body, m.yellow, -2.32, pitot.y, pitot.z, 1.15)
-      rod(body, m.rim, [-2.32, pitot.y - 0.064, pitot.z], [-2.32, pitot.y - 0.081, pitot.z], 0.017, 0.015, 6)
+      const [forward, py, px] = pitotHead, nose = forward + leadingZ
+      const pitot = section(-px, 0.165, -1)
+      fairing(body, m.yellow, px, pitot.y, pitot.z, 1.15)
+      rod(body, m.rim, [px, pitot.y - 0.064, pitot.z], [px, pitot.y - 0.081, pitot.z], 0.017, 0.015, 6)
       const elbow = new T.CatmullRomCurve3([
-        new T.Vector3(-2.32, pitot.y, pitot.z),
-        new T.Vector3(-2.32, 0.875, pitot.z),
-        new T.Vector3(-2.32, 0.85, pitot.z - 0.01),
-        new T.Vector3(-2.32, 0.84, pitot.z - 0.035),
-        new T.Vector3(-2.32, 0.84, leadingZ - 0.114),
+        new T.Vector3(px, pitot.y, pitot.z),
+        new T.Vector3(px, 0.875, pitot.z),
+        new T.Vector3(px, 0.85, pitot.z - 0.01),
+        new T.Vector3(px, py, pitot.z - 0.035),
+        new T.Vector3(px, py, leadingZ - 0.114),
       ])
       mesh(body, new T.TubeGeometry(elbow, 22, 0.009, 8), m.metal)
-      const tip = (d: number) => [-2.32, 0.84, leadingZ - d]
-      rod(body, m.metal, tip(0.11), tip(0.148), 0.011, 0.008, 12)
-      rod(body, m.seal, tip(0.148), tip(0.1486), 0.005, 0.005, 12)
+      const tip = (d: number) => [px, py, leadingZ - d]
+      rod(body, m.metal, tip(0.11), tip(nose), 0.011, 0.008, 12)
+      rod(body, m.seal, tip(nose), tip(nose + .0006), 0.005, 0.005, 12)
     }
   }
   return (motion: ControlMotion) => {

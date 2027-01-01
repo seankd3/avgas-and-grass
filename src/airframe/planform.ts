@@ -68,6 +68,31 @@ export function section(x: number, t: number, side: number, fabric = true) {
   return { y, z }
 }
 
+// Cross sections of the actual panels. Keep coatings on the facets
+// between the sampled points, even at the tight turn around the nose.
+export const hingeRadius = .043, noseZ = hingeZ - hingeRadius, sparZ = noseZ - .012
+export type Panel = 'wing' | 'end' | 'control'
+export const sparStart = .56, sparEnd = 4.7
+export const panelSteps = (part: Panel) => part === 'control' ? 14 : 22
+export function panelChord(x: number, i: number, part: Panel) {
+  const leading = section(x, 0, 1).z
+  const length = section(x, 1, 1).z - leading
+  const count = panelSteps(part)
+  const f = 0.5 - 0.5 * Math.cos((i * Math.PI) / count)
+  const start = part === 'control' ? (noseZ - leading) / length : 0
+  const end = part === 'wing' ? (sparZ - leading) / length : 1
+  return start + (end - start) * f
+}
+
+export function leadingSkin(x: number, across: number) {
+  const face = across <= 0 ? 1 : -1
+  const part = x < sparStart || x > sparEnd ? 'end' : 'wing'
+  const t = 3 * Math.abs(across), i = Math.floor(t)
+  const a = section(x, panelChord(x, i, part), face)
+  const b = section(x, panelChord(x, i + 1, part), face)
+  return { y: a.y + (b.y - a.y) * (t - i), z: a.z + (b.z - a.z) * (t - i) }
+}
+
 const neck = { x: 1.13, t: 0.29 }
 export const cap = { ...neck, ...section(neck.x, neck.t, 1, false) }
 

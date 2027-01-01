@@ -19,9 +19,17 @@ Stations are TCDS arms in inches aft of the wing's leading edge. The straight le
 ## Inputs
 
 - `plane.setLoad({ pilot, passenger, baggage, fuel: [left, right], oil, cargo })`: kg, litres per tank, quarts. Cargo items carry their own station. Mass, CG and inertia follow at once.
-- `plane.weather = { wind, temperature, pressure, ice }`: all optional. `main.ts` feeds the weather's wind, temperature and airframe ice each tick.
+- `plane.weather = { wind, temperature, pressure, ice, surfaceIce }`: all optional. `main.ts` feeds the weather's wind, temperature and airframe ice each tick.
 - `Controls.engine` and `Controls.rpm` from the systems: with `rpm`, the propeller turns at that speed. `Controls.mixture` and `Controls.carbHeat` drive the built-in engine.
 - `plane.balance` reports weight, CG arm and the TCDS limits. `plane.indicated` is what the airspeed needle shows.
+
+## Ice on the airframe
+
+The wing root, left tip, right tip and tail collect ice independently from the local cloud, fog and liquid precipitation. Dry flakes can collect on the glass. The pitot samples its own position below the left wing and uses its own heater. A roof can shelter part of the airplane. Cold dry air preserves the existing loads and warmer air melts them.
+
+Each wing strip interpolates the load from the root to its own tip. The fin and stabilizer share the tail sample. These loads change the existing section lift and drag curves, so unequal icing can cause one side to buffet and stall first. The model uses dimensionless loads and an estimated rime profile for the visible edges. It does not solve droplet trajectories or model separate glaze and rime aerodynamics.
+
+The four loads travel in `surfaceIce`. A single `ice` value still works on its own and seeds all four loads for older saves. Saves also carry cloud drift so resuming at the edge of a moving cloud preserves the exposure.
 
 ## Gusts across the airplane
 

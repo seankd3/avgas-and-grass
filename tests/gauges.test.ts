@@ -204,8 +204,16 @@ describe('pitot icing', { timeout: 60_000 }, () => {
     thaw.run(120)
     expect(thaw.systems.pitotBlocked).toBe(false)
   })
-  it('shows the ice on the struts and the pitot head', () => {
+  it('only blocks when the pitot itself collects ice', () => {
+    expect(cruise({ ...air(-6, 1, .006), pitotRate: 0 }, 60).systems.pitotBlocked).toBe(false)
+    expect(cruise({ ...air(-6, 0, 0), pitotRate: .006 }, 60).systems.pitotBlocked).toBe(true)
+  })
+  it('shows ice at the corresponding leading edges and follows stabilizer trim', () => {
     const root = new T.Group()
+    const stab = new T.Group()
+    stab.name = 'Stabilizer'
+    stab.position.set(0, .135, 4.027)
+    root.add(stab)
     const ice = airframeIce(root)
     const shown = () => {
       const visible: T.Mesh[] = []
@@ -214,13 +222,28 @@ describe('pitot icing', { timeout: 60_000 }, () => {
     }
     expect(shown()).toHaveLength(0)
     ice.update(0.5, 0.8)
-    // Four lift struts and the pitot's cap, thicker as it builds.
-    expect(shown()).toHaveLength(5)
-    const cap = shown().at(-1)!
+    // Four struts, two wings, both halves of the stabilizer, fin and pitot.
+    expect(shown()).toHaveLength(10)
+    const cap = root.getObjectByName('Pitot ice')!
+    const edge = root.getObjectByName('Stabilizer ice') as T.Mesh
+    const point = () => edge.localToWorld(new T.Vector3().fromBufferAttribute(edge.geometry.attributes.position, 6))
+    const before = point()
+    expect(before.z).toBeCloseTo(3.355, 2)
+    stab.rotation.x = .1
+    expect(point().y).toBeGreaterThan(before.y + .06)
     const thin = cap.scale.x
     ice.update(0.5, 1)
     expect(cap.scale.x).toBeGreaterThan(thin)
+    ice.update(0, 0, { root: 0, left: 1, right: 0, tail: 0 })
+    expect(shown().map(m => m.name)).toEqual(['Left strut ice', 'Left strut ice', 'Left wing ice'])
+    const crust = root.getObjectByName('Left wing ice') as T.Mesh
+    const nose = crust.geometry.attributes.position
+    // The tip station should protrude farther than the inner end.
+    expect(nose.getZ(Math.floor(nose.count / 13 * .75) * 13 + 6)).toBeLessThan(nose.getZ(15 * 13 + 6))
+    ice.update(0, 0)
+    expect(shown()).toHaveLength(0)
     ice.dispose()
-    expect(root.children).toHaveLength(0)
+    expect(stab.children).toHaveLength(0)
+    expect(root.children).toEqual([stab])
   })
 })

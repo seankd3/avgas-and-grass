@@ -1374,7 +1374,8 @@ function tick() {
     water: faults.drowned,
     leak: faults.leak,
   })
-  world.weather.advance(step, p)
+  const stations = p.airStations()
+  world.weather.advance(step, p, stations)
   // The engine keeps running, burning fuel and charging while the pilot is out of the plane.
   systems.update(step, p, cockpitControls.state)
   // Cabin heat blows warm air up the windshield and clears the fog on its inside.
@@ -1382,10 +1383,11 @@ function tick() {
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
   // temperature where the airplane is, and the ice on the airframe.
   if (parkedInside) p.weather.wind = undefined
-  else p.sampleWind(world.weather.wind, windSample)
+  else p.sampleWind(world.weather.wind, windSample, stations)
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
+  p.weather.surfaceIce = world.weather.surfaceIce
   p.surfaceWetness = Math.max(world.weather.wetness, tracks.soak())
   p.weather.waves = swell
   p.weather.minutes = career.time().minutes

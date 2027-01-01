@@ -55,6 +55,7 @@ function apply(p: Plane, set: State) {
   }
   // Deleting a station's leaves alone leaves an empty vector when the airplane
   // goes under cover or switches back to a single wind measurement.
+  if (set['weather.surfaceIce.root'] === null) delete p.weather.surfaceIce
   if (set['weather.wind.x'] === null) delete p.weather.wind
   else if (set['weather.wind.offsets.root.0'] === null && typeof p.weather.wind === 'object')
     delete p.weather.wind.offsets

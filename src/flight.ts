@@ -5,6 +5,8 @@ import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, type Fitted, type Wheels } from './sim/gear'
 import { Aero, type AeroOutput, type Surfaces, type WindOffsets } from './sim/aero'
+import { pitotHead } from './sim/parts/n72ak'
+import type { SurfaceIce } from './sim/icing'
 import { airAt, type Air } from './sim/air'
 import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
@@ -50,6 +52,8 @@ export type Shove = { at: [number, number, number]; force: [number, number, numb
 export const neutral: Controls = { power: 0, pitch: 0, roll: 0, rudder: 0, brake: false }
 
 type Vec = { x: number; y: number; z: number }
+const point = (): Vec => ({ x: 0, y: 0, z: 0 })
+const stationPoints = () => ({ root: point(), left: point(), right: point(), tail: point(), hub: point(), pitot: point(), basis: axes(0, 0, 0) })
 // What the weather gives the airplane, all optional: the wind (a vector, or a field sampled at the
 // airplane), the temperature (°C) and pressure (Pa) where it is, and airframe ice (0 to 1).
 export type Weather = {
@@ -57,6 +61,7 @@ export type Weather = {
   temperature?: number
   pressure?: number
   ice?: number
+  surfaceIce?: SurfaceIce
   minutes?: number // the calendar, game minutes, for what happens slowly while it stands
   waves?: Float.Waves // the drawn swell over still water, on the step's own clock
 }
@@ -212,7 +217,7 @@ export class Plane {
   moorings = Mooring.loose() // tie-down ropes and wheel chocks, set and removed on foot
   // The air model's working state, kept off the airplane's own fields so that copying them carries
   // only plain data. snapshot() adds the part of it the flight cannot do without.
-  private declare sim: { readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
+  private declare sim: { stations: ReturnType<typeof stationPoints>; readSeason: () => Season; lastSeason?: Season; aero: Aero; mass: MassState; craft?: Craft; load?: Load; air: Air; last?: AeroOutput; track: Damage.Tracker; hulls: Float.Floats; stream: { x: number; z: number }; met: { wading: boolean; impact: number }; under(x: number, z: number, out: { bed: number; top: number }): void; stepped?: { load: Load; damage: Damage.State } }
   // This flight's contacts: sounds and splashes owed, how wet, the pilot's injuries.
   get impacts() {
     return this.sim.track
@@ -313,6 +318,7 @@ export class Plane {
       enumerable: false,
       writable: true,
       value: {
+        stations: stationPoints(),
         readSeason,
         aero: new Aero(compile('Tundra')),
         mass: massProperties(compile('Tundra'), this.load),
@@ -457,6 +463,7 @@ export class Plane {
           cg: m.cg,
           air,
           ice: this.weather.ice ?? 0,
+          surfaceIce: this.weather.surfaceIce,
           surfaces,
           omega,
           dt: 0,
@@ -565,34 +572,46 @@ export class Plane {
   private turnRate() {
     return (g * Math.sin(this.bank) * Math.cos(this.pitch)) / Math.max(this.speed, 10)
   }
+  // World positions shared by the weather samples for this step. Scratch
+  // space belongs to the airplane and stays out of saves and recordings.
+  airStations() {
+    const points = this.sim.stations
+    const [f, u, r] = points.basis = axes(this.heading, this.pitch, this.bank)
+    const place = (out: Vec, at: V3, side = 1) => {
+      const span = side * at[2]
+      out.x = this.x + f[0] * at[0] + u[0] * at[1] + r[0] * span
+      out.y = this.y + f[1] * at[0] + u[1] * at[1] + r[1] * span
+      out.z = this.z + f[2] * at[0] + u[2] * at[1] + r[2] * span
+    }
+    const { root, tip, tail } = this.craft.windStations
+    place(points.root, root)
+    place(points.left, tip, -1)
+    place(points.right, tip)
+    place(points.tail, tail)
+    place(points.hub, this.craft.propeller.hub)
+    place(points.pitot, pitotHead)
+    return points
+  }
   // Capture once, before recording the step. Tapes and saves carry the actual air
   // the surfaces met, without needing the weather clock or terrain on playback.
-  sampleWind(center: Vec, sample: (x: number, y: number, z: number) => Vec) {
+  sampleWind(center: Vec, sample: (x: number, y: number, z: number) => Vec, points = this.airStations()) {
     const old = this.weather.wind
     const offsets: WindOffsets = (typeof old === 'object' ? old.offsets : undefined) ?? {
       root: [0, 0, 0], left: [0, 0, 0], right: [0, 0, 0], tail: [0, 0, 0], hub: [0, 0, 0],
     }
     const { x, y, z } = center
-    const basis = axes(this.heading, this.pitch, this.bank)
-    const read = (at: V3, out: V3, side = 1) => {
-      const [f, u, r] = basis
-      const span = side * at[2]
-      const local = sample(
-        this.x + f[0] * at[0] + u[0] * at[1] + r[0] * span,
-        this.y + f[1] * at[0] + u[1] * at[1] + r[1] * span,
-        this.z + f[2] * at[0] + u[2] * at[1] + r[2] * span,
-      )
+    const read = (at: Vec, out: V3) => {
+      const local = sample(at.x, at.y, at.z)
       for (let i = 0; i < 3; i++) {
-        const axis = basis[i]
+        const axis = points.basis[i]
         out[i] = (local.x - x) * axis[0] + (local.y - y) * axis[1] + (local.z - z) * axis[2]
       }
     }
-    const { root, tip, tail } = this.craft.windStations
-    read(root, offsets.root)
-    read(tip, offsets.left, -1)
-    read(tip, offsets.right)
-    read(tail, offsets.tail)
-    read(this.craft.propeller.hub, offsets.hub)
+    read(points.root, offsets.root)
+    read(points.left, offsets.left)
+    read(points.right, offsets.right)
+    read(points.tail, offsets.tail)
+    read(points.hub, offsets.hub)
     if (typeof old === 'object' && old.offsets) {
       old.x = x
       old.y = y
@@ -706,6 +725,7 @@ export class Plane {
       cg: ms.cg,
       air,
       ice: this.weather.ice ?? 0,
+      surfaceIce: this.weather.surfaceIce,
       vgs: this.vgs,
       heights,
       surfaces: {

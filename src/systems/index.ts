@@ -12,6 +12,7 @@ import * as fuel from './fuel'
 import * as electrics from './electrics'
 import { exteriorLights } from './lights'
 import { fuelSights } from './sight'
+import type { SurfaceIce } from '../sim/icing'
 import { airframeIce } from './ice'
 import * as maintenance from './maintenance'
 
@@ -56,7 +57,9 @@ export type Weather = {
   }
   pressureAt?(y: number): number
   icingRate: number
+  pitotRate?: number
   icing?: number
+  surfaceIce?: SurfaceIce
 }
 
 /** Switch positions for each way a flight can begin. */
@@ -302,7 +305,7 @@ export class Systems {
     // clear or above-freezing air) unless its heater has the watts to keep it clear. Above
     // freezing it melts, faster the warmer; the heater clears a blocked tube in about ten seconds.
     const heated = c.pitotHeat && powered > 0.5
-    const iceRate = this.weather?.icingRate ?? 0
+    const iceRate = this.weather?.pitotRate ?? this.weather?.icingRate ?? 0
     const melt = (heated ? 0.08 : 0) + 0.02 * clamp(celsius / 5)
     this.pitotIce = clamp(this.pitotIce + (heated ? 0 : iceRate * 6 - 0.0005) * dt - melt * dt)
 
@@ -367,7 +370,7 @@ export class Systems {
   pose() {
     this.lights?.update(this.read.lamps)
     this.sights?.update(this.fuel.left, this.fuel.right)
-    this.ice?.update(this.weather?.icing ?? 0, this.pitotIce)
+    this.ice?.update(this.weather?.icing ?? 0, this.pitotIce, this.weather?.surfaceIce)
   }
 
   snapshot() {

@@ -68,6 +68,9 @@ export const datum = {
   up: 0.034,
 }
 
+// Pitot opening on the drawn left wing, in body metres (forward, up, right).
+export const pitotHead: [number, number, number] = [datum.forward + 0.148, 0.84, -2.32]
+
 // Axles at rest, in body stations. Arms from TCDS items 201(a) and 203(g).
 // Waterlines are estimates for the bungee legs and leaf spring, giving an
 // 11.5° stance on 29 in tyres. Track is the drawn half-track in metres.

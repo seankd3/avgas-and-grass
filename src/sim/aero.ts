@@ -6,6 +6,7 @@
 // effect). Nothing is added for any behaviour: stall, wing drop, spin, slip and P-factor come out
 // of the strips, the propeller and the fuselage.
 
+import { wingIce, type SurfaceIce } from './icing'
 import { coefficients, flapCache, type Coefficients, type FlapShift } from './polar'
 import { propellerLoad, PropellerState, type PropellerLoad } from './propeller'
 import type { Air } from './air'
@@ -34,6 +35,7 @@ export type AeroInput = {
   cg: V3
   air: Air
   ice: number // airframe ice 0..1
+  surfaceIce?: SurfaceIce
   vgs?: boolean // leading-edge vortex generators fitted on the wing
   heights?: number[] // clearance at each lifting group's quarter chord, m. Omitted in free air.
   surfaces: Surfaces
@@ -367,7 +369,11 @@ export class Aero {
         else if (ctl.kind === 'elevator') deflection = elevator
         else deflection = travel.rudder * s.rudder
       }
-      coefficients(strip.section, alpha, ctl?.share ?? 0, deflection, input.ice, c, undefined, this.flaps[si], strip.kind === 'wing' && !!input.vgs)
+      const ice = input.surfaceIce
+      const localIce = !ice ? input.ice : strip.kind === 'wing'
+        ? wingIce(ice, strip.side, Math.abs(at[2]) / k.windStations.tip[2])
+        : ice.tail
+      coefficients(strip.section, alpha, ctl?.share ?? 0, deflection, localIce, c, undefined, this.flaps[si], strip.kind === 'wing' && !!input.vgs)
       const V2 = vc * vc + vn * vn
       const q = 0.5 * rho * V2 * strip.area
       if (V2 > 1e-4) {

@@ -680,6 +680,8 @@ export function terrain(
                   vec3 scrub = mix(vec3(.144,.145,.038),vec3(.091,.095,.032),smoothstep(15.,36.,toe));
                   tree = mix(tree,scrub,brush);
                   tree *= (.13+1.62*height)*(1.-.56*pocket);
+                  // While the stands of treeline.ts are drawn they hold the sun, and this is the shade between them.
+                  tree *= mix(.6,1.,smoothstep(3300.,4800.,dist));
                   crown = tree;
                   crownWeight = canopy;
                   moss = mix(moss,tree,canopy);

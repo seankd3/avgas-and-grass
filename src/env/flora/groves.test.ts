@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import * as T from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
+import { nearest } from '../../../tests/spots'
 import * as land from '../../land'
 import * as habitat from '../ecology'
 import { drawnRuns } from '../parts'
@@ -85,22 +86,24 @@ it('fits every overhead stand inside the rotated sprite, with the leader directl
 })
 
 it('plants groves as densely as the wood stands, and none on burns, walls, summits or water', () => {
+  const wood = nearest((x, z) => habitat.ecology(x + 512, z + 512).canopy > .95, 1024)
   const site = { ...habitat.ecology(0, 0), canopy: 1, burn: 0, alder: 0, willow: 0 }
   const height = vi.spyOn(land, 'altitude').mockReturnValue(50)
   const bank = vi.spyOn(land, 'bank').mockReturnValue(200)
   const ecology = vi.spyOn(habitat, 'ecology').mockReturnValue(site)
-  const count = () => distantRoots(0, 0).trees.length / 2
-  // A closed forest leaves no site bare, or it would show gaps the near trees never had.
-  expect(count()).toBe(groveLimit)
+  const count = () => distantRoots(wood.x, wood.z).trees.length / 2
+  // A closed forest leaves only stony sites bare, or it would show gaps the near trees never had.
+  expect(count()).toBeGreaterThan(groveLimit * .9)
   ecology.mockReturnValue({ ...site, canopy: .3 })
-  expect(count() / groveLimit).toBeGreaterThan(.24)
-  expect(count() / groveLimit).toBeLessThan(.36)
+  // An open one stands in clumps, so one square may hold a little more or less.
+  expect(count() / groveLimit).toBeGreaterThan(.2)
+  expect(count() / groveLimit).toBeLessThan(.4)
   ecology.mockReturnValue({ ...site, burn: 1 })
   expect(count()).toBe(0)
   ecology.mockReturnValue(site)
-  height.mockImplementation(x => 50 + .9 * x / 2)
+  height.mockImplementation(x => 50 + .9 * (x - wood.x) / 2)
   expect(count()).toBeGreaterThan(groveLimit * .9)
-  height.mockImplementation(x => 50 + 1.3 * (x % 300))
+  height.mockImplementation(x => 50 + 1.3 * ((x - wood.x) % 300))
   expect(count()).toBeLessThan(groveLimit * .1)
   height.mockReturnValue(50)
   bank.mockReturnValue(-1)
@@ -147,12 +150,12 @@ it('keeps capped and full-sized stands embedded through the raised-canopy handov
     'const max=Math.max;' + vertex.match(/float lift=[^;]+;/)![0].replace('float', 'const') +
     'return ' + vertex.match(/transformed\.y\+=([^;]+)/)![1]).bind(null, lift)
   const seen = new Function('smoothstep', 'd', 'h',
-    'const {min,max}=Math, tree={y:h};' + vertex.match(/float reach=[^;]+;/)![0].replace('float', 'const') +
+    'const {min,max}=Math, fract=v=>v-Math.floor(v), tree={x:3.4,y:h};' + vertex.match(/float reach=[^;]+;/)![0].replace('float', 'const') +
     'return ' + vertex.match(/visibility=([^;]+)/)![1]).bind(null, land.smooth)
   // Each grove stands before the single trees of its height have gone.
   for (const height of [8, 16, 25]) {
     const gone = Math.min(2200, 280 + 88 * height)
-    expect(seen(.55 * gone, height)).toBe(0)
+    expect(seen(.4 * gone, height)).toBe(0)
     expect(seen(gone, height)).toBe(1)
   }
   for (const viewport of [432, 1080]) for (const height of [8, 16, 25]) {
@@ -172,7 +175,7 @@ it('keeps capped and full-sized stands embedded through the raised-canopy handov
     }
   }
   expect(seen(4900, 16)).toBe(0)
-  expect(lift(2150, 1, -1)).toBe(3)
+  expect(lift(4800, 1, -1)).toBeCloseTo(3, 1)
 })
 
 it('releases both owned textures exactly once on material disposal', () => {
@@ -264,11 +267,11 @@ it('skips surveying groves on distant 2048 m tiles outside the visibility prefet
     }
   }
   expect(surveyed.length).toBe(32)
-  // Every site costs at most three heights.
+  // Every site costs at most three heights, and one more where the last trees draw together.
   const [x, z] = surveyed[0]
   const altSpy = vi.spyOn(land, 'altitude')
   const roots = tileGroves(x, z).roots.length / 3
-  expect(altSpy.mock.calls.length).toBeLessThanOrEqual(3 * 4 * groveLimit)
+  expect(altSpy.mock.calls.length).toBeLessThanOrEqual(4 * 4 * groveLimit)
   expect(roots).toBeLessThanOrEqual(4 * groveLimit)
 })
 

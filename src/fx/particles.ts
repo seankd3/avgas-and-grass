@@ -28,14 +28,15 @@ export function turbulence() {
 }
 
 // Only births cross the bus. Each instance keeps four vec4s, including
-// its birth time and the local receiver height. The GPU retires old quads.
-export function pool(parent: T.Object3D, count: number, material: T.ShaderMaterial) {
+// its birth time and the local receiver height, and a fifth if `extra` names one. The GPU retires old quads.
+export function pool(parent: T.Object3D, count: number, material: T.ShaderMaterial, extra?: string) {
+  const keys = ['birth', 'motion', 'tint', 'shape', ...(extra ? [extra] : [])], stride = 4 * keys.length
   const geometry = new T.InstancedBufferGeometry()
   geometry.setIndex([0, 1, 2, 0, 2, 3])
   geometry.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
-  const data = new T.InstancedInterleavedBuffer(new Float32Array(count * 16), 16)
+  const data = new T.InstancedInterleavedBuffer(new Float32Array(count * stride), stride)
   data.setUsage(T.DynamicDrawUsage)
-  for (const [i, key] of ['birth', 'motion', 'tint', 'shape'].entries())
+  for (const [i, key] of keys.entries())
     geometry.setAttribute(key, new T.InterleavedBufferAttribute(data, 4, i * 4))
   const mesh = new T.Mesh(geometry, material)
   mesh.frustumCulled = false
@@ -64,8 +65,9 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
     growth: number,
     kind: number,
     ground: number,
+    more?: ArrayLike<number>,
   ) {
-    const offset = cursor * 16
+    const offset = cursor * stride
     const a = data.array
     at.toArray(a, offset)
     a[offset + 3] = time
@@ -79,6 +81,7 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
     a[offset + 13] = growth
     a[offset + 14] = kind
     a[offset + 15] = ground
+    if (more) for (let k = 0; k < 4; k++) a[offset + 16 + k] = more[k]
     cursor = (cursor + 1) % count
     dirty++
     expires = Math.max(expires, time + life)
@@ -94,9 +97,9 @@ export function pool(parent: T.Object3D, count: number, material: T.ShaderMateri
       geometry.instanceCount = Math.min(count, geometry.instanceCount + dirty)
       pending = Math.min(count, pending + dirty)
       const start = (cursor + count - pending) % count
-      first.start = start * 16
-      first.count = Math.min(pending, count - start) * 16
-      second.count = pending * 16 - first.count
+      first.start = start * stride
+      first.count = Math.min(pending, count - start) * stride
+      second.count = pending * stride - first.count
       data.clearUpdateRanges()
       data.updateRanges.push(first)
       if (second.count) data.updateRanges.push(second)

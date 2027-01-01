@@ -4,7 +4,7 @@ import { deepest, faintest, snowy as inSnow, surfaces, type Ground } from '../..
 import { looks } from './ground'
 
 /** Saved by index: add new shapes at the end. */
-export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil', 'gouge'] as const
+export const shapes = ['strip', 'boot', 'pad', 'spade', 'spoil', 'gouge', 'tyre', 'touch', 'ski'] as const
 export type Shape = (typeof shapes)[number]
 export type Mark = {
   /** Where it begins. It runs `length` along `heading`, atan2(x, z). Metres. */
@@ -30,6 +30,8 @@ export const cell = 64
 export const capacity = 16384, cellCapacity = 768
 /** A straight run is one mark up to this length. */
 export const longest = 4
+/** A wheel that comes down at more than this, m/s, sinks in over its first stretch, m, instead of standing in a hole. */
+const landing = 3, sinking = 1.5
 const bytes = 12
 const field = 0.4, widest = 1.2, stretch = 4.5, buried = 0.6
 /** Saves from before deep snow kept shallower and narrower marks. */
@@ -40,7 +42,7 @@ type Node = { t: number; x: number; y: number; z: number }
 export const moved = (from: Node, to: Node) =>
   to.t - from.t > 1 / 30 && Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > 0.2
 
-type Stroke = { node: Node; end: Node; shape: Shape; mark?: Mark | undefined; ground: Ground; width: number; depth: number; samples: number }
+type Stroke = { node: Node; end: Node; shape: Shape; mark?: Mark | undefined; begun?: boolean; ground: Ground; width: number; depth: number; samples: number }
 
 /** Every mark on the ground, by the patch of ground it is on. */
 export class Store {
@@ -139,16 +141,23 @@ export class Store {
     const width = s.width / s.samples, depth = s.depth / s.samples
     const m = s.mark
     let joined = false
-    if (m && Math.abs(depth - m.depth) < Math.max(0.0015, 0.2 * m.depth) && Math.abs(width - m.width) < 0.15 * m.width) {
+    const settling = m?.shape === 'touch' && m.length < sinking
+    if (m && (settling || Math.abs(depth - m.depth) < Math.max(0.0015, 0.2 * m.depth) && Math.abs(width - m.width) < 0.15 * m.width)) {
       const sin = Math.sin(m.heading), cos = Math.cos(m.heading)
       const u = (end.x - m.x) * sin + (end.z - m.z) * cos, v = (end.x - m.x) * cos - (end.z - m.z) * sin
-      if (u > m.length && u <= longest && Math.abs(v) < 0.01) {
+      if (u > m.length && u <= longest && Math.abs(v) < (settling ? 0.03 : 0.01)) {
         m.length = u
+        if (settling) {
+          m.depth = Math.min(deepest, Math.max(m.depth, depth))
+          m.width = Math.min(widest, Math.max(m.width, width))
+        }
         this.fresh.add(m)
         joined = true
       }
     }
-    if (!joined) s.mark = this.add(node.x, node.z, Math.atan2(dx, dz), length, { width, depth, ground }, s.shape)
+    const lands = !s.begun && s.shape === 'tyre' && length > landing * (end.t - node.t)
+    s.begun = true
+    if (!joined) s.mark = this.add(node.x, node.z, Math.atan2(dx, dz), length, { width, depth, ground }, lands ? 'touch' : s.shape)
     Object.assign(node, end)
     s.width = s.depth = s.samples = 0
   }

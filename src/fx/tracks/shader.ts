@@ -16,6 +16,9 @@ export const stride = 32
 /** Depth and rim height held by a full channel, m. Kept as square roots, so a faint print still has steps to spare. */
 export const full = 0.4
 
+/** A ski's tip and tail turn up, so its mark runs out to nothing over this much more at each end, m. Runs of unlike depth then meet without a step. */
+const upturn = 0.8
+
 const blank = new T.DataArrayTexture(new Uint8Array(4 * rings.length), 1, 1, rings.length)
 blank.needsUpdate = true
 /** Read by the terrain. Empty until marks are drawn, and then it costs no reads. */
@@ -89,9 +92,28 @@ export const stamp = /* glsl */ `
   float cv = v+.03*sin(u*37.-v*11.+seed*2.)+.012*sin(u*71.+v*59.+seed*4.);
   float crumb = sin(cu*61.+seed*9.)*sin(cv*73.+seed*5.)+.6*sin(cu*143.+cv*97.+seed*7.)+.4*sin(cu*37.-cv*211.+seed*3.);
   float lump = sin(u*9.1+seed*6.)*sin(v*11.3+seed*4.)+.5*sin(u*21.+v*17.+seed*8.);
-  if(shape<.5){
-    // Runs overlap their neighbours, so a bend leaves no gap.
-    outside = max(abs(v)-reach,max(-.06-u,u-len-.06))+close*.0025*crumb;
+  if(shape<.5||shape>5.5){
+    // Where a wheel comes down fast it only brushes the ground at first, and takes a metre or so to sink in.
+    float down = shape>6.5&&shape<7.5 ? smoothstep(-.15,1.3,u) : 1.;
+    float slab_ = 0.;
+    float grain_ = 0.;
+    if(texel<.07){
+      ${lumps('slab', 6)}
+      ${lumps('grain', 17)}
+      slab_ = slab*(1.-smoothstep(.04,.07,texel));
+      grain_ = grain*(1.-smoothstep(.02,.05,texel));
+    }
+    // Rounded like the foot of the tyre, so a bend leaves no gap where runs meet. Snow breaks off in lumps.
+    float loose = (.35+.65*snow)*(1.6-.6*down);
+    float beyond = max(0.,max(-u,u-len));
+    if(shape>7.5){
+      even = 1.-smoothstep(0.,${glsl(upturn)},beyond);
+      beyond = 0.;
+    }
+    outside = sqrt(1.6*beyond*beyond+v*v)-reach*(.5+.5*down)*(.8+.2*even)+loose*reach*(.09*slab_+.07*grain_)+close*.0025*crumb;
+    // The crown of the tyre goes in deepest, and crumbs roll back down onto the floor.
+    hold = even*(.1+.9*down)*(1.-.14*(v/reach)*(v/reach)-snow*(.07*max(0.,slab_)+.14*max(0.,grain_-.1)));
+    heap = even*snow*smoothstep(0.,.02,outside)*(1.-smoothstep(.1*reach,.55*reach+.04,outside))*max(0.,.45*slab_+1.1*grain_-.15);
   }else if(shape<1.5){
     // A round heel, a waist under the arch, and a sole that is widest at the ball and rounds off at the toe.
     float t = u/len;
@@ -167,7 +189,8 @@ export const vertexShader = /* glsl */ `
   uniform vec2 anchor;
   void main(){
     float pad = .1+.5*form.y*(form.w>4.5 ? 2. : 1.)+3.*ring.w;
-    at = vec2(mix(-pad,form.x+pad,corner.x),(corner.y*2.-1.)*(.5*form.y+pad));
+    float along = pad+(form.w>7.5 ? ${glsl(upturn)} : 0.);
+    at = vec2(mix(-along,form.x+along,corner.x),(corner.y*2.-1.)*(.5*form.y+pad));
     vForm = form;
     vLook = look;
     vSeed = fract(place.z*43.17+place.w*71.73+form.x*13.7)*6.283;
@@ -191,7 +214,7 @@ export const fragmentShader = /* glsl */ `
     float east = vGround.x, south = vGround.y;
     ${stamp}
     // The lugs of a tyre bite into soft soil, and the soil between them stands a little proud.
-    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
+    if(vLook.w>0. && depth>.012 && texel<.05) pressed *= 1.-.14*(shape>6.5 ? smoothstep(.7,2.2,u) : 1.)*smoothstep(-.35,.35,sin((u+.6*abs(v))*50.));
     mark = vec4(pressed,raised,packed,darker);
   }
 `

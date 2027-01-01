@@ -249,7 +249,7 @@ export function createTracks(renderer: WebGLRenderer | undefined, season: () => 
         }
         const { flood } = p.going[i]
         p.going[i].held = flood && exposure.frozen ? flood * smooth(15, 90, exposure.minutes - since[i]) : 0
-        store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z))
+        store.roll(wheels[i], p.time, x, y, z, wheel(p, i, x, z), p.skis ? 'ski' : 'tyre')
         // Standing, it settles into a hole of its own.
         const from = Math.hypot(x - stood[2 * i], z - stood[2 * i + 1])
         if (p.sunk[i] > 0.012 && p.groundSpeed < 0.05 && !(from < 0.3)) {

@@ -3,18 +3,14 @@ import { airLights } from './air'
 import { attributes, pool } from './particles'
 import { clamp, localPoint, random, smooth, type Strip } from '../land'
 import { canopyAt } from '../worldsim'
-import { wakeAngle } from './stream'
 
 const track = 0,
-  wake = 1,
   vortex = 2,
-  ripple = 4,
   skate = 5
 // What each sends back of the light on it, linear.
 const packed = new T.Color(0x75899b),
   scratch = new T.Color(0xdce9ef)
-const foam = new T.Color(0xdce6e8),
-  cloud = new T.Color(0xf2f6fa)
+const cloud = new T.Color(0xf2f6fa)
 /** What a tyre marks on lake ice. Ground keeps its own marks (./tracks). */
 export type Tread = 'snow' | 'ice'
 
@@ -31,57 +27,25 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      uniforms: { now: { value: 0 }, field: { value: field }, foam: { value: foam }, ...airLights },
+      uniforms: { now: { value: 0 }, field: { value: field }, ...airLights },
       vertexShader:
         attributes +
         /* glsl */ `
-      uniform vec3 foam;
       varying vec2 groundUV;
       varying vec3 where;
-      varying float sheen, way;
-      flat varying float ends;
       void main() {
         float t = max(0.,now-birth.w);
         float f = t/motion.w;
         if (f >= 1.) { gl_Position=vec4(2.,2.,2.,1.); return; }
         vec3 axis = motion.xyz;
-        // A part mark in the kind says which end of a ribbon this piece is.
-        kind = floor(shape.z);
-        ends = shape.z-kind;
+        kind = shape.z;
         float along = position.y*.5+.5;
         color = tint;
-        way = along;
-        sheen = 0.;
-        // Water marks share one foam colour. Their tint carries the surface
-        // current (m/s, world x/z) and, for ripples, the agitated sheen.
-        if (kind == 1. || kind == 4.) {
-          color.rgb = foam;
-          sheen = tint.b;
-        }
         color.a *= 1.-smoothstep(kind<.5||kind>4.5?.68:.04,1.,f);
         vec3 p = birth.xyz + along*axis;
         vec3 side = dot(axis.xz,axis.xz)>.000001 ? normalize(vec3(-axis.z,0.,axis.x)) : vec3(1.,0.,0.);
         float width = shape.x;
-        if (kind == 4.) {
-          // A flat ring from shape.x, running outward at shape.y and slowing.
-          float radius = shape.x + shape.y*(1.-exp(-.7*t))/.7;
-          p = birth.xyz + vec3(position.x,0.,position.y)*radius;
-          p.xz += tint.rg*t;
-          groundUV = p.xz;
-          where = p;
-          uvFx = position.xy;
-          gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
-          return;
-        }
-        if (kind == 1.) {
-          // shape.y is the arm's lateral run (m/s); zero for the foam track.
-          float age = t+(1.-along)*shape.w;
-          float spread = (1.-exp(-.6*age))/.6;
-          p += side*shape.y*spread;
-          p.xz += tint.rg*age;
-          width += spread*(.32+.08*abs(shape.y));
-          color.a *= 1.-.25*spread;
-        } else if (kind == 2.) {
+        if (kind == 2.) {
           float age = t+(1.-along)*shape.w;
           float spin = 10.*age+1.4*p.z+.7*p.x;
           p += side*shape.y*age*(.4+.15*sin(spin));
@@ -101,8 +65,7 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
       varying vec4 color;
       varying vec2 uvFx, groundUV;
       varying vec3 where;
-      varying float sheen, way;
-      flat varying float kind, ends;
+      flat varying float kind;
       uniform sampler2D field;
       uniform vec3 airSun, airSky, airDir;
       void main() {
@@ -111,22 +74,8 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         float a = 1.-smoothstep(.53,1.,lateral);
         if (kind < .5) {
           a *= (.45+.87*grit)*(.75+.25*smoothstep(.34,.62,lateral));
-        } else if (kind == 1.) {
-          float bubbles = texture2D(field,groundUV*.23).r;
-          float ridge = lateral+.54*(bubbles-.5);
-          float crest = 1.-smoothstep(.04,.31,abs(ridge-.37));
-          float froth = smoothstep(.33,.72,bubbles*.63+grit*.53);
-          a = (1.-smoothstep(.52,1.,lateral))*(.14+.86*froth)*(.58+.42*crest);
-          // It breaks up into froth where the tyre met the water and where it left.
-          if (ends > 0.) a *= smoothstep(0.,.55,(ends < .4 ? way : 1.-way)*1.35-.35*bubbles-.2*lateral);
         } else if (kind == 2.) {
           a = (1.-smoothstep(.0,1.,lateral))*(.64+.65*grit);
-        } else if (kind == 4.) {
-          float r = length(uvFx);
-          float bubbles = texture2D(field,groundUV*.31).r;
-          float crest = 1.-smoothstep(.0,.07+.08*bubbles,abs(r-.84+.1*(bubbles-.5)));
-          float chop = sheen*(1.-smoothstep(.45,.86,r))*smoothstep(.42,.78,grit);
-          a = (crest*(.5+.6*grit)+.45*chop)*(1.-smoothstep(.94,1.,r));
         } else {
           // Polished centre with chipped white edges.
           a *= (.45+.55*smoothstep(.28,.74,lateral))*(.78+.36*grit);
@@ -144,18 +93,12 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
 }
 
 // Two separate lifetimes so high-rate spray cannot erase a tire print.
-// Slots 0-1 are tyre prints or Kelvin wake arms, 2-3 wingtip vortices,
-// 4-5 the whitewater track each tyre leaves on water.
+// Slots 0-1 are tyre prints and 2-3 wingtip vortices.
 export function trails(scene: T.Scene, field: T.Texture) {
   const tires = ribbons(scene, field, 1536),
-    air = ribbons(scene, field, 1024)
-  const last = Array.from({ length: 6 }, () => ({
-    pt: new T.Vector3(), kind: -1, time: 0,
-    /** The last piece of water laid, to run it out from when the ribbon ends. */
-    way: new T.Vector3(), took: 0, shade: new T.Color(), life: 0, alpha: 0, width: 0, lateral: 0,
-  }))
+    air = ribbons(scene, field, 512)
+  const last = Array.from({ length: 4 }, () => ({ pt: new T.Vector3(), kind: -1, time: 0 }))
   const delta = new T.Vector3()
-  const carry = new T.Color()
   function segment(
     i: number,
     mode: number,
@@ -165,8 +108,6 @@ export function trails(scene: T.Scene, field: T.Texture) {
     alpha: number,
     shade: T.Color,
     life: number,
-    step = 0.14,
-    lateral = i % 2 ? 1 : -1,
   ) {
     const prev = last[i]
     delta.subVectors(point, prev.pt)
@@ -174,7 +115,7 @@ export function trails(scene: T.Scene, field: T.Texture) {
     if (!(length < Infinity) || !Number.isFinite(time)) return breakTrail(i)
     const ground = mode === track || mode === skate
     if (prev.kind === mode && length < 8 && time - prev.time < 0.5) {
-      if (length < (ground ? 0.48 : step)) return
+      if (length < (ground ? 0.48 : 0.14)) return
       const buffer = ground ? tires : air
       buffer.add(
         prev.pt,
@@ -186,30 +127,17 @@ export function trails(scene: T.Scene, field: T.Texture) {
         shade,
         alpha,
         width,
-        lateral,
-        mode === wake && !prev.took ? mode + 0.25 : mode,
+        i % 2 ? 1 : -1,
+        mode,
         time - prev.time,
       )
-      if (mode === wake) {
-        prev.way.copy(delta)
-        prev.shade.copy(shade)
-        Object.assign(prev, { took: time - prev.time, life, alpha, width, lateral })
-      }
-    } else prev.took = 0
+    }
     prev.kind = mode
     prev.pt.copy(point)
     prev.time = time
   }
-  // A tyre that leaves the water ends both of its wake ribbons.
   function breakTrail(i: number) {
-    finish(last[i])
-    if (i < 2) finish(last[i + 4])
-  }
-  function finish(end: (typeof last)[number]) {
-    const { pt, way, took, life, alpha, width, lateral, shade } = end
-    if (end.kind === wake && took) air.add(pt, end.time + took, way.x, way.y, way.z, life, shade, alpha, width, lateral, wake + 0.5, took)
-    end.kind = -1
-    end.took = 0
+    last[i].kind = -1
   }
   function reset() {
     last.forEach((_, i) => breakTrail(i))
@@ -220,25 +148,8 @@ export function trails(scene: T.Scene, field: T.Texture) {
     breakTrail,
     reset,
     tire(i: number, point: T.Vector3, time: number, width: number, skid: number, tread: Tread) {
-      finish(last[i + 4])
       if (tread === 'ice') segment(i, skate, point, time, width * 0.55, 0.36 + 0.42 * skid, scratch, 86)
       else segment(i, track, point, time, width, 0.28 + 0.47 * skid, packed, 86)
-    },
-    // One spreading Kelvin arm outboard of each tyre and a narrower
-    // whitewater track behind it, both drifting with the current.
-    wake(i: number, point: T.Vector3, time: number, speed: number, depth: number, flowX: number, flowZ: number) {
-      const pace = clamp(speed / 24)
-      const body = 0.35 + 0.65 * smooth(0.01, 0.4, depth)
-      const run = speed * Math.min(1.2, Math.tan(wakeAngle(speed, depth)))
-      const step = 0.2 + 0.03 * Math.min(40, speed)
-      carry.setRGB(flowX, flowZ, 0, T.LinearSRGBColorSpace)
-      const sign = i % 2 ? 1 : -1
-      segment(i, wake, point, time, 0.13 + 0.22 * pace, (0.2 + 0.6 * pace) * body, carry, 3.2, step, sign * run)
-      segment(i + 4, wake, point, time, 0.09 + 0.12 * pace, (0.3 + 0.5 * pace) * body, carry, 5.5, step, 0)
-    },
-    ripple(point: T.Vector3, time: number, radius: number, growth: number, life: number, alpha: number, flowX: number, flowZ: number, chop: number) {
-      carry.setRGB(flowX, flowZ, chop, T.LinearSRGBColorSpace)
-      air.add(point, time, 0, 0, 0, life, carry, alpha, radius, growth, ripple, 0)
     },
     tip(i: number, point: T.Vector3, time: number, strength: number) {
       segment(i + 2, vortex, point, time, 0.065, 0.48 * strength, cloud, 1.05)

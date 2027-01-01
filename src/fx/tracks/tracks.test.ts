@@ -51,7 +51,7 @@ function screen() {
       const anchor = mesh.material.uniforms.anchor.value as T.Vector2
       for (let n = 0; n < mesh.geometry.instanceCount; n++) {
         const x = place.getX(n) - ring.x, z = place.getY(n) - ring.y, sin = place.getZ(n), cos = place.getW(n)
-        const reach = form.getX(n) + form.getY(n) + 4 * texel + 0.3
+        const reach = form.getX(n) + form.getY(n) + 4 * texel + 0.9
         for (let j = Math.max(0, Math.floor((z - reach) / texel)); j < Math.min(size, (z + reach) / texel); j++)
           for (let i = Math.max(0, Math.floor((x - reach) / texel)); i < Math.min(size, (x + reach) / texel); i++) {
             const dx = (i + 0.5) * texel - x, dz = (j + 0.5) * texel - z
@@ -242,14 +242,29 @@ describe('the mask', () => {
     mask.dispose()
   })
 
-  it('presses the full depth with a raised rim beside it and no gap where runs join', () => {
+  it('presses a floor under its crumbs with a raised rim beside it and no gap where runs join', () => {
     const store = make(), gpu = screen(), mask = trackMask(gpu.renderer, store)
     for (let k = 0; k <= 100; k++) store.roll('left', k / 20, 4 * Math.sin(k / 16), 0, 4 * Math.cos(k / 16), rut)
     expect(all(store).length).toBeGreaterThan(10)
     mask.update({ x: 0, z: 0 }, 2)
-    for (let a = 0.1; a < 6; a += 0.02) expect(gpu.depth(0, 4 * Math.sin(a), 4 * Math.cos(a))).toBeGreaterThan(0.045)
+    for (let a = 0.1; a < 6; a += 0.02) expect(gpu.depth(0, 4 * Math.sin(a), 4 * Math.cos(a))).toBeGreaterThan(0.04)
     const rims = [...gpu.layers[0].values()].map(t => t[1])
     expect(Math.max(...rims) * full).toBeGreaterThan(0.008)
+    mask.dispose()
+  })
+
+  it('runs a ski out at its ends, and meets a shallower run without a step', () => {
+    const store = make(), gpu = screen(), mask = trackMask(gpu.renderer, store)
+    store.add(1, 0, 0, 2, { ...rut, depth: 0.06 }, 'ski')
+    store.add(1, 2, 0, 2, { ...rut, depth: 0.02 }, 'ski')
+    mask.update({ x: 0.5, z: 0.5 }, 2)
+    const along = Array.from({ length: 180 }, (_, k) => gpu.depth(0, 1, -0.9 + k / 32))
+    // Crumbs on the floor stand a few millimetres. A cut end was as deep as the ski.
+    along.slice(1).forEach((d, k) => expect(Math.abs(d - along[k])).toBeLessThan(0.012))
+    expect(gpu.depth(0, 1, 1)).toBeGreaterThan(0.045)
+    expect(gpu.depth(0, 1, -0.4)).toBeLessThan(0.045)
+    expect(gpu.depth(0, 1, 2.8)).toBeLessThan(0.025)
+    expect(gpu.depth(0, 1, 3.5)).toBeGreaterThan(0.012)
     mask.dispose()
   })
 

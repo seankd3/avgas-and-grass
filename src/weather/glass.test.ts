@@ -6,6 +6,7 @@ import { sheet } from '../airframe/skin'
 import { weather } from '../env/weather'
 import { particles } from '../fx/particles'
 import { trails } from '../fx/trails'
+import { wakes } from '../fx/wake'
 import { bake, rod } from '../shapes'
 import { Atmosphere } from './atmosphere'
 import { windshield } from './glass'
@@ -228,12 +229,14 @@ it.skipIf(spawnSync('glslangValidator', ['--version']).error !== undefined)(
     const { system } = weather(scene, field)
     const { root, panes } = cub()
     scene.add(root)
-    const spray = particles(scene, 8, field), lines = trails(scene, field)
+    const spray = particles(scene, 8, field), others = new Set(scene.children)
+    const lines = trails(scene, field), ribbon = scene.children.find(o => !others.has(o)) as T.Mesh
+    wakes(scene, field)
+    const wake = scene.children.find(o => ((o as T.Mesh).material as T.Material | undefined)?.name === 'Wakes') as T.Mesh
     system.film = 1
     system.update(new T.PerspectiveCamera(), root)
     const sky = scene.children.find(o => o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry) as T.Mesh<T.SphereGeometry, T.ShaderMaterial>
-    const ribbon = scene.children.find(o => o instanceof T.Mesh && 'foam' in ((o.material as T.ShaderMaterial).uniforms ?? {})) as T.Mesh
-    const meshes = { glass: panes.children[0], sky, particles: spray.mesh, ribbon }
+    const meshes = { glass: panes.children[0], sky, particles: spray.mesh, ribbon, wake }
     for (const [name, mesh] of Object.entries(meshes)) {
       const m = (mesh as T.Mesh).material as T.ShaderMaterial
       const shader = { vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, uniforms: {} } as T.WebGLProgramParametersWithUniforms

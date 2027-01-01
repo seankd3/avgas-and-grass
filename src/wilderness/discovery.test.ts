@@ -57,7 +57,9 @@ it('gives a nearby animal immediate priority, even during the excited call coold
   expect(dog.mode).toBe('alert')
   expect(dog.bark).toBe(true)
   expect(dog.speed).toBe(0)
-  expect(dog.yaw).toBeCloseTo(-Math.PI / 2)
+  // It swings round to the danger at once, as fast as a dog can step round.
+  for (let i = 0; i < 20; i++) dog.step(1 / 30, frame, ground)
+  expect(Math.cos(dog.yaw + Math.PI / 2)).toBeGreaterThan(0.99)
   dog.whistle(player)
   dog.step(1 / 30, frame, ground)
   expect(dog.mode).not.toBe('finding')

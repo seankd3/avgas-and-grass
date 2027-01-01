@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runAbba, VIEWS } from './scorecard.mjs'
+import { lockView, runAbba, VIEWS } from './scorecard.mjs'
 
 function mockBrowser(script) {
   let pageCount = 0
@@ -161,4 +161,23 @@ it.each(['copper', 'otter', 'needle'])('holds the %s camera and air mass fixed a
   expect(dawn.eye.every(Number.isFinite)).toBe(true)
   expect(dawn.weather.mist).toBeGreaterThan(.1)
   expect({ ...dawn, hour: day.hour }).toEqual(day)
+})
+
+it('holds an aircraft with read-only ground speed in flight and at a surveyed lookout', async () => {
+  const plane = { get groundSpeed() { return Math.hypot(this.vx, this.vy, this.vz) } }
+  let conditions
+  const gg = {
+    plane, launch() {}, stage: { lock: spec => spec.holdPlane(plane) },
+    world: { weather: { set: value => { conditions = value } } },
+  }
+  // Run the actual callback that Playwright serializes, with the game's API.
+  const page = { evaluate: (fn, arg) => new Function('window', 'arg', `return (${fn})(arg)`)({ __gg: gg }, arg) }
+  const flight = VIEWS['A-cockpit']
+  await lockView(page, flight)
+  expect(plane.groundSpeed).toBeCloseTo(flight.kt * .514444)
+  expect(Math.atan2(plane.vx, -plane.vz)).toBeCloseTo(flight.hpb[0] * Math.PI / 180)
+  expect(plane.crash).toBe('')
+  await lockView(page, VIEWS['G-copper-dawn'])
+  expect(plane.groundSpeed).toBe(0)
+  expect(conditions).toEqual(VIEWS['G-copper-dawn'].weather)
 })

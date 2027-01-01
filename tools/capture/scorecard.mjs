@@ -283,7 +283,7 @@ async function openReadyPage(browser, url, width, height) {
   return { page, errors }
 }
 
-export async function stageView(page, view, warmupFrames, aov, scale = 1) {
+export async function lockView(page, view, aov, scale = 1) {
   await page.evaluate(
     async ({ view, scale, aov }) => {
       const gg = window.__gg
@@ -343,15 +343,22 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
             p.speed = 0
             p.ground = spawn.ground
           }
+          // Plane derives ground speed from velocity. Hold level flight
+          // along the selected heading and clear all motion when parked.
+          p.vx = p.speed * Math.sin(p.heading)
           p.vy = 0
-          p.groundSpeed = p.speed
-          p.crash = false
+          p.vz = -p.speed * Math.cos(p.heading)
+          p.crash = ''
         },
       })
       if (view.weather) gg.world.weather.set(view.weather, 0)
     },
     { view, scale, aov },
   )
+}
+
+export async function stageView(page, view, warmupFrames, aov, scale = 1) {
+  await lockView(page, view, aov, scale)
   await waitForScene(page, { warmup: warmupFrames })
 }
 

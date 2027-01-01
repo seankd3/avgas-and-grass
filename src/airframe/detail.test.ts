@@ -2,6 +2,7 @@ import * as T from 'three'
 import { expect, it, vi } from 'vitest'
 import { aircraft } from '../aircraft'
 import { fairing } from './wing'
+import { windshield } from './fuselage'
 import { liftStruts, section, span } from './planform'
 import { Plane } from '../flight'
 import { readout } from '../systems'
@@ -85,7 +86,11 @@ function checkSkin(root: T.Group) {
       const { y, z } = section(2.2, 0.36, side)
       normalAt(new T.Vector3(s * 2.2, y, z), new T.Vector3(0, side, 0))
     }
+    // Glass that faces into the cabin greys the view out.
+    for (const z of [-0.2, 0.6]) normalAt(new T.Vector3(s * 0.4, 0.7, z), new T.Vector3(s, 0, 0))
   }
+  normalAt(new T.Vector3(...windshield(0.1, 0.5)), new T.Vector3(0, 0.46, -0.888).normalize())
+  normalAt(new T.Vector3(0.1, 1.05, 0.05), new T.Vector3(0, 1, 0))
   const eye = root.localToWorld(new T.Vector3(...anchors.seat.eye))
   const forward = new T.Vector3(0, 0, -1).transformDirection(root.matrixWorld)
   const throughScreen = new T.Raycaster(eye, forward, 0, 0.87)

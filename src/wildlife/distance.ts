@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { reflectLayer } from '../render/reflection'
 import { temporalAA, temporalSurface } from '../render/post/surface'
-import { lift, nape, type Bird, type Fowl } from './flight'
+import { lift, looks, nape, type Bird, type Fowl } from './flight'
 import { wingUnit } from './behavior'
 
 const fowls = (s: Bird): s is Fowl => s !== 'eagle' && s !== 'raven'
@@ -9,22 +9,25 @@ const fowls = (s: Bird): s is Fowl => s !== 'eagle' && s !== 'raven'
 /** Where a point of the bird is, and which way it faces, from its flap, its bend and how far it has gone over to its other stance. */
 const posing = /* glsl */ `
   attribute vec4 lay; attribute vec3 phase, other, otherNormal;
-  uniform vec2 nape; uniform float hip;
+  uniform vec2 nape; uniform float hip, neck;
   vec2 turned(vec2 v, float a) { return vec2(cos(a)*v.x-sin(a)*v.y, sin(a)*v.x+cos(a)*v.y); }
   // The neck swings about its root, so that it keeps its length on the way.
   float swing(vec2 from, vec2 to) { return atan(from.x*to.y-from.y*to.x, dot(from,to)+1.e-6); }
+  // On its way the neck arches: the head goes ahead of the root, and is drawn in by as much as the arch takes up.
+  float ahead(vec2 from) { return (1.9*smoothstep(0.,.85*neck,length(from))-.95) * smoothstep(-.1,.02,from.x); }
   vec3 stance(float t) {
     if (t <= 0.) return position;
     if (t >= 1.) return other;
     vec2 from = position.zy-nape, to = other.zy-nape;
-    vec2 way = turned(from, t*swing(from,to)) * mix(1., length(to)/max(.01,length(from)), t);
+    float between = t*(1.-t), far = ahead(from), turn = swing(from,to), drawn = 1.-.25*between*max(0.,far)*abs(turn);
+    vec2 way = turned(from, (t+between*far)*turn) * mix(1., length(to)/max(.01,length(from)), t) * drawn;
     return vec3(mix(position.x,other.x,t), nape.y+way.y, nape.x+way.x);
   }
   vec3 stanceNormal(float t) {
     if (t <= 0.) return normal;
     if (t >= 1.) return otherNormal;
-    float turn = swing(position.zy-nape, other.zy-nape);
-    vec3 a = vec3(normal.x, turned(normal.zy, t*turn).yx), b = vec3(otherNormal.x, turned(otherNormal.zy, (t-1.)*turn).yx), n = mix(a,b,t);
+    float turn = swing(position.zy-nape, other.zy-nape), gone = t+t*(1.-t)*ahead(position.zy-nape);
+    vec3 a = vec3(normal.x, turned(normal.zy, gone*turn).yx), b = vec3(otherNormal.x, turned(otherNormal.zy, (gone-1.)*turn).yx), n = mix(a,b,t);
     return n*inversesqrt(max(1.e-4,dot(n,n)));
   }
   // The wrist lags the shoulder on the recovery stroke. Integrate a linear bend over the joint to avoid a hard crease.
@@ -74,14 +77,24 @@ const feathers = /* glsl */ `
     }
   }
 `
+/** Sunlight comes through an open wing, which is one feather thick. */
+const vanes = T.ShaderChunk.lights_phong_pars_fragment.replace(
+  'vec3 irradiance = dotNL * directLight.color;',
+  `vec3 irradiance = dotNL * directLight.color;
+   reflectedLight.directDiffuse += vThin*.5*saturate(-dot(geometryNormal,directLight.direction)) * directLight.color * BRDF_Lambert(material.diffuseColor);`,
+)
+// The shadow map is too coarse to tell the lit face of a feather from the other. An open wing asks for its shade
+// from a little nearer the sun, clear of itself.
+const row = [0, 1, 2].map((k) => `directionalShadowMatrix[ i ][ ${k} ].z`).join(', '), seat = 'directionalLightShadows[ i ].shadowNormalBias'
+const clearOfItself = T.ShaderChunk.shadowmap_vertex.replace(seat, `${seat} - normalize(vec3(${row})) * vThin * aside`)
 function plume(s: Bird, history: boolean) {
-  const [z, y] = fowls(s) ? nape(s) : [0, 0], uniforms = { nape: { value: new T.Vector2(z, y) }, hip: { value: fowls(s) ? lift(s) - 0.2 : 1 } }
+  const [z, y] = fowls(s) ? nape(s) : [0, 0], uniforms = { nape: { value: new T.Vector2(z, y) }, hip: { value: fowls(s) ? lift(s) - 0.2 : 1 }, neck: { value: looks[s].neck } }
   const material = new T.MeshPhongMaterial({ vertexColors: true, ...(s === 'raven' ? { specular: 0x2e343f, shininess: 20 } : { specular: 0x1c1f24, shininess: 22 }) })
   if (history) temporalSurface(material, { previousPosition: '(priorPose * vec4(priorVertex,1.)).xyz' })
   material.customProgramCacheKey = () => 'wing'
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
-    shader.vertexShader = `varying vec3 vLay;\n${history ? 'attribute mat4 priorPose; attribute vec3 priorPhase;\n' : ''}${posing}` + shader.vertexShader
+    shader.vertexShader = `varying vec3 vLay; varying float vThin;\nconst float aside = ${(2.6 * wingUnit[s]).toFixed(3)};\n${history ? 'attribute mat4 priorPose; attribute vec3 priorPhase;\n' : ''}${posing}` + shader.vertexShader
       .replace('#include <beginnormal_vertex>', `
         vec3 objectNormal = stanceNormal(phase.z);
         // Rotate the shading frame too, so highlights travel across the primary vanes.
@@ -92,9 +105,13 @@ function plume(s: Bird, history: boolean) {
       .replace('#include <begin_vertex>', `
         vec3 transformed = poised(phase);
         vLay = lay.xyz;
+        vThin = lay.w == 1. && lay.z < 0. ? 1.-phase.z : 0.;
         ${history ? 'vec3 priorVertex = poised(priorPhase);' : ''}
       `)
-    shader.fragmentShader = 'varying vec3 vLay;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${feathers}`)
+      .replace('#include <shadowmap_vertex>', clearOfItself)
+    shader.fragmentShader = 'varying vec3 vLay; varying float vThin;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${feathers}`)
+      .replace('#include <lights_phong_pars_fragment>', vanes)
   }
   const shadow = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide })
   shadow.customProgramCacheKey = () => 'wing-shadow'

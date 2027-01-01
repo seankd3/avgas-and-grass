@@ -43,32 +43,53 @@ export function marks(parent: T.Object3D) {
       } else if (vWhat.x < 1.5) {
         // A hull in units of its own half length.
         vec2 at = vAt*4.2;
-        float hull = length(vec2(at.x*2.15, at.y*.92)), out_ = max(0.,hull-1.);
-        float spread = length(vec2(at.x, at.y*.82)), fall = exp(-.62*spread), ease = smoothstep(.02,.3,vWhat.z);
-        float ring = sin(7.5*spread - vWhat.w) * fall * smoothstep(.95,1.3,hull);
-        // Behind it two lines spread at the angle that every wake has.
-        float astern = -at.y-.35, arm = abs(abs(at.x)-.12-.36*astern);
-        float wake = ease * step(0.,astern) * exp(-.5*astern) * (exp(-60.*arm*arm)-.7*exp(-30.*(arm-.2)*(arm-.2)));
-        float wave = .75*ring*(1.-.5*ease) + 1.1*wake;
+        float hull = length(vec2(at.x*2.15, at.y*.92)), out_ = max(0.,hull-1.), ease = smoothstep(.03,.28,vWhat.z);
+        // At rest it only trembles. The lake's own waves break up whatever leaves it, so no line runs far.
+        float broken = cloud(at*1.7+3.), patchy = smoothstep(.3,.75,cloud(at*.9+11.));
+        float spread = length(vec2(at.x, at.y*.82)) + .5*broken;
+        float ring = sin(6.*spread - vWhat.w) * exp(-.9*spread) * smoothstep(.95,1.4,hull) * patchy * mix(.16,.55,ease);
+        // Behind it short waves lie slantwise along two arms, at the angle that every wake has, and widen as they go.
+        float astern = -at.y-.2, width = .1+.13*max(0.,astern), arm = (abs(at.x)-.2-.34*astern)/width;
+        float wake = ease * smoothstep(0.,.5,astern) * exp(-.55*astern) * exp(-arm*arm) * (.35+.65*patchy)
+          * sin(9.*astern - 5.*abs(at.x) + 2.*broken - vWhat.w);
+        float wave = ring + .75*wake;
         float line = .5*exp(-9.*out_)*step(.8,hull) + .5*smoothstep(1.,.8,hull);
-        bright = wave > 0. ? .42 : .02;
-        shown = clamp(abs(wave)*.55,0.,.5);
-        bright = mix(bright, .015, line/(line+shown+.001));
+        // The near face of a ripple shows the deep, the far one the sky.
+        shown = min(.24, abs(wave)*(wave > 0. ? .4 : .6));
+        bright = mix(wave > 0. ? .36 : .02, .015, line/(line+shown+.001));
         shown = max(shown, line);
       } else if (vWhat.x < 2.5) {
-        float age = vWhat.z, edge = length(vAt)*(1.12-.2*cloud(vAt*6.+vWhat.w)), front = .25+.6*sqrt(age);
-        float lace = smoothstep(.35,.75,cloud(vAt*9.+vWhat.w*7.)+.35*cloud(vAt*23.));
-        shown = (exp(-60.*(edge-front)*(edge-front)) + .7*(1.-smoothstep(.1,front,edge))*lace) * (1.-age)*(1.-age);
-        bright = .8;
+        // Torn patches of bubbles that spread, open into lace and go out one by one.
+        float age = vWhat.z;
+        vec2 at = vAt*4.2 + vWhat.w*17.;
+        float edge = length(vAt) + .5*(cloud(at)-.5), reach = .35+.5*sqrt(age);
+        float mass = .4*cloud(at*1.6+5.) + .35*cloud(at*4.1) + .25*cloud(at*9.7);
+        shown = smoothstep(0.,.22, mass - .36 - .3*age - .35*smoothstep(.3*reach,reach,edge)) * (.3+.6*cloud(at*15.)) * (1.-age);
+        bright = .72;
       } else {
-        // Drops thrown up in a fan, thinning as they climb and fall.
-        float age = vWhat.z; vec2 at = vec2(vAt.x, .5-.5*vAt.y);
-        float top = 4.*age*(1.-age)*.85+.12, fan = abs(at.x)/(.16+.75*at.y+.2*age);
-        vec2 cell = vec2(at.x*30., at.y*24. - age*5.) + vWhat.w*13.;
-        vec2 id = floor(cell), spot = .28 + .44*vec2(speck(id+3.1), speck(id+9.7));
-        float drop = smoothstep(.55,1.,speck(id)) * smoothstep(.1+.18*speck(id+5.3),.0,length((fract(cell)-spot)*vec2(1.,.6)));
-        float mist = cloud(cell*.16)*cloud(cell*.4+3.)*1.3*(1.-age);
-        shown = (drop+mist) * (1.-smoothstep(.75*top,top,at.y)) * (1.-smoothstep(.6,1.,fan)) * (1.-age*age);
+        // Drops, each on its own way up and down and drawn out along it.
+        float age = vWhat.z, pixel = length(vec2(dFdx(vAt.x),dFdy(vAt.x)));
+        vec2 at = vec2(vAt.x, .5-.5*vAt.y);
+        for (float k = 0.; k < 72.; k++) {
+          vec2 key = vec2(k, vWhat.w*57.);
+          float gone = age-.22*speck(key+4.9);
+          if (gone < 0.) continue;
+          vec2 up = vec2((speck(key)-.5)*2., .8+3.1*speck(key+3.1)*speck(key+7.7));
+          up.x *= .4+.3*up.y;
+          vec2 now = up*gone - vec2(0.,4.6*gone*gone);
+          if (now.y < 0.) continue;
+          now.x += .3*(speck(key+1.7)-.5);
+          vec2 way = .0055*(up-vec2(0.,9.2*gone)), off = at-now;
+          off -= way*clamp(dot(off,way)/dot(way,way),-1.,1.);
+          float size = .0022+.0075*speck(key+5.3)*speck(key+2.9), seen = max(size,.75*pixel);
+          shown = max(shown, (1.-smoothstep(.5*seen,seen,length(off)))*min(1.,1.6*size/seen));
+        }
+        // Where the foot struck, a torn sheet of water stands up and falls to pieces.
+        vec2 own = vWhat.w*vec2(13.,31.);
+        float torn = .6*cloud(vec2(at.x*13.,0.)+own) + .4*cloud(vec2(at.x*37.,at.y*9.-age*20.)+own.yx);
+        float lace = .6*cloud(vec2(at.x*30.,at.y*22.-age*18.)+own) + .4*cloud(vec2(at.x*71.,at.y*50.-age*40.)+own.yx);
+        float across = at.x/(.26+.3*age), top = age*(5.3-11.*age)*max(0.,1.-across*across)*torn*torn;
+        shown = max(shown, .65*step(.004,top)*(1.-smoothstep(.5,1.05,at.y/max(top,.004)))*smoothstep(.18+.9*age,.45+.9*age,lace)*smoothstep(0.,.03,at.y));
         bright = .85; round = 1.;
       }
       diffuseColor.rgb = vec3(.96,.98,1.)*bright;

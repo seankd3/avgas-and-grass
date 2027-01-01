@@ -153,7 +153,7 @@ export class Region {
     const corner = row * (half - 1) * wide + col * (half - 1), planes = 3 * count
     unwring(bytes, planes, half, (x, z, d) => { this.shore[corner + z * wide + x] = d })
     this.openMouths(first, corner)
-    this.joinThreads(first)
+    this.joinThreads(first, corner)
     for (let z = 0; z < half; z++) {
       const i = corner + z * wide
       const plane = (p: number) => bytes.subarray(planes + p * few + z * half, planes + p * few + (z + 1) * half)
@@ -226,23 +226,27 @@ export class Region {
           next = [i, j]
         }
       if (!next || low < -1200) break
+      // Over the corner too where it runs askew, or it would pinch off between the nodes.
+      for (const i of [first + next[1] * width + next[0], first + z * width + next[0], first + next[1] * width + x]) {
+        if (water[i] !== 255) continue
+        head[i] = 2
+        this.flood(i, 224)
+      }
       ;[x, z] = next
-      const i = first + z * width + x
-      head[i] = 2
-      this.flood(i, 224)
     }
   }
 
   /**
    * A river wider than a node comes down in threads that lie askew, with dry nodes left between them
-   * that the shore already counts as water. Let the river cover those, or each stands in it as a
-   * heap of gravel. The edge nodes stay, for the next square holds them too.
+   * that the shore already counts as water. Each would stand in the river as a heap of gravel. Close
+   * to the sea, where every flood and tide levels the sand, let the river cover them. The edge nodes
+   * stay, for the next square holds them too.
    */
-  private joinThreads(first: number) {
-    const { head, water } = this, sides = [-1, 1, -width, width], corners = [-width - 1, -width + 1, width - 1, width + 1]
+  private joinThreads(first: number, corner: number) {
+    const { head, water, shore } = this, sides = [-1, 1, -width, width], corners = [-width - 1, -width + 1, width - 1, width + 1]
     const joined = new Map<number, [level: number, deep: number]>()
     for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++) {
-      if (!channel(water[i])) continue
+      if (!channel(water[i]) || shore[corner + (z >> 1) * wide + (x >> 1)] > 1500) continue
       for (const n of sides) {
         const k = i + n, col = (k - first) % width, row = Math.floor((k - first) / width)
         if (water[k] || joined.has(k) || col < 1 || row < 1 || col > side - 2 || row > side - 2) continue

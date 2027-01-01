@@ -459,6 +459,11 @@ export function terrain(
           // Roots hold soil and moss on any slope the forest can climb. Only the
           // faces too steep for it stay bare.
           rock *= 1.-.94*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5))*smoothstep(.54,.66,slope);
+          #ifdef TERRAIN_FIELDS
+            // The steep bed of a lake is water from afar, and no cliff.
+            float wetFar = region>0. && dist>200. ? textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a : 0.;
+            if(wetFar>.2) rock = min(rock,.999);
+          #endif
           if(rock<1. && extent<1.){
             ${muskegBog}
             // Warm, open benches carry crimson dwarf birch and bearberry.
@@ -753,7 +758,7 @@ export function terrain(
               // Beyond the reach of drawn rivers, and where a coarse tile
               // misses a shore, the ground wears the water that lies on it.
               if(region>0. && dist>200.){
-                vec2 lying = farWater(p,pDx,pDy,textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a);
+                vec2 lying = farWater(p,pDx,pDy,wetFar);
                 float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
                 // The bank stays dark where waves and floods wet it.
                 soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);

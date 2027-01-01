@@ -308,7 +308,10 @@ export function cascades(scene: T.Scene, field: T.Texture, time: T.IUniform<numb
         n=normalize(n+vec3(.72*(fibres.r-.5),.21*(fibres.g-.5),0.)*(air+rapid));
         // Foam scatters light through itself; the dark water only reflects.
         float facing=mix(max(dot(n,sun),0.),.3+.7*abs(dot(n,sun)),white);
-        vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(above))+ambient(n.y,above))+.15*(1.-white)*skyLight;
+        // Nor does it matter which way foam faces: it stands clear of the wall and takes in the
+        // whole sky, so that under cloud a fall is the brightest thing in its gorge.
+        vec3 around=mix(ambient(n.y,above),1.3*skyLight*mix(.8,1.,gorge(above)),white*air);
+        vec3 lit=albedo*(direct*facing*mix(.6,1.,gorge(above))+around*(1.+.5*white*air))+.15*(1.-white)*skyLight;
         // As the falling sheet accelerates its optical thickness drops.
         // The thinnest strands dissolve into spray above the impact.
         body*=mix(1.,.42+.58*lace,rope*(.35+.65*smoothstep(.3,1.,abs(across)/max(.1,core))));

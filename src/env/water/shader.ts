@@ -616,7 +616,7 @@ export const fragmentShader = /* glsl */ `
     float creek = tributary*(1.-smoothstep(.4,1.4,depth));
     // Where a stream drops over a step it breaks up. Its fall is smooth from one triangle
     // to the next, so the white comes and goes without a crease.
-    float chute = tributary*river*(1.-influence)*smoothstep(.16,.46,fall+.30*(shoal.b-.5)+.18*(swell.b-.5));
+    float chute = tributary*river*(1.-influence)*smoothstep(.27,.44,fall+.26*(shoal.b-.5)+.20*(swell.b-.5));
     float openWater = (1.-creek*(.45-.20*smoothstep(0.,.4,depth)))*(1.-.85*chute);
     // The waves too small to see still scatter what the water mirrors. A slick
     // or a lee keeps a third of the slope of the water the wind has reached.
@@ -813,7 +813,8 @@ export const fragmentShader = /* glsl */ `
     air += fringe*trail*river*fast*(.18*shear+.32*riffle)*(1.-smoothstep(140.,470.,dist));
     air += bank*smoothstep(-.14-far,.19+far,broken+bubbles+.35*(shoal.b-.5));
     // Torn into clots and threads by the rocks under it, all the way down a step.
-    air += chute*(.18+1.15*smoothstep(-.30-far,.34+far,broken+1.1*bubbles+.5*(shoal.r-.5)));
+    float torn = .8*wave.b+.9*(swell.r-.5)+.5*(shoal.r-.5);
+    air += chute*(.10+1.05*smoothstep(-.16-far,.16+far,torn+.25*chop.b)+.5*bubbles);
     if(salt>0. && depth<1.2 && frozen<.5){
       // Small waves run in, break along a ragged line and leave lace behind
       // that slides back down.
@@ -876,7 +877,7 @@ export const fragmentShader = /* glsl */ `
     float lacing = .5+.75*smoothstep(.15,1.15,netting)+.6*suds;
     foamCover *= mix(1.,mix(lacing,1.,.6*foamCover),foamNear*(1.-influence));
     foamCover = min(mix(.86,1.,min(1.,influence)),foamCover);
-    water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.78+.26*netting,foamNear),foamCover);
+    water = mix(water,vec3(.66,.71,.71)*(.46+.54*clearSun)*mix(1.,.78+.26*netting,foamNear)*mix(1.,.62+.38*smoothstep(-.22,.30,torn+.4*chop.b),chute),foamCover);
     water = mix(water,vec3(.52,.57,.59)*(.6+.4*clearSun),.5*min(1.,rings.z));
     // Restore only unmodulated reflected radiance so surface-local wind and
     // catspaw contrast attenuate cleanly with foreground fog transmittance.

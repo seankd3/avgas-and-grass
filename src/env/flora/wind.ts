@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { clamp, smooth } from '../../land'
 import type { Atmosphere } from '../../weather/atmosphere'
+import { Exposure, localAir } from './exposure'
 import { species } from '../boughs'
 
 // One wind for everything that grows. A pose depends only on where a plant
@@ -53,25 +54,32 @@ export const lattice = /* glsl */ `
 export const plantMotion = /* glsl */ `
   // Columns: the wind over the ground, its gusts and how freely plants move;
   // its bearing, the clock and the propeller's blast; how far the air has
-  // drifted and which way the blast blows; where it blows from.
+  // drifted and which way the blast blows; its origin and local wind layer.
   uniform mat4 plantAir, plantAirBefore;
   // Height of the view in pixels.
   uniform float plantLines;
   const vec4 plantHabits[${rows.length}]=vec4[${rows.length}](${rows});
 
+  ${localAir}
   ${lattice}
   float plantBeat(mat4 air, float rate, float phase) {
     return sin(6.2831853*fract(floor(rate*${wrap}.+.5)/${wrap}.*air[1].z)+phase);
   }
   // Wind among the plants at a point, as it was some seconds ago. Gusts ride
-  // downwind at the speed of the air above, which the ground slows by half.
+  // downwind with the air aloft. Terrain shapes the wind at each root.
   vec2 plantWind(mat4 air, vec3 at, float ago) {
     vec2 p=(at.xz+air[0].xy*ago)/${gustSpan}.-air[2].xy+vec2(0.,at.y/180.);
     // Turn the small lattice, or the two draw one checkerboard on a meadow.
     vec2 q=vec2(.8*p.x-.6*p.y,.6*p.x+.8*p.y)*${(gustSpan / eddySpan).toFixed(4)};
-    float gust=2.*plantNoise(p)+plantNoise(q)-1.5, steady=.5*length(air[0].xy);
-    // Even the lull in a gale is a breeze.
-    vec2 flow=air[1].xy*max(.35*steady,steady+air[0].z*gust);
+    vec3 meanWind=windAtRoot(air,at.xz);
+    float steady=length(meanWind.xy);
+    vec2 way=steady>0. ? meanWind.xy/steady : air[1].xy;
+    float eddy=plantNoise(q)-.5, gust=2.*plantNoise(p)-1.+eddy;
+    // The broad gust crosses the whole stand. In the lee the slower
+    // flow also tumbles sideways, strongest on the short eddies.
+    float strength=air[0].z*min(1.,length(air[0].xy));
+    vec2 flow=way*max(.35*steady,steady+strength*gust);
+    flow+=vec2(-way.y,way.x)*(strength*meanWind.z*eddy);
     if(air[1].w>0.) {
       vec3 d=at-air[3].xyz;
       float behind=dot(d.xz,air[2].zw), beside=dot(d.xz,vec2(-air[2].w,air[2].z));
@@ -107,7 +115,8 @@ export const plantMotion = /* glsl */ `
   }
   // How much of that a distant tree still shows: nothing under half a pixel.
   float swaySeen(mat4 air, float id, float h, float dist) {
-    float most=h*plantHabits[int(id)].x*air[0].w*plantLoad(.5*length(air[0].xy)+1.5*air[0].z,40.);
+    float windLimit=plantWindLimit(air,dist);
+    float most=h*plantHabits[int(id)].x*air[0].w*plantLoad(windLimit,40.);
     return smoothstep(.5,1.,most*projectionMatrix[1][1]*plantLines/(2.*dist));
   }
   // A whole tree in metres: slow trunk, quicker boughs, fast leaves. \`limb\`
@@ -144,7 +153,11 @@ export const plantMotion = /* glsl */ `
 `
 
 export class PlantWind {
+  private readonly exposure = new Exposure()
   readonly uniforms = {
+    plantExposure: { value: this.exposure.texture },
+    plantWindow: { value: this.exposure.views },
+    plantDepth: { value: this.exposure.depths },
     plantAir: { value: new T.Matrix4() },
     plantAirBefore: { value: new T.Matrix4() },
     plantLines: { value: 1080 },
@@ -172,7 +185,7 @@ export class PlantWind {
   }
 
   /** Once a frame, before anything that grows is drawn. */
-  update() {
+  update(eye?: Pick<T.Vector3, 'x' | 'z'>) {
     const { conditions: { wx, wz, gust, snow, temp }, time, slush } = this.air
     const passed = time - this.last
     this.last = time
@@ -184,14 +197,19 @@ export class PlantWind {
     // Snow weighs a plant down and frozen sap stiffens it.
     const give = this.motion * (1 - .55 * clamp(Math.max(slush, .7 * snow))) * (.65 + .35 * smooth(-12, -1, temp))
     const { plantAir: now, plantAirBefore: before } = this.uniforms
+    const layer = this.exposure.update(give ? eye : undefined, wx, wz)
     before.value.copy(now.value)
     now.value.set(
       wx, wx / speed, this.drift.x, this.hub.x,
       wz, wz / speed, this.drift.y, this.hub.y,
       gust, time % wrap, this.aft.x, this.hub.z,
-      give, this.wash, this.aft.z, 0,
+      give, this.wash, this.aft.z, layer,
     )
     if (Number.isNaN(passed)) before.value.copy(now.value)
+  }
+
+  dispose() {
+    this.exposure.texture.dispose()
   }
 
   /** Give this to a material as onBeforeRender: how fine a movement its view can show. */

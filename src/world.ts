@@ -95,7 +95,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       const seconds = performance.now() * 0.001
       roam(camera.position)
       maps.update()
-      plantWind.update()
+      plantWind.update(camera.position)
       grass(camera.position)
       meadow(camera.position, current)
       close.update(camera.position)

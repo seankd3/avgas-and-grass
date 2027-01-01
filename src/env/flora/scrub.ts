@@ -93,6 +93,9 @@ export function plantShape(kind: number, level: number) {
     }
   } else if (kind === fern) {
     const fronds = [8, 7, 5][level], pairs = [9, 2, 1][level]
+    // The finer leaves must not change the fan that the coarser models share.
+    const detail = random(4703)
+    const a0 = new T.Vector3(), a1 = new T.Vector3(), a2 = new T.Vector3(), n = new T.Vector3()
     for (let i = 0; i < fronds; i++) {
       const a = i * 2 * Math.PI / fronds + .5 * rng(), c = Math.cos(a), s = Math.sin(a), h = .74 + .26 * rng(), far = .42 + .1 * rng()
       // A frond climbs, leans out and hangs at the tip.
@@ -100,11 +103,24 @@ export function plantShape(kind: number, level: number) {
         [c * far * t ** 1.25 - s * side, h * (1.62 * t - .98 * t * t) / .67 - .05 - drop, s * far * t ** 1.25 + c * side]
       const dry = rng() ** 3
       if (level === 0) {
+        const twist = .35 * (detail() - .5)
         for (let k = 0; k < pairs; k++) {
           const t = .2 + .74 * k / (pairs - 1), leaf = .17 * Math.sin(Math.PI * Math.min(1, .22 + .78 * t)) ** .7 * (1 - .35 * t)
           const light = .55 + .6 * t
-          for (const side of [-1, 1])
-            face(vertex(at(t - .045), light * .7, dry, [0, -1, 2]), vertex(at(t + .06), light * .8, dry, [0, 1, 2]), vertex(at(t + .07, side * leaf, .05), light * 1.15, dry, [1, 0, 2]))
+          for (const side of [-1, 1]) {
+            const span = side * leaf * (.88 + .21 * detail())
+            const drop = (.1 + .35 * detail()) * leaf + twist * span
+            const base = at(t - .045), end = at(t + .06), tip = at(t + .035 + .065 * detail(), span, drop)
+            const first = vertex(base, light * .7, dry, [0, -1, 2])
+            face(first, vertex(end, light * .8, dry, [0, 1, 2]), vertex(tip, light * 1.15, dry, [1, 0, 2]))
+            // Keep some of the plant's broad lighting but give the sloping
+            // face of each leaflet its own share of the sky.
+            T.Triangle.getNormal(a0.set(...base), a1.set(...end), a2.set(...tip), n)
+            if (n.y < 0) n.negate()
+            for (let j = first; j < first + 3; j++) {
+              a0.fromArray(normals, 3 * j).lerp(n, .55).normalize().toArray(normals, 3 * j)
+            }
+          }
         }
         // The bare stalk below the leaflets, and the last of the tip.
         face(vertex(at(0, -.008), .3, 1), vertex(at(0, .008), .3, 1), vertex(at(.3), .5, .6))
@@ -259,11 +275,19 @@ export function scrub(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
             float edge=side/max(.02,1.-along);
             // Every leaflet is cut to the rib into lobes that point to its tip.
             float lobes=along*11.-.9*edge, part=fract(lobes), own=fract(sin(floor(lobes)*12.99+step(0.,onSprig.y)*78.2)*43758.5);
-            float tooth=sqrt(max(0.,1.-pow(2.*part-1.,2.)));
+            float bend=2.*part-1.;
+            float tooth=sqrt(max(0.,1.-bend*bend));
             shape=max(.16,(.66+.34*own)*tooth)-edge;
             float seen=1.-smoothstep(.12,.5,fwidth(lobes));
             shape=mix(.74-edge,shape,seen);
-            diffuseColor.rgb*=1.+seen*(.34*(own-.5)+.30*(tooth-.75)-.30*(1.-smoothstep(.03,.12,edge)));
+            // The central rib runs into a pale vein down each lobe.
+            // Fade the veins before the teeth blur into a single leaf.
+            float rib=1.-smoothstep(.015,.09+fwidth(edge),edge);
+            float vein=1.-smoothstep(.02,.23,abs(bend));
+            float fine=1.-smoothstep(.04,.25,fwidth(lobes));
+            float fold=onSprig.y/max(.02,1.-along);
+            diffuseColor.rgb*=1.+seen*(.27*(own-.5)+.36*(tooth-.75)-.21*edge+.13*fold);
+            diffuseColor.rgb*=1.+vec3(.72,.5,.13)*(seen*rib+.52*fine*vein*(1.-rib));
           }
           diffuseColor.a*=cover*clamp(shape/max(fwidth(shape),.0001)+.5,0.,1.);
           if(diffuseColor.a<.05) discard;

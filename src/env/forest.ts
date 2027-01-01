@@ -730,7 +730,10 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     g.addEventListener('dispose', release)
     return mesh
   }
-  cards.addEventListener('dispose', () => shadows.texture.dispose())
+  cards.addEventListener('dispose', () => {
+    shadows.texture.dispose()
+    wind.dispose()
+  })
   const matrix = new T.Matrix4(),
     color = new T.Color()
   function plantCards({ trees }: Stand, mesh: T.InstancedMesh, broken?: typeof brokenStems) {

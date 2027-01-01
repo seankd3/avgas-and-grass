@@ -11,7 +11,7 @@ export function airFloor(x: number, z: number) {
 
 // Sample the same water tops and broad relief that cast cloud shadows.
 // At the survey margin blend back to the chart through the normal terrain path.
-function relief(x: number, z: number) {
+export function ridgeHeight(x: number, z: number) {
   const data = landAt(x, z)
   if (!data) return airFloor(x, z)
   const edge = data.within(x, z)
@@ -33,7 +33,7 @@ export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0 })
  * in world axes, m/s. The gust field adds its own motion afterwards. */
 export function ridgeFlow(
   x: number, y: number, z: number, ground: number, wx: number, wz: number,
-  out = flowSample(), height = relief,
+  out = flowSample(), height = ridgeHeight,
 ) {
   const speed = Math.hypot(wx, wz)
   if (!speed) {

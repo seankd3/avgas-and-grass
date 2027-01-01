@@ -2,7 +2,7 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude, apron, bank, barren, ecology, stripDistance, strips } from '../../land'
 import { plantShape, scrub } from './scrub'
-import { choose, shapes } from './scrubPlots'
+import { choose, fern, shapes } from './scrubPlots'
 import { PlantWind } from './wind'
 
 it('builds closed-form plants that keep their size from one model to the next', () => {
@@ -28,6 +28,27 @@ it('builds closed-form plants that keep their size from one model to the next', 
     expect(sizes[1].n).toBeLessThanOrEqual(120)
     expect(sizes[2].n).toBeLessThanOrEqual(42)
   }
+})
+
+it('keeps the fern leaflets paired on the stalk and turns their normals toward the sky', () => {
+  const { positions, normals, sprigs } = plantShape(fern, 0)
+  const point = (i: number) => new T.Vector3().fromArray(positions, i)
+  let pairs = 0
+  for (let i = 0; i < sprigs.length; i += 9) {
+    if (sprigs[i + 2] !== 2) continue
+    expect(point(i)).toEqual(point(i + 9))
+    expect(point(i + 3)).toEqual(point(i + 12))
+    expect(point(i + 6).y).not.toBe(point(i + 15).y)
+    const a = new T.Vector3().fromArray(normals, i)
+    const b = new T.Vector3().fromArray(normals, i + 9)
+    expect(a.length()).toBeCloseTo(1, 6)
+    expect(b.length()).toBeCloseTo(1, 6)
+    expect(Math.min(a.y, b.y)).toBeGreaterThan(0)
+    expect(a.distanceTo(b)).toBeGreaterThan(.001)
+    pairs++
+    i += 9
+  }
+  expect(pairs).toBe(72)
 })
 
 const bare = {

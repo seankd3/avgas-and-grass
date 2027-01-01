@@ -36,6 +36,8 @@ export type AudioState = Mixture & {
   touchdown?: number // sink rate at the last touchdown, m/s (Plane.touchdown)
   vy?: number // vertical speed, m/s
   pitch?: number // rad, nose up positive
+  buffetLeft?: number // wing fabric drumming near separation, 0..1
+  buffetRight?: number
   stallMargin?: number // the wing's angle past its stall, rad (Plane.stallMargin), for the stall vane
   heading?: number // rad; its rate gives yaw for the prop modulation
   door?: number // door or window open, 0..1
@@ -380,6 +382,8 @@ export class Sound {
         }
       }
     }
+    this.setParam('buffetLeft', state.buffetLeft ?? 0, t, 0.035, 0.002)
+    this.setParam('buffetRight', state.buffetRight ?? 0, t, 0.035, 0.002)
     this.setParam('stall', stallWarning(air, ground, state.pitch ?? 0, state.vy ?? 0, state.stallMargin), t, 0.04, 0.002)
     this.setExact('reed', this.stallWarning === 'reed' ? 1 : 0, t)
     // Weather changes over seconds; a sudden jump (a new preset, a reload) swells in, not clicks.

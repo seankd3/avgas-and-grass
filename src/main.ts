@@ -1301,6 +1301,8 @@ function syncLoad() {
 }
 // The waves the water is drawn with, at the moment each physics step stands for.
 let seaTime = 0
+const localWind = new T.Vector3()
+const windSample = (x: number, y: number, z: number) => world.weather.windAt(x, y, z, undefined, localWind)
 const swell = (x: number, z: number, out: Swell) => void waveAt(x, z, seaTime, out)
 let tape: import('./record/tape').TapeRecorder | undefined // an exact replay being taped (__gg.tape)
 function tick() {
@@ -1322,7 +1324,8 @@ function tick() {
   world.weather.condensation *= 1 - systems.read.defrost * step * 0.4
   // The flight model flies in the weather's air: its wind (gusts and turbulence included), the
   // temperature where the airplane is, and the ice on the airframe.
-  p.weather.wind = parkedInside ? undefined : world.weather.wind
+  if (parkedInside) p.weather.wind = undefined
+  else p.sampleWind(world.weather.wind, windSample)
   p.weather.temperature = world.weather.conditions.temp - 0.0065 * Math.max(0, p.y)
   p.weather.pressure = world.weather.pressureAt(p.y)
   p.weather.ice = world.weather.icing
@@ -2162,10 +2165,12 @@ function frame(now: number) {
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.wheels = p.wheelContacts
-  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : smooth(-0.04, 0.08, p.stallMargin))
+  if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : Math.max(p.buffetLeft, p.buffetRight))
   audioState.vy = p.vy
   audioState.pitch = p.pitch
   audioState.stallMargin = p.stallMargin
+  audioState.buffetLeft = p.buffetLeft
+  audioState.buffetRight = p.buffetRight
   audioState.heading = p.heading
   audioState.inside = mode === 'flight' && cockpit
   // Rain, snow, wind in the spruce and the river where the listener is, muffled under a roof: on

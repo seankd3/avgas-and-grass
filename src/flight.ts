@@ -4,7 +4,7 @@ import { clamp, localPoint, runway, smooth, strips, worldBounds } from './land'
 import { displacement, sampleSurface, type Surface } from './surface'
 import * as Gear from './sim/gear'
 import { g, type Fitted, type Wheels } from './sim/gear'
-import { Aero, type AeroOutput, type Surfaces } from './sim/aero'
+import { Aero, type AeroOutput, type Surfaces, type WindOffsets } from './sim/aero'
 import { airAt, type Air } from './sim/air'
 import { engineTorque } from './sim/engine'
 import { compile, defaultLoad, envelope, massProperties, type Craft, type Load, type MassState } from './sim/parts/compile'
@@ -52,7 +52,7 @@ type Vec = { x: number; y: number; z: number }
 // What the weather gives the airplane, all optional: the wind (a vector, or a field sampled at the
 // airplane), the temperature (°C) and pressure (Pa) where it is, and airframe ice (0 to 1).
 export type Weather = {
-  wind?: Vec | ((x: number, y: number, z: number) => Vec)
+  wind?: (Vec & { offsets?: WindOffsets }) | ((x: number, y: number, z: number) => Vec)
   temperature?: number
   pressure?: number
   ice?: number
@@ -296,6 +296,8 @@ export class Plane {
   get gearRest() {
     return Gear.gear(this.fitted).map((s) => s.rest)
   }
+  get buffetLeft() { return this.sim.last?.buffetLeft ?? 0 }
+  get buffetRight() { return this.sim.last?.buffetRight ?? 0 }
   get stallWarning() {
     return !this.ground && this.stallMargin > -0.06
   }
@@ -559,6 +561,40 @@ export class Plane {
   private turnRate() {
     return (g * Math.sin(this.bank) * Math.cos(this.pitch)) / Math.max(this.speed, 10)
   }
+  // Capture once, before recording the step. Tapes and saves carry the actual air
+  // the surfaces met, without needing the weather clock or terrain on playback.
+  sampleWind(center: Vec, sample: (x: number, y: number, z: number) => Vec) {
+    const old = this.weather.wind
+    const offsets: WindOffsets = (typeof old === 'object' ? old.offsets : undefined) ?? {
+      root: [0, 0, 0], left: [0, 0, 0], right: [0, 0, 0], tail: [0, 0, 0], hub: [0, 0, 0],
+    }
+    const { x, y, z } = center
+    const basis = axes(this.heading, this.pitch, this.bank)
+    const read = (at: V3, out: V3, side = 1) => {
+      const [f, u, r] = basis
+      const span = side * at[2]
+      const local = sample(
+        this.x + f[0] * at[0] + u[0] * at[1] + r[0] * span,
+        this.y + f[1] * at[0] + u[1] * at[1] + r[1] * span,
+        this.z + f[2] * at[0] + u[2] * at[1] + r[2] * span,
+      )
+      for (let i = 0; i < 3; i++) {
+        const axis = basis[i]
+        out[i] = (local.x - x) * axis[0] + (local.y - y) * axis[1] + (local.z - z) * axis[2]
+      }
+    }
+    const { root, tip, tail } = this.craft.windStations
+    read(root, offsets.root)
+    read(tip, offsets.left, -1)
+    read(tip, offsets.right)
+    read(tail, offsets.tail)
+    read(this.craft.propeller.hub, offsets.hub)
+    if (typeof old === 'object' && old.offsets) {
+      old.x = x
+      old.y = y
+      old.z = z
+    } else this.weather.wind = { x, y, z, offsets }
+  }
   private windAt(): V3 {
     const w = this.weather.wind
     if (!w) return [0, 0, 0]
@@ -640,6 +676,7 @@ export class Plane {
     const reach = this.y - this.clearance - contact(this.x, this.z, this.season).top // height above the terrain
     const o = this.sim.aero.evaluate({
       velocity: [along, up, side],
+      windOffsets: typeof this.weather.wind === 'object' ? this.weather.wind.offsets : undefined,
       rates: [p, -yr, pq],
       cg: ms.cg,
       air,

@@ -24,7 +24,11 @@ export type Surfaces = {
   trim: number // −1 nose down to 1 nose up
 }
 
+// Local wind minus the wind at the airplane reference point, in body axes (m/s).
+export type WindOffsets = { root: V3; left: V3; right: V3; tail: V3; hub: V3 }
+
 export type AeroInput = {
+  windOffsets?: WindOffsets
   velocity: V3 // the centre of gravity's velocity through the air, body frame (forward, up, right)
   rates: V3 // body angular velocity: (roll right, yaw left, pitch up), rad/s
   cg: V3
@@ -42,6 +46,8 @@ export type AeroOutput = {
   moment: V3 // body frame about the centre of gravity, N m
   propeller: PropellerLoad
   lift: number // wing lift coefficient
+  buffetLeft: number // area-weighted onset of separation on each half wing, 0..1
+  buffetRight: number
   stalled: number // share of the wing's area past its stall, 0..1
   margin: number // the most-stalled wing strip's angle past its stall, rad (negative: attached)
   wingAlpha: number // the wing's mean effective angle of attack, rad
@@ -74,6 +80,8 @@ export class Aero {
     moment: [0, 0, 0],
     propeller: { thrust: 0, torque: 0, force: [0, 0, 0], moment: [0, 0, 0], induced: 0, swirl: 0, power: 0 },
     lift: 0,
+    buffetLeft: 0,
+    buffetRight: 0,
     stalled: 0,
     margin: -1,
     wingAlpha: 0,
@@ -143,6 +151,7 @@ export class Aero {
     const k = this.craft
     const out = this.out
     const { velocity: v, rates: w, cg, air, surfaces: s } = input
+    const wind = input.windOffsets
     const rho = air.density
     const cg0 = cg[0],
       cg1 = cg[1],
@@ -171,6 +180,7 @@ export class Aero {
       hubVel[1] = v1 + w2 * r0 - w0 * r2
       hubVel[2] = v2 + w0 * r1 - w1 * r0
     }
+    if (wind) for (let j = 0; j < 3; j++) hubVel[j] -= wind.hub[j]
     const prop = propellerLoad(k, this.propState, input.omega, hubVel, rho, propIterations, out.propeller)
     {
       const r0 = p.hub[0] - cg0,
@@ -221,6 +231,7 @@ export class Aero {
       saStab = Math.sin(stab)
     const elevator = s.elevator > 0 ? -travel.elevatorUp * s.elevator : -travel.elevatorDown * s.elevator
     const flap = flapDegrees(Math.max(0, Math.min(1, s.flap))) * DEG
+    let buffetLeft = 0, buffetRight = 0
     let stallArea = 0,
       wingArea = 0,
       worst = -1,
@@ -248,6 +259,17 @@ export class Aero {
       vel[0] = v0 + w1 * sr2 - w2 * sr1
       vel[1] = v1 + w2 * sr0 - w0 * sr2
       vel[2] = v2 + w0 * sr1 - w1 * sr0
+      // Sampled before the prop wash and tail losses. Interpolate each half separately
+      // so a gust on one tip does not leak across the centreline.
+      if (wind) {
+        if (strip.kind === 'wing') {
+          const tip = strip.side < 0 ? wind.left : wind.right
+          const t = Math.abs(at[2]) / k.windStations.tip[2]
+          for (let j = 0; j < 3; j++) vel[j] -= wind.root[j] + t * (tip[j] - wind.root[j])
+        } else {
+          for (let j = 0; j < 3; j++) vel[j] -= wind.tail[j]
+        }
+      }
       if (strip.kind !== 'wing') {
         // The tail sits in the fuselage's boundary layer and the wing's wake, which take about a
         // tenth of its dynamic pressure (DATCOM's usual η = 0.9).
@@ -359,6 +381,12 @@ export class Aero {
       if (strip.kind === 'wing') {
         // How far past its stall: from the polar's own peak with this flap.
         const margin = c.margin ?? -1
+        // A strip starts to drum just before peak lift. Fade out unloaded fabric
+        // at walking speed. These cue thresholds are judgement, not extra forces.
+        const onset = Math.min(1, Math.max(0, (margin + 0.04) / 0.12))
+        const buffet = strip.area * onset * onset * (3 - 2 * onset) * Math.min(1, V2 / 225)
+        if (strip.side < 0) buffetLeft += buffet
+        else buffetRight += buffet
         wingArea += strip.area
         alphaSum += alpha * strip.area
         if (margin > 0) stallArea += strip.area
@@ -426,6 +454,8 @@ export class Aero {
     out.moment[1] = m1
     out.moment[2] = m2
     out.lift = wingCL
+    out.buffetLeft = wingArea ? 2 * buffetLeft / wingArea : 0
+    out.buffetRight = wingArea ? 2 * buffetRight / wingArea : 0
     out.stalled = wingArea ? stallArea / wingArea : 0
     out.margin = worst
     out.wingAlpha = wingArea ? alphaSum / wingArea : 0

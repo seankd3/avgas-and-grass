@@ -15,7 +15,7 @@ class Air extends Atmosphere {
 function fly(p: Plane, air: Atmosphere, from: number, to: number) {
   for (let i = from; i < to; i++) {
     air.advance(step, p)
-    p.weather.wind = air.wind
+    p.sampleWind(air.wind, (x, y, z) => air.windAt(x, y, z))
     p.weather.ice = air.icing
     p.tick(controls(i))
   }

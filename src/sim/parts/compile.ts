@@ -41,6 +41,7 @@ export type Craft = {
   strips: Strip[]
   groups: Group[]
   wing: { area: number; span: number; chord: number; height: number; aspect: number }
+  windStations: { root: V3; tip: V3; tail: V3 } // right tip, mirror for the left
   tailArm: number // m from the wing's quarter chord to the horizontal tail's, for the downwash's delay
   // The downwash at the tail per unit of wing lift coefficient (rad), from DATCOM's gradient.
   downwash: number
@@ -120,6 +121,7 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
   const strips: Strip[] = []
   const groups: Group[] = []
   let wingInfo = { area: 0, span: 0, chord: 0, height: 0, aspect: 0 }
+  let tip: V3 = [0, 0, 0]
   let wingQuarter = 0,
     tailQuarter = 0,
     tailHeight = 0,
@@ -214,6 +216,8 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
     if (s.kind === 'wing') {
       wingInfo = { area, span: full, chord, height: root[1], aspect }
       wingQuarter = quarter
+      const angle = s.dihedral * DEG
+      tip = [root[0] - 0.42 * chord, root[1] + span * Math.sin(angle), span * Math.cos(angle)]
       wingEfficiency = s.efficiency
     }
     if (s.kind === 'htail') (tailQuarter = quarter), (tailHeight = root[1])
@@ -290,6 +294,7 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
     strips,
     groups,
     wing: wingInfo,
+    windStations: { root: [wingQuarter, wingInfo.height, 0], tip, tail: [tailQuarter, tailHeight, 0] },
     tailArm: wingQuarter - tailQuarter,
     downwash: gradient / wingSlope,
     fuselage: { ...doc.fuselage, at: toBody(doc.fuselage.centre, doc) },

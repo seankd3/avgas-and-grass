@@ -23,6 +23,14 @@ Stations are TCDS arms in inches aft of the wing's leading edge. The straight le
 - `Controls.engine` and `Controls.rpm` from the systems: with `rpm`, the propeller turns at that speed. `Controls.mixture` and `Controls.carbHeat` drive the built-in engine.
 - `plane.balance` reports weight, CG arm and the TCDS limits. `plane.indicated` is what the airspeed needle shows.
 
+## Gusts across the airplane
+
+At each 120 Hz step, the weather provides wind at the airplane reference point. `Plane.sampleWind` also samples the same instant at the propeller hub, wing root, both tips and horizontal tail. It rotates the differences into forward, up and right components. Each half wing interpolates separately from root to tip. The tail and fin share the tail sample. The hub sample feeds the propeller model. The fuselage, small drag items and instruments keep the reference wind. A constant wind gives exactly the same motion as a single vector.
+
+The local air changes each strip’s angle of attack and lift before forces are summed. Near peak lift the fabric drums on that side. The controller uses the stronger side’s area-weighted signal. The stall horn still follows the worst strip. Drumming starts 0.04 rad before the section peak and reaches full strength 0.08 rad beyond it, with reduced response at low dynamic pressure. The cue levels are design choices. They add no forces or programmed wing drop.
+
+The samples are stored with the flight inputs for exact replay. This is a sparse approximation of a prescribed wind field. It can miss an eddy between stations. It does not solve the air around the aircraft or leave a wake behind it. The tests in `tests/airflow.test.ts` check direction, symmetry, separation, recovery and a rain encounter. They do not establish the real Cub’s gust response.
+
 ## Handbook checks
 
 `tests/handbook.test.ts` flies these at 1,750 lb in standard sea-level air on the 8.00-4 tyres:

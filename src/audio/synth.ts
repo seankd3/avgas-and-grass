@@ -29,6 +29,7 @@ export const controls = [
   'asym', // prop disk asymmetry from yaw and angle of attack, 0..1
   'door', // door or window open, 0..1
   ...wheelSuffixes.flatMap(side => wheelParams.map(key => `${key}${side}` as const)),
+  'buffetLeft', 'buffetRight', // separated flow over the fabric of each wing
   'stall', // stall warning vane, 0..1
   'reed', // 0 electric horn, 1 reed whistle
   'rain', // rainfall, 0 dry to 1 a downpour
@@ -733,6 +734,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     lockStrut: Wander
     lockWire: Wander
     doorRush: Biquad
+    wingDrum: Biquad[]
     buffetLp: Biquad
     buffetPhase = 0
     wheels: Wheel[]
@@ -794,6 +796,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.lockStrut = new Wander(rng, 0.25, rate)
       this.lockWire = new Wander(rng, 0.4, rate)
       this.doorRush = bq('lowpass', 1500, 0.6)
+      this.wingDrum = [bq('bandpass', 63, 1.8), bq('bandpass', 67, 1.8)]
       this.buffetLp = bq('lowpass', 110, 0.9)
       this.wheels = ['', 'Right', 'Tail'].map((side, i) => new Wheel(rate, new Rng(seed + 17 + i), side))
       this.hornRes = bq('bandpass', 2750, 3)
@@ -1056,6 +1059,11 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           let drum = 0
           for (let k = 0; k < 4; k++) drum += this.fabric[k].run(n) * (1 - 0.2 * k)
           drum *= 0.55 * q * flutter
+          // Low, uneven beats below the ordinary fabric modes. Use the existing
+          // excitation so a stall never changes the random sequence of the engine.
+          const beat = flutter * Math.min(1, 4 * q) * 2.4
+          al += this.wingDrum[0].run(n) * beat * v.buffetLeft
+          ar += this.wingDrum[1].run(n) * beat * v.buffetRight
           // Lift strut and brace wire whistles lock in and out.
           let strutL = 0,
             strutR = 0,

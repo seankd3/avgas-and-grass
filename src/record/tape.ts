@@ -53,6 +53,11 @@ function apply(p: Plane, set: State) {
     if (value === null) delete at[last]
     else at[last] = value
   }
+  // Deleting a station's leaves alone leaves an empty vector when the airplane
+  // goes under cover or switches back to a single wind measurement.
+  if (set['weather.wind.x'] === null) delete p.weather.wind
+  else if (set['weather.wind.offsets.root.0'] === null && typeof p.weather.wind === 'object')
+    delete p.weather.wind.offsets
 }
 
 export class TapeRecorder {

@@ -191,6 +191,15 @@ describe('no hiss or fizz', () => {
     // The 1 to 3 kHz rasp at full power stays.
     expect(db(power(filtered(exhaust, ['highpass', 1000], ['lowpass', 3000])) / total)).toBeGreaterThan(-20)
   }, renderTimeout)
+  it('drums only on the wing losing airflow and leaves the horn alone', () => {
+    const clean = render({ airspeed: 23 }, 0.5)
+    for (const [key, side] of [['buffetLeft', 0], ['buffetRight', 1]] as const) {
+      const shaking = render({ airspeed: 23, [key]: 1 }, 0.5)
+      expect(rms(shaking[3][side])).toBeGreaterThan(2 * rms(clean[3][side]))
+      expect(rms(shaking[3][1 - side])).toBe(rms(clean[3][1 - side]))
+      expect(rms(shaking[5][0])).toBe(0)
+    }
+  })
   it('band-limits the stall horn so nothing folds back between its harmonics', () => {
     // 410 Hz fits exactly 410 cycles in a second, so every harmonic sits on a Goertzel bin.
     const horn = render({ stall: 1, airspeed: 19 }, 1.5)[5][0].subarray(24000, 72000)

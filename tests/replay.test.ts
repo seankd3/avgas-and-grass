@@ -15,7 +15,7 @@ function record(): Tape {
   const recorder = new TapeRecorder(p)
   for (let i = 0; i < 240; i++) {
     air.advance(step, p)
-    p.weather.wind = air.wind
+    p.sampleWind(air.wind, (x, y, z) => air.windAt(x, y, z))
     if (i === 60) p.setLoad({ passenger: 80 })
     if (i === 100) p.yawRate += 0.3 // a branch
     const input: Controls = { ...neutral, rpm: 2200, pitch: 0.2 * Math.sin(i / 20), roll: 0.1 }
@@ -50,4 +50,19 @@ declare const process: { env: Record<string, string | undefined> }
 const file = process.env.GG_TAPE
 it.runIf(file)('replays GG_TAPE', async () => {
   expect(replay(JSON.parse(await readFile(file, 'utf8')))).toBeUndefined()
+})
+
+it('replays the transition between spatial wind, a single reading and shelter', () => {
+  const p = new Plane()
+  p.reset(0, true)
+  const recorder = new TapeRecorder(p)
+  const wind = { x: 4, y: 0, z: 2 }
+  for (const mode of ['field', 'uniform', 'field', 'shelter', 'field']) {
+    if (mode === 'field') p.sampleWind(wind, x => ({ ...wind, y: x - p.x }))
+    else p.weather.wind = mode === 'uniform' ? wind : undefined
+    recorder.before(p, neutral)
+    p.tick(neutral)
+    recorder.after(p)
+  }
+  expect(replay(JSON.parse(JSON.stringify(recorder.tape)))).toBeUndefined()
 })

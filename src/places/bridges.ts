@@ -101,7 +101,7 @@ function build(yard: Yard, span: number, half: number, { slope, ground, ramps }:
   const plank = 0.24
   for (let z = -end; z < end; z += plank) {
     const skew = 0.05 * (roll() - 0.5)
-    yard.box(deck[Math.floor(roll() * 3)], 0.12 * (roll() - 0.5), -0.05, z + plank / 2, 2 * wide, 0.09, plank - 0.018, f.boards).rotation.y = skew
+    yard.box(deck[Math.floor(roll() * 3)], 0.12 * (roll() - 0.5), -0.05, z + plank / 2, 2 * wide, 0.09, plank - 0.018, f.beam).rotation.y = skew
   }
   // Kerb logs, spiked down, keep a wheel from going over the side.
   for (const k of sides) yard.rod(log, [k * (wide - 0.12), 0.1, -end], [k * (wide - 0.12), 0.1, end], 0.11, 0.1, 8, f.bark)
@@ -118,7 +118,7 @@ function build(yard: Yard, span: number, half: number, { slope, ground, ramps }:
       const { x, y, z, turn, roll: tip } = at((i + 0.5) / count), [p, q] = [at(i / count), at((i + 1) / count)], long = Math.hypot(q.x - p.x, q.z - p.z)
       // Round a bend the planks lap at the inside to close the gap at the outside.
       const wedge = Math.abs(q.turn - p.turn) * (half + 0.15)
-      yard.box(deck[Math.floor(roll() * 3)], x + 0.1 * (roll() - 0.5), y - 0.05 + (wedge > 0.01 ? 0.006 * (i % 2) : 0), z, 2 * half + 0.3, 0.09, long + wedge - 0.018, f.boards)
+      yard.box(deck[Math.floor(roll() * 3)], x + 0.1 * (roll() - 0.5), y - 0.05 + (wedge > 0.01 ? 0.006 * (i % 2) : 0), z, 2 * half + 0.3, 0.09, long + wedge - 0.018, f.beam)
         .rotation.set(-k * Math.atan2(q.y - p.y, long), turn, Math.atan(tip), 'YXZ')
     }
     const spans = Math.ceil(run / 2)

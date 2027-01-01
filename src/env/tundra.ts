@@ -276,8 +276,13 @@ function grow(map: T.DataArrayTexture, bytes: Uint8Array, first: number) {
 // Five 2 m squares and one plan view. RG are signed height differences, B combines relief
 // with diffuse value and contact shade, A is warm/cool mineral or litter
 // tint. Linear mip filtering averages slopes and colour together.
-/** `wait` draws the plants before it returns, where no worker can bring them later. */
+let relief: T.DataArrayTexture | undefined
+/**
+ * The land and whatever else is laid on the ground share the one copy.
+ * `wait` draws the plants before it returns, where no worker can bring them later.
+ */
 export function groundRelief(wait = typeof Worker === 'undefined') {
+  if (relief) return relief
   const rng = random(24921)
   const count = size * size
   const data = new Uint8ClampedArray(4 * count * Object.keys(beds).length)
@@ -366,5 +371,6 @@ export function groundRelief(wait = typeof Worker === 'undefined') {
   map.anisotropy = 8
   map.needsUpdate = true
   if (!wait && typeof Worker !== 'undefined') grow(map, bytes, first)
-  return map
+  map.addEventListener('dispose', () => { relief = undefined })
+  return relief = map
 }

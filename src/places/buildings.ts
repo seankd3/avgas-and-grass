@@ -174,6 +174,19 @@ function eaves(
 }
 
 const surround = 0.065
+/** The green and blue of a pane with a lamp behind it, and of one without. Its red picks the curtains. */
+export const litPane = 0xc4ce, darkPane = 0xc420
+/** Nobody is home behind one window in four. The others light the yard before them. */
+export function roomLight(shell: Yard, near: Yard, x: number, y: number, z: number, width: number, height: number, side: number) {
+  if (width <= 2 && random(Math.imul(Math.round(x * 91 + z * 37), 2654435761))() < 0.24) return false
+  if (y < 3.2) {
+    const aim: [number, number, number] = side ? [0, 0, side] : [1, 0, 0], at = [x + 0.14 * aim[0], y, z + 0.14 * aim[2]] as const, power = 0.7 * width * height
+    for (const batch of [shell, near]) batch.lamp(...at, power, aim)
+    near.pool(...at, power, aim)
+  }
+  return true
+}
+
 export function windowFrame(
   shell: Yard,
   yard: Yard,
@@ -203,7 +216,8 @@ export function windowFrame(
   pane(black, 0.03, 0, 0, width + 0.21, height + 0.22, 0.09)
   pane(trim, surround, 0, 0, width + 0.15, height + 0.14, 0.08, f.frame)
   const tint = Math.round(180 + 62 * Math.sin(3.73 * x + 1.63 * z))
-  pane((tint << 16) | 0xc4ce, 0.109, 0, 0, width, height, 0.025, yard.s.type === 'base' ? f.bayGlass : f.curtain)
+  const bay = yard.s.type === 'base', lit = !bay && roomLight(shell, yard, x, y, z, width, height, side)
+  pane((tint << 16) | (bay || lit ? litPane : darkPane), 0.109, 0, 0, width, height, 0.025, bay ? f.bayGlass : f.curtain)
   // Projecting stops, putty line and flashing catch the sky at grazing angles.
   for (const k of sides) {
     pane(0x534a3b, 0.124, k * (width / 2 - 0.008), 0, 0.018, height, 0.011)
@@ -422,9 +436,8 @@ export function cabin(
   near.rod(iron, [step + 0.12, floor + 2.26, lamp], [step + 0.349, floor + 2.26, lamp], 0.026)
   near.rod(0x48564e, [step + 0.346, floor + 2.161, lamp], [step + 0.346, floor + 2.283, lamp], 0.178, 0.049, 10)
   near.rod(cream, [step + 0.346, floor + 2.085, lamp], [step + 0.346, floor + 2.165, lamp], 0.045, 0.074, 8, f.lamp)
-  near.spill(step + 1.66, z, 3.22, 2.7)
+  near.pool(step + 0.346, floor + 2.09, lamp)
   for (const yard of [shell, near]) yard.lamp(step + 0.346, floor + 2.09, lamp)
-  for (const k of sides) near.spill(front + 1.14, z + k * width * 0.32, 2.8, width > 10 ? 3.3 : 2.1)
   const count = floor > 0.3 ? 4 : 1
   for (let j = 0; j < count; j++) {
     const u = step + 0.29 + j * 0.33,
@@ -437,7 +450,7 @@ export function cabin(
   }
   if (count > 1)
     for (const k of sides)
-      near.box(0x5b4637, step + 0.62, 0.245, z + k * 0.645, 1.35, 0.158, 0.098, f.boards).rotation.z = -0.45
+      near.box(0x5b4637, step + 0.62, 0.245, z + k * 0.645, 1.35, 0.158, 0.098, f.beam).rotation.z = -0.45
   if (look.sign !== false && (kind === 'store' || kind === 'school' || kind === 'clinic'))
     sign(shell, f[kind], front + 0.14, 3.45, z, 5.6, 0.78)
   if (church) {
@@ -536,7 +549,7 @@ function partsRack(near: Yard, x: number, z: number, floor: number) {
       near.box(iron, x + a * 0.96, floor + 0.97, z + b * 0.27, 0.06, 1.94, 0.06, f.paint)
   for (let row = 0; row < 4; row++) {
     const y = floor + 0.18 + row * 0.47
-    near.box(timber, x, y - 0.03, z, 1.93, 0.06, 0.57, f.boards)
+    near.box(timber, x, y - 0.03, z, 1.93, 0.06, 0.57, f.beam)
     for (let i = 0; i < 5; i++) {
       const u = x + (i - 2) * 0.366
       if (row === 3 && i > 2) continue
@@ -717,7 +730,7 @@ export function hangar(shell: Yard, near: Yard) {
   }
   sign(near, f.warning, front + 0.158, 2.38, z + 4.02, 0.93, 0.169)
   // After dark the open door throws its light out across the gravel.
-  shell.glow(front + 0.3, z, 17, hangarBay.doorWidth, 1.9, 0.3)
+  shell.pool(front + 0.3, 3.2, z, 18, [1, 0, 0])
   shell.box(iron, front, 6.4, z, 0.4, 0.22, 23.46)
   near.box(0x8b8172, front + 0.238, 6.222, z, 0.154, 0.058, 23.49, f.rust)
   near.box(0x9fa19a, front + 0.221, 6.554, z, 0.397, 0.064, 23.56, f.paint).rotation.z = -0.125
@@ -810,7 +823,7 @@ export function officeWalls(shell: Yard, near: Yard) {
   const side = (span: number, p: Parts) => {
     const n = Math.round(span / 1.2)
     for (let i = 0; i < n; i++) p.shape(new T.Color(wall).multiplyScalar(0.96 + 0.05 * Math.sin(i * 5 + span)).getHex(), new T.BoxGeometry(span / n, 2.62, 0.04), (i + 0.5) * span / n - span / 2, 1.42, 0.02, f.battenOld)
-    p.box(0x5a4a36, 0, 0.2, 0.05, span + 0.08, 0.2, 0.035, f.boards)
+    p.box(0x5a4a36, 0, 0.2, 0.05, span + 0.08, 0.2, 0.035, f.beam)
     for (const k of sides) p.box(trim, k * (span / 2 - 0.05), 1.42, 0.046, 0.13, 2.62, 0.03, f.frame)
   }
   shell.place(back, 0, z, -Math.PI / 2, p => side(2 * half, p))
@@ -836,7 +849,7 @@ export function fuelShed(shell: Yard, near: Yard, x: number, z: number) {
   shell.box(iron, x + 0.45, 2.84, z, 5.53, 0.14, 5.84, f.roof).rotation.z = -0.074
   shell.solid(x, z, 3.8, 2.82, 5.3)
   for (const k of sides) {
-    near.box(timber, x + 3.05, 1.33, z + k * 2.55, 0.105, 2.66, 0.105, f.boards)
+    near.box(timber, x + 3.05, 1.33, z + k * 2.55, 0.105, 2.66, 0.105, f.beam)
     near.rod(timber, [x + 3.05, 2.07, z + k * 2.55], [x + 2.4, 2.64, z + k * 2.55], 0.065, 0.065, 5, f.bark)
     near.box(iron, x + 3.05, 0.147, z + k * 2.55, 0.12, 0.294, 0.12, f.rust)
     shell.solid(x + 3.05, z + k * 2.55, 0.105, 2.66, 0.105)
@@ -864,7 +877,7 @@ export function leanTo(shell: Yard, near: Yard, x: number, z: number, load: 'woo
   const pitch = 0.17
   for (const { u, v, grade, i } of feet) {
     const top = roof + (u - x) * pitch - 0.04, foot = grade - 0.08
-    shell.box(timber, u, (foot + top) / 2, v, 0.14, top - foot, 0.14, f.boards)
+    shell.box(timber, u, (foot + top) / 2, v, 0.14, top - foot, 0.14, f.beam)
     near.rod(iron, [u, top - 0.14, v], [u + i * 0.081, top - 0.14, v], 0.023)
   }
   shell.box(0x67503c, x, floor - 0.08, z, w, 0.16, d, f.boards)

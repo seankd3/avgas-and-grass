@@ -3,7 +3,7 @@ import { altitude, localPoint, random, stripsBy, type Strip } from '../land'
 import { inland } from '../worldsim'
 import type { Obstacle } from '../world'
 import { churn, lay } from './airfield'
-import { cabin, drums, lampPost, leanTo, sign, type Flue } from './buildings'
+import { cabin, darkPane, drums, lampPost, leanTo, litPane, roomLight, sign, type Flue } from './buildings'
 import { fuelLoad, ground, woodpile, tarp, fishingNet } from './gear'
 import { plankWalls } from './cladding'
 import { block, loft, plate, stone, vessel, type Spot } from './loft'
@@ -174,7 +174,8 @@ export function mine(shell: Yard, near: Yard) {
       near.box(iron, -35, 0.244, z + side * 1.26, 13.4, 0.32, 0.25)
       for (const u of [-40, -37, -34, -31]) {
         near.box(iron, u, 1.91, z + side * 1.89, 1.51, 1.05, 0.092)
-        near.box((((170 + 9 * u + 7 * z + side) & 127) << 16) | 0xd2dc, u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
+        const lit = roomLight(shell, near, u, 1.91, z + side * 1.95, 1.35, 0.91, side)
+        near.box((((170 + 9 * u + 7 * z + side) & 127) << 16) | (lit ? litPane : darkPane), u, 1.91, z + side * 1.95, 1.35, 0.91, 0.05, f.curtain)
       }
     }
     near.box(iron, -28.23, 1.42, z, 0.135, 2.13, 1.07, f.paint)
@@ -269,12 +270,12 @@ export function mine(shell: Yard, near: Yard) {
     for (const yard of [shell, near]) yard.lamp(-33.9, 7.6, k * 2.5)
   }
   lampPost(shell, near, -31.5, 0, 1)
-  shell.spill(-29.5, 2, 16, 16)
+  shell.pool(-30.7, 5, 1, 9)
   for (const z of [-36, -26, 22, 31]) {
     near.box(iron, -28.1, 2.72, z, 0.24, 0.12, 0.16, f.paint)
     shell.box(0xffe2b0, -28.08, 2.64, z, 0.13, 0.05, 0.11, f.lamp)
-    for (const yard of [shell, near]) yard.lamp(-27.7, 2.6, z)
-    shell.spill(-26.4, z, 5.5, 5.5)
+    for (const yard of [shell, near]) yard.lamp(-27.7, 2.6, z, 1.6)
+    shell.pool(-27.7, 2.6, z, 1.6)
   }
 }
 
@@ -381,13 +382,13 @@ function jetty(shell: Yard, near: Yard, side: number) {
   if (start === 235 || bed(start) < y - 0.16 || bed(start + length) > y - 1.25) return
   const x = side * (start + length / 2)
   for (const k of sides) {
-    shell.box(0x513c2c, x, y - 0.09, k * 0.76, length, 0.28, 0.18, f.boards)
+    shell.box(0x513c2c, x, y - 0.09, k * 0.76, length, 0.28, 0.18, f.beam)
     for (const u of [0.6, 6.9, 13.4])
       mooring(shell, near, side * (start + u), y, 1.01 * k)
   }
   for (let i = 0; i < 56; i++) {
     const u = side * (start + 0.125 + i * 0.25)
-    shell.box(i % 7 ? 0x93816b : 0x776659, u, y + 0.093, 0, 0.237, 0.086, 2.08, f.boards)
+    shell.box(i % 7 ? 0x93816b : 0x776659, u, y + 0.093, 0, 0.237, 0.086, 2.08, f.beam)
     for (const k of sides) near.box(iron, u, y + 0.137, k * 0.76, 0.027, 0.005, 0.027)
   }
   shell.solid(x, 0, length, 0.37, 2.08, y - 0.23)

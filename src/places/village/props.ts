@@ -22,7 +22,7 @@ export const props: Record<PropKind, Emit> = {
     const rng = random(seed), legs = grid(0.95, 2.1)
     footings(shell, legs, 0.12, land, at)
     for (const [x, z] of legs) {
-      shell.box(timber, x, 1.2, z, 0.11, 2.4, 0.11, f.boards)
+      shell.box(timber, x, 1.2, z, 0.11, 2.4, 0.11, f.beam)
       shell.solid(x, z, 0.12, 2.4, 0.12, 0, false)
     }
     for (const k of sides) shell.box(0x8c9391, k * 0.62, 2.58, 0, 1.36, 0.05, 4.7, f.roof).rotation.z = -k * 0.3
@@ -60,7 +60,7 @@ export const props: Record<PropKind, Emit> = {
     shell.rod(black, [-0.95, 1.85, -0.5], [-0.95, 3.05, -0.5], 0.085, 0.085, 8, f.rust)
     if (seed % 5 === 0) smoke.push([-0.95, 3.05, -0.5])
     for (const k of sides) near.box(timber, 1.75, 0.2, 0.3 + k * 0.4, 0.4, 0.4, 0.06)
-    near.box(timber, 1.75, 0.42, 0.3, 0.42, 0.05, 0.9, f.boards)
+    near.box(timber, 1.75, 0.42, 0.3, 0.42, 0.05, 0.9, f.beam)
   },
   outhouse(shell, near, _seed, land, at) {
     footings(shell, grid(0.55, 0.55), 0.12, land, at)
@@ -78,11 +78,11 @@ export const props: Record<PropKind, Emit> = {
   tank(shell, near, seed, land, at) {
     const legs = grid(0.35, 0.6)
     footings(shell, legs, 0.09, land, at)
-    for (const [x, z] of legs) near.box(timber, x, 0.6, z, 0.09, 1.2, 0.09, f.boards)
+    for (const [x, z] of legs) near.box(timber, x, 0.6, z, 0.09, 1.2, 0.09, f.beam)
     shell.shape([red, 0xd9d6cb, 0x4b8068, 0xb7bcba][seed % 4], vessel(0.4, 1.76, 14), 0, 1.55, 0, seed % 3 ? f.body : f.rust)
     for (const k of sides) {
       near.rod(timber, [k * 0.35, 0.25, -0.6], [k * 0.35, 1.05, 0.6], 0.028, 0.028, 5, f.bark)
-      near.box(timber, 0, 1.16, k * 0.6, 0.82, 0.09, 0.09, f.boards)
+      near.box(timber, 0, 1.16, k * 0.6, 0.82, 0.09, 0.09, f.beam)
     }
     shell.solid(0, 0, 0.85, 1.95, 1.75)
     near.rod(iron, [0, 1.9, 0.4], [0, 2.1, 0.4], 0.04)

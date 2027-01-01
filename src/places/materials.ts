@@ -59,8 +59,19 @@ export const finish = {
   rock: 48,
   // Painted fabric and sheet of an airplane: chalked and oily, never rusted.
   dope: 49,
+  // One stick of solid timber, its grain along it. Its UVs are metres along and across.
+  beam: 50,
+  // Clear glass in a cab, drawn on its own so that what is behind it shows.
+  pane: 51,
+  // Seine web, open wherever it lies thin.
+  net: 52,
+  // The inside of a lit hall behind an open door.
+  hall: 53,
 }
 export function panelUV(id: number, uv: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  if (id === finish.beam) return
+  if (id === finish.net) id = finish.cloth
+  if (id === finish.hall) id = finish.glass
   if (id === finish.porch || id === finish.lap || id === finish.lapOld) id = finish.boards
   if (id === finish.batten || id === finish.battenOld) id = finish.ply
   if (id === finish.shake) id = finish.plain

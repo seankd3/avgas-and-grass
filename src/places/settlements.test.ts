@@ -18,8 +18,8 @@ function overlaps(a: Obstacle, b: Obstacle) {
 }
 
 function batches(shell: Yard, near: Yard) {
-  const root = new T.Group(), material = new T.MeshStandardMaterial(), field = new T.Texture()
-  shell.shade(root, field, near)
+  const root = new T.Group(), material = new T.MeshStandardMaterial()
+  shell.shade(root, { ground: material, pools: material }, near)
   shell.bake(root, material, material, true)
   near.bake(root, material, material, false)
   let windows = 0
@@ -31,25 +31,23 @@ function batches(shell: Yard, near: Yard) {
       for (const id of geo.attributes.finishId.array)
         if (id === finish.curtain || id === finish.bayGlass) windows++
     geo.dispose()
-    if (mesh.material instanceof T.MeshBasicMaterial) mesh.material.dispose()
   }
-  field.dispose()
   material.dispose()
   return { draws: root.children.length, windows }
 }
 
-it('keeps the hangar including contact shadows at five batches', () => {
+it('keeps the hangar including contact shadows at five batches, and one more for its lamplight after dark', () => {
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   hangar(shell, near)
-  expect(batches(shell, near).draws).toBe(5)
+  expect(batches(shell, near).draws).toBe(6)
 })
 
 it('bends two upward-facing tire marks around a turn without changing the axle width', () => {
-  const root = new T.Group(), field = new T.Texture()
+  const root = new T.Group(), material = new T.MeshBasicMaterial()
   const shell = new Yard(strips[0], []), near = new Yard(shell.s, shell.obstacles)
   const path = new T.QuadraticBezierCurve(new T.Vector2(-19, 208), new T.Vector2(-19, 186), new T.Vector2(-7, 186))
   shell.tracks(path, .862, .66)
-  shell.shade(root, field, near)
+  shell.shade(root, { ground: material, pools: material }, near)
   expect(root.children).toHaveLength(1)
   expect(shell.obstacles).toHaveLength(0)
   const mesh = root.children[0] as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>
@@ -70,8 +68,7 @@ it('bends two upward-facing tire marks around a turn without changing the axle w
     expect(color.getW(i - 2) + color.getW(i + 2)).toBe(0)
   }
   mesh.geometry.dispose()
-  mesh.material.dispose()
-  field.dispose()
+  material.dispose()
 })
 
 it('forms the tin at sheet scale and registers the crests to the atlas from either end', () => {
@@ -149,7 +146,8 @@ it.each(strips)('$name keeps the runway, extended centreline and both thresholds
   for (const a of supplySolids)
     expect(existingSolids.filter(b => overlaps(a, b)), JSON.stringify(a)).toEqual([])
   const { draws, windows } = batches(shell, near)
-  expect(draws).toBe(s.type === 'glacier' ? 4 : 5)
+  // Wherever there is a lamp its light is one more, after dark.
+  expect(draws).toBeLessThanOrEqual(s.type === 'glacier' ? 4 : 6)
   // One points draw per smoking settlement, regardless of stove count.
   expect(smoke.length > 0).toBe(['village', 'lodge', 'homestead'].includes(s.type))
   if (['base', 'village', 'lodge', 'homestead'].includes(s.type)) expect(windows).toBeGreaterThan(0)

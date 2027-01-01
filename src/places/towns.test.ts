@@ -130,6 +130,18 @@ describe('towns', () => {
       const p = localPoint({ x: h.x, z: h.z, cos: Math.cos(h.heading), sin: Math.sin(h.heading) }, 10, 0)
       expect(built.loose.filter(o => covers(o, p.x, p.z)).some(o => Math.abs(o.y + o.h - 3.1) < 0.01)).toBe(true)
       expect(townGap(street.center.x + 3000, street.center.z)).toBe(Infinity)
+      // Its yard keeps to the steps of the beach. The marks' shader makes up for 5 cm (marks.ts).
+      const { position: q, onLand } = built.marks!.attributes, y0 = surveyAltitude(street.center.x, street.center.z), index = built.marks!.index!
+      let under = 0, all = 0
+      for (let i = 0; i < index.length; i += 3) {
+        const [a, b, c] = index.subarray(i, i + 3)
+        if (!onLand.array[a] || !onLand.array[b] || !onLand.array[c]) continue
+        const [x, y, z] = [0, 1, 2].map(k => (q.array[3 * a + k] + q.array[3 * b + k] + q.array[3 * c + k]) / 3)
+        all++
+        if (surveyAltitude(street.center.x + x, street.center.z + z) - y0 > y + 0.05) under++
+      }
+      expect(all).toBeGreaterThan(5000)
+      expect(under / all).toBeLessThan(0.001)
     }
   }, 60_000)
 })

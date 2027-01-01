@@ -1,5 +1,4 @@
 import * as T from 'three'
-import { random } from '../land'
 import { tarp } from './gear'
 import { turned } from './hardware'
 import { belt, block, loft, plate, rounded, type Spot } from './loft'
@@ -48,67 +47,14 @@ function bedside(y: Yard, x: number, z: number, k: number, end: number, paint: n
   y.shape(paint, geo, x, 0, z, finish)
 }
 
-// Flat quads laid on a pane. `at` maps (across, up) on the pane to the cab.
-// Each quad is wound to face `facing`, the side it is seen from; UVs span
-// the pane so a finish reads across the whole of it.
-function onPane(
-  y: Yard,
-  at: (a: number, v: number) => T.Vector3,
-  facing: T.Vector3,
-  [w, h]: number[],
-  quads: number[][][],
-  color: number,
-  tile = 0,
-) {
-  const coords: number[] = [],
-    uv: number[] = []
-  const [e1, e2] = [new T.Vector3(), new T.Vector3()]
-  for (const quad of quads) {
-    const corners = quad.map(([a, v]) => at(a, v))
-    e1.subVectors(corners[1], corners[0])
-    e2.subVectors(corners[2], corners[0])
-    for (const i of e1.cross(e2).dot(facing) > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
-      coords.push(...corners[i].toArray())
-      uv.push(quad[i][0] / w + 0.5, quad[i][1] / h + 0.5)
-    }
-  }
+/** A flat pane of clear glass between four corners, foot first. `swept` gives it the arcs of two wipers. */
+function glazed(y: Yard, corners: [number, number, number][], swept = false) {
   const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
-  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  geo.setIndex(Array.from({ length: coords.length / 3 }, (_, i) => i))
+  geo.setAttribute('position', new T.Float32BufferAttribute(corners.flat(), 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1].map((n, i) => n * 0.998 + 0.001 + (swept && i % 2 === 0 ? 2 : 0)), 2))
+  geo.setIndex([0, 1, 2, 0, 2, 3])
   geo.computeVertexNormals()
-  y.shape(color, geo, 0, 0, 0, tile)
-}
-
-// Road dust dried on a pane as small specks, so the glass reads as a
-// surface while the cab stays visible between them.
-function dust(
-  y: Yard,
-  at: (a: number, v: number) => T.Vector3,
-  facing: T.Vector3,
-  [w, h]: number[],
-  density: (a: number, v: number) => number,
-  seed: number,
-) {
-  const rng = random(seed)
-  const quads: number[][][] = []
-  const cell = 0.022
-  for (let a = -w / 2 + cell / 2; a < w / 2; a += cell)
-    for (let v = -h / 2 + cell / 2; v < h / 2; v += cell) {
-      const thick = density(a, v)
-      if (rng() > thick) continue
-      // Specks grow where the film is thick until they close into a crust.
-      const c = [a + (rng() - 0.5) * cell, v + (rng() - 0.5) * cell]
-      const r = (0.003 + rng() * 0.004) * (1 + 1.4 * thick * thick),
-        turn = rng() * Math.PI
-      quads.push(
-        [0, 1, 2, 3].map((i) => [
-          c[0] + r * Math.cos(turn + (i * Math.PI) / 2),
-          c[1] + r * Math.sin(turn + (i * Math.PI) / 2),
-        ]),
-      )
-    }
-  onPane(y, at, facing, [w, h], quads, 0x7f725f)
+  y.shape(0xffffff, geo, 0, 0, 0, f.pane)
 }
 
 // 5.44 m long, 2.01 m across the body, 3.36 m wheelbase. Single cab,
@@ -142,8 +88,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
   shell.box(0x413b35, x, 0.688, z - 1.472, 1.69, 0.11, 2.19, f.paint)
   shell.box(paint, x, 0.89, z - 2.55, 1.96, 0.52, 0.11, finish)
   // The windscreen is clear glass in a rubber gasket between narrow steel
-  // pillars. A tinted band and road dust outside the two wiper arcs mark
-  // the pane; through it the sun and the roof's shadow fall across the
+  // pillars. Through it the sun and the roof's shadow fall across the
   // dash, and the back and far door glass show beyond the bench.
   const rake = -0.44,
     [cos, sin] = [Math.cos(rake), Math.sin(rake)]
@@ -160,19 +105,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     screen(shell, black, [0, k * 0.331, 0], [1.81, 0.046, 0.062])
     screen(shell, black, [k * 0.882, 0, 0], [0.046, 0.708, 0.062])
   }
-  screen(near, 0x6f8a96, [0, 0.262, 0.012], [1.74, 0.092, 0.012], f.glass)
-  dust(
-    near,
-    (a, v) => glass(a, v - 0.055, 0.02),
-    new T.Vector3(0, -sin, cos),
-    [1.73, 0.54],
-    (a, v) => {
-      const swept = Math.min(...sides.map((k) => Math.hypot(a - k * 0.36, v + 0.27))) - 0.6
-      const rim = Math.max(0, 1 - Math.min(0.865 - Math.abs(a), 0.27 - Math.abs(v)) / 0.06)
-      return Math.min(1, 0.03 + 0.85 * Math.min(1, Math.max(0, swept / 0.1)) + 0.35 * rim)
-    },
-    Math.round(x * 13 + z * 7),
-  )
+  glazed(shell, [[-0.87, -0.32], [0.87, -0.32], [0.87, 0.32], [-0.87, 0.32]].map(([a, v]) => glass(a, v, 0.01).toArray()), true)
   // Dash and instrument hood under the glass, wheel and column, mirror,
   // and a bench against the back wall.
   shell.box(0x4a433b, x, 1.136, z + 0.79, 1.78, 0.058, 0.36)
@@ -194,15 +127,7 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     near.box(black, x, 1.46 + k * 0.205, z - 0.376, 1.5, 0.026, 0.01)
     near.box(black, x + k * 0.737, 1.46, z - 0.376, 0.026, 0.436, 0.01)
   }
-  // A thinner film on both sides of the back glass, heavier along its foot.
-  for (const k of sides) dust(
-    near,
-    (a, v) => new T.Vector3(x + a, 1.46 + v, z - 0.497),
-    new T.Vector3(0, 0, k),
-    [1.48, 0.42],
-    (a, v) => 0.12 + 0.6 * Math.max(0, -v / 0.21) ** 2,
-    Math.round(x * 11 + z * 5) + 1,
-  )
+  glazed(shell, [[-0.74, -0.21], [0.74, -0.21], [0.74, 0.21], [-0.74, 0.21]].map(([a, v]) => [x + a, 1.46 + v, z - 0.42]))
   const roof = new T.BoxGeometry(1.88, 0.096, 1.23, 10, 1, 6)
   const pos = roof.attributes.position
   for (let i = 0; i < pos.count; i++)
@@ -220,15 +145,8 @@ export function pickup(shell: Yard, near: Yard, x: number, z: number, abandoned 
     // Door sash above and below the pane, open between them.
     for (const v of [1.132, 1.729]) near.box(black, side - k * 0.051, v, z + 0.363, 0.051, 0.04, 0.721)
     near.shape(paint, block(0.15, 0.05, 2.06, 0.022, 2), side - k * 0.02, 1.165, z - 1.53, finish)
-    // Road dust along the foot and corners marks the door glass.
-    for (const face of sides) dust(
-      near,
-      (a, v) => new T.Vector3(side - k * 0.0165, 1.433 + v, z + 0.196 + a),
-      new T.Vector3(face, 0, 0),
-      [0.94, 0.55],
-      (a, v) => 0.04 + 0.5 * Math.max(0, -v / 0.275) ** 3 + 0.3 * Math.max(0, 1 - Math.min(0.47 - Math.abs(a), 0.275 - Math.abs(v)) / 0.06),
-      Math.round(x * 17 + z * 3) + k,
-    )
+    // The door glass, cut back along the raked pillar.
+    glazed(shell, [[-0.27, 1.15], [0.995, 1.15], [0.74, 1.71], [-0.27, 1.71]].map(([u, v]) => [side - k * 0.045, v, z + u]))
     near.box(cream, side - k * 0.038, 1.425, z + 0.89, 0.098, 0.741, 0.071).rotation.x = -0.445
     near.box(paint, side - k * 0.021, 1.43, z - 0.34, 0.099, 0.64, 0.18, finish)
     near.box(black, side - k * 0.025, 1.44, z + 0.679, 0.049, 0.62, 0.031)

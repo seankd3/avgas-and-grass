@@ -19,17 +19,18 @@ export type Patch = { x: number; z: number; cell: number; side: number; heights:
 export type Afloat = { x: number; y: number; z: number; heading: number; seed: number; kind: 'gillnetter' | 'skiff'; tied?: boolean }
 export type Order = { id: number; street: Street; patch: Patch; afloat?: Afloat[]; harbor?: Harbor }
 type Bare = { attributes: Record<string, { array: T.TypedArray; size: number; normalized: boolean }>; index?: Uint16Array | Uint32Array }
-type Packed = { boxes?: Pieces['boxes']; merged?: Bare }
+type Packed = { boxes?: Pieces['boxes']; merged?: Bare; panes?: Bare }
 /** Joinery of a few neighbouring lots, drawn only near them. */
 export type Cluster = { x: number; z: number; radius: number; pieces: Packed }
-export type Raised = { id: number; shell: Packed; marks?: Bare; clusters: Cluster[]; loose: Solid[]; smoke: Flue[]; buffers: ArrayBuffer[] }
+export type Raised = { id: number; shell: Packed; marks?: Bare; pools?: Bare; clusters: Cluster[]; loose: Solid[]; smoke: Flue[]; buffers: ArrayBuffer[] }
 
-export const patchCell = 2.5
+/** Lots lie on even ground. A harbour steps down to its beach, and what is laid on it must follow. */
+const patchCell = 2.5, beachCell = 1
 const spot = (...at: number[]) => at.map(n => Math.round(n * 20)).join()
-export function patchOf({ center, radius }: Street): Patch {
-  const side = Math.ceil(2 * (radius + 12) / patchCell) + 1
-  const reach = (side - 1) * patchCell / 2
-  return { x: center.x - reach, z: center.z - reach, cell: patchCell, side, heights: new Float32Array(side * side) }
+export function patchOf({ center, radius, harbor }: Street & { harbor?: Harbor }): Patch {
+  const cell = harbor ? beachCell : patchCell, side = Math.ceil(2 * (radius + 12) / cell) + 1
+  const reach = (side - 1) * cell / 2
+  return { x: center.x - reach, z: center.z - reach, cell, side, heights: new Float32Array(side * side) }
 }
 export function landOn({ x, z, cell, side, heights }: Patch): Land {
   return {
@@ -116,15 +117,16 @@ export function raise({ id, street, patch, afloat = [], harbor }: Order): Raised
     }
     return out
   }
-  const wrap = ({ boxes, merged }: Pieces): Packed => {
+  const wrap = ({ boxes, merged, panes }: Pieces): Packed => {
     if (boxes) buffers.push(boxes.matrices.buffer as ArrayBuffer, boxes.colors.buffer as ArrayBuffer)
-    return { boxes, merged: merged && pack(merged) }
+    return { boxes, merged: merged && pack(merged), panes: panes && pack(panes) }
   }
   // All marks lie in one draw with the street.
-  const marks = [...groups.values()].reduce((all, g) => (all.takeMarks(g.yard), all), shell).marks()
+  const marks = [...groups.values()].reduce((all, g) => (all.takeMarks(g.yard), all), shell).marks((x, z) => land.ground(x + center.x, z + center.z) - frame.y)
   return {
     id, smoke, buffers, loose: met.filter(o => !walls.has(spot(o.x, o.y, o.z))),
-    marks: marks && pack(marks),
+    marks: marks.ground && pack(marks.ground),
+    pools: marks.pools && pack(marks.pools),
     shell: wrap(shell.pieces()),
     clusters: [...groups.values()].map(({ yard, points }) => {
       const x = points.reduce((s, p) => s + p.x, 0) / points.length, z = points.reduce((s, p) => s + p.z, 0) / points.length
@@ -140,4 +142,4 @@ export function unpack(bare: Bare) {
   if (bare.index) geo.setIndex(new T.BufferAttribute(bare.index, 1))
   return geo
 }
-export const open = ({ boxes, merged }: Packed): Pieces => ({ boxes, merged: merged && unpack(merged) })
+export const open = ({ boxes, merged, panes }: Packed): Pieces => ({ boxes, merged: merged && unpack(merged), panes: panes && unpack(panes) })

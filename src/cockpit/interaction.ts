@@ -39,7 +39,7 @@ type State = CockpitState
 type Key = keyof State
 type Navigation = ReturnType<typeof createNavigation>
 type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard' | 'stow'
-type Source = 'key' | 'mouse' | 'stick' | 'a'
+type Source = 'key' | 'mouse' | 'stick' | 'a' | 'vr'
 const actions: Record<Key, (s: State) => void> = {
   flaps: (s) => (s.flaps = Math.min(3, Math.round(s.flaps * 3) + 1) / 3),
   mixture: (s) => (s.mixture = s.mixture <= 0 ? 1 : Math.max(0, s.mixture - 0.25)),
@@ -123,6 +123,9 @@ export class CockpitControls {
   private stowBox = new T.Box3()
   private offset = new T.Vector3()
   private eye = new T.Vector3()
+  private rayLocal = new T.Vector3()
+  readonly hitPoint = new T.Vector3()
+  hitDistance = Infinity
 
   get heldContact(): Contact | undefined {
     return this.held?.target
@@ -338,6 +341,47 @@ export class CockpitControls {
       if (miss < 0.087 + t.radius / -v.z && miss < best) {
         best = miss
         next = t
+      }
+    }
+    this.select(next)
+  }
+
+  /** Select a cockpit control along an arbitrary world-space 6DOF hand ray (VR). */
+  lookRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
+    if (this.held) return
+    this.eye.copy(origin)
+    this.ray.copy(direction).normalize()
+    this.hitDistance = Infinity
+    if (this.aimed(this.stow, this.stowBox)) {
+      this.stow!.part.localToWorld(this.hitPoint.copy(this.stow!.center))
+      this.hitDistance = this.eye.distanceTo(this.hitPoint)
+      return this.select(this.stow)
+    }
+    if (this.aimed(this.chart, this.chartBox)) {
+      this.chart!.part.localToWorld(this.hitPoint.copy(this.chart!.center))
+      this.hitDistance = this.eye.distanceTo(this.hitPoint)
+      return this.select(this.chart)
+    }
+    let best = Infinity
+    let next: Target | undefined
+    for (const t of this.targets) {
+      t.aim.set(Infinity, Infinity)
+      if (t.part.parent?.visible === false) continue
+      const worldCenter = t.part.localToWorld(this.offset.copy(t.center))
+      const rel = this.rayLocal.subVectors(worldCenter, this.eye)
+      const along = rel.dot(this.ray)
+      if (along <= 0.02 || along > maxDistance) continue
+      const perpSq = Math.max(0, rel.lengthSq() - along * along)
+      const perp = Math.sqrt(perpSq)
+      const reach = Math.max(0.032, t.radius * 1.45) + along * 0.045
+      if (perp < reach) {
+        const score = perp / reach
+        if (score < best) {
+          best = score
+          next = t
+          this.hitPoint.copy(worldCenter)
+          this.hitDistance = along
+        }
       }
     }
     this.select(next)

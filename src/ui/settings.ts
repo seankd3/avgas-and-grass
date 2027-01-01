@@ -3,7 +3,7 @@
 import type { Xbox } from '../gamepad'
 import { button } from '../gamepad'
 import { printed, rows, type Bindings, type Device, type Place } from './bindings'
-import { volumes, textSizes, type createComfort, type TextSize } from './comfort'
+import { volumes, textSizes, vrScales, vrTurnModes, type createComfort, type TextSize } from './comfort'
 
 export type Choice = [caption: string, act: () => void]
 /** Shows one page. `back` is where B or Escape goes. `at` is the choice to select, or -1 for none. */
@@ -48,6 +48,25 @@ export function createSettings(
         line(volumeNames[v] + ' volume', c[v] ? Math.round(c[v] * 100) + '%' : 'Off'),
         step(8 + i, () => comfort.set({ [v]: steps.find((s) => s < c[v] - 0.01) ?? 1 })),
       ])
+    const vrBase = 8 + volumes.length
+    choices.push(
+      [
+        line('VR turn on foot', c.vrTurn),
+        step(vrBase, () =>
+          comfort.set({ vrTurn: vrTurnModes[(vrTurnModes.indexOf(c.vrTurn) + 1) % vrTurnModes.length] }),
+        ),
+      ],
+      [
+        line('VR resolution', Math.round(c.vrScale * 100) + '%'),
+        step(vrBase + 1, () =>
+          comfort.set({ vrScale: vrScales[(vrScales.indexOf(c.vrScale) + 1) % vrScales.length] }),
+        ),
+      ],
+      [
+        line('VR turn comfort', c.vrVignette ? 'Blink' : 'Off'),
+        step(vrBase + 2, () => comfort.set({ vrVignette: !c.vrVignette })),
+      ],
+    )
     choices.push(['Back', close])
     show('Settings', note || 'Saved on this computer. The Menu button and Escape always pause.', choices, close, at)
   }

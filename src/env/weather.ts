@@ -80,6 +80,8 @@ export function weather(scene: T.Scene, field: T.Texture) {
     stripWind: undefined as ((station: Station) => { x: number; z: number }) | undefined,
     /** Open water, where no snow can lie or blow. */
     bare: undefined as Bare | undefined,
+    /** Scale direct sky cloud raymarch steps (1.0 desktop, ~0.35 standalone VR). */
+    setCloudBudget: dome.setCloudBudget,
     update(camera: T.Camera, cockpit?: T.Object3D, audio?: AudioNode) {
       system.visibility = dome.update(camera)
       drops(camera)

@@ -1,7 +1,8 @@
 import { sizeDrawingBuffer } from './render/drawingBuffer'
 import { discoveryNear } from './wilderness/sites'
 import * as T from 'three'
-import { createPipeline, defaultQuality, quality } from './render'
+import { cabinLayer, createPipeline, defaultQuality, quality } from './render'
+import { createVRInput, createVRSession, createVRUI, isStandaloneVR, readDomMenu } from './vr'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
 import { fsrUpscale } from './render/post/fsr'
@@ -119,7 +120,13 @@ const scene = keepWorld ? carried.scene! : new T.Scene(),
 const queryParams = new URLSearchParams(location.search)
 const qualityParam = queryParams.get('quality') as keyof typeof quality | null
 const postParam = queryParams.get('post') as PostQuality | null
-const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
+const standaloneVR = isStandaloneVR()
+const baseQuality =
+  qualityParam && qualityParam in quality
+    ? quality[qualityParam]
+    : standaloneVR
+      ? quality.low
+      : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
 if (worldReady) {
@@ -404,6 +411,7 @@ const onFoot = await walkAround({
   floats: () => career.model().state.upgrades.includes('floats'),
   skis: () => career.model().state.upgrades.includes('skis'),
   moved: () => aircraftModel.place(p),
+  vr: () => vr.presenting,
   snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
   ground: tracks,
   tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
@@ -688,14 +696,23 @@ function timedRender() {
     perfTelemetry.recordGpu(sample)
     if (stageRecording) stageGpu.push(sample.totalMs)
   }
-  const active = gpuTimer.beginFrame()
+  const presenting = vr.presenting
+  const active = !presenting && gpuTimer.beginFrame()
   try {
-    pipeline.render(camera, mode === 'flight' && cockpit, active ? gpuTimer.phase : undefined)
+    pipeline.render(
+      camera,
+      mode === 'flight' && cockpit,
+      active ? gpuTimer.phase : undefined,
+      presenting
+        ? { rig: vr.rig, camera: vr.camera, overlay: vrUI.overlay, reflectionCadence: vr.profile.reflectionCadence }
+        : undefined,
+    )
   } finally {
     if (active) gpuTimer.endFrame()
   }
 }
 function adaptResolution(dt: number) {
+  if (vr.presenting) return
   if (stageLock?.scale !== undefined) return
   if (!gpuTimer.supported) return
   pendingGovernorDtMs += dt * 1000
@@ -705,12 +722,66 @@ function adaptResolution(dt: number) {
   pendingGovernorDtMs = 0
 }
 function resize() {
+  if (vr.presenting) return
   frozen = false
   sizeDrawingBuffer(renderer, innerWidth, innerHeight, devicePixelRatio)
   pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 }
+// ── WebXR / Quest 3 standalone VR subsystem (src/vr) ──
+const vrBtn = document.getElementById('vr') as HTMLButtonElement | null
+const vr = createVRSession(renderer, scene, {
+  getScale: () => comfort.vrScale,
+  onSupportChange(supported) {
+    if (vrBtn) vrBtn.hidden = !supported
+  },
+  onStart(profile) {
+    sound.start()
+    fires.marching = false
+    world.weather.setCloudBudget(profile.cloudBudget)
+    binoculars = false
+    spot = 1
+    if (mode === 'flight') cockpit = true
+    frozen = false
+    dot.style.display = 'none'
+    hint.textContent = ''
+    glasses.style.opacity = '0'
+    frost.style.opacity = '0'
+    blackout.style.opacity = '0'
+    if (vrBtn) {
+      vrBtn.title = 'Exit VR'
+      vrBtn.setAttribute('aria-label', 'Exit VR')
+    }
+  },
+  onEnd() {
+    fires.marching = activeQuality.post !== 'low'
+    world.weather.setCloudBudget(1)
+    vrInput.hideVisuals()
+    lastVRUiHover = false
+    lastVRCockpitHover = false
+    if (vrBtn) {
+      vrBtn.title = 'Enter VR'
+      vrBtn.setAttribute('aria-label', 'Enter VR')
+    }
+    resize()
+  },
+})
+const vrInput = createVRInput(vr.controllers, vr.grips, vr.rig)
+const vrUI = createVRUI(scene, vr.camera, {
+  recenter: () => vr.recenter(),
+  exitVR: () => void vr.exit(),
+})
+let lastVRUiHover = false
+let lastVRCockpitHover = false
+const vrTargetPos = new T.Vector3()
+const vrTargetQuat = new T.Quaternion()
+const vrLookMatrix = new T.Matrix4()
+const vrWorldUp = new T.Vector3(0, 1, 0)
+const toggleVR = () => {
+  void (vr.presenting ? vr.exit() : vr.enter()).catch((err) => console.warn('VR session failed', err))
+}
+if (vrBtn) vrBtn.onclick = toggleVR
 resize()
 on('resize', resize)
 function visible(id: string, show: boolean) {
@@ -743,6 +814,7 @@ function setMode(next: Mode) {
   visible('bearing', mode === 'flight')
   $('tire').textContent = p.footing
   selectButton()
+  if (vr.presenting) vr.recenter()
   if (next !== 'home') sound.start()
 }
 // The menu footer: the career's local time and the weather outside.
@@ -956,7 +1028,16 @@ function help() {
       ['Controls', f('KeyH'), fx('view')],
     ]
       .map(([action, key, xbox]) => '<p><span>' + action + '</span><b>' + key + '</b><b>' + xbox + '</b></p>')
-      .join(''),
+      .join('') +
+      (vr.supported || vr.presenting
+        ? [
+            ['VR flight', 'Left stick pitch/roll · Right stick rudder/trim', 'LT/RT throttle · Grips grab stick/throttle'],
+            ['VR switches & menus', 'Point controller + Trigger or A', 'Hold Right stick click to recenter'],
+            ['VR pause / on foot', 'Tap Right stick click to pause', 'Left stick walk · Right stick snap turn'],
+          ]
+            .map(([action, a, b]) => '<p><span>' + action + '</span><b>' + a + '</b><b>' + b + '</b></p>')
+            .join('')
+        : ''),
     [['Back', dismiss]],
   )
 }
@@ -1131,13 +1212,47 @@ let chord = false // Y has been used with the D-pad since it went down, so its r
 const place = (): Place => (mode === 'walk' ? 'foot' : 'flight')
 function pollController(dt: number) {
   pad.layout = bindings.layout(modal || mode === 'home' ? 'menu' : place())
-  pad.read(controllers())
+  const vrPad = vr.presenting
+    ? vrInput.update(vr.session, {
+        mode,
+        modal: !!modal,
+        cockpit,
+        turnMode: comfort.vrTurn,
+        uiHover: lastVRUiHover,
+        cockpitHover: lastVRCockpitHover,
+        aircraftRoot: aircraftModel.root,
+        currentThrottle: p.throttle,
+        dt,
+      })
+    : null
+  const rawPads = controllers()
+  pad.read(vrPad ? [...rawPads, vrPad] : rawPads)
+  if (vr.presenting) {
+    if (vrInput.recenterRequested) vr.recenter()
+    if (vrInput.pauseRequested) {
+      if (modal === 'pause') resume()
+      else if (modal) dismiss()
+      else if (mode !== 'home') pause()
+    }
+    if (mode === 'walk' && !modal && vrInput.snapTurnDelta !== 0) {
+      onFoot.turnYaw(vrInput.snapTurnDelta)
+      vrUI.triggerSnapBlink()
+    }
+    if (canInteract() && !lastVRUiHover) {
+      if (vrInput.triggerPressed && cockpitControls.target && cockpitControls.press('vr')) {
+        vrInput.pulse(vrInput.activeHand, 0.35, 25)
+      }
+      if (vrInput.triggerReleased) cockpitControls.release('vr', !canInteract())
+    } else if (vrInput.triggerReleased) {
+      cockpitControls.release('vr', true)
+    }
+  }
   if (pad.disconnected && usingPad) {
     inputDevice(false)
-    pause()
+    if (!vr.presenting) pause()
     return
   }
-  if (!document.hasFocus()) return
+  if (!document.hasFocus() && !vr.presenting) return
   // On foot, D-pad → and the build tool (src/build) see every frame, so a held button's release counts.
   if (mode === 'walk' && !modal) field.pad(pad, dt)
   if (!pad.active) return
@@ -1258,7 +1373,7 @@ on('keyup', (e) => {
 })
 on('blur', () => {
   keys.clear()
-  pause()
+  if (!vr.presenting) pause()
 })
 let mouseTravel = 0
 canvas.onpointerdown = (e) => {
@@ -1349,15 +1464,23 @@ function tick() {
     1,
   )
   const bumper = clamp(axis('KeyE', 'KeyQ') + Number(pad.down(button.rb)) - Number(pad.down(button.lb)), -1, 1)
+  const vrGrab = vr.presenting ? vrInput.grab : undefined
+  const powerInput = vrGrab?.throttleActive
+    ? clamp((vrGrab.throttleTarget - p.throttle) * 14, -1, 1)
+    : clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1) * (1.15 - 0.3 * cockpitControls.state.throttleFriction) -
+      (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0)
+  const easedRudder = (footRudder = easeRudder(footRudder, bumper, step))
   const input: Controls = {
     // Throttle friction: tight makes the lever slower to move; loose lets engine vibration creep
     // it back toward idle (unchanged at the default half turn).
-    power:
-      clamp(axis('KeyW', 'KeyS') + pad.throttle, -1, 1) * (1.15 - 0.3 * cockpitControls.state.throttleFriction) -
-      (systems.running && p.throttle > 0 ? clamp((0.5 - cockpitControls.state.throttleFriction) * 2, 0, 1) * 0.06 : 0),
-    pitch: clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
-    roll: clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + (adjustingLever ? 0 : pad.moveX), -1, 1),
-    rudder: (footRudder = easeRudder(footRudder, bumper, step)),
+    power: powerInput,
+    pitch: vrGrab?.stickActive
+      ? vrGrab.pitch
+      : clamp(axis('ArrowDown', 'ArrowUp') + (adjustingLever ? 0 : pad.moveY), -1, 1),
+    roll: vrGrab?.stickActive
+      ? vrGrab.roll
+      : clamp(axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft') + (adjustingLever ? 0 : pad.moveX), -1, 1),
+    rudder: vr.presenting ? clamp(easedRudder + vrInput.analogRudder, -1, 1) : easedRudder,
     brake: keys.has('Space') || pad.brake,
     engine: systems.power,
     rpm: systems.rpm,
@@ -1443,7 +1566,7 @@ function wreckStep(dt: number) {
   wreckTime += dt
   wreckRest = p.groundSpeed < 0.5 ? wreckRest + dt : 0
   if (wreckRest > 1.5 || wreckTime > 10) darkening += dt
-  blackout.style.opacity = String(clamp(darkening / 2.5))
+  blackout.style.opacity = vr.presenting ? '0' : String(clamp(darkening / 2.5))
   if (darkening > 3.5) home()
 }
 // What hit the airplane this frame: its sounds, a jolt through the seat, the pilot's injuries.
@@ -1842,8 +1965,30 @@ function watchCamera(dt: number) {
     void fetch('/__live/track/camera-snaps', { method: 'POST', body: JSON.stringify(report) }).catch(() => {})
   }
 }
-function updateCamera() {
+function updateCamera(xrFrame?: XRFrame) {
   const root = aircraftModel.root
+  if (vr.presenting) {
+    binoculars = false
+    spot = 1
+    head.set(0, 0, 0)
+    if (mode === 'home') {
+      // Stand beside N72AK on the Spruce Creek apron at life size.
+      vrTargetPos.set(root.position.x - 5.4, Math.max(root.position.y, altitude(root.position.x - 5.4, root.position.z - 3.6)) + 1.55, root.position.z - 3.6)
+      vrLookMatrix.lookAt(vrTargetPos, temp.set(root.position.x, vrTargetPos.y, root.position.z), vrWorldUp)
+      vrTargetQuat.setFromRotationMatrix(vrLookMatrix)
+    } else if (mode === 'walk') {
+      onFoot.vrEye(vrTargetPos)
+      vrTargetQuat.setFromAxisAngle(vrWorldUp, -onFoot.yaw())
+    } else {
+      cockpit = true
+      vrTargetPos.set(0, 0.795, -0.088).applyQuaternion(root.quaternion).add(root.position)
+      vrTargetQuat.copy(root.quaternion)
+    }
+    vr.placeRig(vrTargetPos, vrTargetQuat, xrFrame, mode === 'walk')
+    vr.syncWorldCamera(camera)
+    if (mode === 'walk') onFoot.syncViewRig(camera)
+    return
+  }
   const look = orbit
   const elevation = tilt
   camera.clearViewOffset()
@@ -2010,7 +2155,7 @@ function engineSound(): EngineOutput {
   engineOut.cooling = r.running ? 0 : 6 * clamp((r.cht - 40) / 160)
   return engineOut
 }
-function frame(now: number) {
+function frame(now: number, xrFrame?: XRFrame) {
   const frameStart = performance.now()
   const rawCallbackDelay = frameStart - now
   callbackDelayMs += (rawCallbackDelay - callbackDelayMs) * 0.05
@@ -2022,7 +2167,7 @@ function frame(now: number) {
   pollController(dt)
   adjustingLever = cockpitControls.update(canInteract(), pad, dt)
   const freeze = !!modal || mode === 'home'
-  if (freeze && frozen && !live?.wantsShot) {
+  if (freeze && frozen && !live?.wantsShot && !vr.presenting) {
     if (!modal) {
       perfTelemetry.recordFrame({
         rafMs: rawRafMs,
@@ -2036,7 +2181,6 @@ function frame(now: number) {
       })
       flushPerf(dt)
     }
-    raf = requestAnimationFrame(frame)
     return
   }
   frozen = freeze
@@ -2102,13 +2246,13 @@ function frame(now: number) {
     if (comfort.reducedMotion) jolts.felt.pitch = jolts.felt.yaw = jolts.felt.roll = 0
     if (hit && !(mode === 'walk' && onFoot.aiming)) pad.knock(hit, now)
   }
-  if (!modal) moveHead(dt)
-  dot.style.display = mode !== 'home' && !modal ? 'block' : 'none'
+  if (!modal && !vr.presenting) moveHead(dt)
+  dot.style.display = !vr.presenting && mode !== 'home' && !modal ? 'block' : 'none'
   const words = mode === 'walk' && !modal ? (field.building ? field.hint(usingPad) : onFoot.hint(usingPad) || tapePlayers.hint(usingPad) || field.hint(usingPad)) : ''
-  if (hint.textContent !== words) hint.textContent = words
+  if (!vr.presenting && hint.textContent !== words) hint.textContent = words
   weatherDirector()
-  if (mode !== 'home' && !modal) binocularStep(dt)
-  if (mode !== 'home' && !modal) lookAround(dt)
+  if (mode !== 'home' && !modal && !vr.presenting) binocularStep(dt)
+  if (mode !== 'home' && !modal && !vr.presenting) lookAround(dt)
   if (mode !== 'home' && !modal) onFoot.frame(dt, mode === 'walk', spot, lag)
   if (stageLock?.gaze) {
     orbit = stageLock.gaze[0]
@@ -2116,11 +2260,11 @@ function frame(now: number) {
     lens = stageLock.gaze[2]
     head.set(0, 0, 0)
   }
-  updateCamera()
+  updateCamera(xrFrame)
   stageLock?.afterCamera?.(camera)
   // The title scene still animates. Leave production and fuel use frozen.
   field.frame(modal ? 0 : dt, freeze ? 0 : dt)
-  const frostNow = mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
+  const frostNow = vr.presenting || mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
   if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
   if (live && !modal) {
@@ -2133,10 +2277,50 @@ function frame(now: number) {
       sound.muted ? undefined : sound.context,
       sound.bus('effects') ?? sound.mixer?.input,
     )
-    watchCamera(dt)
+    if (!vr.presenting) watchCamera(dt)
   }
   if (!modal) career.update(dt, { mode, plane: p, camera, eye: camera.position })
-  if (canInteract()) cockpitControls.look(camera)
+  if (vr.presenting) {
+    const ray = vrInput.readPointerRay()
+    const vrLayer = (mode === 'flight' && cockpit) || (mode === 'walk' && onFoot.viewRig.visible) ? cabinLayer : 0
+    const menuSnap = readDomMenu(document, mode, modal)
+    const scroll = menuSnap.open ? pad.moveY + Number(pad.down(button.down)) - Number(pad.down(button.up)) : 0
+    const uiRes = vrUI.update({
+      presenting: true,
+      snapshot: menuSnap,
+      worldCamera: camera,
+      ray,
+      triggerPressed: vrInput.triggerPressed,
+      scrollDelta: scroll,
+      hintText: words,
+      blackout: clamp(darkening / 2.5),
+      vignetteEnabled: comfort.vrVignette,
+      layer: vrLayer,
+      dt,
+    })
+    lastVRUiHover = uiRes.hovered
+    if (!uiRes.hovered && canInteract()) {
+      if (ray.active) cockpitControls.lookRay(ray.origin, ray.direction)
+      else cockpitControls.look(camera)
+    }
+    lastVRCockpitHover = !uiRes.hovered && canInteract() && Boolean(cockpitControls.target)
+    const showBeam = menuSnap.open || lastVRCockpitHover
+    const beamLength = uiRes.hovered
+      ? uiRes.distance
+      : lastVRCockpitHover && Number.isFinite(cockpitControls.hitDistance)
+        ? cockpitControls.hitDistance
+        : menuSnap.open
+          ? 1.8
+          : 0.7
+    vrInput.poseVisuals({
+      showBeam,
+      beamLength,
+      showMarkers: menuSnap.open || vrInput.grab.stickActive || vrInput.grab.throttleActive,
+      layer: vrLayer,
+    })
+  } else {
+    if (canInteract()) cockpitControls.look(camera)
+  }
   if (freeze || now > hudTimer) {
     hud()
     hudTimer = now + 75
@@ -2271,7 +2455,6 @@ function frame(now: number) {
     frozen: false,
   })
   if (!modal) flushPerf(dt)
-  raf = requestAnimationFrame(frame)
 }
 // What the career keeps of a flight or a walk, and a code swap or reload carries on from.
 type Snapshot = ReturnType<typeof snapshot>
@@ -2399,7 +2582,6 @@ on('storage', (e) => {
   career.catchUp()
   title()
 })
-let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
 if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
@@ -2574,13 +2756,16 @@ canvas.addEventListener('webglcontextlost', () => {
   visible('loading', true)
 })
 canvas.addEventListener('webglcontextrestored', () => visible('loading', false))
-raf = requestAnimationFrame(frame)
+renderer.setAnimationLoop(frame)
 if (live && import.meta.hot) {
   const hot = import.meta.hot
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.
   import.meta.hot.accept()
   hot.dispose((data: Partial<Carry>) => {
-    cancelAnimationFrame(raf)
+    renderer.setAnimationLoop(null)
+    vrUI.dispose()
+    vrInput.dispose()
+    vr.dispose()
     live.radio.detach()
     pipeline.dispose()
     campfires.dispose()

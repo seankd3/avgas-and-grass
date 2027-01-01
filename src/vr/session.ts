@@ -1,0 +1,272 @@
+// WebXR session lifecycle, stereo rig placement, seated/standing calibration,
+// and world-camera synchronization.
+//
+// Architectural invariant:
+// Three.js WebXRManager overwrites the XR camera's local position/quaternion every
+// frame inside `rig`. Rather than patching 50+ world, weather, audio, wildlife and
+// cockpit modules to call getWorldPosition(), we render stereo with `vr.camera`
+// (child of `vr.rig`) and sync the resulting world pose onto the app's parentless
+// `camera` every frame before world/audio/interaction updates run.
+import * as T from 'three'
+import { chooseTargetFrameRate, isStandaloneVR, vrProfile, type VRProfile } from './profile'
+
+const UP = new T.Vector3(0, 1, 0)
+const FORWARD = new T.Vector3(0, 0, -1)
+
+/** Extract heading (rotation around +Y, radians) from a local headset quaternion. */
+export function extractYaw(q: T.Quaternion): number {
+  const fwd = FORWARD.clone().applyQuaternion(q)
+  const len = Math.hypot(fwd.x, fwd.z)
+  if (len < 1e-4) return 0
+  return Math.atan2(-fwd.x, -fwd.z)
+}
+
+export type VRSessionCallbacks = {
+  readonly getScale?: () => number
+  readonly onSupportChange?: (supported: boolean) => void
+  readonly onStart?: (profile: VRProfile) => void
+  readonly onEnd?: () => void
+}
+
+export function createVRSession(
+  renderer: T.WebGLRenderer,
+  scene: T.Scene,
+  callbacks: VRSessionCallbacks = {},
+) {
+  const standalone = isStandaloneVR()
+  let profile = vrProfile(standalone, callbacks.getScale?.() ?? 0.85)
+
+  const rig = new T.Group()
+  rig.name = 'vr-rig'
+  scene.add(rig)
+
+  const xrCamera = new T.PerspectiveCamera(90, 1, profile.near, profile.far)
+  xrCamera.name = 'vr-camera'
+  rig.add(xrCamera)
+
+  const controller0 = renderer.xr.getController(0)
+  const controller1 = renderer.xr.getController(1)
+  const grip0 = renderer.xr.getControllerGrip(0)
+  const grip1 = renderer.xr.getControllerGrip(1)
+  rig.add(controller0, controller1, grip0, grip1)
+
+  let supported = false
+  let session: XRSession | null = null
+  let calibrated = false
+  let enteredAt = 0
+  const headOffset = new T.Vector3()
+  let yawOffset = 0
+
+  const tmpPos = new T.Vector3()
+  const tmpQuat = new T.Quaternion()
+  const tmpScale = new T.Vector3()
+  const unYaw = new T.Quaternion()
+  const localHeadPos = new T.Vector3()
+  const localHeadQuat = new T.Quaternion()
+
+  async function probeSupport() {
+    try {
+      const xr = (navigator as Navigator & { xr?: XRSystem }).xr
+      if (!xr || typeof xr.isSessionSupported !== 'function') return false
+      const ok = await xr.isSessionSupported('immersive-vr')
+      if (ok !== supported) {
+        supported = ok
+        callbacks.onSupportChange?.(supported)
+      }
+      return ok
+    } catch {
+      return false
+    }
+  }
+  void probeSupport()
+
+  function onSessionEnd() {
+    session?.removeEventListener('end', onSessionEnd)
+    session = null
+    calibrated = false
+    renderer.xr.enabled = false
+    callbacks.onEnd?.()
+  }
+
+  async function enter(): Promise<boolean> {
+    if (session) return true
+    const xr = (navigator as Navigator & { xr?: XRSystem }).xr
+    if (!xr || typeof xr.requestSession !== 'function') return false
+    profile = vrProfile(standalone, callbacks.getScale?.() ?? 0.85)
+    xrCamera.near = profile.near
+    xrCamera.far = profile.far
+    xrCamera.updateProjectionMatrix()
+
+    const optionalFeatures = ['local-floor', 'bounded-floor', 'layers']
+    let nextSession: XRSession
+    try {
+      nextSession = await xr.requestSession('immersive-vr', { optionalFeatures })
+    } catch {
+      // Fallback for runtimes that reject optional layer/bounded-floor requests.
+      nextSession = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] })
+    }
+
+    session = nextSession
+    calibrated = false
+    enteredAt = performance.now()
+    session.addEventListener('end', onSessionEnd)
+
+    renderer.xr.setReferenceSpaceType('local-floor')
+    renderer.xr.setFramebufferScaleFactor(profile.framebufferScale)
+    renderer.xr.setFoveation(profile.foveation)
+    renderer.xr.enabled = true
+    try {
+      await renderer.xr.setSession(session)
+    } catch {
+      try {
+        // Fallback when guardian/floor reference space is unavailable (e.g. seated mode).
+        renderer.xr.setReferenceSpaceType('local')
+        await renderer.xr.setSession(session)
+      } catch (error) {
+        session.removeEventListener('end', onSessionEnd)
+        await session.end().catch(() => {})
+        session = null
+        renderer.xr.enabled = false
+        throw error
+      }
+    }
+
+    // Request 72 Hz on Quest 3 standalone for consistent 13.88 ms frame pacing.
+    const rateSession = session as XRSession & {
+      supportedFrameRates?: Float32Array
+      updateTargetFrameRate?: (rate: number) => Promise<void>
+    }
+    const rate = chooseTargetFrameRate(rateSession.supportedFrameRates, profile.targetFrameRate)
+    if (rate && typeof rateSession.updateTargetFrameRate === 'function') {
+      void rateSession.updateTargetFrameRate(rate).catch(() => {})
+    }
+
+    // Keep xr.enabled false outside stereo scene draws so offscreen passes
+    // (tracks, cloud shadows, water mirror, rain map) never render in stereo.
+    renderer.xr.enabled = false
+    callbacks.onStart?.(profile)
+    return true
+  }
+
+  async function exit() {
+    if (!session) return
+    await session.end().catch(() => {})
+  }
+
+  function recenter() {
+    calibrated = false
+  }
+
+  /**
+   * Read the current headset local pose (in XR reference space) and place `rig`
+   * so that the calibrated head lands at `(targetEyePos, targetBaseQuat)`.
+   *
+   * When `pivotCurrentXZ` is true (on foot), horizontal room offset is absorbed
+   * so snap-turning rotates around the player's actual head rather than swinging
+   * them in a circle around the playspace origin.
+   */
+  function placeRig(
+    targetEyePos: T.Vector3,
+    targetBaseQuat: T.Quaternion,
+    xrFrame?: XRFrame,
+    pivotCurrentXZ = false,
+  ) {
+    // Sample raw headset local pose from the current XRFrame when available.
+    const refSpace = renderer.xr.getReferenceSpace?.()
+    const viewerPose = xrFrame && refSpace ? xrFrame.getViewerPose(refSpace) : null
+    if (viewerPose) {
+      const p = viewerPose.transform.position
+      const o = viewerPose.transform.orientation
+      localHeadPos.set(p.x, p.y, p.z)
+      localHeadQuat.set(o.x, o.y, o.z, o.w)
+      if (!calibrated) {
+        headOffset.copy(localHeadPos)
+        yawOffset = extractYaw(localHeadQuat)
+        calibrated = true
+      } else if (pivotCurrentXZ) {
+        headOffset.x = localHeadPos.x
+        headOffset.z = localHeadPos.z
+      }
+    }
+
+    unYaw.setFromAxisAngle(UP, -yawOffset)
+    rig.quaternion.copy(targetBaseQuat).multiply(unYaw)
+    tmpPos.copy(headOffset).applyQuaternion(rig.quaternion)
+    rig.position.copy(targetEyePos).sub(tmpPos)
+    rig.updateMatrixWorld(true)
+  }
+
+  /**
+   * Update Three.js's XR camera from `rig.matrixWorld` + current viewer pose and
+   * mirror the resulting world-space head pose onto the app's parentless `camera`.
+   */
+  function syncWorldCamera(worldCamera: T.PerspectiveCamera) {
+    if (!renderer.xr.isPresenting) return
+    renderer.xr.updateCamera(xrCamera)
+    const camXR = renderer.xr.getCamera()
+    camXR.matrixWorld.decompose(tmpPos, tmpQuat, tmpScale)
+    worldCamera.position.copy(tmpPos)
+    worldCamera.quaternion.copy(tmpQuat)
+    worldCamera.scale.set(1, 1, 1)
+    worldCamera.near = xrCamera.near
+    worldCamera.far = xrCamera.far
+    worldCamera.matrixWorld.copy(camXR.matrixWorld)
+    worldCamera.matrixWorldInverse.copy(camXR.matrixWorldInverse)
+    worldCamera.projectionMatrix.copy(camXR.projectionMatrix)
+    worldCamera.projectionMatrixInverse.copy(camXR.projectionMatrixInverse)
+    const projY = camXR.projectionMatrix.elements[5]
+    if (projY > 1e-4) {
+      worldCamera.fov = (2 * Math.atan(1 / projY) * 180) / Math.PI
+    }
+  }
+
+  /** World-space horizontal look direction of the headset, for walking in the look direction. */
+  function worldHeadYaw(worldCamera: T.PerspectiveCamera): number {
+    const fwd = FORWARD.clone().applyQuaternion(worldCamera.quaternion)
+    const len = Math.hypot(fwd.x, fwd.z)
+    if (len < 1e-4) return 0
+    return Math.atan2(fwd.x, -fwd.z)
+  }
+
+  function dispose() {
+    if (session) {
+      session.removeEventListener('end', onSessionEnd)
+      void session.end().catch(() => {})
+      session = null
+    }
+    rig.removeFromParent()
+  }
+
+  return {
+    rig,
+    camera: xrCamera,
+    controllers: [controller0, controller1] as const,
+    grips: [grip0, grip1] as const,
+    get standalone() {
+      return standalone
+    },
+    get supported() {
+      return supported
+    },
+    get presenting() {
+      return Boolean(renderer.xr.isPresenting)
+    },
+    get session() {
+      return session
+    },
+    get profile() {
+      return profile
+    },
+    get enteredAt() {
+      return enteredAt
+    },
+    probeSupport,
+    enter,
+    exit,
+    recenter,
+    placeRig,
+    syncWorldCamera,
+    worldHeadYaw,
+    dispose,
+  }
+}

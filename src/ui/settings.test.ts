@@ -72,7 +72,16 @@ describe('settings with the controller alone', () => {
     const d = desk()
     expect(d.page.choices.map(([title]) => title)).not.toContainEqual(expect.stringMatching(/^Voices/))
     const before = { ...d.comfort.now }
-    for (const [name, times] of [['Text size', 3], ['Head motion', 2], ['Flashing lights', 2], ['Engine volume', 6], ['World volume', 6]] as const) {
+    for (const [name, times] of [
+      ['Text size', 3],
+      ['Head motion', 2],
+      ['Flashing lights', 2],
+      ['Engine volume', 6],
+      ['World volume', 6],
+      ['VR turn on foot', 2],
+      ['VR resolution', 3],
+      ['VR turn comfort', 2],
+    ] as const) {
       d.choose(name)
       expect(d.comfort.now).not.toEqual(before)
       expect(createComfort(d.store).now).toEqual(d.comfort.now)

@@ -209,10 +209,9 @@ export function office(scene: T.Scene, base: Place, altitude: Altitude) {
   g.add(bulb)
   const light = new T.PointLight(0xffd29a, 0, 9, 2)
   light.position.copy(bulb.position)
-  // Keep off when dark is false (avoiding a zero-intensity point light in every world shader)
-  // and share layer 1 (cabin) so world and cockpit passes never diverge in light counts.
+  // Keep off when dark is false (avoiding a zero-intensity point light in every world shader).
+  // createPipeline's shareLight adds cabin, shadow and reflection layers without touching WebXR eye layers.
   light.visible = false
-  light.layers.enable(1)
   g.add(light)
 
   // Fine porch/counter clutter hidden when viewed from a distance.

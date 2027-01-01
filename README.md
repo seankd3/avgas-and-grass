@@ -18,6 +18,15 @@ Pull **RT** to increase power or **LT** to reduce it. Release to keep that setti
 
 The browser must expose the pad with its standard gamepad mapping. If audio stays silent, click the page or press a keyboard key to allow browser audio.
 
+## Quest 3 VR (standalone)
+
+Open the game in Meta Quest Browser over HTTPS and select **VR** in the top-right corner. On Quest 3 standalone, the renderer automatically switches to direct stereo MSAA with hardware fixed foveated rendering, 72 Hz pacing, and lighter volumetric cloud steps.
+
+- **Flight:** Left stick pitches and rolls, right trigger / left trigger control throttle, and left / right grips or right stick X work the rudder. Right stick Y trims nose up/down. You can also squeeze **Right Grip** on the Super Cub's stick or **Left Grip** on the throttle to fly them directly by hand.
+- **Cockpit switches & menus:** Point either Touch controller at a switch, GPS key, kneeboard chart, cassette deck, or floating 3D VR menu and pull the trigger (or press **A**).
+- **Pause & recenter:** Tap **Right stick click** to pause or open the VR menu. Hold **Right stick click** for half a second to recenter your seat or standing view.
+- **On foot:** Left stick walks in the direction you look, right stick turns in 30° comfort snaps (switchable to smooth turn in **Settings**), **Left Grip** jumps, **B** crouches, and **A** interacts or boards. A paired Bluetooth Xbox controller also works in VR.
+
 ## First flight
 
 1. Choose **Start flight**. Hold **W** until the engine reaches full power. Throttle stays where you leave it.

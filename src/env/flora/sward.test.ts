@@ -1,10 +1,11 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { glsl } from '../../../tests/glsl'
 import { altitude, apron, bank, runway, stakedStrip, stripDistance, strips, stripsBy } from '../../land'
 import { baseline, seasonModifiers } from '../../wilderness/seasons'
 import { weather } from '../weather'
 import { bluejoint } from './groundGroups'
-import { clump, sward } from './sward'
+import { bladeRelief, clump, sward } from './sward'
 import { PlantWind } from './wind'
 
 it('layers arched blades over dispersed low shoots within the original opaque fan budget', () => {
@@ -66,6 +67,24 @@ it('layers arched blades over dispersed low shoots within the original opaque fa
   shade.dispose()
 })
 
+it('lights opposite sides of a grass fold and averages it away before the blade is one pixel wide', () => {
+  const { bladeRelief: profile } = glsl(bladeRelief)
+  expect(profile(.5, .03)[0]).toBeGreaterThan(.2)
+  expect(profile(-.5, .03)[0]).toBeLessThan(-.2)
+  expect(profile(0, .03)[1]).toBeGreaterThan(profile(.5, .03)[1])
+  for (const width of [48, 16, 8, 4, 2, 1, .75]) {
+    let tilt = 0, light = 0
+    for (let i = 0; i < 200; i++) {
+      const [slope, tint] = profile((i + .5) / 100 - 1, 2 / width)
+      tilt += slope
+      light += tint
+      if (width <= 2) expect([slope, tint]).toEqual([0, .97])
+    }
+    expect(tilt / 200).toBeCloseTo(0, 8)
+    expect(light / 200).toBeCloseTo(.97, 2)
+  }
+})
+
 it('uses the weather-attenuated direct beam for grass transmission', () => {
   const scene = new T.Scene(), shade = new T.Texture()
   const { system } = weather(scene, shade)
@@ -74,6 +93,7 @@ it('uses the weather-attenuated direct beam for grass transmission', () => {
   const mesh = scene.children.at(-2) as T.Mesh<T.InstancedBufferGeometry, T.MeshLambertMaterial>
   const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   mesh.material.onBeforeCompile(shader, {} as T.WebGLRenderer)
+  expect(shader.fragmentShader).toContain('fwidth(leafWidth.x)')
   expect(shader.fragmentShader).toContain('float through = leafTransmission')
   expect(shader.fragmentShader).toMatch(/dotNL \+ through .*\* directLight\.color/)
   expect(shader.fragmentShader).toContain('directLight.color *= wxDirect(')

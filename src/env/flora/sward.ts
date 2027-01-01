@@ -225,6 +225,24 @@ function plot(i: number, j: number, { coarse, columns, rows, broad, tall }: Laye
   return new Float32Array(data)
 }
 
+// Cross section of a leaf, from -1 to 1 across its actual taper.
+// Return the tilt away from the spine and diffuse reflectance. Let the
+// narrow veins disappear first, then the fold, as the blade gets thinner.
+export const bladeRelief = /* glsl */ `
+  vec2 bladeRelief(float side, float pixel) {
+    if(pixel>=.86) return vec2(0.,.97);
+    float fold=1.-smoothstep(.26,.86,pixel);
+    float veins=1.-smoothstep(.07,.24,pixel);
+    float u=abs(side);
+    float spine=1.-smoothstep(.02,.17,u);
+    float margin=smoothstep(.8,1.,u);
+    float rib=cos(19.*u)*veins;
+    float tilt=sign(side)*(.28*(1.-spine)-.14*margin+.035*rib*(1.-spine));
+    float tint=1.+.19*spine-.11*u+.08*margin+.045*rib;
+    return vec2(tilt*fold,mix(.97,tint,fold));
+  }
+`
+
 export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
   temporalSurface(material, { reactive: .18, previousPosition: 'transformed+shoot(plantAirBefore,laid)[0].xyz-pose[0].xyz' })
@@ -235,7 +253,8 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       attribute vec4 root, section;
       // How far off its layer ends, and where it starts.
       attribute vec2 horizon;
-      varying float ridge;
+      varying vec2 leafWidth;
+      varying vec3 leafAcross;
       attribute vec2 turnTint, grade, lean, habit;
       attribute vec3 blade;
       uniform sampler2D treeShade;
@@ -338,14 +357,18 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
       vec3 edge=cross(cameraPosition-root.xyz,pose[2].xyz);
       edge*=inversesqrt(.0001+dot(edge,edge));
       float facing=dot(edge,across);
-      vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.)+edge*section.z*8.;
+      vec3 objectNormal=pose[1].xyz+vec3(0.,1.12,0.);
     `).replace('#include <begin_vertex>', `
       vec2 share=shootShare();
       if(share.y<=0.) {
         gl_Position=vec4(2.,2.,2.,1.);
         return;
       }
-      ridge=sign(section.z);
+      // The drawn strip faces the eye. Keep its crease attached to the
+      // bent leaf as it turns, easing through zero when seen edge-on.
+      vec3 side=cross(pose[2].xyz,pose[1].xyz);
+      leafAcross=normalMatrix*side*dot(edge,side);
+      leafWidth=vec2(section.z,abs(section.z));
       vec3 transformed=pose[0].xyz+edge*(root.w*share.x*section.z*sqrt(.13+.87*facing*facing));
       float light=textureLod(treeShade,root.xz/${shadeSpan}.,0.).g;
       vec3 leaf=mix(vec3(.118,.16,.05),vec3(.315,.244,.088),smoothstep(.24,.82,turnTint.y));
@@ -365,11 +388,13 @@ export function sward(scene: T.Scene, shade: T.Texture, wind: PlantWind) {
                                         -dot(geometryViewDir,directLight.direction));
        vec3 irradiance = (dotNL + through * vec3(.77,.88,.42)) * directLight.color;`,
     )
-    shader.fragmentShader = 'varying float ridge;\n' + transmission + shader.fragmentShader
+    shader.fragmentShader = 'varying vec2 leafWidth; varying vec3 leafAcross;\n' + bladeRelief + transmission + shader.fragmentShader
       .replace('#include <lights_lambert_pars_fragment>', lambert)
       .replace('#include <normal_fragment_maps>', `
-        normal *= faceDirection;
-        diffuseColor.rgb *= 1.12-.22*smoothstep(.02,.72,abs(ridge));
+        float halfWidth=max(leafWidth.y,.00001);
+        vec2 relief=bladeRelief(leafWidth.x/halfWidth,fwidth(leafWidth.x)/halfWidth);
+        normal=normalize(normal*faceDirection+leafAcross*relief.x);
+        diffuseColor.rgb*=relief.y;
       `)
   }
   bury(seat(material, 'root.xyz'), 'root')

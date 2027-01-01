@@ -140,17 +140,18 @@ export const cumulus = /* glsl */ `
     // Light that has bent little on its way through. It lines thin edges beside the sun with silver.
     float silver=wxBeam.w*(.16*pow(max(0.,forward),6.)+.9*pow(max(0.,forward),40.));
     // The glowing foot of the sky round a sun that has just gone lights every underside.
-    float low=(1.-smoothstep(-.02,.45,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.07*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
+    float low=(1.-smoothstep(-.02,.45,wxBeam.y))*smoothstep(-.16,.03,wxBeam.y), ember=.05*wxBeam.w*(1.-smoothstep(-.15,.0,wxBeam.y));
     float climb=max(.05,abs(wxBeam.y));
     // Every ray looks at other depths, so no depth shows as a stripe.
     float edge=start+g*min(reachOut*growth,marchEnd-start), open=start, inside=0.;
     vec3 light=vec3(0.);
-    float seen=2., pace=1.;
+    float seen=2., met=0.;
+    int hunt=0;
     for(int i=0;i<88;i++){
       if(edge>=marchEnd || trans<.03) break;
       float coarse=(edge-start+reachOut)*growth;
       float width=inside>0. ? min(min(inside,coarse),marchEnd-edge) : 0.;
-      float t=edge+g*width;
+      float t=hunt>0 ? .5*(open+met) : edge+g*width;
       vec3 at=eye+t*d;
       vec4 here=wxHere(at.xz+wxDrift);
       float loose=1.-wxSheetWeight(here.g), density=0., broad=-1., twist, crown, heavy, rank, h, depth, lod;
@@ -163,30 +164,30 @@ export const cumulus = /* glsl */ `
         rank=wxRank(at.xz,max(0.,lod+.45));
         density=wxCumulus(at.x,at.y,at.z,h,rank,here.g,lod,broad,twist,crown,heavy);
       }
+      if(hunt>0){
+        // Halve the way back to where the cloud begins, one look a turn. A loop of its own in here
+        // would hold up every neighbour on the card.
+        if(density>0.) met=t;
+        else open=t;
+        if(--hunt==0) edge=met;
+        continue;
+      }
       if(density<=0.){
         open=t;
-        // Look harder beside a cloud.
-        pace=broad>-.2 ? clamp(-4.*broad,.35,.9) : 1.;
-        edge=t+(edge-start+reachOut)*growth*pace;
+        edge=t+(edge-start+reachOut)*growth;
         inside=0.;
         continue;
       }
       if(inside<=0.){
         // This step has met cloud. Go back to where it begins, so that every ray finds the same
         // face, and go on in short steps from there.
-        inside=max(8.,.004*t);
-        for(int k=0;k<4;k++){
-          float mid=.5*(open+t), a, b, c, e;
-          vec3 m=eye+mid*d;
-          m.y-=here.r;
-          if(wxCumulus(m.x,m.y,m.z,clamp(m.y/depth,0.,1.),wxRank(m.xz,max(0.,lod+.45)),here.g,lod,a,b,c,e)>0.) t=mid;
-          else open=mid;
-        }
-        edge=t;
+        inside=max(8.,.006*t);
+        met=t;
+        hunt=3;
         seen=2.;
         continue;
       }
-      inside*=1.6;
+      inside*=1.9;
       edge+=width;
       // Close by, break the skin into puffs a few metres across. They are too small to fly into, so
       // the physics leaves them out.

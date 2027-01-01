@@ -134,7 +134,7 @@ export const groundMud = /* glsl */ `
     // meadow the grass hides that water. It shows to someone looking down on it.
     float far = smoothstep(60.,260.,dist);
     float seenWater = mix(1.,smoothstep(.02,.6,-wxRay.y/max(dist,.001))*smoothstep(.62,.40,broad.b),far);
-    float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip)*seenWater;
+    float puddles = clear*level*smoothstep(.1,.25,soaked)*smoothstep(line-blur,line+blur,dip)*seenWater*(1.-rainBed);
     // From the air only the bogs are dark, so the firm ground between them shows. The rims are a thing to see up close.
     float margin = clear*smoothstep(line-.2,line,dip)*smoothstep(.08,.3,soaked)*mix(1.,.25+.5*wxHere.y,smoothstep(40.,140.,dist));
 
@@ -215,6 +215,10 @@ export const mudSky = /* glsl */ `
     float waterMirror = standing*(1.-.55*ice)+peatPool*(1.-.55*wxFrozen);
     float mirror = min(1.,waterMirror)*(.021+.979*edge*edge*edge*edge*edge);
     vec3 above = mix(skyScatter(away)*gain,wxLight*wxAirColor(0.),wxHaze.w)*lightResponse.x*(1.-.7*skyCover);
+    // Below the local skyline the pool sees shaded land through
+    // blue haze. Soften the crest across the ripples.
+    float blocked = smoothstep(-.018,.032,mirrorRise*length(away.xz)-away.y);
+    above *= mix(vec3(1.),vec3(.095,.145,.19),blocked);
     outgoingLight = mix(outgoingLight,above,mirror);
   }
 `

@@ -3,7 +3,7 @@ import { anchors } from '../airframe/lights'
 import type { HullWake } from '../env/water/wake'
 import type { HullContact } from '../sim/floats'
 import type { Plane } from '../flight'
-import { altitude, clamp, random, runway, smooth, stripDistance, stripsBy } from '../land'
+import { altitude, clamp, random, runway, smooth } from '../land'
 import { sampleSurface } from '../surface'
 import { contact as waterContact } from '../wilderness/water'
 import type { Atmosphere } from '../weather/atmosphere'
@@ -14,7 +14,7 @@ import { bootMud, clods, mire } from './mud'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { powder } from './powder'
 import { clear, probe, waterProbe } from './stream'
-import { puddles, trails } from './trails'
+import { trails } from './trails'
 
 const gravel = new T.Color(0xb9a48a),
   sand = new T.Color(0xd3b589)
@@ -32,8 +32,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     drift = new T.Vector3(),
     spray = particles(scene, 1024, field, drift),
     breath = particles(root, 32, field)
-  const lines = trails(scene, field),
-    rain = puddles(scene, field)
+  const lines = trails(scene, field)
   const jet = heat(root, field),
     blades = grass(scene),
     devils = dustDevils(scene, field),
@@ -221,19 +220,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     const cold = smooth(5, -8, air.temp)
     const ground = p.ground || p.agl < 2.2
     const strip = ground ? runway(root.position.x, root.position.z) : undefined
-    const wet = Math.max(weather.wetness, air.rain)
-    // Keep standing water in view through short final and liftoff.
-    let nearby = strip
-    if (wet <= 0.18 || air.temp <= 0) nearby = undefined
-    else if (!nearby) {
-      for (const s of stripsBy(root.position.x, root.position.z)) {
-        if (stripDistance(s, root.position.x, root.position.z) < 320) {
-          nearby = s
-          break
-        }
-      }
-    }
-    rain.update(nearby, nearby ? wet : 0)
+    const wet = Math.max(weather.wetness, weather.lying.y)
     aft.set(0, 0, 1).applyQuaternion(root.quaternion)
     right.set(1, 0, 0).applyQuaternion(root.quaternion)
     blades?.update(root.position, aft, p.ground ? power : 0, time)
@@ -333,7 +320,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
       const speed = clamp(velocity / 24)
       const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
-      const puddle = contact && rain.touches(point)
+      const puddle = contact && !snow && air.temp > 0 ? smooth(0, 8, patch.puddle ?? 0) : 0
       // A saturated bar throws a low fan even between standing pools.
       const film = contact && air.temp > 0 && !snow && (surface === 'sand' || surface === 'gravel')
         ? smooth(0.48, 0.94, patch.moisture) * speed * load
@@ -350,9 +337,10 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
           carry.set(under.flowX, 0, under.flowZ)
           lines.wake(i, point, time, velocity, depth, under.flowX, under.flowZ)
         } else if (puddle) lines.breakTrail(i)
-        const force = skim || puddle
-          ? (skim ? body : 0.62 * scatter) * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
-          : 0.32 * film
+        const rush = clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+        // Once the hollows fill, the tyre throws the water over the
+        // stones regardless of how tightly the gravel was packed.
+        const force = skim ? body * rush : .18 * film * (1 - puddle) + .45 * puddle * rush
         const burst = p.crash && skim ? 32 : 0
         for (let j = count(slot.filmDrop + i, force * 221) + burst; j > 0; j--) {
           // The lightest drops break away at the crest of the sheet.
@@ -620,7 +608,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   }
 
   function dispose() {
-    for (const effect of [jet, blades, devils, flock, cloud, mud, spray, breath, rain, lines, field]) effect?.dispose()
+    for (const effect of [jet, blades, devils, flock, cloud, mud, spray, breath, lines, field]) effect?.dispose()
   }
   return { update, reset, dispose, /** For captures. */ devil: devils.devil }
 }

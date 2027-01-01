@@ -119,6 +119,17 @@ export const waterDensity = 1000
 const pressure = { Tundra: 6, Standard: 24, Skis: 1 } satisfies Record<Fitted, number>
 export const planingSpeed = (w: Fitted) => (9 * Math.sqrt(pressure[w])) / 1.94384 // m/s
 
+// Rainwater over a firm bed, not an immersed wheel. The suspension
+// still carries the total reaction. Let the wedge of water take part
+// of that load off the tread, and charge for the spray it throws aside.
+export function puddleForce(mm: number, speed: number, width: number, load: number, tyre: Fitted) {
+  const sheet = smooth(.5, 6, mm)
+  const supported = .72 * sheet * smooth(.58, 1.35, speed / planingSpeed(tyre))
+  const frontal = width * mm * .001
+  const spray = .5 * waterDensity * speed * speed * frontal * (.86 - .54 * supported)
+  return { grip: 1 - supported, drag: Math.min(.14 * load, spray) }
+}
+
 // The force of water on one immersed shape, world axes with up y: lift along up, drag against the
 // motion along the surface, buoyancy and the slam of falling onto it. `depth` how far the shape's
 // lowest point is under the surface, `round` its radius of curvature fore and aft (m), `width`

@@ -869,6 +869,7 @@ export class Plane {
         wheel.surface = surface
         wheel.water = waterDepth
         wheel.snow = waterDepth > 0 ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
+        if (this.celsius <= 0 || wheel.snow > .02 || this.boarded[i] || this.skis) surface.puddle = undefined
         wheel.waterLevel = top
         const depth = s.radius - (this.y + at[1] - top)
         if (top > bed && depth > 0) {
@@ -1003,14 +1004,17 @@ export class Plane {
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
       contact.brake = ski ? 0 : brakes[wheel]
-      const adhesion = ski ? ski.edge * load : 0.6 * surface.brake * hold * load
+      const pool = surface.puddle
+        ? Damage.puddleForce(surface.puddle, contact.speed, craft.gear.contacts[wheel].width, load, this.fitted) : undefined
+      const tread = hold * (pool?.grip ?? 1)
+      const adhesion = ski ? ski.edge * load : 0.6 * surface.brake * tread * load
       // A chock stops the wheel turning altogether; only the ground's grip under it is left to give.
       const chocked = Mooring.chocked(this.moorings.chocks[wheel], this.x + cg[0] + at[0], this.z + cg[2] + at[2])
       const braking = chocked ? adhesion : contact.brake * Math.min(adhesion, this.gear.brake)
       const castor = s.swivel ? smooth(0.6, 0.8, swing) : 0
       const frozen = ski ? ski.hold * load : 0
       // A wheel sunk in has a wall beside it to push over as well.
-      const side = (ski ? ski.edge * load : surface.grip * hold * s.grip * load + mire) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor)
+      const side = (ski ? ski.edge * load : surface.grip * tread * s.grip * load + mire) * Gear.sideGrip(s, slip) * (1 - 0.8 * castor)
       // On muskeg, preserve the difference in flotation between tyre sizes.
       // Snow, or a board, carries the tyre clear of what it covers.
       const covered = this.boarded[wheel] ? 1 : smooth(0.02, 0.12, contact.snow)
@@ -1018,7 +1022,7 @@ export class Plane {
       const resistance = ski ? ski.drag : this.gear.roll * (surface.roll + (1 - surface.roll) * covered) + sinking
       // What the turf already takes from a narrow tyre counts towards the most a bog can hold.
       const plough = ski ? mire : clamp(mire, 0, Math.max(0, Soft.bogged(this.gear) - sinking) * load)
-      const drag = resistance * load * Damage.rolling(this.damage, wheel, !ski) + plough + frozen
+      const drag = resistance * load * Damage.rolling(this.damage, wheel, !ski) + plough + frozen + (pool?.drag ?? 0)
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
       // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.

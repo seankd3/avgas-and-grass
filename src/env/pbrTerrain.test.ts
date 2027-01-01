@@ -411,7 +411,7 @@ function groundFilm({ rain = 0, soaked = 0, wet = 0, wear = 0, damp = 0, gravel 
     let surfaceRoughness = initRoughness, bump = 1;
     const land = { w: ice }, iceCover = ice, icy = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
     const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
-    const wxDust = 0, wxSoaked = soaked, slick = 0, standing = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
+    const wxDust = 0, wxSoaked = soaked, slick = 0, standing = 0, rainBed = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
     ${aggregate}
     ${film.replace(/#.*$/gm, '').replaceAll('float ', 'let ')}
     ${flatten}

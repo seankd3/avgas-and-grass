@@ -292,6 +292,7 @@ export function skyDome(
     wxHaze: { value: new T.Vector4(0, atmosphere.conditions.mist, 0, 0) },
     wxDrift: { value: new T.Vector2() },
     wxSnow: { value: 0 },
+    wxTemp: { value: atmosphere.conditions.temp },
     wxLying: { value: atmosphere.lying },
     wxFlat: { value: new T.Vector2() },
     wxMud: { value: new T.Vector2() },
@@ -309,6 +310,7 @@ export function skyDome(
     wxInvRes: { value: new T.Vector2(1, 1) },
   }
   const surfaceUniforms = {
+    wxTemp: uniforms.wxTemp,
     skyView: uniforms.skyView,
     solar: uniforms.solar,
     gain: uniforms.gain,
@@ -451,6 +453,7 @@ export function skyDome(
     uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
     uniforms.wxSnow.value = c.snow
+    uniforms.wxTemp.value = c.temp
     // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat,
     // and rings the sun once it has closed up.
     const dust = smooth(-9, -17, c.temp - 0.0065 * Math.max(0, camera.position.y)) * (1 - smooth(0.35, 0.8, c.cover)) * smooth(9, 3, Math.hypot(c.wx, c.wz))

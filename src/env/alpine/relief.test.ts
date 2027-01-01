@@ -1,8 +1,9 @@
 import type { BufferAttribute } from 'three'
 import { expect, it } from 'vitest'
+import { glsl } from '../../../tests/glsl'
 import { patch, row } from '../patch'
 import { connectCrests } from './crest'
-import { ridgeMap, rootSize } from './horizon'
+import { ridgeMap, ridgeProfile, rootSize } from './horizon'
 import { dressing, needsTransition, transition, type Dress } from './morph'
 
 it('stores shared root heights once across negative coordinates and ignores skirts', () => {
@@ -21,6 +22,22 @@ it('stores shared root heights once across negative coordinates and ignores skir
   record(west)
   expect(map.version).toBe(version)
   map.dispose()
+})
+
+it('hides reflected sky behind the steepest visible ridge in the viewing direction', () => {
+  const { ridgeRise } = glsl(ridgeProfile, {
+    ridges: 0,
+    textureLod(_: number, uv: number[]) {
+      const x = (uv[0] - .5) * 512 * 256
+      const h = x === 512 ? 160 : x === 1280 ? 256 : 32
+      return [h / 4080]
+    },
+  })
+  // From the water the lower, closer hill masks the summit. Climb
+  // above it and the more distant mountain sets the horizon.
+  expect(ridgeRise([.5, .5], [1, 0], 32)).toBeCloseTo(128 / 512, 6)
+  expect(ridgeRise([.5, .5], [1, 0], 160)).toBeCloseTo(96 / 1280, 6)
+  expect(ridgeRise([.5, .5], [-1, 0], 32)).toBe(0)
 })
 
 it('follows the parent diagonal, keeps the skirt attached and restores the fine grid exactly', () => {

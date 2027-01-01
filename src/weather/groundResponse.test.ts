@@ -326,7 +326,7 @@ it('makes puddles that grow and join, bogs in low ground, water in ruts and ice 
         vec4 wxLying = vec4(0.), wxLain = vec4(0.), wxHaze = vec4(0.);
         vec4 track = vec4(0.), diffuseColor = vec4(.2);
         vec3 trackShape = vec3(0.), axis = vec3(0.,1.,0.), ground = vec3(0.,50.,0.), lying = vec3(0.);
-        float slope = 1., standing = 0., slick = 0., ice = 0.;
+        float slope = 1., standing = 0., slick = 0., ice = 0., rainBed = 0.;
         float dist = 10., look = 1.;
         nearMark = 0.;
         ${cases.map((c, i) => `if(kase==${i}u){ nearMark=${f(c.halo)}; wxLying.y=${f(c.soak)}; wxLain.w=${f(c.frozen)}; lying.z=${f(c.hollow)}; trackShape.z=${f(-(c.sunk ?? 0))}; wxHaze.z=${f(c.rain)}; slope=${f(c.steep ?? 1)}; ${c.from ? `dist=800.; look=${f(c.from)};` : ''} }`).join('\n')}

@@ -5,7 +5,7 @@ import { sunlight } from './weather'
 import { shadeSpan } from './shade'
 import { understory } from './understory'
 import { jointMap } from './alpine/joints'
-import { ridgeLighting, ridgeMap } from './alpine/horizon'
+import { ridgeLighting, ridgeMap, ridgeProfile } from './alpine/horizon'
 import { slabs } from './alpine/material'
 import { bedrockMap, strata } from './alpine/strata'
 import { groundRelief } from './tundra'
@@ -26,6 +26,7 @@ import { succession } from './flora/succession'
 import type { pourer } from '../render/pour'
 import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { layingLib } from '../sim/lie'
+import { stripWaterLib } from '../sim/stripWater'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
 import { farWaterLib } from './water/farWater'
@@ -97,10 +98,10 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying float bluejoint; varying vec3 lying; varying vec4 species; varying vec4 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
+      'varying float bluejoint; varying vec3 lying; varying vec4 species; varying vec4 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen, mirrorRise;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
-      varyings + closeLib + closeLift + trenchLib +
+      varyings + ridgeProfile + closeLib + closeLift + trenchLib +
       standCover + canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -167,10 +168,12 @@ export function terrain(
       uniform highp sampler2DArray bed;
       uniform vec3 sunDir;
       uniform float snowlineShiftM, riverStageM, frozenWater;
+      uniform float wxTemp;
       ${devAov ? 'uniform float uAov;' : ''}
       ${pbrTerrainLib}
       ${slabs}
       ${strata}
+      ${stripWaterLib}
       // Where wheels have run along a field. Every landing takes its own line, so four paths
       // wander over each other, part and fade. Most of the wear is where airplanes touch down.
       // x: metres from the nearest path, y: the side of it, z: how worn it is.
@@ -948,9 +951,22 @@ export function terrain(
           `
         axis = normalize(vec3(axis.x-closeAt.x*axis.y,axis.y,axis.z-closeAt.y*axis.y));
         ${trackGround}
-        float standing = 0., slick = 0., ice = 0.;
+        float standing = 0., slick = 0., ice = 0., rainBed = 0.;
         #ifdef WX_CLOUD_LIGHT
+          float rim = max(edge.x,edge.y);
+          if(drainedStrip(kind) && !submerged && wxFrozen==0.) rainBed = 1.-smoothstep(-.25,.5,rim);
           ${groundMud}
+          // Rain on graded ground follows the same hollows the tyres cross.
+          // In the distance fade the reflection before those hollows alias.
+          if(rainBed>0. && dist<480. && wxTemp>.0065*ground.y){
+            float mm = stripWater(p,strip.xy,rim,kind,max(wxHaze.z,wxLying.y));
+            float footprint = max(length(pDx),length(pDy));
+            float sheet = smoothstep(0.,.85+min(5.,3.*footprint),mm)*(1.-smoothstep(240.,480.,dist));
+            sheet *= (1.-max(snow,iceCover))*(1.-wxDust)*(1.-pool);
+            standing = max(standing,sheet);
+            diffuseColor.rgb *= 1.-.45*sheet;
+            axis = normalize(mix(axis,vec3(0.,1.,0.),.98*sheet));
+          }
         #endif
         float groundShare = (1.-crownWeight)*(1.-pool);
         // Water in the soil darkens it long after the surface has drained.
@@ -983,7 +999,7 @@ export function terrain(
                              +.14*worldCurv+.20*rutDepth+.16*(.5-grain.b);
             float filled = smoothstep(.17,.24,depression+.10*moisture);
             float basin = smoothstep(.96,.997,slope)*(1.-smoothstep(.49,.59,grit.b));
-            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare;
+            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare*(1.-rainBed);
           }
           float bankSlope = wet*(1.-smoothstep(.94,.985,slope));
           float dampBase = mix(max(surfaceRoughness,dryFloor),max(.54,filmRoughness),bankSlope);

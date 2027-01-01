@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { stripKinds } from '../sim/stripWater'
 import { ecology, hardwoods, lastSoil, lastTree } from './ecology'
 import { cliffFace, cliffTile, nearCliff } from './alpine/cliff'
 import { altitude, approach, apron, bank, ice, smooth, stripsBy, type Strip } from '../land'
@@ -47,13 +48,12 @@ export function dress(u: number, v: number, y: number, nx: number, ny: number, n
   }
   biome[at + 3] = ice(u, v)
 }
-const kinds = { gravel: 1, grass: 2, sand: 3, ice: 4, rock: 5 }
 /** Where a point lies on an airfield, for the ground's material. */
 export function pave(u: number, v: number, s: Strip, field: Float32Array, at: number) {
   field[at] = (u - s.x) * s.cos + (v - s.z) * s.sin
   field[at + 1] = (v - s.z) * s.cos - (u - s.x) * s.sin
   field[at + 2] = s.width / 2
-  field[at + 3] = s.length / 2 + 1000 * kinds[s.surface]
+  field[at + 3] = s.length / 2 + 1000 * stripKinds[s.surface]
 }
 
 // The eight points about one, going round: this one across, and the one two on along.

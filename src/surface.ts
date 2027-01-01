@@ -1,5 +1,6 @@
 import { altitude, apron, bank, clamp, ice, noise, runway, smooth, type Strip } from './land'
 import { wayGap } from './worldsim'
+import { stripWater } from './sim/stripWater'
 
 export type SurfaceKind = Strip['surface'] | 'tundra'
 
@@ -66,16 +67,18 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
   const damp = smooth(35, 0, bank(x, z)) * smooth(12, 2, height)
   const moisture = submerged ? 1 : clamp(wetness + (1 - wetness) * damp * 0.6)
   let compaction = Math.max(0.9 * smooth(0, -3, ramp), strip || submerged ? 0 : 0.8 * smooth(0.2, -0.8, worn))
-  let edge = 0
+  let edge = 0, puddle = 0
   if (strip) {
     // Match the two worn ruts and broader centre wear in env/terrain.
     const dx = x - strip.x, dz = z - strip.z
-    const across = Math.abs(dx * strip.cos + dz * strip.sin)
-    const along = Math.abs(dz * strip.cos - dx * strip.sin)
+    const u = dx * strip.cos + dz * strip.sin, v = dz * strip.cos - dx * strip.sin
+    const across = Math.abs(u), along = Math.abs(v)
     const track = 1 - smooth(0.15, 0.65, Math.abs(across - 1.07))
     const shoulder = smooth(strip.width / 2 - 4, strip.width / 2, across)
     compaction = Math.max(compaction, (1 - shoulder) * (0.92 + 0.08 * track - 0.15 * smooth(2, 5, across)))
     const stripDist = Math.max(across - strip.width / 2, along - strip.length / 2)
+    // The pilot's stakes leave the natural drainage alone.
+    if (!strip.staked && !frozen && !submerged) puddle = stripWater(x, z, u, v, stripDist, strip.surface, wetness)
     edge = smooth(-2, 0, ramp < 0 ? Math.min(stripDist, ramp) : stripDist)
   } else if (ramp < 0) {
     edge = smooth(-2, 0, ramp)
@@ -112,6 +115,8 @@ export function sampleSurface(x: number, z: number, wetness = 0, height = altitu
   }
   return {
     kind, moisture, compaction, roughness,
+    // A dry wheel keeps the same recorded state as on earlier flights.
+    puddle: puddle || undefined,
     softness: kind === 'tundra' ? 1 : kind === 'sand' ? 0.25 * loose * (1 - moisture) : 0,
     roll: base.roll * (1 + loose * 0.56) * (kind === 'sand' ? 1 - 0.25 * moisture : 1),
     brake: base.brake * traction,

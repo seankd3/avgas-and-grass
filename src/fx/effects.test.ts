@@ -12,7 +12,7 @@ import { createEffects } from '.'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
 import { probe, waterProbe } from './stream'
 import { hullWake, wakeAngle } from '../env/water/wake'
-import { puddles, trails } from './trails'
+import { trails } from './trails'
 
 const winter = seasonModifiers('winter')
 // Open salt water, a lake that freezes in winter and a running river.
@@ -534,32 +534,35 @@ it('emits startup smoke once, suppresses wet gravel dust, and releases all owned
   expect(scene.children).toEqual([root])
 })
 
-it('shares rainwater locations with the splash test and removes dry puddles', () => {
-  const scene = new T.Scene(),
-    field = new T.Texture(),
-    rain = puddles(scene, field)
-  rain.update(strips[0], 1)
-  const geometry = (scene.children[0] as T.Mesh).geometry
-  const start = new T.Vector3().fromBufferAttribute(geometry.getAttribute('birth'), 0)
-  const axis = new T.Vector3().fromBufferAttribute(geometry.getAttribute('motion'), 0)
-  start.addScaledVector(axis, 0.5)
-  expect(rain.touches(start)).toBe(true)
-  rain.update(strips[0], 0)
-  expect(rain.touches(start)).toBe(false)
-  rain.dispose()
-})
-
-it('keeps standing water visible across takeoff without splashing in the air', () => {
-  const { p, weather, effects, tick, instances } = rig()
+it('throws more spray from a full depression and none from an airborne or frozen wheel', () => {
+  const { p, weather, effects, tick, spray } = rig()
   weather.wetness = 1
-  tick()
-  const [pools] = instances()
-  expect(pools.instanceCount).toBeGreaterThan(0)
+  const wheel = p.wheelContacts[0]
+  wheel.load = 3200
+  wheel.speed = 21
+  // Traverse the left wheel line on the home strip. The broad wet
+  // film still throws a little spray on the high spots.
+  const patches = Array.from({ length: 400 }, (_, j) => sampleSurface(-1.07, -j, 1))
+  const deep = patches.find(s => (s.puddle ?? 0) > 6)!
+  const firm = patches.find(s => s.puddle === undefined)!
+  expect(deep).toBeDefined()
+  expect(firm).toBeDefined()
+  function drops(patch: typeof deep) {
+    effects.reset()
+    wheel.surface = patch
+    tick(0, .2)
+    return live(spray(), drop).length
+  }
+  const film = drops(firm)
+  expect(film).toBeGreaterThan(0)
+  expect(drops(deep)).toBeGreaterThan(film * 2)
   p.ground = false
   p.y += 5
-  p.speed = 21
-  tick()
-  expect(instances()).toEqual([pools])
+  expect(drops(deep)).toBe(0)
+  p.y -= 5
+  p.ground = true
+  weather.set({ temp: -8 }, 0)
+  expect(drops(deep)).toBe(0)
   effects.dispose()
 })
 
@@ -683,7 +686,7 @@ it('shares one bounded particle pool between rolling dust, bar spray and cold ex
     (o): o is T.Mesh<T.InstancedBufferGeometry> => o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry,
   )
   // Snow the propeller lifts and clods of mud have pools of their own.
-  expect(pools).toHaveLength(7)
+  expect(pools).toHaveLength(6)
   const geometry = pools.find(o => o.geometry.getAttribute('shape').count === 1024)!.geometry
   const shape = geometry.getAttribute('shape') as T.InterleavedBufferAttribute
   const kinds = () => new Set(Array.from({ length: geometry.instanceCount }, (_, i) => shape.getZ(i)))

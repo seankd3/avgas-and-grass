@@ -261,7 +261,7 @@ async function openReadyPage(browser, url, width, height) {
   })
   console.error(`renderer: ${gpu}`)
   if (/swiftshader|llvmpipe/i.test(gpu)) throw new Error('Chrome fell back to software rendering. Set ANGLE to gl, gl-egl or vulkan.')
-  await page.evaluate(() => window.__gg.launch(0, false, 'running'))
+  await page.evaluate(() => window.__gg.launch())
   await page.evaluate(() => window.__gg.stage.waitFrames(30))
   return { page, errors }
 }
@@ -286,7 +286,7 @@ export async function stageView(page, view, warmupFrames, aov, scale = 1) {
         }
       }
       if (!view.at) {
-        gg.launch(0, false, 'running')
+        gg.launch()
       }
       const spawn = {
         x: gg.plane.x,

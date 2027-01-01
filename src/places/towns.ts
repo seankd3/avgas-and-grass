@@ -32,7 +32,7 @@ function moorings({ lots, site }: Street): Afloat[] {
 }
 
 /** The towns of the simulated land. Their walls stand from the start; the meshes come as someone nears. */
-export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: { x: number; z: number }) {
+export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, windAt: (at: T.Vector3) => { x: number; z: number }) {
   const list = settled.flatMap(t => t.streets)
   for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
   const worker = typeof Worker === 'undefined' || !list.length ? undefined
@@ -66,7 +66,7 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
       root.add(group)
       return { x, z, radius, group }
     })
-    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke, look.afterDark)
+    if (built.smoke.length) site.smoke = smokePlumes(ground, built.smoke, look.afterDark, look.field)
     root.updateMatrixWorld(true)
     root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false })
     site.root = root
@@ -80,7 +80,6 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     site.root?.traverse(o => {
       if (o instanceof T.Points) {
         o.geometry.dispose()
-        o.material.map?.dispose()
         o.material.dispose()
       } else if (o instanceof T.Mesh) o.geometry.dispose()
     })
@@ -94,8 +93,8 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     look.material.addEventListener('dispose', () => worker.terminate())
   }
 
-  return Object.assign((eye: T.Vector3) => {
-    const t = performance.now() * 0.001
+  const chimney = new T.Vector3()
+  return Object.assign((eye: T.Vector3, t: number) => {
     let nearest: Site | undefined, best = seen
     for (const site of streets) {
       const { center, radius } = site.street, away = Math.hypot(eye.x - center.x, eye.z - center.z) - radius
@@ -112,7 +111,12 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
       const y = eye.y - site.root!.position.y
       // Held a little past its limit, so nothing flickers for someone who walks the line.
       for (const d of site.details) d.group.visible = Math.hypot(eye.x - d.x, y, eye.z - d.z) - d.radius < (d.group.visible ? 1.08 : 1) * joinery
-      site.smoke?.(t, wind.x, wind.z)
+      if (site.smoke) {
+        chimney.copy(site.root!.position)
+        chimney.y += 7
+        const wind = windAt(chimney)
+        site.smoke(t, wind.x, wind.z)
+      }
     }
     if (!worker) return
     if (!reading && nearest) reading = { site: nearest, patch: patchOf(nearest.street), row: 0 }

@@ -24,7 +24,7 @@ export async function waitForScene(page, { warmup = 0, legacyMs, legacyFrames = 
   if (error) throw new Error(error)
 }
 
-// A moving practice approach can outrun the queues or land during warmup.
+// A moving aircraft can outrun the queues or land during warmup.
 // Install the spawn hold BEFORE clicking so no physics frame advances first.
 export async function prepareScenario(page, selector, legacyMs) {
   const held = await page.evaluate(() => {

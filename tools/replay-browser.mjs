@@ -8,7 +8,7 @@ const file = process.argv[2]
 if (!file) throw Error('Usage: node tools/replay-browser.mjs path/to/tape.json')
 const tape = JSON.parse(await readFile(file, 'utf8'))
 if (!Array.isArray(tape.steps) || !tape.steps.length || !tape.start)
-  throw Error('Expected a nonempty __gg.tape recording. A practice export contains sampled telemetry.')
+  throw Error('Expected a nonempty __gg.tape recording.')
 
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, open: false },

@@ -29,7 +29,9 @@ At each 120 Hz step, the weather provides wind at the airplane reference point. 
 
 The local air changes each strip’s angle of attack and lift before forces are summed. Near peak lift the fabric drums on that side. The controller uses the stronger side’s area-weighted signal. The stall horn still follows the worst strip. Drumming starts 0.04 rad before the section peak and reaches full strength 0.08 rad beyond it, with reduced response at low dynamic pressure. The cue levels are design choices. They add no forces or programmed wing drop.
 
-Ridge flow uses surveyed terrain. Wing ground effect uses the survey above 12 m of clearance, blends in local relief from 12 to 4 m, and uses full local detail below 4 m. This keeps late terrain tiles from changing the airborne approach. Surface contacts still require the same detailed ground for a matched test.
+Ridge flow samples surveyed ground 220 m upwind. A rise of 12 to 100 m progressively reduces mean wind by up to 48% at the surface. The shelter fades out by 1.5 times the rise above local ground. The same estimate feeds station reports and the local air at the wings, windsocks and chimneys. The sock lags gusts and chimney smoke follows the last 15 seconds of wind. The shelter and fabric response are approximations for gameplay.
+
+Wing ground effect uses the survey above 12 m of clearance, blends in local relief from 12 to 4 m, and uses full local detail below 4 m. This keeps late terrain tiles from changing the airborne approach. Surface contacts still require the same detailed ground for a matched test.
 
 The samples are stored with the flight inputs for exact replay within a matching JavaScript runtime and terrain state. This is a sparse approximation of a prescribed wind field. It can miss an eddy between stations. It does not solve the air around the aircraft or leave a wake behind it. The tests in `tests/airflow.test.ts` check direction, symmetry, separation, recovery and a rain encounter. They do not establish the real Cub’s gust response.
 
@@ -78,4 +80,4 @@ The spin is an incipient spin. With pro-spin controls held, it turns into a spir
 
 In the development build, call `await __gg.tape.start()`, fly, then save the JSON from `__gg.tape.stop()`. Use a tape recorded by a trusted local build. Run `CHROME=/path/to/chrome node tools/replay-browser.mjs path/to/tape.json` with the same browser version. It reports the first mismatch or confirms every physics step. The command starts a temporary loopback server and closes it afterward.
 
-The Node test with `GG_TAPE` compares every digit, too. Different JavaScript engines can return different last bits for the same `Math.atan2` or `Math.exp` arguments. Use the recording engine to investigate before attributing a mismatch to the airplane. A practice export contains 10 Hz samples for analysis. It cannot reconstruct all 120 physics steps each second.
+The Node test with `GG_TAPE` compares every digit, too. Different JavaScript engines can return different last bits for the same `Math.atan2` or `Math.exp` arguments. Use the recording engine to investigate before attributing a mismatch to the airplane.

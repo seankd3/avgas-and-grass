@@ -10,7 +10,8 @@ import { lighting, patina } from './light'
 import { finish as f, siding } from './materials'
 import { homestead, lodge, mine, supplies, village } from './settlements'
 import { pickup, wreck } from './vehicles'
-import { black, cream, iron, red, sides, timber, Yard } from './yard'
+import { windsock, SmokeDrift } from './wind'
+import { black, cream, dress, iron, red, sides, timber, Yard } from './yard'
 
 function skiff(shell: Yard, near: Yard, x: number, z: number) {
   shell.box(iron, x, 0.166, z, 1.52, 0.213, 5.46, f.rust)
@@ -181,9 +182,9 @@ export function markers(shell: Yard) {
   return { x, z }
 }
 
-const perStack = 24
-/** Wood smoke. The graphics card moves it, so a whole town's chimneys cost no work each frame. */
-export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>) {
+const perStack = 48
+/** Wood smoke. The GPU moves all puffs with one wind history per batch. */
+export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUniform<number>, field: T.Texture) {
   const puffs = new T.BufferAttribute(new Float32Array(stacks.length * perStack * 3), 3)
   const order = new T.BufferAttribute(new Float32Array(puffs.count), 1)
   for (let i = 0; i < puffs.count; i++) {
@@ -193,63 +194,65 @@ export function smokePlumes(parent: T.Group, stacks: Flue[], afterDark: T.IUnifo
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', puffs)
   geo.setAttribute('order', order)
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 64
-  const c = canvas.getContext('2d')!,
-    g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
-  g.addColorStop(0, '#ebe7e2bf')
-  g.addColorStop(0.48, '#d1d2ce71')
-  g.addColorStop(1, '#cdcace00')
-  c.fillStyle = g
-  c.fillRect(0, 0, 64, 64)
   const smoke = new T.Points(
     geo,
     new T.PointsMaterial({
-      map: new T.CanvasTexture(canvas),
+      color: 0xe3e1dd,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.19,
       depthWrite: false,
       size: 1,
     }),
   )
-  const drift = { value: new T.Vector3() }
+  const drift = new SmokeDrift()
+  const clock = { value: 0 }
   smoke.material.onBeforeCompile = (shader) => {
     shader.uniforms.afterDark = afterDark
-    shader.uniforms.drift = drift
+    shader.uniforms.drift = { value: drift.path }
+    shader.uniforms.smokeTime = clock
+    shader.uniforms.billows = { value: field }
     shader.vertexShader =
-      'attribute float order; uniform vec3 drift; varying float density, warmth; float age;\n' +
+      'attribute float order; uniform vec2 drift[16]; uniform float smokeTime; varying float density, warmth, swirl; float age;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
       // A coherent curl travels up the stack. Start vertically, then
       // carry the thinning smoke downwind without a fixed compass bias.
-      age = fract(order/${perStack}.+drift.z*.069+position.x*.013);
-      float phase = drift.z*1.24-age*9.+position.x+position.z;
-      float carried = age*age*(11.-3.6*age);
-      transformed += vec3(drift.x*carried+age*(1.1*sin(phase)+.35*cos(order)),
+      age = fract(order/${perStack}.+smokeTime*.069+position.x*.013);
+      float phase = smokeTime*1.24-age*9.+position.x+position.z;
+      float seconds = age / .069;
+      int past = int(seconds);
+      vec2 carried = mix(drift[past], drift[past+1], fract(seconds)) * age * (.759 - .2484*age);
+      transformed += vec3(carried.x+age*(1.1*sin(phase)+.35*cos(order)),
         .15+19.*age-7.*age*age+.4*age*cos(phase),
-        drift.y*carried+age*(.95*cos(phase)+.4*sin(order)));`,
+        carried.y+age*(.95*cos(phase)+.4*sin(order)));`,
       ).replace(
         'gl_PointSize = size;',
         `
-      gl_PointSize = size*(.52+10.5*age);
+      // Project the plume width in metres, including binocular zoom.
+      gl_PointSize = size * projectionMatrix[1][1] * (1.06 + 6.4*age);
+      swirl = position.z*.17 + order*.13 + age*.35;
       warmth = 1.-smoothstep(.015,.19,age);
       density = (1.-smoothstep(.12,1.,age))*smoothstep(0.,.02,age);`,
       )
     shader.fragmentShader =
-      'varying float density, warmth; uniform float afterDark;\n' +
+      'varying float density, warmth, swirl; uniform float afterDark; uniform sampler2D billows;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          diffuseColor.rgb*=mix(vec3(1.),vec3(.13,.16,.21)+vec3(.49,.21,.05)*warmth,afterDark);
-         diffuseColor.a*=density;`,
+         vec2 p = gl_PointCoord - .5;
+         float grain = texture2D(billows, .65*p + vec2(swirl, -swirl*.7)).r - .5;
+         float edge = length(p) + grain * .18;
+         diffuseColor.a *= density * (1.-smoothstep(.04,.43,edge)) * (.79 - .63*grain);`,
       )
   }
   smoke.frustumCulled = false
   parent.add(smoke)
   return (t: number, dx: number, dz: number) => {
     // Small enough to keep its fractions when the page has been open for days.
-    drift.value.set(dx, dz, t % 86400)
+    drift.update(t, dx, dz)
+    clock.value = t % 86400
   }
 }
 
@@ -274,24 +277,9 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (mas
     const sock = group(root, x, 6.92, z)
     const marker = localPoint(s, x, z)
     const mast = new T.Vector3(marker.x, s.y + sock.position.y, marker.z)
-    // Cut both ends open and carry one fold pattern through all five gores.
-    for (let i = 0; i < 5; i++) {
-      const panel = new T.CylinderGeometry(0.358 - i * 0.049, 0.407 - i * 0.049, 0.52, 16, 3, true)
-      const p = panel.attributes.position
-      for (let j = 0; j < p.count; j++) {
-        const t = i + 0.5 + p.getY(j) / 0.52,
-          a = Math.atan2(p.getZ(j), p.getX(j))
-        const scale = 1 + t * (0.009 * Math.cos(4 * a + t) + 0.006 * Math.sin(7 * a - 4 * t))
-        p.setXYZ(j, p.getX(j) * scale, p.getY(j), p.getZ(j) * scale + 0.003 * t * t * Math.sin(2 * t))
-      }
-      panel.computeVertexNormals()
-      panel.rotateZ(-Math.PI / 2)
-      near.shape(i % 2 ? cream : 0xff6822, panel, 0.26 + i * 0.52, 0, 0, f.cloth)
-    }
-    near.shape(iron, new T.TorusGeometry(0.406, 0.015, 6, 24), 0, 0, 0).rotation.y = Math.PI / 2
-    for (const k of sides) near.rod(iron, [0, 0, 0], [0, 0, k * 0.41], 0.012)
-    near.bake(sock, material, trim, false)
-    const smoke = stacks.length ? smokePlumes(details, stacks, updateLights.afterDark) : null
+    const { pieces, fly } = windsock(near)
+    dress(sock, pieces, material, trim, false)
+    const smoke = stacks.length ? smokePlumes(details, stacks, updateLights.afterDark, field) : null
     root.updateMatrixWorld(true)
     root.traverse((o) => {
       if (o !== sock && o.parent !== sock) {
@@ -306,24 +294,18 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (mas
       if (!root.visible) return
       // Boards, tools and trim, of about this size. A lodge's logs are coarser.
       details.visible = worthDrawing(details.visible, s.type === 'lodge' ? 0.55 : 0.36, center.distanceTo(camera))
+      sock.visible = root.position.distanceToSquared(camera) < 1100 ** 2
+      if (!sock.visible && !(details.visible && smoke)) return
       const wind = windAt(mast)
       const dx = wind.x * s.cos + wind.z * s.sin,
         dz = wind.z * s.cos - wind.x * s.sin
-      const speed = Math.hypot(dx, dz)
-      sock.visible = root.position.distanceToSquared(camera) < 1100 ** 2
-      sock.rotation.set(
-        0,
-        -Math.atan2(dz, dx),
-        -0.12 - 1.13 / (1 + speed * 0.52) + 0.028 * Math.sin(t * 3),
-        'YXZ',
-      )
+      if (sock.visible) sock.rotation.y = fly(t, dx, dz)
       if (details.visible) smoke?.(t, dx, dz)
     }
   }
   const sites = [...strips, ...outposts].map(site)
-  function update(camera: T.Vector3) {
+  function update(camera: T.Vector3, t: number) {
     updateLights()
-    const t = performance.now() * 0.001
     for (const update of sites) update(camera, t)
   }
   return Object.assign(update, { material, trim, field, afterDark: updateLights.afterDark })

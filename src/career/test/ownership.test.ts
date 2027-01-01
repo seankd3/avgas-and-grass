@@ -122,29 +122,6 @@ describe('tabs', () => {
   }
   const stored = () => load(store, 1).state
 
-  it('keeps training crashes, hot reloads and rewinds out of the active save and leaves the owner in control', async () => {
-    const owner = open(() => ({ x: 10 })), trainer = open()
-    owner.play()
-    owner.save()
-    const before = store.getItem(saveKey)
-    trainer.practice()
-    trainer.damage.parts.engine = 1
-    trainer.model().state.minutes += 240
-    expect(trainer.save()).toBe(false)
-    expect(trainer.snapshot().state.parked).toEqual({ x: 10 })
-    expect(store.getItem(saveKey)).toBe(before)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(owner.trouble()).toBeUndefined()
-    owner.model().state.minutes += 50
-    expect(owner.save()).toBe(true)
-    trainer.leave()
-    trainer.catchUp()
-    expect(trainer.damage.parts.engine).toBe(0)
-    expect(trainer.time().minutes).toBe(stored().minutes)
-    expect(stored().parked).toEqual({ x: 10 })
-  }, 30000)
-
   it('an idle tab writes nothing, even when its code is swapped', () => {
     const idle = open(), player = open()
     player.play()

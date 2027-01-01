@@ -75,7 +75,6 @@ const keyRows: Record<Place, readonly Row[]> = {
     ['KeyZ', 'Binoculars'],
     ['KeyC', 'Cockpit / chase view'],
     ['KeyM', 'Sound on / off'],
-    ['KeyR', 'Restart'],
     ['KeyH', 'Controls page'],
   ],
   foot: [

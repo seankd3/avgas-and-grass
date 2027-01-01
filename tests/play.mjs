@@ -3,7 +3,7 @@ import { hud, pilotScript } from './browser-pilot.mjs'
 // Run against a local Vite server with a WebGL 2 capable browser.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 const root = process.env.BASE_URL ?? 'http://127.0.0.1:5177/'
 const browser = await chromium.launch({
   executablePath: process.env.CHROME,
@@ -35,8 +35,7 @@ try {
   await waitForAirfield(page)
   await page.evaluate(() => document.fonts.ready)
   const shot = async (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
-  if (process.env.PRACTICE) await testPractice(page, shot)
-  else if (process.env.GAMEPAD) await testController(page, shot)
+  if (process.env.GAMEPAD) await testController(page, shot)
   else await testKeyboard(page, shot)
   assert.deepEqual(errors, [])
 } finally {
@@ -51,6 +50,7 @@ async function waitForAirfield(page) {
 
 async function testKeyboard(page, shot) {
   const key = async (k) => page.keyboard.press(k)
+  assert.equal(await page.locator('#practice').count(), 0)
   await shot('menu')
   const desktop = page.viewportSize()
   for (const [width, height] of [
@@ -107,7 +107,22 @@ async function testKeyboard(page, shot) {
   // Walk around starts cold and dark. Use the running start for takeoff.
   await key('Escape')
   await page.getByText('Main menu', { exact: true }).click()
+  await page.locator('#resume').waitFor()
+  assert.equal(await page.locator('#start:visible, #cold:visible, #walk:visible').count(), 0)
+  // Start an independent flight in the test's private browser.
+  await page.addInitScript(() => { localStorage.removeItem('gg-career') })
+  await page.reload()
+  await waitForAirfield(page)
   await page.click('#start')
+  await key('Escape')
+  const options = page.locator('#options')
+  assert.doesNotMatch(await options.innerText(), /restart|practice|refly|review|analysis/i)
+  await options.getByText('Flight service').click()
+  assert.doesNotMatch(await options.innerText(), /search|beacon/i)
+  await options.getByText('Nearest strips').click()
+  await options.getByText('Back').click()
+  await options.getByText('Back').click()
+  await key('Escape')
   await hud(page, 'instruments', /kt/)
   await key('h')
   await page.getByText('Throttle up / down').waitFor()
@@ -129,10 +144,19 @@ async function testKeyboard(page, shot) {
   await page.locator('#options').getByText('Controls').click()
   await page.getByText('Back', { exact: true }).click()
   await page.getByText('Paused', { exact: true }).waitFor()
+  const flight = () => page.evaluate(() => {
+    const { plane, systems } = window.__gg
+    return [plane.x, plane.y, plane.z, systems.fuel.left, systems.fuel.right]
+  })
+  const before = await flight()
+  await key('r')
+  assert.deepEqual(await flight(), before)
   await page.getByText('Main menu').click()
-  await page.click('#practice')
-  await shot('approach')
-  await key('c')
+  await page.click('#resume')
+  await page.getByText('Paused', { exact: true }).waitFor()
+  assert.deepEqual(await flight(), before)
+  await key('Escape')
+  await key('r')
   await page.evaluate(() => window.autopilot.start({ device: 'keys', runwayHalf: 205 }))
   await shot('chase')
   const metrics = await page.evaluate(async () => {
@@ -162,17 +186,6 @@ async function testKeyboard(page, shot) {
   await hud(page, 'route', /Otter Bar → Spruce Creek/, 180000)
   await page.evaluate(() => window.autopilot.stop())
   await shot('arrived')
-  await page.keyboard.down('w')
-  await page.waitForFunction(() => document.querySelector('#instruments div').textContent.match(/[1-9]/))
-  await page.keyboard.up('w')
-  await key('r')
-  // Restart stays within practice, even after turning the route around.
-  await page.waitForFunction(() => window.__gg.state().practice && !window.__gg.plane.ground)
-  await key('Escape')
-  await page.getByText('Practice log', { exact: true }).click()
-  assert.match(await page.locator('#detail').textContent(), /Otter Bar.*threshold/)
-  await key('Escape')
-  await page.getByText('Main menu', { exact: true }).click()
   // Fly the whole route on a repeatable timeline: every frame advances the game by 100 ms while
   // keeping every render and collision lookup, independent of host scheduling and GPU load.
   await page.reload()
@@ -183,76 +196,5 @@ async function testKeyboard(page, shot) {
   await hud(page, 'route', /Otter Bar → Spruce Creek/, 360000)
   await page.evaluate(() => window.autopilot.stop())
   await shot('full-route')
-  console.log('Full flight passed in', await page.evaluate(() => localStorage.getItem('gg-time-0-false')), 's')
-  console.log('Walk, both tire swaps, takeoff, practice, landing, return and reset passed.')
-}
-
-// Use the development inspection handle only to observe state and force a
-// repeatable accident. Navigate the interface with the same buttons as a pilot.
-async function testPractice(page, shot) {
-  const choose = name => page.locator('#options').getByText(name, { exact: true }).click()
-  const detail = () => page.locator('#detail').textContent()
-  const fuel = () => page.evaluate(() => window.__gg.systems.fuel.left)
-  const airborne = () => page.waitForFunction(() => !window.__gg.plane.crash && window.__gg.plane.time > 0.1)
-  await page.click('#settings')
-  await choose('Flight hardware')
-  await shot('hardware')
-  await choose('Back')
-  await choose('Back')
-  const original = await fuel()
-  await page.click('#practice')
-  await airborne()
-  await page.keyboard.press('Escape')
-  await choose('Flight review')
-  assert.match(await detail(), /Otter Bar/)
-  await shot('flight-review')
-  await choose('Back')
-  await choose('Flight service')
-  await choose('Weather report')
-  assert.match(await detail(), /Otter Bar/)
-  await choose('Back')
-  await choose('Nearest strips')
-  await shot('nearest')
-  await page.locator('#options button').nth(1).click()
-  assert.match(await detail(), /Spruce Creek/)
-  await choose('Back')
-  await choose('Set up a final')
-  await choose('Next strip')
-  await choose('Change weather')
-  await choose('Cut ignition')
-  await shot('final')
-  await choose('Begin approach')
-  await airborne()
-  assert.equal(await page.evaluate(() => window.__gg.cockpitControls.state.mags), 'OFF')
-  await page.evaluate(() => {
-    window.__gg.plane.crash = 'Practice test'
-    window.__gg.systems.fuel.left = 2
-  })
-  await page.getByRole('heading', { name: 'Practice test' }).waitFor()
-  await choose('Practice log')
-  assert.match(await detail(), /Tamarack.*Practice test/)
-  await choose('Back')
-  await choose('Refly approach')
-  await choose('From the start')
-  await airborne()
-  assert.ok(await fuel() > 2)
-  await page.keyboard.press('Escape')
-  const download = page.waitForEvent('download')
-  await choose('Export flight data')
-  const data = JSON.parse(await readFile(await (await download).path(), 'utf8'))
-  assert.equal(data.field.name, 'Tamarack')
-  assert.equal(data.switches.mags, 'OFF')
-  assert.ok(data.samples.length)
-  await choose('Main menu')
-  assert.equal(await fuel(), original)
-  await page.click('#start')
-  await page.keyboard.press('Escape')
-  await choose('Flight service')
-  await choose('Beacon search')
-  await choose('Forest')
-  assert.match(await detail(), /Search square/)
-  await shot('beacon')
-  await choose('End exercise')
-  await choose('Back')
-  await choose('Main menu')
+  console.log('Walk, tire swaps, takeoff, resume and landing passed.')
 }

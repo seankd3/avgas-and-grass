@@ -324,6 +324,7 @@ try {
   if (await page.evaluate(() => !!window.__gg.wildlife.target.sight)) out.lock = await lockOn()
 
   // 9. In the cockpit: binoculars up and down, stick still.
+  await page.addInitScript(() => { localStorage.removeItem('gg-career') })
   await page.goto(root, { timeout: 180000 })
   await page.waitForSelector('#loading', { state: 'hidden', timeout: 180000 })
   await page.click('#start')

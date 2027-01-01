@@ -1,3 +1,4 @@
+import { surveyAltitude } from '../land'
 import { expect, it } from 'vitest'
 import { createSystems } from '../systems'
 import { Atmosphere, presets, windShear } from './atmosphere'
@@ -112,4 +113,25 @@ it('respects manual and stage weather, preserves manual presets across stage unl
   air.advance(0.25, p)
   expect(air.conditions.range).toBeCloseTo(target.conditions.range)
   expect(air.altimeter).toBeCloseTo(target.altimeterInHg)
+})
+
+it('shelters low approaches behind a ridge and reports the same mean surface wind', () => {
+  const air = new Atmosphere()
+  const conditions = { ...presets.clear, wx: 8 }
+  air.set(conditions, 0)
+  const z = -1200
+  let tested = 0
+  for (let x = -3300; x < 3300; x += 40) {
+    const y = surveyAltitude(x, z)
+    const rise = surveyAltitude(x - 220, z) - y
+    if (y <= 0 || rise < 40) continue
+    const low = air.windAt(x, y + 4, z)
+    const station = sampleFront(1997, 0, x, z, y, undefined, conditions)
+    expect(low.x).toBeCloseTo(station.windX)
+    expect(low.x).toBeLessThan(8 * windShear(y + 4, 4))
+    const high = 2 * rise
+    expect(air.windAt(x, y + high, z).x).toBeCloseTo(8 * windShear(y + high, high))
+    tested++
+  }
+  expect(tested).toBeGreaterThan(0)
 })

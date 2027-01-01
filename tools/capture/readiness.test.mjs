@@ -64,7 +64,7 @@ it('holds a benchmark approach BEFORE clicking, releases it and propagates timeo
     expect(lock).toHaveBeenCalledWith({ holdPlane: expect.any(Function) })
     throw Error('timeout')
   })
-  await expect(prepareScenario(page, '#practice', 1200)).rejects.toThrow('timeout')
+  await expect(prepareScenario(page, '#start', 1200)).rejects.toThrow('timeout')
   expect(order).toEqual(['lock', 'click', 'unlock'])
   expect(lock).toHaveBeenLastCalledWith(null)
   expect(page.waitForTimeout).not.toHaveBeenCalled()
@@ -92,7 +92,7 @@ it('holds the aircraft at the ramp and resets the lookout when returning to flig
   const page = mockPage({ ready: () => ({ settled: true, frames: 24 }), plane, launch, aov, stage: { lock } })
   await stageView(page, VIEWS['G-falls'], 12, 'normal', .75)
   const view = lock.mock.calls[0][0]
-  expect(launch).toHaveBeenCalledWith(0, false, 'running')
+  expect(launch).toHaveBeenCalledWith()
   expect(aov).toHaveBeenCalledWith('normal')
   expect(view.scale).toBe(.75)
   const held = {}

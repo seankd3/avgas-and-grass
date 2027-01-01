@@ -90,11 +90,16 @@ export async function testController(page, shot) {
   await press(12)
   await selected('Main menu')
   await press(0)
-  await selected('Start flight')
+  await selected('Carry on')
+  // The walk left a cold aircraft. Use a fresh test career for the powered departure.
+  await page.addInitScript(() => { localStorage.removeItem('gg-career') })
+  await page.reload()
+  await page.waitForSelector('#loading', { state: 'hidden' })
+  await page.locator('#start').waitFor()
   await page.evaluate(() => window.pad.start())
   // Arriving at Otter Bar turns the job around for the flight back.
   await hud(page, 'route', /Otter Bar → Spruce Creek/, 120000)
   await page.evaluate(() => window.autopilot.stop())
   await shot('xbox-flight')
-  console.log('Xbox gamepad simulation passed in', await page.evaluate(() => localStorage.getItem('gg-time-0-false')), 's')
+  console.log('Xbox gamepad simulation passed.')
 }

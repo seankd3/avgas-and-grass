@@ -129,8 +129,18 @@ export const staticPressurePa = (y: number, altimeterInHg = standardAltimeter) =
 
 // Shared surface wind shear and cloud/mist visibility extinction so physics,
 // Flight Service reports and windsocks agree at every elevation.
-export const windShear = (y: number, h: number) =>
-  0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
+export const windShear = (y: number, h: number, rise = 0) => {
+  const open = 0.5 + 0.5 * (1 - Math.exp(-h / 70)) + 0.27 * smooth(100, 1400, y)
+  // A wind shadow below the upwind crest. Fade back to open flow above
+  // the ridge. These are gameplay estimates, not a resolved flow field.
+  if (rise <= 12) return open
+  const shadow = smooth(12, 100, rise) * (1 - smooth(0, 1.5 * rise, h))
+  return open * (1 - 0.48 * shadow)
+}
+
+export function upwindRise(x: number, ground: number, z: number, dx: number, dz: number) {
+  return surveyAltitude(x - 220 * dx, z - 220 * dz) - ground
+}
 
 const visibilitySample = () => ({ cloud: 0, above: 0, valley: 0, mist: 0, visibility: 0 })
 export function surfaceVisibility(
@@ -230,9 +240,9 @@ export class Atmosphere {
       duration: this.duration,
     }
   }
-  restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>, exact = false) {
+  restoreMode(saved: ReturnType<Atmosphere['snapshotMode']>) {
     this.manual = saved.manual
-    if (saved.manual || exact) {
+    if (saved.manual) {
       Object.assign(this.conditions, saved.conditions)
       this.start = { ...presets.clear, ...saved.start }
       this.target = { ...presets.clear, ...saved.target }
@@ -319,10 +329,10 @@ export class Atmosphere {
     const h = Math.max(0, y - ground)
     const dx = c.wx / Math.max(1, v),
       dz = c.wz / Math.max(1, v)
-    const upstream = surveyAltitude(x - 220 * dx, z - 220 * dz)
-    const slope = clamp((ground - upstream) / 220, -0.7, 0.7)
-    const lee = smooth(12, 100, upstream - ground) * Math.exp(-h / 430)
-    const shear = windShear(y, h)
+    const rise = upwindRise(x, ground, z, dx, dz)
+    const slope = clamp(-rise / 220, -0.7, 0.7)
+    const lee = smooth(12, 100, rise) * Math.exp(-h / 430)
+    const shear = windShear(y, h, rise)
     // The integrated drift prevents phase jumps as a front changes direction.
     const u = x - this.advectionX - c.wx * (t - this.time)
     const w = z - this.advectionZ - c.wz * (t - this.time)

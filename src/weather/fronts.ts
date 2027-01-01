@@ -1,4 +1,4 @@
-import { presets, surfaceVisibility, windShear, type Preset, type Conditions } from './atmosphere'
+import { presets, surfaceVisibility, upwindRise, windShear, type Preset, type Conditions } from './atmosphere'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
@@ -69,7 +69,8 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
   const c = fixed ?? frontConditions(seed, minutes, x, z, elevationM, cue, temperatureBias, { ...presets.clear })
   const temperatureC = c.temp - 0.0065 * elevationM
-  const shear = windShear(elevationM + 4, 4)
+  const speed = Math.max(1, Math.hypot(c.wx, c.wz))
+  const shear = windShear(elevationM + 4, 4, upwindRise(x, elevationM, z, c.wx / speed, c.wz / speed))
   const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z)
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'

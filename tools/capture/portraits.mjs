@@ -30,7 +30,7 @@ try {
   if (only.some((name) => name !== 'workshop')) {
     const page = await open()
     await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout })
-    await page.evaluate(() => window.__gg.launch(0, false, 'running'))
+    await page.evaluate(() => window.__gg.launch())
     // Orbit a live subject, or hold a fixed eye: [x, height above ground, z, heading, pitch].
     const shoot = async (name, { hour = 14, mode = 'walk', cockpit = false, eye, orbit, lights = false, gaze = [0, 0, 84] }) => {
       await page.evaluate(async ({ hour, mode, cockpit, eye, orbit, gaze }) => {

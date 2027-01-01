@@ -404,3 +404,13 @@ describe('ground handling', () => {
     expect(longRange.mass - stock.mass).toBeLessThan(41)
   })
 })
+
+it('a physical throttle holds its selected position and the keyboard can still take over when released', () => {
+  const p = new Plane()
+  p.tick({ ...neutral, throttle: 0.64 })
+  expect(p.throttle).toBe(0.64)
+  p.tick({ ...neutral, throttle: 0.64, power: 1 })
+  expect(p.throttle).toBe(0.64)
+  p.tick({ ...neutral, power: -1 })
+  expect(p.throttle).toBeLessThan(0.64)
+})

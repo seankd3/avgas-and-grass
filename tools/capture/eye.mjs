@@ -85,7 +85,7 @@ async function waitForUrl(url, tries = 80) {
 async function loadGame(page, url) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: captureTimeout(120000) })
   await page.waitForFunction(() => !!window.__gg?.stage, undefined, { timeout: captureTimeout(120000) })
-  await page.evaluate(() => window.__gg.launch(0, false, 'running'))
+  await page.evaluate(() => window.__gg.launch())
   await page.waitForFunction(
     () => (window.__gg?.renderer?.info?.render?.calls ?? 0) > 15,
     undefined,

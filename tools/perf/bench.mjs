@@ -348,6 +348,8 @@ async function runSuite(url, opts, tag) {
       if (m.type() === 'error') errors.push(m.text())
     })
     // Install pilot first, then perf instrumentation so cpuMs wraps game frame() directly.
+    // Each benchmark starts a separate trip in this temporary browser context.
+    await page.addInitScript(() => { localStorage.removeItem('gg-career') })
     await page.addInitScript({ content: pilotScript })
     await page.addInitScript({ content: instrumentScript })
 
@@ -416,7 +418,8 @@ async function runSuite(url, opts, tag) {
     // 2. Cockpit look-around: airborne in cockpit sweeping across panel, side windows, kneeboard, binoculars.
     if (opts.scenarios.includes('look')) {
       await loadFresh()
-      await prepareScenario(page, '#practice', 1200)
+      await prepareScenario(page, '#start', 1200)
+      await page.evaluate(() => window.__gg.plane.reset(0, true))
       // Keep steady cruise power so the plane stays airborne over the river valley during look-around.
       await page.keyboard.down('KeyW')
       await page.waitForTimeout(700)

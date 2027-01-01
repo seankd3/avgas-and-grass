@@ -51,7 +51,7 @@ it('maps asymmetric reversed axes, ignores Xbox movement and keeps controls acro
   expect(reload.input).toEqual({})
 })
 
-it('waits to match the simulated throttle on load, rewind and reconnect', () => {
+it('waits to match the simulated throttle on load, release and reconnect', () => {
   const { rig, assign, choose, stick, read } = bench()
   stick.axes[2] = -1
   assign('Throttle')

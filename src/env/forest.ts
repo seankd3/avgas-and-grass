@@ -700,10 +700,17 @@ export function branchMaterial(
 export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, wind = new PlantWind(), highDetail = false, renderer?: T.WebGLRenderer) {
   const stands = populate(surface, obstacles)
   const { models, branches, detail } = treeModels()
-  // Tests build the stand without a GPU.
+  // Tests build the stand without a GPU. In the browser, bake the 512 oblique
+  // (aerial >20°) crown views progressively after Frame 0 so boot stays instant.
   const crowns = renderer
-    ? bakeCrowns(renderer, models, detail.map, highDetail)
-    : { color: new T.Texture(), relief: new T.Texture(), oblique: { color: new T.Texture(), relief: new T.Texture() } }
+    ? bakeCrowns(renderer, models, detail.map, highDetail, typeof document !== 'undefined')
+    : {
+        color: new T.Texture(),
+        relief: new T.Texture(),
+        oblique: { color: new T.Texture(), relief: new T.Texture() },
+        obliquePending: () => 0,
+        stepOblique: () => true,
+      }
   const cards = crownGeometry()
   const crownShade: T.IUniform<T.Texture | null> = { value: null }
   const light = new CardLight()
@@ -768,15 +775,18 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
   const floor = [...cover, logs, alder, willow]
   const dynamic = [...near, ...floor]
   const last = new T.Vector3(Infinity, 0, 0)
+  let updateCount = 0
   return {
     tint(color: number) {
       for (const mat of [far, close, ground]) mat.color.setHex(color)
     },
-    pendingGroves: () => surrounding.pending() + shadows.pending(),
+    pendingGroves: () => surrounding.pending() + shadows.pending() + (crowns.obliquePending() > 0 ? 1 : 0),
     shadows: shadows.texture,
     branches,
     prototypes: { models, map: detail.map },
     update(camera: T.Vector3) {
+      // Skip progressive oblique crown baking on the very first pre-render update so Frame 0 stays instant.
+      if (updateCount++ > 0 && crowns.obliquePending() > 0) crowns.stepOblique(3)
       light.update(scene)
       if (brokenAt !== brokenStems.version) {
         brokenAt = brokenStems.version

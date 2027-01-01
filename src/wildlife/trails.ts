@@ -2,7 +2,8 @@
 // tools/wildlife/trails.mjs works out the routes from the land and packs them with `pack`.
 // Everything that shows or follows a trail reads it here.
 import { noise } from '../land'
-import { worldReady } from '../worldsim'
+import { cacheGet, cacheSet } from '../bootCache'
+import { onWorkerMessage } from '../worldsim'
 
 /** One stretch of trail between two forks. */
 export type Line = {
@@ -240,9 +241,51 @@ export async function loadTrails(read: () => Promise<Uint8Array>) {
 /** `gap` of the trails the game ships. */
 export const trailGap = (x: number, z: number) => trails ? trails.gap(x, z) : Infinity
 
-// Loaded with the land by whoever loads that: the game, and the workers that plant trees and brush.
-export const trailsReady = worldReady && loadTrails(async () => {
-  const response = await fetch(`${import.meta.env.BASE_URL}wildlife/trails.bin`)
-  if (!response.ok || !response.body) throw Error('Missing game trails')
-  return new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+// Workers receive trails bytes once from the page via LandMove instead of each worker
+// independently fetching & gunzipping trails.bin on startup.
+onWorkerMessage.add((msg) => {
+  if (msg.trailsBytes && !trails) {
+    try {
+      trails = new Trails(msg.trailsBytes)
+    } catch {
+      /* ignore corrupt message */
+    }
+  }
 })
+
+let trailsLoadPromise: Promise<Uint8Array | undefined> | undefined
+/** Fetch & index game trails asynchronously after Frame 0 (cached in IndexedDB for repeat loads). */
+export function startTrailsLoading(onBytes?: (bytes: Uint8Array) => void): Promise<Uint8Array | undefined> {
+  if (trailsLoadPromise) return trailsLoadPromise
+  trailsLoadPromise = (async () => {
+    try {
+      let bytes: Uint8Array | undefined
+      const hit = await cacheGet('wildlife:trails')
+      if (hit && hit.byteLength > 4) {
+        try {
+          const candidate = new Uint8Array(hit)
+          trails = new Trails(candidate)
+          bytes = candidate
+        } catch {
+          bytes = undefined
+        }
+      }
+      if (!bytes) {
+        const response = await fetch(`${import.meta.env.BASE_URL}wildlife/trails.bin`)
+        if (!response.ok || !response.body) throw Error('Missing game trails')
+        bytes = new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+        trails = new Trails(bytes)
+        void cacheSet('wildlife:trails', bytes)
+      }
+      onBytes?.(bytes)
+      return bytes
+    } catch (err) {
+      console.error('Could not load game trails', err)
+      return undefined
+    }
+  })()
+  return trailsLoadPromise
+}
+
+/** Kept as an immediate resolved promise so workers never stall frame 0 waiting for trails.bin. */
+export const trailsReady: Promise<void> | undefined = undefined

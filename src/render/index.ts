@@ -104,7 +104,8 @@ export function createPipeline(
   let frame: T.FramebufferTexture | undefined
 
   const output = reconstruction()
-  let warmed = false
+  let cockpitSeen = false
+  let renderedFrames = 0
   let post: ReturnType<typeof createPost>
   let tier: PostQuality = settings.post, motion = false, currentScale = 0
   function setPostQuality(next: PostQuality, motionBlur = false) {
@@ -256,12 +257,7 @@ export function createPipeline(
     }
     if (frame) renderer.getViewport(viewport)
     try {
-      if (!warmed && !cockpit && renderer.compileAsync) {
-        // The menu sees only one side of the aircraft. Include hidden
-        // gauges, weather and wildlife before the pilot turns to face them.
-        warmed = true
-        void renderer.compileAsync(scene, camera)
-      }
+      if (cockpit) cockpitSeen = true
       // Carry the first-person layer through the same native-resolution
       // depth clear as the cabin. Reuse the world shadow map on foot.
       if (hands) foreground!.traverse(moveToCabin)
@@ -288,7 +284,9 @@ export function createPipeline(
         nearSun.shadow.autoUpdate = nearDirty
       }
       clouds?.volumetric.renderShadow(renderer, camera)
-      if (prepareReflection) {
+      // Defer the full-scene water reflection pass until Frame 1 so Frame 0 compiles
+      // only the primary view shaders (Spruce Creek's menu framing shows no water).
+      if (prepareReflection && renderedFrames > 0) {
         onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
         if (update) scene.updateMatrixWorld()
@@ -296,6 +294,7 @@ export function createPipeline(
         scene.matrixWorldAutoUpdate = false
         prepareReflection(renderer, scene, camera)
       }
+      renderedFrames++
       if (frame) {
         const ratio = renderer.getPixelRatio()
         renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
@@ -468,49 +467,145 @@ export function createPipeline(
     output.dispose()
     post?.dispose()
   }
+  const nextFrame = () =>
+    new Promise<void>((resolve) =>
+      typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => resolve()) : setTimeout(resolve, 0),
+    )
+
+  // Collect unique (material, geometry attribute signature) visible meshes so progressive
+  // precompile warms what the pilot will actually see first without stalling GPUs that
+  // lack KHR_parallel_shader_compile (e.g. Vulkan ANGLE, mobile Safari/Android).
+  function uniqueMeshes(root: T.Object3D) {
+    const seen = new WeakMap<T.Material, Set<string>>()
+    const list: T.Object3D[] = []
+    const walk = (o: T.Object3D) => {
+      if (!o.visible) return
+      const mesh = o as T.Mesh
+      if (mesh.isMesh || (o as T.Points).isPoints) {
+        const geom = mesh.geometry
+        if (geom) {
+          const sig = [o.type, ...Object.keys(geom.attributes)].join(',')
+          let fresh = false
+          for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            if (!m) continue
+            let set = seen.get(m)
+            if (!set) seen.set(m, (set = new Set()))
+            if (!set.has(sig)) {
+              set.add(sig)
+              fresh = true
+            }
+          }
+          if (fresh && !o.children.length) list.push(o)
+        }
+      }
+      for (const child of o.children) walk(child)
+    }
+    walk(root)
+    return list
+  }
+
   // Precompile world, cabin, hands, and post shader programs against their exact
-  // render targets and light masks during startup so climbIn/climbOut and first
-  // weapon equip never trigger synchronous shader compiles mid-frame.
-  async function precompile(camera: T.PerspectiveCamera) {
-    warmed = true
+  // render targets and light masks so climbIn/climbOut and first weapon equip never
+  // trigger synchronous shader compiles mid-frame. When `progressive` is true, time-slices
+  // individual meshes across frames (<= 4 ms/frame) so GPUs without KHR_parallel_shader_compile
+  // stay 100% interactive during boot.
+  async function precompile(camera: T.PerspectiveCamera, progressive = false) {
     if (!renderer.compileAsync) return
     const prevTarget = renderer.getRenderTarget?.() ?? null
     const prevMask = camera.layers.mask
     const prevSunMask = sun.layers.mask
     const prevNearVisible = nearSun.visible
-    try {
-      // 1. World pass (HDR world FBO, NoToneMapping, layer 0, aircraft exterior + world)
-      nearSun.visible = false
-      camera.layers.set(0)
-      renderer.setRenderTarget(post ? post.world : null)
-      await renderer.compileAsync(scene, camera)
-
-      // 2. Cabin pass (default FBO, ACESFilmicToneMapping, cabin layer, nearSun + sharedLights)
-      aircraft.traverse(moveToCabin)
-      if (foreground) foreground.traverse(moveToCabin)
-      nearSun.visible = true
-      camera.layers.set(cabin)
-      renderer.setRenderTarget(null)
-      await renderer.compileAsync(aircraft, camera, scene)
-      if (foreground) await renderer.compileAsync(foreground, camera, scene)
-
-      // 3. On-foot hands pass (default FBO, cabin layer, world sun enabled on cabin, no nearSun)
-      if (foreground) {
-        nearSun.visible = false
-        sun.layers.enable(cabin)
-        await renderer.compileAsync(foreground, camera, scene)
-      }
-
-      // 4. Post fullscreen quad shaders and offscreen weather/cloud/rain-map shaders
-      await post?.precompile?.()
-      await clouds?.precompile?.(renderer, camera)
-    } finally {
+    const restore = () => {
       for (let i = 0; i < nodes.length; i++) nodes[i].layers.mask = masks[i]
       nodes.length = masks.length = 0
       nearSun.visible = prevNearVisible
       sun.layers.mask = prevSunMask
       camera.layers.mask = prevMask
       renderer.setRenderTarget(prevTarget)
+    }
+    const compileSliced = async (targetRoot: T.Object3D, setup: () => void, stopIfCockpit = false) => {
+      const list = uniqueMeshes(targetRoot)
+      for (let i = 0; i < list.length; ) {
+        if (disposed || (stopIfCockpit && cockpitSeen)) return
+        await nextFrame()
+        if (disposed || (stopIfCockpit && cockpitSeen)) return
+        const start = performance.now()
+        setup()
+        try {
+          // Compile 1 mesh minimum per frame; continue only if well under budget (<= 3 ms).
+          do {
+            renderer.compile(list[i++], camera, scene)
+          } while (i < list.length && performance.now() - start < 3)
+        } finally {
+          restore()
+        }
+      }
+    }
+    try {
+      if (!progressive) {
+        // 1. World pass (HDR world FBO, NoToneMapping, layer 0, aircraft exterior + world)
+        nearSun.visible = false
+        camera.layers.set(0)
+        renderer.setRenderTarget(post ? post.world : null)
+        await renderer.compileAsync(scene, camera)
+
+        // 2. Cabin pass (default FBO, ACESFilmicToneMapping, cabin layer, nearSun + sharedLights)
+        aircraft.traverse(moveToCabin)
+        if (foreground) foreground.traverse(moveToCabin)
+        nearSun.visible = true
+        camera.layers.set(cabin)
+        renderer.setRenderTarget(null)
+        await renderer.compileAsync(aircraft, camera, scene)
+        if (foreground) await renderer.compileAsync(foreground, camera, scene)
+
+        // 3. On-foot hands pass (default FBO, cabin layer, world sun enabled on cabin, no nearSun)
+        if (foreground) {
+          nearSun.visible = false
+          sun.layers.enable(cabin)
+          await renderer.compileAsync(foreground, camera, scene)
+        }
+
+        // 4. Post fullscreen quad shaders and offscreen weather/cloud/rain-map shaders
+        await post?.precompile?.()
+        await clouds?.precompile?.(renderer, camera)
+        return
+      }
+
+      // Progressive time-sliced warming strictly after Frame 0.
+      // 1. Cabin meshes (stops immediately if user enters cockpit so visible meshes render first)
+      await compileSliced(
+        aircraft,
+        () => {
+          aircraft.traverse(moveToCabin)
+          nearSun.visible = true
+          camera.layers.set(cabin)
+          renderer.setRenderTarget(null)
+        },
+        true,
+      )
+      if (disposed) return
+
+      // 2. On-foot hands meshes (if attached)
+      if (foreground) {
+        await compileSliced(foreground, () => {
+          foreground!.traverse(moveToCabin)
+          nearSun.visible = false
+          sun.layers.enable(cabin)
+          camera.layers.set(cabin)
+          renderer.setRenderTarget(null)
+        })
+        if (disposed) return
+      }
+
+      // 3. Post & cloud shaders (yield before each so frames stay interactive)
+      await nextFrame()
+      if (disposed) return
+      await post?.precompile?.()
+      await nextFrame()
+      if (disposed) return
+      await clouds?.precompile?.(renderer, camera)
+    } finally {
+      restore()
     }
   }
   function worldInfo() {

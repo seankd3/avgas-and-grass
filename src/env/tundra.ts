@@ -213,32 +213,12 @@ export function growth() {
   return new Uint8Array(data.buffer)
 }
 
-// They take over a second to draw, so a worker does it beside the rest of the
-// loading. Until then they lie flat and grey.
-function grow(map: T.DataArrayTexture, bytes: Uint8Array, first: number) {
-  const worker = new Worker(new URL('./tundra.worker.ts', import.meta.url), { type: 'module' })
-  let uploaded = false
-  map.onUpdate = () => { uploaded = true }
-  const show = (drawn: Uint8Array) => {
-    worker.terminate()
-    bytes.set(drawn, first)
-    // Before the first upload the whole texture still has to go.
-    if (uploaded) for (let k: number = beds.moss; k <= beds.quilt; k++) map.addLayerUpdate(k)
-    map.needsUpdate = true
-  }
-  worker.onmessage = ({ data }: MessageEvent<Uint8Array>) => show(data)
-  worker.onerror = () => show(growth())
-  map.addEventListener('dispose', () => worker.terminate())
-}
-
-// Five 2 m squares and one plan view. RG are signed height differences, B combines relief
-// with diffuse value and contact shade, A is warm/cool mineral or litter
-// tint. Linear mip filtering averages slopes and colour together.
-/** `wait` draws the plants before it returns, where no worker can bring them later. */
-export function groundRelief(wait = typeof Worker === 'undefined') {
+// Mineral beds (litter and gravel, layers 0 and 1). Extracted so the worker can build
+// them off the main thread without stalling boot (~1-4 s saved).
+export function mineralBeds() {
   const rng = random(24921)
   const count = size * size
-  const data = new Uint8ClampedArray(4 * count * Object.keys(beds).length)
+  const data = new Uint8ClampedArray(4 * count * 2)
   const height = new Float32Array(count)
   const dust = fines(rng)
   for (const gravel of [false, true]) {
@@ -311,10 +291,62 @@ export function groundRelief(wait = typeof Worker === 'undefined') {
       }
     }
   }
-  const bytes = new Uint8Array(data.buffer), first = 4 * count * beds.moss
-  if (wait) bytes.set(growth(), first)
-  else bytes.fill(128, first)
-  const map = new T.DataArrayTexture(bytes, size, size, Object.keys(beds).length)
+  return new Uint8Array(data.buffer)
+}
+
+// All six 1024x1024 relief beds build off the main thread in tundra.worker.ts
+// (cached in IndexedDB for instant repeat loads). Until ready they lie flat and grey.
+function grow(map: T.DataArrayTexture, bytes: Uint8Array, first: number) {
+  const worker = new Worker(new URL('./tundra.worker.ts', import.meta.url), { type: 'module' })
+  let uploaded = false
+  map.onUpdate = () => { uploaded = true }
+  const apply = (part: 'mineral' | 'growth' | 'all', drawn: Uint8Array) => {
+    if (part === 'all') {
+      bytes.set(drawn, 0)
+      if (uploaded) for (let k = 0; k <= beds.quilt; k++) map.addLayerUpdate(k)
+      map.needsUpdate = true
+      worker.terminate()
+    } else if (part === 'mineral') {
+      bytes.set(drawn, 0)
+      if (uploaded) {
+        map.addLayerUpdate(0)
+        map.addLayerUpdate(1)
+      }
+      map.needsUpdate = true
+    } else {
+      bytes.set(drawn, first)
+      if (uploaded) for (let k: number = beds.moss; k <= beds.quilt; k++) map.addLayerUpdate(k)
+      map.needsUpdate = true
+      worker.terminate()
+    }
+  }
+  worker.onmessage = ({ data }: MessageEvent<{ part: 'mineral' | 'growth' | 'all'; bytes: Uint8Array }>) =>
+    apply(data.part, data.bytes)
+  worker.onerror = () => {
+    apply('mineral', mineralBeds())
+    apply('growth', growth())
+  }
+  map.addEventListener('dispose', () => worker.terminate())
+}
+
+// Five 2 m squares and one plan view. RG are signed height differences, B combines relief
+// with diffuse value and contact shade, A is warm/cool mineral or litter
+// tint. Linear mip filtering averages slopes and colour together.
+/** `wait` draws all beds synchronously before returning, where no worker can bring them later. */
+export function groundRelief(wait = typeof Worker === 'undefined') {
+  const count = size * size
+  const layerCount = Object.keys(beds).length
+  const bytes = new Uint8Array(4 * count * layerCount)
+  const first = 4 * count * beds.moss
+  const defer = !wait && typeof Worker !== 'undefined'
+  if (defer) {
+    bytes.fill(128)
+  } else {
+    bytes.set(mineralBeds(), 0)
+    if (wait) bytes.set(growth(), first)
+    else bytes.fill(128, first)
+  }
+  const map = new T.DataArrayTexture(bytes, size, size, layerCount)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter

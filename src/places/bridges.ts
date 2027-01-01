@@ -2,7 +2,7 @@ import * as T from 'three'
 import { random, surveyAltitude } from '../land'
 import survey from '../survey.json'
 import type { Obstacle } from '../world'
-import { inland } from '../worldsim'
+import { inland, squareSize, worldFullyLoaded, worldReady } from '../worldsim'
 import { finish as f } from './materials'
 import { sides, Yard } from './yard'
 
@@ -48,7 +48,17 @@ function build(yard: Yard, span: number, half: number, rise: number, roll: () =>
 
 /** Log bridges wherever a road or trail meets a stream too deep to ford. */
 export function bridges(scene: T.Scene, obstacles: Obstacle[], materials: { material: T.Material; trim: T.Material }) {
-  const roots = survey.bridges.map((b, i) => {
+  const halfHome = squareSize / 2
+  const buildReach = (reach + 500) ** 2
+  const showReach = reach ** 2
+  const entries = survey.bridges.map((b, i) => ({
+    b,
+    i,
+    inHome: Math.abs(b.x) < halfHome && Math.abs(b.z) < halfHome,
+    root: undefined as T.Group | undefined,
+  }))
+  const realize = (e: (typeof entries)[number]) => {
+    const { b, i } = e
     const root = new T.Group()
     const water = surveyAltitude(b.x, b.z) + inland(b.x, b.z)
     // Clear of the spring flood.
@@ -56,14 +66,26 @@ export function bridges(scene: T.Scene, obstacles: Obstacle[], materials: { mate
     root.name = `Bridge ${i + 1}`
     root.position.set(b.x, y, b.z)
     root.rotation.y = -b.heading
-    const yard = new Yard({ x: b.x, y, z: b.z, type: 'bridge', sin: Math.sin(b.heading), cos: Math.cos(b.heading), width: 2 * b.half, length: b.span }, obstacles)
+    const yard = new Yard(
+      { x: b.x, y, z: b.z, type: 'bridge', sin: Math.sin(b.heading), cos: Math.cos(b.heading), width: 2 * b.half, length: b.span },
+      obstacles,
+    )
     build(yard, b.span, b.half, y - b.y, random(Math.round(b.x * 7 + b.z * 13)))
     yard.bake(root, materials.material, materials.trim, true)
     root.visible = false
     scene.add(root)
-    return root
-  })
+    e.root = root
+  }
   return (eye: T.Vector3) => {
-    for (const root of roots) root.visible = root.position.distanceToSquared(eye) < reach ** 2
+    const full = !worldReady || worldFullyLoaded()
+    for (const e of entries) {
+      const dx = e.b.x - eye.x, dz = e.b.z - eye.z
+      const d2 = dx * dx + dz * dz
+      if (!e.root) {
+        if (d2 < buildReach && (full || e.inHome)) realize(e)
+        else continue
+      }
+      e.root!.visible = d2 < showReach
+    }
   }
 }

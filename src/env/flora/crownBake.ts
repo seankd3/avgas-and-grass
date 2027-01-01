@@ -177,7 +177,13 @@ type Photograph = {
   rect: [x: number, y: number, width: number, height: number]
 }
 
-export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[], leaves: T.Texture, highDetail = false) {
+export function bakeCrowns(
+  renderer: T.WebGLRenderer,
+  models: T.BufferGeometry[],
+  leaves: T.Texture,
+  highDetail = false,
+  progressiveOblique = false,
+) {
   const subject = subjectMaterial(leaves)
   const tree = new T.Mesh(models[0], subject)
   const paper = new T.PlaneGeometry(2, 2)
@@ -187,9 +193,12 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
 
   // Take every photograph several times too large, then print it at the size
   // of its cell. `width` and `height` are the sheet and the plate, in texels.
-  function sheet(width: number, height: number, plateWidth: number, plateHeight: number, scale: number, shots: Photograph[]) {
+  function createSheet(width: number, height: number, plateWidth: number, plateHeight: number, scale: number, shots: Photograph[]) {
     const atlas = new T.WebGLRenderTarget(width * scale, height * scale, { count: 2, depthBuffer: false })
-    const plate = new T.WebGLRenderTarget(plateWidth * scale * supersample, plateHeight * scale * supersample, { count: 2, depthTexture: new T.DepthTexture(plateWidth * scale * supersample, plateHeight * scale * supersample, T.UnsignedIntType) })
+    const plate = new T.WebGLRenderTarget(plateWidth * scale * supersample, plateHeight * scale * supersample, {
+      count: 2,
+      depthTexture: new T.DepthTexture(plateWidth * scale * supersample, plateHeight * scale * supersample, T.UnsignedIntType),
+    })
     for (const target of [atlas, plate]) {
       target.textures[0].colorSpace = T.SRGBColorSpace
       for (const texture of target.textures) {
@@ -202,40 +211,69 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
     const print = new T.Mesh(paper, copy), darkroom = new T.Scene()
     print.frustumCulled = false
     darkroom.add(print)
-    renderer.setRenderTarget(atlas)
-    renderer.clear()
-    shots.forEach(({ id, layer, girth, feather, camera, rect: [x, y, w, h] }, i) => {
-      tree.geometry = models[id]
-      subject.uniforms.conifer.value = id < firstHardwood
-      subject.uniforms.layer.value = layer
-      subject.uniforms.girth.value = girth
-      subject.uniformsNeedUpdate = true
-      renderer.setRenderTarget(plate)
-      renderer.clear()
-      renderer.render(studio, camera)
-      copy.uniforms.feather.value = feather
-      copy.uniforms.span.value.set(camera.right - camera.left, camera.top - camera.bottom, camera.far - camera.near)
-      copy.uniformsNeedUpdate = true
-      atlas.viewport.set(x * scale, atlas.height - (y + h) * scale, w * scale, h * scale)
-      // Build the full mip chain once, after the last cell lands.
-      for (const texture of atlas.textures) texture.mipmapsAutoUpdate = i === shots.length - 1
-      renderer.setRenderTarget(atlas)
-      renderer.render(darkroom, lens)
-    })
-    plate.depthTexture!.dispose()
-    plate.dispose()
-    copy.dispose()
+
+    let index = 0
+    let cleaned = false
+    let cleared = false
+    const cleanupWork = () => {
+      if (cleaned) return
+      cleaned = true
+      plate.depthTexture!.dispose()
+      plate.dispose()
+      copy.dispose()
+    }
+    const step = (budgetMs: number) => {
+      if (cleaned || index >= shots.length) {
+        cleanupWork()
+        return true
+      }
+      const start = budgetMs < Infinity ? performance.now() : 0
+      if (!cleared) {
+        cleared = true
+        renderer.setRenderTarget(atlas)
+        renderer.clear()
+      }
+      while (index < shots.length) {
+        const { id, layer, girth, feather, camera, rect: [x, y, w, h] } = shots[index]
+        const isLast = index === shots.length - 1
+        tree.geometry = models[id]
+        subject.uniforms.conifer.value = id < firstHardwood
+        subject.uniforms.layer.value = layer
+        subject.uniforms.girth.value = girth
+        subject.uniformsNeedUpdate = true
+        renderer.setRenderTarget(plate)
+        renderer.clear()
+        renderer.render(studio, camera)
+        copy.uniforms.feather.value = feather
+        copy.uniforms.span.value.set(camera.right - camera.left, camera.top - camera.bottom, camera.far - camera.near)
+        copy.uniformsNeedUpdate = true
+        atlas.viewport.set(x * scale, atlas.height - (y + h) * scale, w * scale, h * scale)
+        // Build the full mip chain once, after the last cell lands.
+        for (const texture of atlas.textures) texture.mipmapsAutoUpdate = isLast
+        renderer.setRenderTarget(atlas)
+        renderer.render(darkroom, lens)
+        index++
+        if (budgetMs < Infinity && performance.now() - start >= budgetMs) break
+      }
+      if (index >= shots.length) {
+        cleanupWork()
+        return true
+      }
+      return false
+    }
+
     const [color, relief] = atlas.textures
     // A live reload releases the material's map. Take the target with it.
     let released = false
     const release = () => {
       if (released) return
       released = true
+      cleanupWork()
       atlas.dispose()
     }
     color.addEventListener('dispose', release)
     relief.addEventListener('dispose', release)
-    return { color, relief }
+    return { color, relief, step, remaining: () => (cleaned ? 0 : shots.length - index), cleanupWork }
   }
 
   const upright = crownCells(models.length).map((cell): Photograph => {
@@ -249,21 +287,60 @@ export function bakeCrowns(renderer: T.WebGLRenderer, models: T.BufferGeometry[]
   const above = obliqueCells(models.length).map((cell): Photograph =>
     ({ id: cell.id, rect: cell.rect, girth: girths[cell.id], camera: obliqueCamera(cell), layer: 0, feather: false }))
 
-  const previous = renderer.getRenderTarget()
-  const clear = renderer.getClearColor(new T.Color()), clearAlpha = renderer.getClearAlpha()
-  const autoClear = renderer.autoClear
-  renderer.setClearColor(0, 0)
-  renderer.autoClear = false
-  try {
-    return {
-      ...sheet(atlasWidth, atlasHeight, crownWidth, crownHeight, highDetail ? 2 : 1, upright),
-      oblique: sheet(obliqueWidth, obliqueHeight, tileWidth, tileHeight, highDetail ? 2 : 1, above),
-    }
-  } finally {
-    renderer.setRenderTarget(previous)
-    renderer.setClearColor(clear, clearAlpha)
-    renderer.autoClear = autoClear
+  const scale = highDetail ? 2 : 1
+  const sideSheet = createSheet(atlasWidth, atlasHeight, crownWidth, crownHeight, scale, upright)
+  const aboveSheet = createSheet(obliqueWidth, obliqueHeight, tileWidth, tileHeight, scale, above)
+  let sharedDisposed = false
+  const disposeShared = () => {
+    if (sharedDisposed) return
+    sharedDisposed = true
     subject.dispose()
     paper.dispose()
+  }
+  const clearColor = new T.Color()
+  const runWithState = (fn: () => void) => {
+    const previous = renderer.getRenderTarget()
+    const clear = renderer.getClearColor(clearColor), clearAlpha = renderer.getClearAlpha()
+    const autoClear = renderer.autoClear
+    renderer.setClearColor(0, 0)
+    renderer.autoClear = false
+    try {
+      fn()
+    } finally {
+      renderer.setRenderTarget(previous)
+      renderer.setClearColor(clear, clearAlpha)
+      renderer.autoClear = autoClear
+    }
+  }
+
+  // Always bake upright side views immediately so horizontal trees look crisp on Frame 0.
+  runWithState(() => {
+    sideSheet.step(Infinity)
+    if (!progressiveOblique) aboveSheet.step(Infinity)
+  })
+  if (!progressiveOblique) {
+    disposeShared()
+  } else {
+    // Also clean up shared baker resources if the oblique textures are disposed early.
+    aboveSheet.color.addEventListener('dispose', disposeShared)
+  }
+
+  return {
+    color: sideSheet.color,
+    relief: sideSheet.relief,
+    oblique: { color: aboveSheet.color, relief: aboveSheet.relief },
+    obliquePending: () => aboveSheet.remaining(),
+    stepOblique(budgetMs = 3) {
+      if (aboveSheet.remaining() <= 0) {
+        disposeShared()
+        return true
+      }
+      let done = false
+      runWithState(() => {
+        done = aboveSheet.step(budgetMs)
+      })
+      if (done) disposeShared()
+      return done
+    },
   }
 }

@@ -11,8 +11,7 @@ import { blend, clamp, random, smooth } from '../land'
 
 // One periodic, mipmapped field for the sky, water and ground. RG store the
 // local gradient, B the fractal height and A the fine grain of the aggregate.
-export function surfaceNoise() {
-  const size = 512
+export function surfaceNoiseBytes(size = 512) {
   const rng = random(4218)
   const field = new Float32Array(size * size)
   const bytes = new Uint8Array(size * size * 4)
@@ -50,6 +49,30 @@ export function surfaceNoise() {
       bytes[i + 2] = 255 * clamp(0.5 + field[i / 4])
       bytes[i + 3] = 255 * clamp(0.5 + (rng() - 0.5) * 0.76 + dx * 4 + dz * 2)
     }
+  }
+  return bytes
+}
+
+export function surfaceNoise(size = 512, fastPlaceholder = false) {
+  let bytes: Uint8Array
+  if (fastPlaceholder && size === 512) {
+    // Build a 64x64 tile in <0.5 ms and upsample into 512x512 so WebGL immutable storage
+    // matches the full 512x512 worker upgrade without reallocation or shader uniform churn.
+    const small = surfaceNoiseBytes(64)
+    bytes = new Uint8Array(512 * 512 * 4)
+    for (let y = 0; y < 512; y++) {
+      const sy = (y >> 3) * 64
+      for (let x = 0; x < 512; x++) {
+        const si = (sy + (x >> 3)) * 4
+        const di = (y * 512 + x) * 4
+        bytes[di] = small[si]
+        bytes[di + 1] = small[si + 1]
+        bytes[di + 2] = small[si + 2]
+        bytes[di + 3] = small[si + 3]
+      }
+    }
+  } else {
+    bytes = surfaceNoiseBytes(size)
   }
   const map = new T.DataTexture(bytes, size, size)
   map.wrapS = map.wrapT = T.RepeatWrapping
@@ -120,5 +143,5 @@ export function weather(scene: T.Scene, field: T.Texture) {
       await glass.precompile(renderer, camera)
     },
   }
-  return Object.assign(light, { system, clouds })
+  return Object.assign(light, { system, clouds, cloudVolume: dome.volume })
 }

@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Street } from '../clearings'
 import { surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
-import { landAt, region, towns as settled } from '../worldsim'
+import { landAt, region, towns as settled, townsLoaded } from '../worldsim'
 import { smokePlumes } from './destinations'
 import { solid, solidCells, type Solid } from './solid'
 import { mix } from './village/site'
@@ -33,14 +33,19 @@ function moorings({ lots, site }: Street): Afloat[] {
 
 /** The towns of the simulated land. Their walls stand from the start; the meshes come as someone nears. */
 export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: { x: number; z: number }) {
-  const list = settled.flatMap(t => t.streets)
-  for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
-  const worker = typeof Worker === 'undefined' || !list.length ? undefined
-    : new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })
+  let worker: Worker | undefined
   let marks: T.Material | undefined
-  const streets = list.map((street, id) => ({ id, street, state: 'none' as 'none' | 'asked' | 'up', root: undefined as T.Group | undefined,
-    met: [] as Solid[], details: [] as { x: number; z: number; radius: number; group: T.Group }[], smoke: undefined as ReturnType<typeof smokePlumes> | undefined }))
-  type Site = (typeof streets)[number]
+  type Site = {
+    id: number
+    street: Street
+    state: 'none' | 'asked' | 'up'
+    root: T.Group | undefined
+    met: Solid[]
+    details: { x: number; z: number; radius: number; group: T.Group }[]
+    smoke: ReturnType<typeof smokePlumes> | undefined
+  }
+  const streets: Site[] = []
+  let loadedCount = 0
   /** Boats, and what leans on the houses, in the streets that stand. */
   const loose = solidCells()
   function settle() {
@@ -75,6 +80,28 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     settle()
     scene.add(root)
   }
+  function ingest(source: typeof settled) {
+    if (loadedCount > 0 || !source.length) return
+    const list = source.flatMap(t => t.streets)
+    loadedCount = list.length
+    for (const s of list) for (const [x, y, z, w, h, d, heading] of s.solids) obstacles.push(solid(x, y, z, w, h, d, heading))
+    for (let id = 0; id < list.length; id++) {
+      streets.push({ id, street: list[id], state: 'none', root: undefined, met: [], details: [], smoke: undefined })
+    }
+    if (typeof Worker !== 'undefined' && list.length && !worker) {
+      worker = new Worker(new URL('./towns.worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = ({ data }: MessageEvent<Raised>) => raised(data)
+      // Without its worker a town stays a clearing with walls that cannot be seen: say so.
+      worker.onerror = e => console.error('Could not raise a town', e.message)
+    }
+  }
+  ingest(settled)
+  const onTowns = (list: typeof settled) => ingest(list)
+  townsLoaded.add(onTowns)
+  look.material.addEventListener('dispose', () => {
+    townsLoaded.delete(onTowns)
+    worker?.terminate()
+  })
   function drop(site: Site) {
     site.root?.removeFromParent()
     site.root?.traverse(o => {
@@ -86,12 +113,6 @@ export function towns(scene: T.Scene, obstacles: Obstacle[], look: Look, wind: {
     })
     Object.assign(site, { root: undefined, details: [], met: [], smoke: undefined, state: 'none' })
     settle()
-  }
-  if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<Raised>) => raised(data)
-    // Without its worker a town stays a clearing with walls that cannot be seen: say so.
-    worker.onerror = e => console.error('Could not raise a town', e.message)
-    look.material.addEventListener('dispose', () => worker.terminate())
   }
 
   return Object.assign((eye: T.Vector3) => {

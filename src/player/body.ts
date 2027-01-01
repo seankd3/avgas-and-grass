@@ -1,6 +1,6 @@
 import { brokenStems } from '../trees/broken'
 import R from '@dimforge/rapier3d-compat'
-import { obstacleCollider } from '../collision'
+import { obstacleCollider } from '../sim/rapierCollider'
 import * as T from 'three'
 import { altitude } from '../land'
 import { baseline, type Season } from '../wilderness/seasons'

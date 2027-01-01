@@ -10,8 +10,8 @@ for (let i = 0; i < 256; i++) {
   SRGB_TO_LINEAR[i] = Math.round(Math.max(0, Math.min(1, lin)) * 255)
 }
 
-function makeArrayTexture(data: Uint8Array, size: number, depth: number) {
-  const map = new T.DataArrayTexture(data, size, size, depth)
+function makeArrayTexture(data: Uint8Array | null, size: number, depth: number) {
+  const map = new T.DataArrayTexture(data as Uint8Array<ArrayBuffer>, size, size, depth)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
@@ -70,18 +70,94 @@ export type PbrTerrain = {
 // Layers: 0 cliff rock, 1 scree/mossy talus, 2 forest moss, 3 alluvial/tundra, 4 aerial snow,
 // 5 scree underfoot, 6 lichen granite. Lower quality settings load half the resolution.
 // Starts with 1x1x7 neutral placeholders so Node/Vitest and frame 0 never block.
-export function createPbrTerrain(full = true): PbrTerrain {
+type Pour = (job: { maps: { texture: T.DataTexture | T.DataArrayTexture; data: Uint8Array | Uint16Array }[]; done: () => void }) => void
+
+let pbrGateResolve: (() => void) | undefined
+let pbrGate: Promise<void> | undefined
+/** Release deferred terrain PBR texture streaming once Frame 0 has rendered. */
+export function startPbrTerrain() {
+  pbrGateResolve?.()
+  pbrGateResolve = undefined
+  pbrGate = undefined
+}
+
+export function createPbrTerrain(full = true, pour?: Pour, defer = false): PbrTerrain {
   const albedo = { value: makePlaceholder(128, 128, 128, 128) }
   const normal = { value: makePlaceholder(128, 128, 128, 40) }
   let disposed = false
+  let worker: Worker | undefined
+
+  function commit(size: number, aBytes: Uint8Array, nBytes: Uint8Array): Promise<boolean> {
+    if (disposed) return Promise.resolve(false)
+    if (pour) {
+      return new Promise<boolean>((resolve) => {
+        const nextAlbedo = makeArrayTexture(null, size, PBR_LAYERS)
+        const nextNormal = makeArrayTexture(null, size, PBR_LAYERS)
+        pour({
+          maps: [
+            { texture: nextAlbedo, data: aBytes },
+            { texture: nextNormal, data: nBytes },
+          ],
+          done() {
+            if (disposed) {
+              nextAlbedo.dispose()
+              nextNormal.dispose()
+              resolve(false)
+              return
+            }
+            const oldAlbedo = albedo.value
+            const oldNormal = normal.value
+            albedo.value = nextAlbedo
+            normal.value = nextNormal
+            oldAlbedo.dispose()
+            oldNormal.dispose()
+            resolve(true)
+          },
+        })
+      })
+    }
+    const nextAlbedo = makeArrayTexture(aBytes, size, PBR_LAYERS)
+    const nextNormal = makeArrayTexture(nBytes, size, PBR_LAYERS)
+    const oldAlbedo = albedo.value
+    const oldNormal = normal.value
+    albedo.value = nextAlbedo
+    normal.value = nextNormal
+    oldAlbedo.dispose()
+    oldNormal.dispose()
+    return Promise.resolve(true)
+  }
 
   let ready: Promise<boolean> = Promise.resolve(true)
   if (typeof document !== 'undefined' && typeof createImageBitmap === 'function' && typeof fetch === 'function') {
-    ready = Promise.all([
-      decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/albedo.webp`, full),
-      decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/normal.webp`, full),
-    ])
-      .then(([aStrip, nStrip]) => {
+    const waitGate = defer ? (pbrGate ??= new Promise<void>((r) => { pbrGateResolve = r })) : Promise.resolve()
+    ready = waitGate
+      .then(async () => {
+        if (disposed) return false
+        if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+          const decoded = await new Promise<{ size: number; aBytes: Uint8Array; nBytes: Uint8Array } | null>((resolve) => {
+            worker = new Worker(new URL('./pbrTerrain.worker.ts', import.meta.url), { type: 'module' })
+            worker.onmessage = ({ data }: MessageEvent<{ ok: boolean; size?: number; aBytes?: Uint8Array; nBytes?: Uint8Array }>) => {
+              worker?.terminate()
+              worker = undefined
+              if (data.ok && data.size && data.aBytes && data.nBytes) {
+                resolve({ size: data.size, aBytes: data.aBytes, nBytes: data.nBytes })
+              } else {
+                resolve(null)
+              }
+            }
+            worker.onerror = () => {
+              worker?.terminate()
+              worker = undefined
+              resolve(null)
+            }
+            worker.postMessage({ base: import.meta.env.BASE_URL, full })
+          })
+          if (decoded) return commit(decoded.size, decoded.aBytes, decoded.nBytes)
+        }
+        const [aStrip, nStrip] = await Promise.all([
+          decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/albedo.webp`, full),
+          decodeStrip(`${import.meta.env.BASE_URL}textures/terrain/normal.webp`, full),
+        ])
         if (disposed) return false
         const size = aStrip.width
         if (
@@ -109,15 +185,7 @@ export function createPbrTerrain(full = true): PbrTerrain {
           nBytes[o + 2] = cavity
           nBytes[o + 3] = (54 * aBytes[o] + 183 * aBytes[o + 1] + 19 * aBytes[o + 2] + 128) >> 8
         }
-        const nextAlbedo = makeArrayTexture(aBytes, size, PBR_LAYERS)
-        const nextNormal = makeArrayTexture(nBytes, size, PBR_LAYERS)
-        const oldAlbedo = albedo.value
-        const oldNormal = normal.value
-        albedo.value = nextAlbedo
-        normal.value = nextNormal
-        oldAlbedo.dispose()
-        oldNormal.dispose()
-        return true
+        return commit(size, aBytes, nBytes)
       })
       .catch(() => {
         // Keep neutral 1x1 placeholders if offline or assets absent, but report failure to readiness checks.
@@ -131,6 +199,8 @@ export function createPbrTerrain(full = true): PbrTerrain {
     ready,
     dispose() {
       disposed = true
+      worker?.terminate()
+      worker = undefined
       albedo.value.dispose()
       normal.value.dispose()
     },

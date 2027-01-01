@@ -368,5 +368,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare, season, waterControls })
+  return Object.assign(update, { attach, createPool, prepare, season, waterControls, upgradeWaves: textures.upgradeWaves })
 }

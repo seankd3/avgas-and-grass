@@ -11,7 +11,7 @@ export function canopy(x: number, z: number) {
 // A stand is a few related trees on the same patch of favourable ground.
 // RG are the horizontal crown normal, B the highest bough, A neighbouring
 // canopy height. No shadow direction is baked into the tile.
-export function crownAtlas() {
+export function crownAtlasBytes() {
   const size = 512, mask = size - 1
   const data = new Uint8Array(size * size * 4)
   const at = (x: number, z: number) => 4 * ((x & mask) + (z & mask) * size)
@@ -72,7 +72,11 @@ export function crownAtlas() {
       sum -= row(z - radius)
     }
   }
-  const t = new T.DataTexture(data, size, size)
+  return data
+}
+
+export function crownAtlas() {
+  const t = new T.DataTexture(crownAtlasBytes(), 512, 512)
   t.wrapS = t.wrapT = T.RepeatWrapping
   t.generateMipmaps = true
   t.minFilter = T.LinearMipmapLinearFilter

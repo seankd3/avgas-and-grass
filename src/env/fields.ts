@@ -19,7 +19,22 @@ function dress(map: T.DataTexture | T.DataArrayTexture) {
 }
 const reliefMap = (bytes: Uint8Array | null, size = surveyWidth) => dress(new T.DataTexture(bytes as Uint8Array<ArrayBuffer>, size, size)) as T.DataTexture
 /** Water, ground cover, roads and glacier flow, in that order. */
-const coverMap = (bytes: Uint8Array | null) => dress(new T.DataArrayTexture(bytes as Uint8Array<ArrayBuffer>, coverWidth, coverWidth, 4)) as T.DataArrayTexture
+const coverMap = (bytes: Uint8Array | null, size = coverWidth) => dress(new T.DataArrayTexture(bytes as Uint8Array<ArrayBuffer>, size, size, 4)) as T.DataArrayTexture
+
+// Neutral 1x1x4 cover placeholder used during Stage 0 boot while the background
+// worker streams & computes full cover + relief maps (poured smoothly at 1 strip/frame).
+function placeholderCover() {
+  // Layer 0: flow=0, moisture=90, soil=180, gravel=0
+  // Layer 1: snow=0, glacier=0, scree=0, burn=0
+  // Layer 2: waySide=255 (no road), wayHalf=0, permafrost=0, wetByte=0
+  // Layer 3: glacier flow=0
+  return coverMap(new Uint8Array([
+    0, 90, 180, 0,
+    0, 0, 0, 0,
+    255, 0, 0, 0,
+    0, 0, 0, 0,
+  ]), 1)
+}
 
 // Twenty million normals take a good part of a second, so the page works them out
 // beside the rest of the loading. Until then the ground reads as level.
@@ -46,10 +61,18 @@ export function createTerrainFields(pour?: ReturnType<typeof pourer>['pour']) {
   if (!region?.surface) return
   const { head, water, left, top } = region
   const middle = { value: new T.Vector2(left + heldSize / 2, top + heldSize / 2) }
-  const painted = coverBytes(region), cover = { value: coverMap(painted) }
-  setLoad(loadOf(painted, left, top))
   const relief = { value: reliefMap(new Uint8Array([128, 128, 128, 255]), 1) }
-  firstRelief(relief, head, water)
+  let cover: { value: T.DataArrayTexture }
+  if (region.complete || !pour) {
+    const painted = coverBytes(region)
+    cover = { value: coverMap(painted) }
+    setLoad(loadOf(painted, left, top))
+    firstRelief(relief, head, water)
+  } else {
+    // Stage 0 streaming boot: start with 1x1x4 placeholder (0 ms, 0 MB upload stall).
+    // Stage 1 worldsim.worker sends the full cover + relief + load via landPainted -> pour().
+    cover = { value: placeholderCover() }
+  }
   function repaint(maps: Painted) {
     const next = { cover: coverMap(null), relief: reliefMap(null) }
     pour!({

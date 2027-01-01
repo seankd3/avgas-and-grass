@@ -318,11 +318,32 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
       if (details.visible) smoke?.(t, dx, dz)
     }
   }
-  const sites = [...strips, ...outposts].map(site)
+  // Build Spruce Creek synchronously on boot; build all other strips and outposts lazily
+  // as the camera comes within 3,800 m (well before their 2,600 m visibility threshold).
+  const allStrips = [...strips, ...outposts]
+  const lazySites = allStrips.map((s, idx) => ({
+    s,
+    built: idx === 0 ? site(s) : (null as ReturnType<typeof site> | null),
+  }))
+  const buildRangeSq = 3800 ** 2
   function update(camera: T.Vector3) {
     updateLights()
     const t = performance.now() * 0.001
-    for (const update of sites) update(camera, t)
+    let builtThisFrame = false
+    for (let i = 0; i < lazySites.length; i++) {
+      const entry = lazySites[i]
+      if (!entry.built) {
+        if (builtThisFrame) continue
+        const dx = entry.s.x - camera.x, dz = entry.s.z - camera.z
+        if (dx * dx + dz * dz < buildRangeSq) {
+          entry.built = site(entry.s)
+          builtThisFrame = true
+        } else {
+          continue
+        }
+      }
+      entry.built(camera, t)
+    }
   }
   return Object.assign(update, { material, trim, field, afterDark: updateLights.afterDark })
 }

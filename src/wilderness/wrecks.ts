@@ -5,7 +5,8 @@ import { finish as f } from '../places/materials'
 import { wreck } from '../places/vehicles'
 import { black, cream, iron, red, sides, timber, Yard } from '../places/yard'
 import type { Obstacle } from '../world'
-import { generateSites } from './sites'
+import { worldComplete, worldFullyLoaded, worldReady } from '../worldsim'
+import { generateSites, type SiteDiscovery } from './sites'
 
 const ochre = 0xe9ae42,
   oxide = 0x9e5636
@@ -202,25 +203,44 @@ export function wilderness(
   obstacles: Obstacle[],
   materials: { material: T.Material; trim: T.Material },
 ) {
-  const sites = generateSites()
+  const sites: SiteDiscovery[] = []
   const solids: Obstacle[] = []
-  const roots = sites.map((site) => {
-    const root = new T.Group()
-    root.name = site.name
-    root.position.set(site.x, site.y, site.z)
-    const yard = new Yard({ ...site, type: 'wilderness', sin: 0, cos: 1, width: 0, length: 0 }, solids)
-    builders[site.kind](yard)
-    yard.bake(root, materials.material, materials.trim, true)
-    scene.add(root)
-    return root
-  })
-  obstacles.push(...solids)
+  const roots: T.Group[] = []
+  let disposed = false
+  let built = false
+
+  const populate = () => {
+    if (disposed || built) return
+    built = true
+    const list = generateSites()
+    sites.push(...list)
+    for (const site of list) {
+      const root = new T.Group()
+      root.name = site.name
+      root.position.set(site.x, site.y, site.z)
+      const yard = new Yard({ ...site, type: 'wilderness', sin: 0, cos: 1, width: 0, length: 0 }, solids)
+      builders[site.kind](yard)
+      yard.bake(root, materials.material, materials.trim, true)
+      root.visible = false
+      scene.add(root)
+      roots.push(root)
+    }
+    obstacles.push(...solids)
+  }
+
+  if (!worldReady || worldFullyLoaded()) {
+    populate()
+  } else {
+    void worldComplete?.then(populate).catch(() => {})
+  }
+
   return {
     sites,
     update(eye: T.Vector3) {
       for (const root of roots) root.visible = root.position.distanceToSquared(eye) < 2000 ** 2
     },
     dispose() {
+      disposed = true
       for (const root of roots.splice(0)) {
         root.removeFromParent()
         for (const mesh of root.children) if (mesh instanceof T.Mesh) mesh.geometry.dispose()

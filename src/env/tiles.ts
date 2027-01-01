@@ -2,7 +2,7 @@ import * as T from 'three'
 import { lowStage } from '../wilderness/seasons'
 import { altitude, detail } from '../land'
 import { discharge, enlist, landMoved } from '../roam'
-import { region, workerName } from '../worldsim'
+import { chart, region, workerName } from '../worldsim'
 import { reflectLayer } from '../render/reflection'
 import { rootSize as root } from './alpine/horizon'
 import { dressing, needsTransition, transition, transitionWeight, type Dress } from './alpine/morph'
@@ -93,6 +93,8 @@ type Tile = {
   parent?: Tile
   /** How many of 25 of its points lay on detailed land when it was asked for or made. */
   surveyed?: number
+  /** Whether the full 100 m far chart was loaded when this tile was built. */
+  charted?: boolean
   // What the ridge test knows: nothing, this mesh, or this mesh and its parent.
   ridge?: 'own' | 'blending'
   morph?: (amount: number) => void
@@ -205,8 +207,8 @@ export function stream(
       ['uv', 2],
     ],
     true,
-    1572864,
-    5242880,
+    65536,
+    262144,
     { up: 1, down: 1, out: 1 },
   )
   const brushMesh = new T.Mesh(brushPool.geometry, brushMaterial)
@@ -292,11 +294,16 @@ export function stream(
     return n
   }
   /** Whether more of a tile, or of any below it, is known in detail now than when it was made. */
-  const outdone = (t: Tile): boolean => t.built && t.surveyed! < 25 && surveyed(t, !worker) > t.surveyed! || !!t.children?.some(outdone)
+  const outdone = (t: Tile): boolean =>
+    (t.built && ((!t.charted && Boolean(chart)) || (t.surveyed! < 25 && surveyed(t, !worker) > t.surveyed!))) ||
+    !!t.children?.some(outdone)
   /** The worker answers with the land it holds as it takes the order, which is the land about the player now. */
   function ask(t: Tile, order: object) {
     const n = surveyed(t, false)
-    if (jobs!.send(t, order)) t.surveyed = n
+    if (jobs!.send(t, order)) {
+      t.surveyed = n
+      t.charted = Boolean(chart)
+    }
   }
   let moved = false
   const recheck = () => { moved = true }
@@ -582,7 +589,10 @@ export function stream(
     let landArrays: Record<string, Float32Array>
     let localIndices: Uint16Array
     let syncTile: T.BufferGeometry | undefined
-    if (!result) t.surveyed = surveyed(t, true)
+    if (!result) {
+      t.surveyed = surveyed(t, true)
+      t.charted = Boolean(chart)
+    }
     if (result?.land) {
       landArrays = unpackArrays(result.land)
       // Worker already ran crestIndices when size <= 1024 and only sends an
@@ -796,9 +806,9 @@ export function stream(
     cut = trenches.version
     const initial = !Number.isFinite(last.x)
     last.copy(p)
-    // In flight a few pieces are owed at a time. After a jump the whole land is, and until it comes far
-    // ranges stand as flat facets, so take in more of what the worker has ready.
-    const budget = performance.now() + (worker ? (pendingTiles > 120 ? 3 : 0.8) : 1.6)
+    // In flight a few pieces are owed at a time. After boot or a jump, stream smoothly
+    // within a tight main-thread budget so frame pacing stays responsive while detail arrives.
+    const budget = performance.now() + (worker ? (pendingTiles > 20 ? 3.5 : 0.8) : 1.6)
     const height = Math.max(0, p.y - altitude(p.x, p.z))
     low = closeUp(0, height)
     pendingTiles = pendingGroves = 0
@@ -935,12 +945,14 @@ export function stream(
           const t: Tile = { x: i * root, z: j * root, size: root }, d = distance(t, p)
           if (d <= horizon) bare.push({ id, t, d })
         }
-      // Where one is missing the cut side of the next stands open to view. In flight a few come in at a
-      // time on the horizon. After a jump the whole land does, so lay it quickly, the nearest first.
+      // In the browser (`worker` present), synchronously plant only the immediate 3x3 root tiles
+      // (~12 km across Spruce Creek) on Frame 0 so the runway & surrounding peaks appear immediately;
+      // outer horizon tiles out to 60 km stream in across subsequent frames within the frame budget.
+      // Without a worker (Node tests), drain all root tiles synchronously on the first call.
       bare.sort((a, b) => a.d - b.d)
-      const laid = performance.now() + (bare.length > 40 ? 6 : 0)
+      const laid = performance.now() + (bare.length > 40 ? 4 : 0)
       bare.forEach(({ id, t }, k) => {
-        if (!initial && k && performance.now() > Math.max(budget, laid)) pendingTiles++
+        if (initial ? (Boolean(worker) && k >= 9) : (k && performance.now() > Math.max(budget, laid))) pendingTiles++
         else plantRoot(id, t)
       })
       roots.forEach((t) => visit(t))
@@ -955,10 +967,10 @@ export function stream(
         const t = queue.pop()!
         for (const child of t.children!) {
           if (child.built) continue
-          // The title screen renders once. Finish its foreground immediately.
-          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
+          const immediate = initial && (!worker || (t.size >= 512 && distance(t, p) <= 80))
+          if (committed && !immediate && performance.now() > budget) return
           const result = results.get(child)
-          if (worker && !initial && !result) {
+          if (worker && !immediate && !result) {
             // Land that cannot be worked out keeps its coarser parent.
             if (!jobs!.has(child) && !jobs!.hopeless(child)) {
               const { x, z, size } = child
@@ -976,7 +988,7 @@ export function stream(
         if (t.children!.every((child) => child.built)) visit(t, t.above)
       }
     } finally {
-      pinEdges(p, worker && !initial ? performance.now() + 0.7 : Infinity)
+      pinEdges(p, worker ? performance.now() + (initial ? 2.0 : 0.7) : Infinity)
       // Count in-flight crown work once, including jobs that just moved
       // outside the prefetch range. Completion still needs a traversal.
       if (worker) pendingGroves += crownJobs!.size

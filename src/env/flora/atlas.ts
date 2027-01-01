@@ -21,35 +21,64 @@ export const tile = {
   reindeer: 15,
 } as const
 
-type Sheets = { leaves: ImageBitmap; relief: ImageBitmap }
+type Sheets = { leaves: ImageBitmap; relief?: ImageBitmap }
 let sheets: Sheets | undefined
+let reliefPromise: Promise<ImageBitmap> | undefined
+const reliefTargets = new Set<T.Texture>()
 // Straight alpha keeps the leaf colour that the packer spreads past each edge,
 // so a mip never blends a leaf with black.
 const decoding: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }
 
 async function sheet(name: string, full: boolean) {
-  const response = await fetch(`${import.meta.env.BASE_URL}textures/flora/${name}.webp`)
+  const url = `${import.meta.env.BASE_URL}textures/flora/${name}${full ? '' : '-med'}.webp`
+  let response = await fetch(url)
+  let preScaled = !full
+  if (!response.ok && !full) {
+    response = await fetch(`${import.meta.env.BASE_URL}textures/flora/${name}.webp`)
+    preScaled = false
+  }
   if (!response.ok) throw Error(`Plant sheet ${name}: ${response.status}`)
   const blob = await response.blob()
-  if (full) return createImageBitmap(blob, decoding)
+  if (full || preScaled) return createImageBitmap(blob, decoding)
   const size = 1536
   return createImageBitmap(blob, { ...decoding, resizeWidth: size, resizeHeight: size, resizeQuality: 'high' })
 }
 
-/** Decode the plant sheets before the forest is planted. */
+/** Decode the plant leaf sheet before the forest is planted; relief streams asynchronously. */
 export async function loadPlants(full: boolean) {
-  const [leaves, relief] = await Promise.all([sheet('leaves', full), sheet('relief', full)])
-  sheets = { leaves, relief }
+  const leavesPromise = sheet('leaves', full)
+  reliefPromise = sheet('relief', full)
+  reliefPromise
+    .then((relief) => {
+      if (sheets) sheets.relief = relief
+      for (const tex of reliefTargets) {
+        tex.image = relief
+        tex.needsUpdate = true
+      }
+      reliefTargets.clear()
+    })
+    .catch(() => {
+      // Keep flat neutral relief fallback if relief sheet fails to load.
+    })
+  const leaves = await leavesPromise
+  sheets = { leaves, relief: sheets?.relief }
 }
 
 export function closeAtlas() {
-  const map = new T.Texture(sheets?.leaves), relief = new T.Texture(sheets?.relief)
+  const map = new T.Texture(sheets?.leaves)
+  const relief = sheets?.relief
+    ? new T.Texture(sheets.relief)
+    : new T.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1)
   map.colorSpace = T.SRGBColorSpace
   for (const texture of [map, relief]) {
     // An ImageBitmap is already flipped and straight.
     texture.flipY = false
     texture.anisotropy = 4
-    texture.needsUpdate = !!sheets
+    texture.needsUpdate = texture === relief ? true : !!sheets
+  }
+  if (!sheets?.relief && reliefPromise) {
+    reliefTargets.add(relief)
+    relief.addEventListener('dispose', () => reliefTargets.delete(relief))
   }
   return { map, relief }
 }

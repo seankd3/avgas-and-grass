@@ -42,7 +42,7 @@ export type Board = { x: number; z: number; heading: number; length: number; wid
  * draws them from a small texture that follows the eye (mask.ts, shader.ts).
  * The same snow and mud hold back the wheels and the walk (src/sim/soft.ts).
  */
-export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Trails, drifts = new Drifts(), view?: { scene: Scene; soil: Material }) {
+export function createTracks(renderer: WebGLRenderer | undefined, season: () => Season, trails?: Pick<Trails, 'within'>, drifts = new Drifts(), view?: { scene: Scene; soil: Material }) {
   const exposure = new Exposure(), store = new Store(exposure), mounds = view && createMounds(view.scene, view.soil, drifts)
 
   /** Snow lying at a height: what has just fallen, and the old snow of the high country. */

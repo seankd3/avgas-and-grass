@@ -137,15 +137,50 @@ let traced: Record<Row, Curve[]> | undefined
 /** Red, green and blue against angle, for each kind of drop. */
 export const curves = () => (traced ??= { rain: drop('rain', 0.24), mist: drop('mist', 2.4), glory: halfway(), ice: crystal() })
 
-export function opticsTable() {
+export function opticsTableBytes() {
   const data = new Uint16Array(columns * rows.length * 4), curve = curves()
   rows.forEach((row, j) => {
     for (let i = 0; i < columns; i++) for (let c = 0; c < 3; c++)
       data[4 * (j * columns + i) + c] = DataUtils.toHalfFloat(curve[row][c][i])
   })
+  return new Uint8Array(data.buffer)
+}
+
+let cachedOptics: Uint16Array | undefined
+const pendingOptics = new Set<DataTexture>()
+
+/** Upgrade browser optics LUT textures once procTex.worker finishes computing (or loading from cache). */
+export function upgradeOptics(bytes: Uint8Array) {
+  const words = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1)
+  cachedOptics = words.slice()
+  for (const tex of pendingOptics) {
+    const dest = tex.image.data as Uint16Array
+    if (dest.length === words.length) {
+      dest.set(words)
+      tex.needsUpdate = true
+    }
+  }
+  pendingOptics.clear()
+}
+
+export function opticsTable() {
+  const asyncBuild = typeof Worker !== 'undefined' && !cachedOptics
+  const data = cachedOptics
+    ? cachedOptics.slice()
+    : asyncBuild
+      ? new Uint16Array(columns * rows.length * 4)
+      : (() => {
+          const raw = opticsTableBytes()
+          cachedOptics = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1)
+          return cachedOptics.slice()
+        })()
   const texture = new DataTexture(data, columns, rows.length, RGBAFormat, HalfFloatType)
   texture.minFilter = texture.magFilter = LinearFilter
   texture.needsUpdate = true
+  if (asyncBuild) {
+    pendingOptics.add(texture)
+    texture.addEventListener('dispose', () => pendingOptics.delete(texture))
+  }
   return texture
 }
 

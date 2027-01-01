@@ -14,6 +14,7 @@ export const farWaterLib = /* glsl */ `
   const int wetNodes[16] = int[16](${ranked.join(',')});
   // Four nodes of one texel, weighed by column and row.
   vec4 wetTexel(ivec2 at){
+    if(textureSize(cover,0).x<=1) return vec4(0.);
     int nodes = wetNodes[int(texelFetch(cover,ivec3(clamp(at,ivec2(0),ivec2(2200)),2),0).a*15.+.5)];
     return vec4((ivec4(nodes)>>ivec4(0,1,2,3))&1);
   }

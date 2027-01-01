@@ -112,14 +112,14 @@ function material(field: T.Texture) {
         float fresnel = .02+.98*graze*graze*graze*graze*graze;
         return vec4(above*fresnel+vec3(.011,.030,.034)*light*(1.-fresnel),smoothstep(.0,.3,turned));
       }
-      // The sun in water leaning by a slope and rough with ripples, for each unit of airSun.
+      // The sun in water leaning by a slope and rough with ripples, for each unit of airSun. They hide half of it from each other.
       float glint(vec2 slope, vec3 look){
         vec3 h = normalize(airDir-look);
         if(airDir.y<=0. || h.y<.05) return 0.;
         vec2 off = slope+h.xz/h.y;
         float graze = 1.-max(0.,dot(h,airDir));
         float fresnel = .02+.98*graze*graze*graze*graze*graze;
-        return min(4.,fresnel*25.*exp(-dot(off,off)/.04)/(4.*max(.15,-look.y)*h.y*h.y*h.y*h.y));
+        return min(4.,fresnel*5.*exp(-dot(off,off)/.1)/(4.*max(.15,-look.y)*h.y*h.y*h.y*h.y));
       }
       void main(){
         float side = abs(uvFx.x), cloud = 1.;
@@ -152,13 +152,15 @@ function material(field: T.Texture) {
         }else if(kind==${arm}.){
           // One wave with its crest outside and a trough to each side, breaking near the hull.
           float o = uvFx.x-.1+.35*(big-.5), crest = exp(-9.*o*o), edge = 1.-smoothstep(.55,1.,side);
-          vec2 slope = edge*exp(-.25*seconds)*((.75*sin(6.5*o)*exp(-4.*o*o)*mix(.55,1.1,mid))*-out2+.35*exp(-3.*o*o)*vec2(mid-.5,fine-.5));
+          vec2 slope = edge*exp(-.25*seconds)*((.45*sin(6.5*o)*exp(-4.*o*o)*mix(.55,1.1,mid))*-out2+.2*exp(-3.*o*o)*vec2(mid-.5,fine-.5));
           // Only what the leaning takes from the water already drawn there, or adds to it.
           vec3 level = leaning(vec2(0.),look,light).rgb+airSun*cloud*glint(vec2(0.),look);
           vec3 change = leaning(slope,look,light).rgb+airSun*cloud*glint(slope,look)-level;
+          // Light is laid on thinly, so the water's own colour stays under it.
+          const vec3 eye = vec3(.3,.6,.1);
           float most = max(abs(change.r),max(abs(change.g),abs(change.b)));
-          body.a = most/(most+dot(level,vec3(.3,.6,.1))+.0001);
-          body.rgb = max(vec3(0.),level+change/max(body.a,.0001));
+          body.a = .8*most/(most+mix(1.,8.,step(0.,dot(change,eye)))*dot(level,eye)+.0001);
+          body.rgb = max(vec3(0.),level+.8*change/max(body.a,.0001));
           white = crest*smoothstep(.3+.75*seconds,.62+.75*seconds,froth+.12*crest);
         }else{
           // Ripples a hand or two long run off before the blast, in ragged gusts.

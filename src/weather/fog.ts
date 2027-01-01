@@ -17,7 +17,6 @@ const sharedUniforms = /* glsl */ `
   uniform vec2 wxFlat; // how flat the light is on snow, and at the foot of the sky
   uniform vec4 wxLying; // snow on the ground in metres, soaked soil, and where the wind has carried the snow
   uniform vec4 wxLain; // how crusted, wet and glazed that snow is, and how soaked the soil was when it froze
-  ${regionField}
 
   vec2 wxInterval(float lo,float hi,float slope,float limit){
     // Parallel rays inside the slab traverse the whole visible interval.
@@ -134,6 +133,7 @@ const sharedUniforms = /* glsl */ `
 // opaque and foliage surfaces. Never compiles 3D cloud raymarching into surfaces.
 export const airSurface = /* glsl */ `
   #define WX_SKY_TABLE 1
+  uniform vec4 wxSpan;
   uniform highp sampler3D wxVolume;
   ${sharedUniforms}
   ${scattering}
@@ -188,6 +188,7 @@ export const airSurface = /* glsl */ `
 // fallback (reflections, low quality, fog debug).
 export const air = /* glsl */ `
   ${sharedUniforms}
+  ${regionField}
   ${cloudField}
   // How far a cloud has paled into the horizon, in step with the ridges under it.
   float wxFarCloud(float t){ return 1.-exp(-t*t/(4.e8+2.4e4*t)); }

@@ -58,7 +58,7 @@ it('reads no more textures than every graphics card offers, weather and sun shad
   const source = terrainProgram().shader.fragmentShader.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')
   const names = [...source.matchAll(/uniform\s+(?:\w+p\s+)?sampler\w+\s+([^;]+);/g)].flatMap(m => m[1].split(',').map(n => n.trim()))
   const used = names.filter(n => source.match(new RegExp(`\\b${n}\\b`, 'g'))!.length > 1)
-  for (const map of ['cover', 'patterns', 'closeMap', 'trackMask', 'wxField', 'wxCloudShadow']) expect(used).toContain(map)
+  for (const map of ['cover', 'patterns', 'closeMap', 'trackMask', 'wxField', 'wxCloudShadow', 'puddleMap']) expect(used).toContain(map)
   expect(new Set(used).size + 1, used.join(' ')).toBeLessThanOrEqual(16)
 })
 

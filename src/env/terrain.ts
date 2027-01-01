@@ -29,6 +29,7 @@ import { layingLib } from '../sim/lie'
 import { stripWaterLib } from '../sim/stripWater'
 import { rainWaves } from '../weather/impacts'
 import { roofed } from '../weather/shelter'
+import { puddleView } from './puddle'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
 import { farWaterLib } from './water/farWater'
@@ -65,6 +66,7 @@ export function terrain(
   // The crowns of the canopy, the cracks of the ice, then which rock lies where.
   const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
   const ridges = ridgeMap()
+  const puddles = puddleView()
   const pbr = createPbrTerrain(fullDetail)
   const fields = providers['./fields.ts']?.createTerrainFields(pour)
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
@@ -73,6 +75,7 @@ export function terrain(
     bed.dispose()
     patterns.dispose()
     ridges.map.dispose()
+    puddles.dispose()
     pbr.dispose()
     fields?.dispose()
     close?.dispose()
@@ -83,7 +86,7 @@ export function terrain(
     shader.uniforms.frozenWater = { get value() { return +season().frozenLakes } }
     shader.uniforms.riverStageM = { get value() { return season().riverStageM } }
     shader.uniforms.ridges = { value: ridges.map }
-    Object.assign(shader.uniforms, trackUniforms)
+    Object.assign(shader.uniforms, trackUniforms, puddles.uniforms)
     if (fields) {
       shader.uniforms.cover = fields.cover
       shader.uniforms.worldRelief = fields.relief
@@ -195,6 +198,11 @@ export function terrain(
       ${wedgeLib}
       ${mudLib}
       #ifdef WX_CLOUD_LIGHT
+        #ifdef WX_SKY_TABLE
+          uniform sampler2D puddleMap;
+          uniform mat4 puddleView;
+          uniform vec4 puddleFrame;
+        #endif
         ${roofed}
         ${rainWaves}
       #endif
@@ -1137,6 +1145,7 @@ export function terrain(
   }, {
     /** What the ground is drawn with, for whatever is heaped on it. */
     material,
+    preparePuddles: puddles.prepare,
     firm: fronts.firm,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() || strewn.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),

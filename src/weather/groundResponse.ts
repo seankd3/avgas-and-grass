@@ -219,6 +219,23 @@ export const mudSky = /* glsl */ `
     // blue haze. Soften the crest across the ripples.
     float blocked = smoothstep(-.018,.032,mirrorRise*length(away.xz)-away.y);
     above *= mix(vec3(1.),vec3(.095,.145,.19),blocked);
+    #ifdef WX_SKY_TABLE
+      // Only the leg above the water bends with a ripple. A tyre at
+      // contact stays attached to its reflection as the rings pass.
+      if(puddleFrame.w>0. && wxFrozen==0. && look.y<0.){
+        float level = 1.-smoothstep(.04,.35,abs(ground.y-puddleFrame.y));
+        float reach = length(ground.xz-puddleFrame.xz);
+        vec3 flatRay = look*vec3(1.,-1.,1.);
+        vec3 ray = mix(flatRay,away,reach/max(.001,dist+reach));
+        vec4 clip = puddleView*vec4(ray,0.);
+        if(level>0. && clip.w>0. && all(lessThan(abs(clip.xy),vec2(clip.w)))){
+          vec2 uv = .5+.5*clip.xy/clip.w;
+          // Transparent black makes the filtered colour premultiplied at edges.
+          vec4 craft = textureLod(puddleMap,uv,0.);
+          above += (craft.rgb-above*craft.a)*level*puddleFrame.w;
+        }
+      }
+    #endif
     // A shallow pool shows light focused on the bed. At grazing
     // angles the reflected sky obscures it naturally.
     outgoingLight *= 1.+.52*clamp(rainWave.z,-1.,1.);

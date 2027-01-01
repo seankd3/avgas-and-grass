@@ -89,7 +89,11 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     soil: ground.material,
     waterControls: river.waterControls,
     hullWake: river.wake,
-    prepareReflection: river.prepare,
+    prepareReflection(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) {
+      river.prepare(renderer, scene, camera)
+      const air = light.system
+      ground.preparePuddles(renderer, scene, camera, air.sun, air.lain.w > 0 ? 0 : Math.max(air.wetness, air.lying.y), altitude)
+    },
     ...inspection,
     /** Bring the detailed land to a place before anyone stands there. */
     settle,

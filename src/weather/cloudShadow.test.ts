@@ -6,7 +6,8 @@ import { weather } from '../env/weather'
 import { fragmentShader, vertexShader } from '../env/water/shader'
 import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { shadowSampling } from './cloudShadow'
-import { cloudField } from './cloudField'
+import { cloudField, cloudRank, showerShare } from './cloudField'
+import { fallLag, rainSpeed, snowSpeed } from './fall'
 
 function setup() {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
@@ -60,19 +61,48 @@ it('casts the shadow of the same field it draws', () => {
   sky.material.dispose()
 })
 
-it('keeps dry clear air clean and traces falling rain upwind to the dense column', () => {
+it('keeps dry clear air clean and traces each phase back to its moving cloud', () => {
   const { system, camera, sky, volume, renderer, draws } = setup()
   const fall = sky.material.uniforms.wxFall.value as T.Vector4
   expect(fall.z).toBe(0)
   system.set('rain', 0)
   system.update(camera)
   expect(fall.z).toBe(1)
-  expect([fall.x * 120, fall.y * 120]).toEqual([60, 80])
+  expect([fall.x, fall.y]).toEqual([6, 8])
   const depth = new T.DepthTexture(800, 600)
   volume.renderScene(renderer, camera, depth, 800, 600)
   expect(volume.slabRel.x).toBeLessThan(0)
   const scene = draws[1].material.fragmentShader
-  expect(scene).toContain('source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift')
+  const distance = shaderFunction(scene, 'wxLayerDistance')
+  // A clear gap, rain without a deck, then 40% rain in front of an opaque cloud.
+  expect(distance(-1, 1, 0, 0)).toBe(-1)
+  expect(distance(-1, 1, .4 * 600, .4)).toBeCloseTo(600)
+  expect(distance(1600, 0, .4 * 600, .4)).toBeCloseTo(1200)
+  expect(distance(1600, 0, 300, 1)).toBeCloseTo(300)
+  const lag = shaderFunction(scene, 'wxLag')
+  const drift = sky.material.uniforms.wxDrift.value
+  const source = shaderFunction(scene, 'wxSource', { wxDrift: drift })
+  const c = system.conditions
+  system.set({ rain: .5, snow: .5, base: 830, depth: 1150 }, 0)
+  system.driftX = -260
+  system.driftZ = 470
+  system.update(camera)
+  for (const y of [0, 120, 600, 830, 930]) {
+    const behind = lag(c.base, c.depth, y)
+    expect(behind).toBeCloseTo(fallLag(c, y), 6)
+    const p = { x: 350, y, z: -130 }
+    const air = system.sample(p)
+    const drop = source(p, fall, behind, rainSpeed), flake = source(p, fall, behind, snowSpeed)
+    expect(air.rain).toBeCloseTo(.5 * showerShare(cloudRank(drop.x, drop.y)), 7)
+    expect(air.snow).toBeCloseTo(.5 * showerShare(cloudRank(flake.x, flake.y)), 7)
+    if (y === 120) {
+      const origin = p.x - drift.x
+      expect(drop.x).toBeGreaterThan(origin)
+      expect(flake.x - origin).toBeCloseTo((drop.x - origin) * 9 / 1.4, 5)
+      console.log('120 m altitude, horizontal lag behind cloud in m (rain / snow)', behind * 10 / rainSpeed, behind * 10 / snowSpeed)
+    }
+    if (y >= c.base) expect(behind).toBe(0)
+  }
   expect(scene).toContain('forwardLight=wxFall.w*smoothstep(.50,.97,mu)')
   expect(sky.material.fragmentShader).not.toContain('wxValley')
   depth.dispose()

@@ -283,6 +283,7 @@ export function skyDome(
     wxIce: { value: new T.Vector3() },
     wxCells: { value: cells },
     wxMap: { value: map.texture },
+    wxFront: { value: map.conditions },
     wxMapFrame: { value: map.frame },
     wxSpan: { value: map.bounds },
     wxThick: { value: map.deck },
@@ -458,7 +459,7 @@ export function skyDome(
     const ring = smooth(0.35, 0.95, c.cirrus)
     uniforms.wxIce.value.set(Math.max(ring, 0.35 * dust), Math.max(0.55 * ring, dust), c.cirrus)
     const shafts = smooth(.04, .16, clock.sun.y) * smooth(.18, .35, c.cover) * (1 - smooth(.62, .84, c.cover))
-    uniforms.wxFall.value.set(c.wx / 12, c.wz / 12, curtain(c.rain, c.snow, c.cover), shafts)
+    uniforms.wxFall.value.set(c.wx, c.wz, curtain(c.rain, c.snow, c.cover), shafts)
     uniforms.wxPooling.value = atmosphere.pooling()
     map.update(camera.position, atmosphere)
     viewVisibility.set(camera, debug ? 0 : visibility)

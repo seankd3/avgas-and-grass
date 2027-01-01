@@ -1,3 +1,4 @@
+import { fallField } from '../weather/fall'
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat } from 'three'
 
 // Bows, haloes and glories, worked out once from how light bends through a raindrop, an ice crystal
@@ -165,12 +166,13 @@ const beam = '(4.4/12.566)'
 /** The bow in rain ahead, wherever the sun reaches it, and the glory and white bow on cloud below. */
 export const bows = /* glsl */ `
   ${table}
+  ${fallField}
   uniform vec3 disc;
   uniform float gain;
   vec3 wxBow(vec3 d,vec2 span){
     float x=opticAngle(d,-wxSun);
     // Nothing is drawn inside the bow that the falling rain does not already show.
-    if(x>62. || x<24. || wxThick.z>=1. || disc.r<=0.) return vec3(0.);
+    if(x>62. || x<24. || (wxMapFrame.w<.5 && wxThick.z>=1.) || disc.r<=0.) return vec3(0.);
     vec3 sent=${read('rain')}*smoothstep(24.,36.,x);
     float from=span.x, reach=min(span.y-span.x,14000.), through=1., light=0.;
     for(int i=0;i<9;i++){
@@ -179,14 +181,16 @@ export const bows = /* glsl */ `
       vec3 p=cameraPosition+t*d;
       vec4 here=wxHere(p.xz);
       float below=1.-smoothstep(here.r-20.,here.r+100.,p.y);
-      float shower=wxShower(wxRank(p.xz-wxFall.xy*(here.r-p.y)-wxDrift,1.));
-      float rain=1.-exp(-.0016*here.b*below*(2.5*shower-1.5)*width);
+      vec3 column=wxColumn(p);
+      float lag=wxLag(here.r,wxDepthOver(here.r),p.y);
+      float shower=wxShower(wxRank(wxSource(p,column.xy,lag,wxRainSpeed),1.));
+      float rain=1.-exp(-.0016*here.b*(1.-column.z)*below*max(0.,2.5*shower-1.5)*width);
       // The shadow map keeps a floor for the ground's sake. Rain in a cloud's shadow sends no bow.
       if(rain>0.) light+=through*rain*smoothstep(.34,.95,wxDirect(p));
       through*=(1.-rain)*exp(-max(here.a,wxHaze.x)*width);
       if(through<.02) break;
     }
-    return ${beam}*disc*gain*(1.-wxThick.z)*sent*light*(1.-smoothstep(.6,.8,wxSnow));
+    return ${beam}*disc*gain*sent*light;
   }
   // Sunlit cloud below: rings about the place the airplane's own shadow falls, and a wide pale bow.
   vec3 wxCloudBow(vec3 d){

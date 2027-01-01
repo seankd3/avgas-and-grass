@@ -4,6 +4,7 @@ import { shaderFunction } from '../../tests/shaderProbe'
 import { Career, freshState } from '../career/model'
 import { Atmosphere, presets, type Regional } from './atmosphere'
 import { cloudExtinction, immersion } from './cloudField'
+import { fallField } from './fall'
 import { frontConditions, frontDepth } from './fronts'
 import { curtain, lowHaze, WeatherMap } from './weatherMap'
 
@@ -106,4 +107,37 @@ it('holds one weather everywhere under a preset and rebakes a moving front a few
   expect(read(presets.rain.base)).toBe(presets.rain.depth)
   expect(map.bounds.z).toBe(presets.rain.base)
   expect(map.bounds.w).toBe(1)
+})
+
+it('keeps wind and the snow line with their own weather column until a new front is ready', () => {
+  const { air, map } = baked()
+  const frozen = shaderFunction(fallField, 'wxFrozenShare')
+  const data = map.conditions.image.data as Uint16Array
+  const read = (i: number) => T.DataUtils.fromHalfFloat(data[i])
+  let rain = 0, sleet = 0, snow = 0
+  for (let j = 0; j < 64; j += 3) for (let i = 0; i < 64; i += 3) {
+    const k = 4 * (j * 64 + i), x = (i - 31.5) * 1000, z = (j - 31.5) * 1000
+    const c = here(x, z)
+    expect(read(k)).toBeCloseTo(c.wx, 1)
+    expect(read(k + 1)).toBeCloseTo(c.wz, 1)
+    for (const y of [0, 450, 900, 1400]) {
+      const sample = over(x, z, y, c)
+      if (sample.rain + sample.snow <= 0) continue
+      const fraction = frozen(read(k + 2), y)
+      expect(fraction).toBeCloseTo(sample.snow / (sample.rain + sample.snow), 2)
+      if (!fraction) rain++
+      else if (fraction === 1) snow++
+      else sleet++
+    }
+  }
+  console.log('Weather column checks by phase (rain / mixed / snow)', rain, sleet, snow)
+  expect(Math.min(rain, sleet, snow)).toBeGreaterThan(0)
+  const first = read(0)
+  air.regional = () => (x, z, y, out) => Object.assign(over(x, z, y, out), { wx: -17 })
+  air.time = 3
+  for (let i = 0; i < 15; i++) map.update(new T.Vector3(), air)
+  expect(read(0)).toBe(first)
+  map.update(new T.Vector3(), air)
+  expect(read(0)).toBe(-17)
+  map.dispose()
 })

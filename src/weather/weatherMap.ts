@@ -24,9 +24,14 @@ export class WeatherMap {
   private back = new Float32Array(size * size * 4)
   private readonly half = new Uint16Array(size * size * 4)
   readonly texture = new T.DataTexture(this.half, size, size, T.RGBAFormat, T.HalfFloatType)
+  // Wind and sea-level temperature for each curtain. Publish only once
+  // all rows are ready so the falling water never leads its cloud.
+  private readonly nextFront = new Uint16Array(size * size * 4)
+  private readonly column = new Uint16Array(size * size * 4)
+  readonly conditions = new T.DataTexture(this.column, size, size, T.RGBAFormat, T.HalfFloatType)
   /** Centre x and z, 1 / width, and whether the weather varies at all. */
   readonly frame = new T.Vector4(0, 0, 0, 0)
-  /** Deck thickness as a line in its base, and the frozen share of what falls. */
+  /** Deck thickness as a line in its base, and the frozen share for manual presets. */
   readonly deck = new T.Vector3()
   /** Lowest and highest cloud, highest base, and the heaviest curtain. */
   readonly bounds = new T.Vector4()
@@ -37,8 +42,10 @@ export class WeatherMap {
   private readonly sample: Conditions = { ...presets.clear }
 
   constructor() {
-    this.texture.minFilter = this.texture.magFilter = T.LinearFilter
-    this.texture.needsUpdate = true
+    for (const texture of [this.texture, this.conditions]) {
+      texture.minFilter = texture.magFilter = T.LinearFilter
+      texture.needsUpdate = true
+    }
   }
 
   update(at: { x: number; y: number; z: number }, weather: Atmosphere) {
@@ -68,16 +75,19 @@ export class WeatherMap {
         this.back[k + 1] = s.cover
         this.back[k + 2] = curtain(s.rain, s.snow, s.cover)
         this.back[k + 3] = lowHaze(s.range)
+        this.nextFront[k] = T.DataUtils.toHalfFloat(s.wx)
+        this.nextFront[k + 1] = T.DataUtils.toHalfFloat(s.wz)
+        this.nextFront[k + 2] = T.DataUtils.toHalfFloat(s.temp)
       }
     if (this.row < size) return
     this.row = 0
     this.due = weather.time + fresh
     ;[this.front, this.back] = [this.back, this.front]
-    const here = regional(at.x, at.z, at.y, this.sample)
-    this.deck.set(frontDepth.at0, frontDepth.perBase, here.snow / Math.max(1e-3, here.rain + here.snow))
-    if (here.rain + here.snow === 0) this.deck.z = smooth(3, 0, here.temp - 0.0065 * at.y)
+    this.deck.set(frontDepth.at0, frontDepth.perBase, 0)
     this.frame.set(this.x, this.z, 1 / span, 1)
     this.measure(c.mist)
+    this.column.set(this.nextFront)
+    this.conditions.needsUpdate = true
     this.texture.needsUpdate = true
   }
 
@@ -113,7 +123,10 @@ export class WeatherMap {
     return out
   }
 
-  dispose() { this.texture.dispose() }
+  dispose() {
+    this.texture.dispose()
+    this.conditions.dispose()
+  }
 }
 
 export const regionField = /* glsl */ `

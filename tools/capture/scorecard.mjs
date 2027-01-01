@@ -131,6 +131,13 @@ export const VIEWS = {
 // Keep the default benchmark suite comparable. Opt into walkarounds and
 // lookouts by name with --views. A null elevation follows the local terrain.
 const defaultViews = Object.keys(VIEWS)
+VIEWS['A-sleet'] = {
+  ...VIEWS['A-cockpit'], at: [12, 165, -264], hpb: [11, -3, 0], gaze: [0, .01, 84],
+  weather: {
+    wx: 7, wz: -1.5, gust: 1.6, cover: .79, base: 720, depth: 1040, mist: .16, temp: 1.5,
+    range: 4000, convection: .25, rain: .45, snow: .55,
+  },
+}
 for (const [name, eye, hour] of [
   ['G-grove', [101, null, -180, 118, -8], 14],
   ['G-boughs', [101, null, -180, 175, 14], 14],

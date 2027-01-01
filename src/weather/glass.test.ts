@@ -95,39 +95,31 @@ it('lights precipitation with the same sky light as the panes', () => {
   expect(unlit.material.uniforms.light.value.getHex()).toBe(0xffffff)
 })
 
-it('moves drops at the same speed through a rain-to-snow front early or late in a session', () => {
-  // The slowest-falling rain drop with the largest sideways gust: rain and snow drift, as in the shader.
-  const rain = new T.Vector3(-0.45, -1.7, 0.45),
-    snow = new T.Vector3(-0.75, -0.35, 0.75)
-  const travel = (start: number) => {
-    const w = new Atmosphere()
-    w.set('rain', 0)
-    const scene = new T.Scene()
+it('keeps both fall speeds through a rain-to-snow front early and late in a session', () => {
+  for (const start of [10, 3600]) {
+    const w = new Atmosphere(), scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const update = precipitation(scene, w)
-    const fallen = (scene.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.fallen
-      .value as T.Vector2
-    const camera = new T.PerspectiveCamera()
+    const layer = (name: string) => scene.getObjectByName(name) as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>
+    const rain = layer('raindrops'), snow = layer('snowflakes')
+    const drops = rain.material.uniforms, flakes = snow.material.uniforms
+    w.set({ rain: 1, snow: 0, cover: 0 }, 0)
     w.time = start
     update(camera)
-    const steps: number[] = []
-    let at = rain.clone().multiplyScalar(fallen.x).addScaledVector(snow, fallen.y)
+    expect([rain.visible, snow.visible]).toEqual([true, false])
     for (let k = 1; k <= 120; k++) {
       w.time += 1 / 60
       w.conditions.rain = 1 - k / 120
       w.conditions.snow = k / 120
       update(camera)
-      const next = rain.clone().multiplyScalar(fallen.x).addScaledVector(snow, fallen.y)
-      steps.push(next.distanceTo(at))
-      at = next
+      expect(drops.offset.value.y).toBeCloseTo(-9 * k / 60, 6)
+      expect(flakes.offset.value.y).toBeCloseTo(-1.4 * k / 60, 6)
+      expect(drops.seconds.value).toBeCloseTo(k / 60, 6)
+      expect(flakes.seconds.value).toBeCloseTo(k / 60, 6)
+      const total = rain.geometry.instanceCount + snow.geometry.instanceCount
+      expect(total).toBeLessThanOrEqual(28000)
+      expect(snow.geometry.instanceCount / total).toBeCloseTo(k / 120, 4)
     }
-    expect(fallen.x + fallen.y).toBeCloseTo(2, 6)
-    return steps
-  }
-  const early = travel(10),
-    late = travel(3600)
-  for (let k = 0; k < late.length; k++) {
-    expect(late[k]).toBeLessThan(rain.length() / 60 + 1e-6)
-    expect(late[k]).toBeCloseTo(early[k], 6)
+    expect([rain.visible, snow.visible]).toEqual([false, true])
   }
 })
 

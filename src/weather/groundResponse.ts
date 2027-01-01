@@ -15,7 +15,7 @@ export const groundDusting = /* glsl */ `
     float crest = smoothstep(.05,.82,-species.z);
     // Fresh powder follows the squall. Older drifts keep the direction
     // accumulated by Exposure until wind or thaw actually moves them.
-    float lip = crest*rock*smoothstep(0.,.4,axis.x*wxFall.x+axis.z*wxFall.y);
+    float lip = crest*rock*smoothstep(0.,4.8,axis.x*wxFall.x+axis.z*wxFall.y);
     float driftLip = crest*rock*smoothstep(0.,.4,axis.x*wxLying.z+axis.z*wxLying.w);
     float sun = exposure*max(0.,dot(axis,wxSun));
     float seams = .68*rough.b+.32*broad.b+.18*(grain.b-.5);

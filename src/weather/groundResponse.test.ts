@@ -132,7 +132,7 @@ function compositeShader({ moss = 0.1, tree = 0.8, stone = 0.4, canopy = 0, rock
     {
       diffuse: soil * shadeScale,
       wxSnow,
-      wxFall: { x: wx / 12, y: wz / 12 },
+      wxFall: { x: wx, y: wz },
       wxLying: { x: lying, y: 0, z: blowX, w: blowZ },
       sheerFace,
       wxLain: { x: 0, y: 0, z: 0, w: 0 },

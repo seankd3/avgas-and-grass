@@ -40,6 +40,19 @@ const valley = /* glsl */ `
     return inside*catchment*smoothstep(.18,.72,billow) *
       (1.-smoothstep(.15*thick,thick+blur,height))*thick/(thick+blur);
   }
+  // Reproject rain, snow and mist at their optical centre. A curtain
+  // crossing clear sky can have no cloud hit behind it at all.
+  float wxLayerDistance(float behind,float cloudTrans,float moment,float opacity){
+    if(opacity<.015) return behind;
+    float farWeight=(1.-opacity)*(1.-cloudTrans);
+    return (moment+farWeight*behind)/(opacity+farWeight);
+  }
+  // Strength of a falling column and of the haze behind its leading edge.
+  vec2 wxCurtain(vec2 source){
+    float shower=wxShower(wxRank(source,1.));
+    float streak=textureLod(wxField,source/850.,1.5).b;
+    return vec2(max(0.,2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak)),shower*(.7+.6*streak));
+  }
   vec4 wxValley(vec4 background,vec3 d,float limit,float mu,float cloudTrans,inout float hitT){
     float forwardLight=wxFall.w*smoothstep(.50,.97,mu);
     float pool=wxPooling*smoothstep(60.,500.,limit);
@@ -50,7 +63,7 @@ const valley = /* glsl */ `
     // Looking down through a gap, the deck is in front of the curtain.
     // Gate its contribution by the remaining light through that deck.
     float visible=mix(1.,cloudTrans,smoothstep(0.,60.,cameraPosition.y-wxDeck.x));
-    float tau=0., light=0., opacity=0.;
+    float tau=0., light=0., opacity=0., white=0., rainDepth=0.;
     if(max(wxFall.z,wxSpan.w)>0.){
       float from=span.x;
       // Concentrate samples close to the observer in short visibility.
@@ -61,17 +74,20 @@ const valley = /* glsl */ `
         vec4 here=wxHere(p.xz);
         float below=1.-smoothstep(here.r-20.,here.r+100.,p.y);
         if(here.b*below<=0.) continue;
-        // Rain slants downwind from the part of the deck that dropped it.
-        vec2 source=p.xz-wxFall.xy*(here.r-p.y)-wxDrift;
-        float shower=wxShower(wxRank(source,1.));
-        float streak=textureLod(wxField,source/850.,1.5).b;
+        vec3 column=wxColumn(p);
+        float lag=wxLag(here.r,wxDepthOver(here.r),p.y);
         float ground=smoothstep(-20.,min(160.,.45*here.r),p.y);
-        float veil=.00064*here.b*(2.5*shower-1.5)*(.35+smoothstep(.32,.68,streak))*ground*(1.-smoothstep(4500.,9600.,t));
-        // The air here is already hazed for the weather here. Add what stands ahead beyond it.
-        veil+=max(0.,here.a-wxHaze.x)*shower*(.7+.6*streak);
+        vec2 extinction=vec2(.00064*here.b*ground*(1.-smoothstep(4500.,9600.,t)),max(0.,here.a-wxHaze.x));
+        float wet=0., frozen=0.;
+        if(column.z<1.) wet=(1.-column.z)*dot(extinction,wxCurtain(wxSource(p,column.xy,lag,wxRainSpeed)));
+        if(column.z>0.) frozen=column.z*dot(extinction,wxCurtain(wxSource(p,column.xy,lag,wxSnowSpeed)));
+        float veil=wet+frozen;
         float more=width*below*smoothstep(50.,360.,t)*veil;
         // It stands behind the air between, and thick air here hides it.
-        opacity+=exp(-tau-wxHaze.x*(t-span.x))*(1.-exp(-more));
+        float absorbed=exp(-tau-wxHaze.x*(t-span.x))*(1.-exp(-more));
+        opacity+=absorbed;
+        rainDepth+=absorbed*t;
+        white+=absorbed*frozen/max(1e-9,veil);
         tau+=more;
       }
     }
@@ -106,19 +122,17 @@ const valley = /* glsl */ `
         light+=clear*visibleAir*smoothstep(.42,.99,beam)*width;
       }
     }
+    vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),white/max(1e-6,opacity));
     opacity*=visible;
-    vec3 veil=wxLight*wxAir*mix(vec3(.40,.49,.61),vec3(.96),wxThick.z);
     float dawnShaft=1.+1.35*wxGrazing()*pow(mu,4.);
     vec3 shaftTint=mix(vec3(1.,.82,.58),vec3(1.,.74,.44),wxGrazing());
     vec3 shaft=wxLight*shaftTint*visible*forwardLight*light*.0000076*dawnShaft;
     if(max(wxFall.z,wxSpan.w)>0.) shaft+=visible*wxBow(d,span);
     float through=mix(1.,clear,visible);
-    // Carry the bank forward at its optical centre instead of smearing it
-    // across a nearby slope as the camera flies past.
-    if(through<.985){
-      float fraction=(1.-through)/(1.-cloudTrans*through);
-      hitT=mix(hitT,fogDepth/(1.-clear),fraction);
-    }
+    // Match the compositing order below. A foreground fog bank also
+    // attenuates the rain behind it.
+    float moment=visible*(fogDepth+through*rainDepth);
+    hitT=wxLayerDistance(hitT,cloudTrans,moment,(1.-through)+through*opacity);
     return vec4(mix(background.rgb,veil,opacity)*through+visible*fog+shaft,background.a*(1.-opacity)*through);
   }
 `

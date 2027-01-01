@@ -196,3 +196,43 @@ it('precompiles rain-map capture shaders against its target without counting a c
   expect(map.frame.w).toBe(0)
   map.dispose()
 })
+
+it('uses the air at the observer, subtracting walking motion but never a camera cut', () => {
+  const scene = new T.Scene(), weather = new Atmosphere(), camera = new T.PerspectiveCamera()
+  const update = precipitation(scene, weather)
+  weather.set({ wx: 7, wz: -4, rain: .5, snow: .5, gust: 2 }, 0)
+  weather.advance(.5, { x: -560, y: 440, z: 900, speed: 0 })
+  const atPlane = weather.wind.clone()
+  update(camera)
+  for (const x of [1, 850]) {
+    weather.time += .5
+    camera.position.x = x
+    update(camera)
+    const air = weather.windAt(x, 0, 0)
+    expect(air.distanceTo(atPlane)).toBeGreaterThan(1)
+    for (const [i, speed] of [9, 1.4].entries()) {
+      const { material, visible } = scene.children[i] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+      expect(visible).toBe(true)
+      const expected = air.clone().sub(new T.Vector3(x === 1 ? 2 : 0, speed, 0))
+      expect(material.uniforms.relative.value.distanceTo(expected)).toBeLessThan(1e-6)
+    }
+    expect(weather.wind).toEqual(atPlane)
+  }
+})
+
+it('filters fine streaks at the viewport pixel size both with and without a depth pass', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), weather = new Atmosphere()
+  const update = precipitation(scene, weather)
+  weather.set({ rain: .6, snow: .4 }, 0)
+  update(camera)
+  const pair = scene.children.slice(0, 2) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[]
+  const sizes = () => pair.map(o => o.material.uniforms.invRes.value.toArray())
+  const renderer = {
+    getCurrentViewport: (v: T.Vector4) => v.set(0, 0, 1280, 720),
+    getDrawingBufferSize: (v: T.Vector2) => v.set(1920, 1080),
+    render: () => expect(sizes()).toEqual(Array(2).fill([1 / 1920, 1 / 1080])),
+  } as unknown as T.WebGLRenderer
+  for (const o of pair) o.onBeforeRender(renderer, scene, camera, o.geometry, o.material, new T.Group())
+  expect(sizes()).toEqual(Array(2).fill([1 / 1280, 1 / 720]))
+  update.layers.renderDeferred(renderer, camera, new T.DepthTexture(1, 1))
+})

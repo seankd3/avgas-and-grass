@@ -1,6 +1,7 @@
 import { Vector3, Vector4, type IUniform } from 'three'
 import { bank, blend, clamp, noise, smooth } from '../land'
-import { cloudExtinction, cloudRank, immersion, showerShare } from './cloudField'
+import { cloudExtinction, immersion } from './cloudField'
+import { fallLag, fallingShare, rainSpeed, snowSpeed } from './fall'
 import { airFloor, flowSample, ridgeFlow, windShear } from './ridge'
 import { Thermals } from './thermals'
 import { basinDensity, mistExtinction, valleyMist } from './valley'
@@ -357,12 +358,10 @@ export class Atmosphere {
     const { cloud, above, valley, mist, visibility } = surfaceVisibility(
       c, x, y, z, this.driftX, this.driftZ, this.visibilitySample, this.pooling(),
     )
-    // Heavier under the heavier parts of the deck, slanting down with the wind.
-    const fall = Math.max(0, c.base - y) / 12
-    const shower = (1 - above) * (c.rain + c.snow > 0
-      ? showerShare(cloudRank(x - c.wx * fall - this.driftX, z - c.wz * fall - this.driftZ)) : 1)
-    const rain = c.rain * shower,
-      snow = c.snow * shower
+    const u = x - this.driftX, v = z - this.driftZ
+    const lag = c.rain + c.snow > 0 ? fallLag(c, y) : 0
+    const rain = c.rain > 0 ? c.rain * (1 - above) * fallingShare(c, u, v, lag, rainSpeed) : 0
+    const snow = c.snow > 0 ? c.snow * (1 - above) * fallingShare(c, u, v, lag, snowSpeed) : 0
     const liquid = Math.max(cloud, rain, (1 - above) * Math.max(mist, c.mist ** 4 * valley), snow * 0.13)
     out.cloud = cloud
     out.above = above

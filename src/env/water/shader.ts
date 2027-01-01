@@ -197,11 +197,12 @@ export const fragmentShader = /* glsl */ `
   // before the wind at the speed of waves that size. No print of it repeats.
   // reach is how long the waves here grow.
   vec2 waveGrain(vec2 p, float span, float reach){
-    float level = log2(max(.5,2.1*span)), part = fract(level);
+    float level = log2(max(.5,2.1*span)), part = smoothstep(.25,.75,fract(level));
     vec2 slope = vec2(0.);
     for(int k=0;k<2;k++){
-      float octave = floor(level)+float(k), size = exp2(octave);
-      float share = sqrt(k==0 ? 1.-part : part)*(.55+.45/(1.+size*size/(reach*reach)));
+      float weight = k==0 ? 1.-part : part, octave = floor(level)+float(k), size = exp2(octave);
+      if(weight<=0.) continue;
+      float share = sqrt(weight)*(.55+.45/(1.+size*size/(reach*reach)));
       float turn = .26+.55*sin(2.4*octave);
       vec2 dir = vec2(sin(turn),cos(turn));
       vec2 u = along(p-windDrift*min(.9,.24*sqrt(size)),dir)/size*vec2(.42,1.), cell = floor(u), f = u-cell;

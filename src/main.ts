@@ -2128,6 +2128,8 @@ function frame(now: number) {
         prevRoot.quaternion.copy(physRoot.quaternion)
         aircraftModel.place(p)
         tick()
+        // Sample every swept patch, even when an entire puddle passed between draws.
+        effects.wheels(p, step, dt - lag)
         recorder?.step()
         if (before === mode) {
           physRoot.position.copy(aircraftModel.root.position)
@@ -2228,6 +2230,7 @@ function frame(now: number) {
   audioState.crash = !!p.crash || p.faults.seized
   audioState.ground = p.ground
   audioState.wheels = p.wheelContacts
+  audioState.spray = p.impacts.spray
   if (!freeze && mode === 'flight' && !document.hidden) pad.feedback(p.wheelContacts, now, p.ground ? 0 : Math.max(p.buffetLeft, p.buffetRight))
   audioState.vy = p.vy
   audioState.pitch = p.pitch

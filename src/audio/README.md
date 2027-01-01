@@ -17,6 +17,8 @@ other field has a sensible default, so the old `update(power, speed, run)` still
 | `crash` | prop strike: the engine stops dead |
 | `ground`, `surface` | wheels down; `'gravel'` (strip), `'rough'` (off strip), `'grass'` |
 | `groundSpeed` | m/s over the ground, for the tyres (defaults to `speed`) |
+| `wheels` | optional left, right and tail wheel contacts. Each tyre has its own load, surface, scrub and touchdown |
+| `spray` | brief rush of water from each tyre crossing a puddle, in the same order |
 | `brake` | 0..1 or boolean |
 | `touchdown` | sink rate of the last touchdown (`Plane.touchdown`); a thump plays when `ground` goes true |
 | `vy`, `pitch`, `heading` | for the stall warning and the prop's yaw wobble |

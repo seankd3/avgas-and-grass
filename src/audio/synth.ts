@@ -13,7 +13,7 @@ export const processorName = 'gg-aircraft'
 export const wheelSuffixes = ['', 'Right', 'Tail'] as const
 const wheelParams = [
   'wheel', 'gravel', 'bumpy', 'brake', 'impact', 'impactLevel',
-  'textureHz', 'textureQ', 'textureGain', 'moisture', 'scrub', 'pressure',
+  'textureHz', 'textureQ', 'textureGain', 'moisture', 'waterRush', 'scrub', 'pressure',
 ] as const
 
 /** Control inputs, one value per render block. */
@@ -299,6 +299,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
     kBumpy: string
     kBrake: string
     kMoisture: string
+    kWaterRush: string
     kScrub: string
     kTextureGain: string
     kTextureHz: string
@@ -323,6 +324,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.kBumpy = 'bumpy' + side
       this.kBrake = 'brake' + side
       this.kMoisture = 'moisture' + side
+      this.kWaterRush = 'waterRush' + side
       this.kScrub = 'scrub' + side
       this.kTextureGain = 'textureGain' + side
       this.kTextureHz = 'textureHz' + side
@@ -365,6 +367,7 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
       this.active -= frames
       const gravel = v[this.kGravel], bumpy = v[this.kBumpy], brake = v[this.kBrake]
       const moisture = v[this.kMoisture], scrub = v[this.kScrub]
+      const waterRush = v[this.kWaterRush] ?? 0
       const textureGain = v[this.kTextureGain]
       const texHz = v[this.kTextureHz]
       const texQ = v[this.kTextureQ]
@@ -422,8 +425,10 @@ export function aircraftSynth(names: readonly string[]): new (rate: number, seed
           this.crunchEnv *= this.crunchDecay
           const crunch = this.crunchLp.run(this.crunch.run(rng.bi())) * this.crunchEnv * 0.5
           const grain = this.swish.run(rng.bi()) * textureGain * (1 + scrub * 1.5)
-          const spray = this.wet.run(rng.bi()) * moisture * clamp(roll / 22) * 0.115
-          const swish = (grain + spray) * moving
+          // The water sheet masks some tread noise. Use the same excitation
+          // as the thin wet film so the gear rattle keeps its own timing.
+          const spray = this.wet.run(rng.bi()) * (moisture * clamp(roll / 22) * 0.115 + .31 * waterRush)
+          const swish = (grain * (1 - .48 * waterRush) + spray) * moving
           g = rumble + thud + crunch + swish
         }
         for (const m of this.rattle) g += m.run()

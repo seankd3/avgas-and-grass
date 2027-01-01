@@ -129,6 +129,19 @@ export const whirl = -5,
   vapor = 0,
   chip = 1,
   drop = 2
+// Linear relaxation to the local air velocity. The size response is
+// approximate. Integrate the same arc for both positions and streaks.
+export const waterFlight = /* glsl */ `
+  float sprayDrag(bool fine,float radius){
+    return fine ? 5.8 : mix(1.65,.28,smoothstep(.004,.021,radius));
+  }
+  float sprayTravel(float drag,float t){ return (1.-exp(-drag*t))/drag; }
+  float sprayFall(float wind,float drag){ return clamp(wind,-1.5,1.5)*.72-9.81/drag; }
+  float sprayArc(float speed,float terminal,float t,float travel){
+    return speed*travel+terminal*(t-travel);
+  }
+`
+
 export function particles(parent: T.Object3D, count: number, field: T.Texture, drift = new T.Vector3()) {
   return pool(
     parent,
@@ -141,6 +154,7 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
       vertexShader:
         attributes +
         /* glsl */ `
+      ${waterFlight}
       varying vec2 sampleAt;
       varying float clearance;
       uniform vec3 drift;
@@ -155,9 +169,9 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
         bool water = kind == ${drop}. || kind == ${sprayMist}.;
         // Integrate horizontal drag toward the surface wind. The smallest
         // droplets turn downwind first; launch velocity still sets the arc.
-        float drag = mist ? 1. : mix(.95,.24,smoothstep(.005,.021,shape.x));
-        float decay = exp(-drag*t);
-        float travel = (1.-decay)/drag;
+        float drag = water ? sprayDrag(mist,shape.x) : 1.;
+        float travel = sprayTravel(drag,t);
+        float fall = water ? sprayFall(drift.y,drag) : 0.;
         vec2 wind = (dust || water) ? drift.xz*.72 : vec2(0.);
         vec3 p = birth.xyz + motion.xyz*travel;
         p.xz += wind*(t-travel);
@@ -170,7 +184,8 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
           p = birth.xyz + vec3(lean,high,lean*.6);
           p.xz += drift.xz*.72*t + motion.x*(1.+.07*high)*vec2(cos(turn),sin(turn));
         }
-        if (!mist) p.y = birth.y + t*(motion.y-4.905*t);
+        if (water) p.y = birth.y + sprayArc(motion.y,fall,t,travel);
+        else if (!mist) p.y = birth.y + t*(motion.y-4.905*t);
         if (kind == ${chip}.) {
           // One inelastic skip, losing speed at the point of impact.
           float hitSpeed = sqrt(motion.y*motion.y + 19.62*max(0.,birth.y-shape.w));
@@ -194,16 +209,13 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
           p.y += .6*curl*sin(turn) - .17*t*t;
         } else if (kind == ${exhaust}.) {
           p.y += .53*t*t;
-        } else if (kind == ${sprayMist}.) {
-          p.y -= 1.85*t*t;
         }
         float size = shape.x + shape.y * sqrt(age);
         vec4 mvPosition = modelViewMatrix * vec4(p,1.);
         vec2 delta = position.xy*size;
         if (kind > 1.5) {
-          vec3 velocity = motion.xyz;
-          velocity.xz = mix(wind,motion.xz,decay);
-          velocity.y -= 9.81*t;
+          float decay = 1.-drag*travel;
+          vec3 velocity = mix(vec3(wind.x,fall,wind.y),motion.xyz,decay);
           vec2 v = (mat3(modelViewMatrix)*velocity).xy;
           vec2 along = dot(v,v)>.000001 ? normalize(v) : vec2(0.,1.);
           delta = vec2(along.y,-along.x)*position.x*size + along*position.y*(size+.0045*length(v));
@@ -240,6 +252,10 @@ export function particles(parent: T.Object3D, count: number, field: T.Texture, d
           } else if (kind == ${exhaust}.) {
             a *= 1.-smoothstep(.06,.54+.42*f,d+.29*(.5-f));
           } else a *= (1.-smoothstep(.0,.56+.44*f,d)) * (.18+1.14*f);
+        } else if (kind == ${drop}.) {
+          // A transparent streak with a narrow highlight and a soft rim.
+          float streak = 1.-smoothstep(.0,.48,abs(uvFx.x+.24));
+          a *= (.43+.57*streak)*(1.-smoothstep(.09,1.,d));
         } else a *= 1.-smoothstep(.4,1.,d);
         gl_FragColor = vec4(color.rgb,color.a*a);
         #include <tonemapping_fragment>

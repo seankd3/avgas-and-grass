@@ -319,6 +319,11 @@ export class Tracker {
   injury = 0 // points this flight, as src/player/health counts them
   fatal = false // a crush reached the pilot, or the injuries did
   wet = 0 // how hard the airplane is in the water, 0..1, for spray
+  // World-space patch, speed through it and the brief rush of displaced water.
+  readonly spray = Array.from({ length: 3 }, () => ({ x: 0, z: 0, vx: 0, vz: 0, rush: 0 }))
+  clearSpray() {
+    for (const s of this.spray) s.x = s.z = s.vx = s.vz = s.rush = 0
+  }
   stalled = false // this step a blade dug in and stopped the crank
   scraping = 0 // 0..1, for the scrape loop
   private accel = 0 // filtered acceleration of the cabin, g
@@ -361,6 +366,7 @@ export class Tracker {
   }
   reset() {
     this.events.length = 0
+    this.clearSpray()
     this.touching.clear()
     this.injury = this.accel = this.wet = this.scraping = 0
     this.fatal = false

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeAudio } from '../../tests/fake-audio'
+import { Plane } from '../flight'
 import { Sound } from '../audio'
 import {
   Engine,
@@ -210,6 +211,16 @@ describe('no hiss or fizz', () => {
 })
 
 describe('wheels on gravel', () => {
+  it('puts a brief water rush on the tyre crossing the pool and stays silent at rest', () => {
+    const wet = { wheel: 19, wheelRight: 19, moisture: 1, moistureRight: 1 }
+    const film = render(wet, .4)[4]
+    const pool = render({ ...wet, waterRushRight: 1 }, .4)[4]
+    const gain = db(power(pool[1]) / power(film[1]))
+    console.log('Right tyre pool vs film dB', gain)
+    expect(gain).toBeGreaterThan(1)
+    expect(pool[0]).toEqual(film[0])
+    expect(power(render({ waterRush: 1 }, .15)[4][0])).toBe(0)
+  }, renderTimeout)
   it('rolls as rumble and crunch, not a buzz of pitched blips', () => {
     // Full power on the takeoff roll at about 25 kt, gravel under the tyres, prop wash flinging stones.
     const values = { rpm: 2300, combustion: 1, throttle: 1, load: 0.6, wheel: 12, gravel: 1, bumpy: 0.18 }
@@ -248,6 +259,15 @@ describe('sound on a slow, stalling frame loop', () => {
     // Nothing jumps: the only immediate sets are the discrete ones (touchdown counter, horn type).
     const jumps = audio.calls.filter((c) => c.node.startsWith('worklet') && c.method === 'setValueAtTime')
     for (const c of jumps) expect(['impact', 'impactLevel', 'reed']).toContain(c.param)
+  })
+  it('routes each measured sheet to its own wheel', async () => {
+    const { sound, audio, clock } = await attached()
+    const { wheelContacts: wheels, impacts: { spray } } = new Plane()
+    spray[1].rush = .73
+    clock.currentTime += 1 / 30
+    sound.update({ power: 0, speed: 18, ground: true, wheels, spray })
+    const rush = (suffix: string) => audio.calls.filter(c => c.node.startsWith('worklet') && c.param === 'waterRush' + suffix).at(-1)?.args[0] ?? 0
+    expect([rush(''), rush('Right'), rush('Tail')]).toEqual([0, .73, 0])
   })
   it('rolls the tyres at ground speed, so a parked airplane in a wind is quiet', async () => {
     const { sound, audio, clock } = await attached()

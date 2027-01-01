@@ -14,6 +14,7 @@ import { bootMud, clods, mire } from './mud'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, turbulence, vapor, washDust } from './particles'
 import { powder } from './powder'
 import { clear, probe, waterProbe } from './stream'
+import { tyreSpray } from './tyreSpray'
 import { trails } from './trails'
 
 const gravel = new T.Color(0xb9a48a),
@@ -32,6 +33,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     drift = new T.Vector3(),
     spray = particles(scene, 1024, field, drift),
     breath = particles(root, 32, field)
+  const sheets = tyreSpray(spray, water)
+  let fixedWheels = false
+  function wheels(p: Plane, dt: number, offset: number) {
+    sync(p)
+    fixedWheels = true
+    if (weather.slush <= .21 && weather.conditions.snow <= .18) sheets.wheels(p, dt, time + offset)
+  }
   const lines = trails(scene, field)
   const jet = heat(root, field),
     blades = grass(scene),
@@ -99,6 +107,8 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     clear(blast)
     carry.set(0, 0, 0)
     spray.reset()
+    sheets.reset()
+    fixedWheels = false
     breath.reset()
     lines.reset()
     wake?.reset()
@@ -190,6 +200,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     carry.set(0, 0, 0)
   }
 
+  // Reset before writing the first fixed-step births at a new location.
+  function sync(p: Plane) {
+    if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
+    previous = p.time
+    last.copy(root.position)
+  }
+
   function update(
     dt: number,
     p: Plane,
@@ -198,13 +215,11 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     // Where the player looks from and how high the sun stands, as the sine of its elevation.
     view?: { eye: T.Vector3; sun: number },
   ) {
-    if (p.time < previous || last.distanceToSquared(root.position) > 24 ** 2) reset()
+    sync(p)
     // A stalled or rewound clock emits nothing rather than poisoning the pools.
     frameDt = dt > 0 && dt < Infinity ? dt : 0
     frameTravel.set(p.vx, p.vy, p.vz).multiplyScalar(frameDt)
     if (!Number.isFinite(frameTravel.lengthSq())) frameTravel.set(0, 0, 0)
-    previous = p.time
-    last.copy(root.position)
     if (view) devils.update(frameDt, view.eye, weather, view.sun)
     const rpm = engine.rpm
     if (engine.running && !running && time > 0) started = 0.85
@@ -320,28 +335,27 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       const velocity = wheel.surface ? (contact ? wheel.speed : p.groundSpeed) : p.speed
       const speed = clamp(velocity / 24)
       const skim = waterTop > -Infinity && clearance < 0.105 && clearance > -0.85
-      const puddle = contact && !snow && air.temp > 0 ? smooth(0, 8, patch.puddle ?? 0) : 0
-      // A saturated bar throws a low fan even between standing pools.
-      const film = contact && air.temp > 0 && !snow && (surface === 'sand' || surface === 'gravel')
-        ? smooth(0.48, 0.94, patch.moisture) * speed * load
-        : 0
+      if (!skim && contact && !snow && air.temp > 0 && !p.skis && !p.boarded[i]) {
+        // Posed aircraft have no fixed steps. Use the same fan at the displayed axle.
+        if (!fixedWheels) sheets.cross(p, i, {
+          x: point.x - frameTravel.x, z: point.z - frameTravel.z,
+          vx: -aft.x * velocity, vz: -aft.z * velocity,
+        }, { waterLevel: groundY, load: load * 3200, surface: patch }, frameDt, time - frameDt, kick)
+        if (patch.puddle) {
+          lines.breakTrail(i)
+          continue
+        }
+      }
       const surfaceY = waterTop > -Infinity ? Math.max(groundY, waterTop) : groundY
       point.y = surfaceY + 0.014
-      if ((skim || puddle || film > 0) && velocity > 0.45) {
-        // Liquid depth under the tyre. More water to throw up to about
-        // a hand's depth; a film over a bar throws a thin, low sheet.
-        const depth = skim ? Math.max(0, wheel.water > 0 ? wheel.water : waterTop - groundY) : 0
-        const body = skim ? 0.45 + 0.55 * smooth(0.01, 0.3, depth) : 1
-        if (skim) {
-          const under = probe(wheelProbes[i], point.x, point.z, p.season)
-          carry.set(under.flowX, 0, under.flowZ)
-          lines.wake(i, point, time, velocity, depth, under.flowX, under.flowZ)
-        } else if (puddle) lines.breakTrail(i)
-        const rush = clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
-        // Once the hollows fill, the tyre throws the water over the
-        // stones regardless of how tightly the gravel was packed.
-        const force = skim ? body * rush : .18 * film * (1 - puddle) + .45 * puddle * rush
-        const burst = p.crash && skim ? 32 : 0
+      if (skim && velocity > 0.45) {
+        const depth = Math.max(0, wheel.water > 0 ? wheel.water : waterTop - groundY)
+        const body = 0.45 + 0.55 * smooth(0.01, 0.3, depth)
+        const under = probe(wheelProbes[i], point.x, point.z, p.season)
+        carry.set(under.flowX, 0, under.flowZ)
+        lines.wake(i, point, time, velocity, depth, under.flowX, under.flowZ)
+        const force = body * clamp(0.19 + speed + 0.16 * Math.abs(p.vy))
+        const burst = p.crash ? 32 : 0
         for (let j = count(slot.filmDrop + i, force * 221) + burst; j > 0; j--) {
           // The lightest drops break away at the crest of the sheet.
           const size = rng()
@@ -372,44 +386,42 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
             1 + rng() * 2 - velocity * 0.29,
             point.y - 0.02,
           )
-        if (skim) {
-          // Rooster tail: water leaves the rising tread behind the contact
-          // patch, up and forward over the ground but falling behind the
-          // aircraft, with a sunlit mist plume trailing off its crest.
-          const tail = smooth(3, 16, velocity) * body
-          world(axle.position).addScaledVector(aft, p.gear.radius * 0.8)
-          point.y = surfaceY + 0.03
-          for (let j = count(slot.skimSpray + i, tail * 170); j > 0; j--) {
-            const leave = 0.26 + 0.6 * rng()
-            emit(
-              drop,
-              water,
-              0.8,
-              0.007 + rng() * 0.014,
-              0,
-              0.6 + 0.5 * rng(),
-              sign * (0.15 + 0.9 * rng()),
-              Math.min(7.5, velocity * Math.sin(leave) * 0.55),
-              -velocity * (1 - Math.cos(leave)),
-              surfaceY,
-            )
-          }
-          for (let j = count(slot.skimMist + i, tail * 60); j > 0; j--)
-            emit(
-              sprayMist,
-              sunlit,
-              0.16 + 0.2 * tail,
-              0.09 + 0.14 * rng(),
-              0.5 + 0.9 * tail * rng(),
-              0.9 + 0.9 * rng(),
-              sign * (0.3 + 1.1 * rng()),
-              0.8 + 2.6 * tail * rng(),
-              -velocity * (0.1 + 0.15 * rng()),
-              surfaceY,
-            )
+        // Rooster tail: water leaves the rising tread behind the contact
+        // patch, up and forward over the ground but falling behind the
+        // aircraft, with a sunlit mist plume trailing off its crest.
+        const tail = smooth(3, 16, velocity) * body
+        world(axle.position).addScaledVector(aft, p.gear.radius * 0.8)
+        point.y = surfaceY + 0.03
+        for (let j = count(slot.skimSpray + i, tail * 170); j > 0; j--) {
+          const leave = 0.26 + 0.6 * rng()
+          emit(
+            drop,
+            water,
+            0.8,
+            0.007 + rng() * 0.014,
+            0,
+            0.6 + 0.5 * rng(),
+            sign * (0.15 + 0.9 * rng()),
+            Math.min(7.5, velocity * Math.sin(leave) * 0.55),
+            -velocity * (1 - Math.cos(leave)),
+            surfaceY,
+          )
         }
+        for (let j = count(slot.skimMist + i, tail * 60); j > 0; j--)
+          emit(
+            sprayMist,
+            sunlit,
+            0.16 + 0.2 * tail,
+            0.09 + 0.14 * rng(),
+            0.5 + 0.9 * tail * rng(),
+            0.9 + 0.9 * rng(),
+            sign * (0.3 + 1.1 * rng()),
+            0.8 + 2.6 * tail * rng(),
+            -velocity * (0.1 + 0.15 * rng()),
+            surfaceY,
+          )
         carry.set(0, 0, 0)
-        if (skim || puddle) continue
+        continue
       }
       const powder = snow || surface === 'ice'
       const loose = powder || surface === 'sand' || surface === 'gravel'
@@ -610,5 +622,5 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
   function dispose() {
     for (const effect of [jet, blades, devils, flock, cloud, mud, spray, breath, lines, field]) effect?.dispose()
   }
-  return { update, reset, dispose, /** For captures. */ devil: devils.devil }
+  return { update, wheels, reset, dispose, /** For captures. */ devil: devils.devil }
 }

@@ -346,6 +346,7 @@ export class Plane {
     this.rested = null
     this.anchor = null
     this.sim.hulls.forget()
+    this.sim.track.clearSpray()
     Object.assign(this, saved)
     this.refit()
     if (air) this.sim.aero.restore(air)
@@ -830,6 +831,10 @@ export class Plane {
     // Each wheel meets the terrain under it, plus the rocks and tussocks off the strips. The strut
     // pushes along the ground's normal; the tire grips along and across the way it rolls.
     const struts = Gear.gear(this.fitted).map((s, i) => Damage.strut(s, i, this.damage, !this.skis))
+    for (const spray of track.spray) {
+      spray.rush = spray.rush > .001 ? spray.rush * Math.exp(-step / .08) : 0
+      spray.vx = spray.vz = 0
+    }
     for (const wheel of this.wheelContacts) {
       wheel.load = wheel.compressionVel = wheel.speed = wheel.slip = wheel.brake = wheel.water = wheel.snow = 0
     }
@@ -866,6 +871,8 @@ export class Plane {
         wheel.ski = this.skis
         const waterDepth = Math.max(0, top - bed)
         const surface = sampleSurface(wx, wz, this.surfaceWetness, bed, waterDepth, ice)
+        track.spray[i].x = wx
+        track.spray[i].z = wz
         wheel.surface = surface
         wheel.water = waterDepth
         wheel.snow = waterDepth > 0 ? 0 : Math.max(this.going[i].fresh, this.going[i].old)
@@ -1001,11 +1008,17 @@ export class Plane {
       const slip = Math.atan2(dot(vc, across), Math.abs(dot(vc, along)) + 0.1)
       Damage.sideLoad(this.damage, wheel, dot(vc, across), ski ? (load * ski.edge) / s.grip : load, weight, dt)
       const contact = this.wheelContacts[wheel]
+      const spray = track.spray[wheel]
+      spray.vx = vc[0]
+      spray.vz = vc[2]
       contact.speed = Math.hypot(dot(vc, along), dot(vc, across))
       contact.slip = Math.abs(dot(vc, across))
       contact.brake = ski ? 0 : brakes[wheel]
       const pool = surface.puddle
         ? Damage.puddleForce(surface.puddle, contact.speed, craft.gear.contacts[wheel].width, load, this.fitted) : undefined
+      // The ear can still hear a brief crossing between two rendered frames.
+      // Map drag power to amplitude, saturating at about 4 kW per tyre.
+      if (pool) spray.rush = Math.max(spray.rush, Math.sqrt(clamp(pool.drag * contact.speed / 4000)))
       const tread = hold * (pool?.grip ?? 1)
       const adhesion = ski ? ski.edge * load : 0.6 * surface.brake * tread * load
       // A chock stops the wheel turning altogether; only the ground's grip under it is left to give.

@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
+import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { surfaceCurrent } from '../env/water/channel'
-import { Plane, neutral } from '../flight'
+import { Plane, neutral, step } from '../flight'
 import { altitude, bank, strips } from '../land'
 import { inland } from '../worldsim'
 import { lake as lakeSpot, nearest, sea, stream } from '../../tests/spots'
@@ -9,7 +10,7 @@ import { Atmosphere } from '../weather/atmosphere'
 import { sampleSurface } from '../surface'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
-import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
+import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust, waterFlight } from './particles'
 import { probe, waterProbe } from './stream'
 import { hullWake, wakeAngle } from '../env/water/wake'
 import { trails } from './trails'
@@ -534,6 +535,82 @@ it('emits startup smoke once, suppresses wet gravel dust, and releases all owned
   expect(scene.children).toEqual([root])
 })
 
+it('keeps every tyre spray birth through wet patches at 20 and 120 frames per second', () => {
+  function rollout(batch: number) {
+    const { p, effects, tick, spray, weather } = rig()
+    p.place(0, -50, 0)
+    p.vz = -20
+    p.surfaceWetness = weather.wetness = 1
+    tick(0, 0)
+    const input = { ...neutral, engine: 0, rpm: 0, pitch: 1 }
+    const samples = []
+    for (let i = 0; i < 120; i++) {
+      p.tick(input)
+      samples.push(p.wheelContacts.map((w, j) => ({ ...p.impacts.spray[j], mm: w.surface?.puddle ?? 0 })))
+      effects.wheels(p, step, i % batch * step)
+      if (i % batch === batch - 1) tick(0, batch * step)
+    }
+    const g = spray()
+    const births = []
+    const birth = g.getAttribute('birth'), motion = g.getAttribute('motion')
+    let missed = 0
+    for (let j = 0; j < g.instanceCount; j++) {
+      if (![drop, sprayMist].includes(g.getAttribute('shape').getZ(j))) continue
+      const t = birth.getW(j)
+      const x = birth.getX(j), z = birth.getZ(j)
+      const k = Math.max(0, Math.ceil(t / step - .00001) - 1)
+      const idx = Math.abs(x) < .48 ? 2 : x < 0 ? 0 : 1
+      const at = samples[k][idx]
+      expect(Math.abs(at.x - x)).toBeLessThan(.25)
+      expect(Math.abs(at.z - z)).toBeLessThan(.35)
+      if (at.mm > 0 && !samples[k - k % 6 + 5][idx].mm) missed++
+      births.push([t, x, z, motion.getX(j), motion.getY(j), motion.getZ(j)])
+    }
+    effects.dispose()
+    return { births, missed, samples }
+  }
+  const slow = rollout(6), fast = rollout(1)
+  console.log('Wet rollout births and births in pools gone by frame end', slow.births.length, slow.missed)
+  expect(slow.births.length).toBeGreaterThan(50)
+  expect(slow.missed).toBeGreaterThan(0)
+  expect(slow.births).toEqual(fast.births)
+  expect(slow.samples.some(([a, b]) => a.mm > 0 && a.rush > b.rush || b.mm > 0 && b.rush > a.rush)).toBe(true)
+})
+
+it('flings water from both shoulders, follows a turn and sheds less off the tread under braking', () => {
+  const { p, tick, effects, spray } = rig()
+  p.place(0, -50, 0)
+  const w = p.wheelContacts[0]
+  w.speed = 19
+  w.load = 3100
+  w.surface = { ...sampleSurface(0, -50, 1), puddle: 9 }
+  const sheet = p.impacts.spray[0]
+  sheet.x = sheet.z = 0
+  w.waterLevel = 8
+  function run(brake: number, turn: boolean) {
+    effects.reset()
+    tick(0, 0)
+    w.brake = brake
+    sheet.vx = turn ? w.speed : 0
+    sheet.vz = turn ? 0 : -w.speed
+    for (let i = 0; i < 12; i++) effects.wheels(p, step, i * step)
+    tick(0, 12 * step)
+    const g = spray(), motion = g.getAttribute('motion')
+    return Array.from({ length: g.instanceCount }, (_, i) =>
+      turn ? [motion.getZ(i), motion.getX(i)] : [motion.getX(i), -motion.getZ(i)])
+  }
+  const moving = run(0, false)
+  expect(moving.some(([side]) => side > 1)).toBe(true)
+  expect(moving.some(([side]) => side < -1)).toBe(true)
+  expect(moving.every(([, along]) => along > 0 && along < w.speed)).toBe(true)
+  expect(moving).toEqual(run(0, true))
+  expect(moving.some(([, along]) => along < .2 * w.speed)).toBe(true)
+  expect(run(1, false).every(([, along]) => along >= .2 * w.speed)).toBe(true)
+  p.weather.temperature = -5
+  expect(run(0, true)).toHaveLength(0)
+  effects.dispose()
+})
+
 it('throws more spray from a full depression and none from an airborne or frozen wheel', () => {
   const { p, weather, effects, tick, spray } = rig()
   weather.wetness = 1
@@ -657,6 +734,34 @@ it('anchors a sinking landing to the runway and briefly fans material from only 
     expect(firm.roll).toEqual(gentle.roll)
     expect(firm.reset).toEqual(gentle.reset)
   }
+})
+
+it('carries mist downwind before heavy drops and aligns streaks with the falling arc', () => {
+  const drag = shaderFunction(waterFlight, 'sprayDrag'), travel = shaderFunction(waterFlight, 'sprayTravel')
+  const fall = shaderFunction(waterFlight, 'sprayFall'), arc = shaderFunction(waterFlight, 'sprayArc')
+  const mist = drag(true, .08), light = drag(false, .005), heavy = drag(false, .018)
+  const offset = (k: number) => arc(0, 4, .3, travel(k, .3))
+  expect(offset(mist)).toBeGreaterThan(offset(light))
+  expect(offset(light)).toBeGreaterThan(offset(heavy))
+  for (const k of [mist, light, heavy]) {
+    const terminal = fall(0, k)
+    const height = (t: number) => arc(3, terminal, t, travel(k, t))
+    expect(height(0)).toBe(0)
+    expect(height(.1)).toBeGreaterThan(0)
+    expect(height(.8)).toBeLessThan(0)
+    for (const t of [.02, .3, .48]) {
+      const derivative = (height(t + .0001) - height(t - .0001)) / .0002
+      expect(derivative).toBeCloseTo(terminal + (3 - terminal) * (1 - k * travel(k, t)), 5)
+    }
+  }
+})
+
+it.skipIf(!canCompile)('compiles the water and dust particle shader', () => {
+  const batch = particles(new T.Scene(), 4, new T.Texture())
+  const material = batch.mesh.material
+  validate(material.vertexShader, '', 'vert')
+  validate(material.fragmentShader)
+  batch.dispose()
 })
 
 it('turns the plume gradually in a gust, freezes with the clock and clears wind history on reset', () => {

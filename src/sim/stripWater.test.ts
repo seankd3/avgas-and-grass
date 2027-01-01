@@ -56,6 +56,28 @@ it('keeps the parked tyre planted and unloads low pressure tyres sooner in deepe
   expect(force(12, 50).drag).toBeLessThan(2500 * .15)
 })
 
+it('lets a short splash sound past the trailing edge and clears it on repositioning', () => {
+  const p = new Plane()
+  p.place(0, -50, 0)
+  p.vz = -20
+  p.surfaceWetness = 1
+  const input = { ...neutral, engine: 0, rpm: 0, pitch: 1 }
+  for (let i = 0; i < 360 && !p.impacts.spray.some(w => w.rush > .25); i++) p.tick(input)
+  const wheel = p.impacts.spray.find(w => w.rush > .25)!
+  expect(wheel).toBeDefined()
+  expect(p.snapshot().wheelContacts[0]).not.toHaveProperty('rush')
+  const peak = wheel.rush
+  expect(peak).toBeLessThanOrEqual(1)
+  p.surfaceWetness = 0
+  p.tick(input)
+  expect(p.wheelContacts[p.impacts.spray.indexOf(wheel)].surface?.puddle).toBeUndefined()
+  expect(wheel.rush).toBeGreaterThan(peak * .8)
+  for (let i = 0; i < 24; i++) p.tick(input)
+  expect(wheel.rush).toBeLessThan(peak * .1)
+  p.place(0, -50, 0)
+  expect(p.impacts.spray.every(w => !w.rush)).toBe(true)
+})
+
 it('crosses pools one wheel at a time and replays a wet rollout exactly', () => {
   const p = new Plane()
   p.place(0, -50, 0)

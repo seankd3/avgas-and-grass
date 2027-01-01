@@ -32,6 +32,7 @@ export type AudioState = Mixture & {
   groundSpeed?: number // m/s over the ground: what the tyres roll at (airspeed if not given)
   surface?: SurfaceKind | 'rough' // single-surface offline scenarios
   wheels?: readonly WheelContact[]
+  spray?: readonly { rush: number }[]
   brake?: number | boolean // 0..1
   touchdown?: number // sink rate at the last touchdown, m/s (Plane.touchdown)
   vy?: number // vertical speed, m/s
@@ -364,6 +365,7 @@ export class Sound {
       this.setParam(`gravel${side}`, kind === 'gravel' && !wheel?.ski ? 1 : 0, t, 0.03, 0.002)
       this.setParam(`bumpy${side}`, clamp01((wheel?.ski && slides ? 0.06 : surface?.roughness ?? (kind === 'tundra' ? 1 : 0.18)) + chatter), t, 0.03, 0.005)
       this.setParam(`moisture${side}`, surface?.moisture ?? 0, t, 0.03, 0.005)
+      this.setParam(`waterRush${side}`, state.spray?.[i]?.rush ?? 0, t, 0.012, 0.005)
       this.setParam(`scrub${side}`, clamp01((wheel?.slip ?? 0) / 3), t, 0.02, 0.005)
       this.setParam(`textureHz${side}`, hz, t, 0.025, 1)
       this.setParam(`textureQ${side}`, q, t, 0.025, 0.001)

@@ -7,6 +7,7 @@ import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
 import { behindRidges } from './ridges'
+import { viewOrder } from './viewOrder'
 import { crownRing, StandCover } from './flora/standCover'
 import { plainCrown } from './crowns'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
@@ -391,6 +392,22 @@ export function streamStands(
   for (let a = -ring; a <= ring; a++)
     for (let b = -ring; b <= ring; b++) if (a * a + b * b <= ring * ring) offsets.push({ a, b, d: a * a + b * b })
   offsets.sort((a, b) => a.d - b.d)
+  const heading = new T.Vector2()
+  function prioritize(p: T.Vector3, i: number, j: number, view?: T.Vector3) {
+    const x = view?.x ?? 0, z = view?.z ?? 0
+    // Leave the collision square and work already issued in place. Small
+    // changes of aim between frames need no sort, nor does a settled view.
+    if (next === offsets.length || (next && (x - heading.x) ** 2 + (z - heading.y) ** 2 < 0.2 ** 2)) return
+    heading.set(x, z)
+    const remaining = offsets.splice(Math.max(9, next))
+    for (const off of remaining) {
+      const dx = (i + off.a + 0.5) * size - p.x, dz = (j + off.b + 0.5) * size - p.z
+      const d = Math.hypot(Math.max(0, Math.abs(dx) - size / 2), Math.max(0, Math.abs(dz) - size / 2))
+      off.d = viewOrder(d, dx, dz, view, 2 * size)
+    }
+    remaining.sort((a, b) => a.d - b.d)
+    offsets.push(...remaining)
+  }
   let last = Infinity,
     next = 0,
     visDirty = true,
@@ -401,7 +418,7 @@ export function streamStands(
     cover,
     pending: () => offsets.length - next + waiting.size + ready.size + Number(cover.fading),
     stems: (i: number, j: number) => plots.get(key(i, j))?.data,
-    update(p: T.Vector3) {
+    update(p: T.Vector3, view?: T.Vector3) {
       const i = Math.floor(p.x / size),
         j = Math.floor(p.z / size)
       if (key(i, j) !== last) {
@@ -427,6 +444,7 @@ export function streamStands(
         }
         visDirty = true
       }
+      prioritize(p, i, j, view)
       const now = performance.now(), end = now + (worker ? 0.5 : 1.1)
       for (const [id, data] of ready) {
         ready.delete(id)

@@ -275,17 +275,19 @@ export function shadeField(
         last = u * 1024 + v
         cursor = 0
       }
-      while (cursor < offsets.length) {
-        const off = offsets[cursor]
+      // The stands ahead can arrive before those behind. Keep the cursor
+      // on the first gap, but use this frame for a complete neighbourhood.
+      search: for (let at = cursor; at < offsets.length; at++) {
+        const off = offsets[at]
         const i = u + off.i,
           j = v + off.j
         const slot = wrap(i) * side + wrap(j)
         if (owners.get(slot) !== plotOf(i, j)) {
           for (let a = i - 1; a <= i + 1; a++)
-            for (let b = j - 1; b <= j + 1; b++) if (!stems(a, b)) return
+            for (let b = j - 1; b <= j + 1; b++) if (!stems(a, b)) continue search
           const changed = bake(i, j, slot)
           owners.set(slot, plotOf(i, j))
-          cursor++
+          if (at === cursor) cursor++
           if (changed) {
             // Upload immediate ring immediately; batch outer plots to cut 2 MB + mipmap uploads.
             if (off.distance <= 2 || ++dirtyOuter >= 4) {
@@ -295,7 +297,7 @@ export function shadeField(
           }
           return
         }
-        cursor++
+        if (at === cursor) cursor++
       }
       if (dirtyOuter > 0) {
         texture.needsUpdate = true

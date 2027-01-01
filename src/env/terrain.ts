@@ -1098,8 +1098,8 @@ export function terrain(
   const rocks = rockField(scene, pbr, fields && { ...fields, snowlineShiftM: { get value() { return season().snowlineShiftM } } }), strewn = shoreField(scene, pbr)
   const fronts = calving(scene, pbr)
   material.addEventListener('dispose', fronts.dispose)
-  const update = Object.assign((eye: T.Vector3) => {
-    tiles(eye)
+  const update = Object.assign((eye: T.Vector3, view?: T.Vector3) => {
+    tiles(eye, view)
     rocks(eye)
     strewn(eye)
     fronts(eye)

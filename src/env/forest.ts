@@ -786,7 +786,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
     shadows: shadows.texture,
     branches,
     prototypes: { models, map: detail.map },
-    update(camera: T.Vector3) {
+    update(camera: T.Vector3, view?: T.Vector3) {
       light.update(scene)
       if (brokenAt !== brokenStems.version) {
         brokenAt = brokenStems.version
@@ -801,7 +801,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
         gone = now
         last.x = Infinity
       }
-      surrounding.update(camera)
+      surrounding.update(camera, view)
       shadows.update(camera)
       // All candidate rings extend at least one metre past their shader
       // fades. Reuse instance buffers between steps, including in a turn.

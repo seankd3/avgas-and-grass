@@ -6,6 +6,17 @@ import { plant } from './plant'
 import { smooth } from '../land'
 import { shadeField } from './shade'
 import { sceneReadiness } from './readiness'
+import { viewOrder } from './viewOrder'
+
+it('keeps the foreground radial and loses the view bias when looking straight down', () => {
+  const view = new T.Vector3(0, 0, -1)
+  const order = (z: number) => viewOrder(Math.abs(z), 0, z, view, 160)
+  expect(order(155)).toBe(order(-155))
+  expect(order(-900)).toBeLessThan(order(500))
+  view.set(0, -1, 0)
+  expect(order(900)).toBe(order(-900))
+  expect(order(500)).toBeLessThan(order(-900))
+})
 
 it('counts consecutive rendered frames after survey, texture and stream completion', () => {
   const scene = sceneReadiness(true)
@@ -41,10 +52,13 @@ it('allows analytic scenes to settle without claiming a loaded survey', () => {
 })
 
 it('waits for undispatched plots, worker replies, attachment and the final shadow upload', () => {
-  const replies: (() => void)[] = []
+  const replies: (() => void)[] = [], issued = new Set<number>()
   vi.stubGlobal('Worker', class {
     onmessage!: (event: { data: { id: number; data: Float32Array } }) => void
     postMessage({ id }: { id: number }) {
+      if (id === undefined) return
+      expect(issued.has(id)).toBe(false)
+      issued.add(id)
       replies.push(() => this.onmessage({ data: { id, data: new Float32Array() } }))
     }
     terminate() {}
@@ -54,19 +68,28 @@ it('waits for undispatched plots, worker replies, attachment and the final shado
   try {
     const stands = streamStands(new T.Scene(), [], cards, new T.MeshBasicMaterial(), [])
     const shadows = shadeField(() => {}, stands.stems)
-    const camera = new T.Vector3(0, 100, 0)
-    stands.update(camera)
-    expect(replies.length).toBeGreaterThan(0)
+    const camera = new T.Vector3(plotSize / 2, 100, plotSize / 2)
+    const view = new T.Vector3(0, 0, -1)
+    stands.update(camera, view)
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) expect(stands.stems(i, j)).toBeDefined()
+    expect(replies.length).toBe(8)
     expect(stands.pending()).toBeGreaterThan(replies.length)
     for (let frame = 0; frame < 100 && replies.length; frame++) {
       const pending = stands.pending()
       replies.splice(0).forEach(reply => reply())
       expect(stands.pending()).toBe(pending)
-      stands.update(camera)
+      if (frame === 7) view.negate()
+      stands.update(camera, view)
+      expect(replies.length).toBeLessThanOrEqual(8)
+      if (frame === 7) {
+        expect(stands.stems(0, -6)).toBeDefined()
+        expect(stands.stems(0, 4)).toBeUndefined()
+      }
+      if (frame === 9) expect(stands.stems(0, 4)).toBeDefined()
     }
     expect(stands.cover.fading).toBe(true)
     clock.mockReturnValue(500)
-    stands.update(camera)
+    stands.update(camera, view)
     expect(stands.pending()).toBe(0)
     expect(stands.cover.origin.z).toBe(0)
     shadows.update(camera)
@@ -78,6 +101,29 @@ it('waits for undispatched plots, worker replies, attachment and the final shado
     cards.dispose()
     clock.mockRestore()
     vi.unstubAllGlobals()
+  }
+})
+
+it('shades complete ground ahead while a stand behind is missing, then fills the gap', () => {
+  const baked: number[] = []
+  let waiting = true
+  const shadows = shadeField(
+    (x, z) => baked.push(Math.floor(x / plotSize) * 1024 + Math.floor(z / plotSize)),
+    (i, j) => waiting && i === -2 && j === 0 ? undefined : [],
+  )
+  try {
+    const eye = new T.Vector3()
+    for (let frame = 0; frame < 50; frame++) shadows.update(eye)
+    expect(baked).toContain(1)
+    expect(baked).not.toContain(-1024)
+    expect(shadows.pending()).toBeGreaterThan(0)
+    waiting = false
+    for (let frame = 0; frame < 50; frame++) shadows.update(eye)
+    expect(baked).toContain(-1024)
+    expect(new Set(baked).size).toBe(baked.length)
+    expect(shadows.pending()).toBe(0)
+  } finally {
+    shadows.texture.dispose()
   }
 })
 

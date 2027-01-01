@@ -46,6 +46,7 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
   const stands = streamStands(scene, obstacles, cards, far, [])
   const wildlife = createWildlife(scene, { altitude, obstacles })
   const camera = new T.PerspectiveCamera(60, 16 / 9, 0.5, 20000)
+  const view = new T.Vector3()
 
   // Fly a 10-minute scripted corridor (600 s @ 50 m/s = 30 km, 240 steps of 2.5 s)
   // sweeping back and forth over valley, ridges, river, and perimeter.
@@ -56,9 +57,10 @@ it('keeps streamed terrain, water, stands, and wildlife memory bounded over a 10
     const z = -((t * 50) % 16000) + 4000
     const y = Math.max(altitude(x, z) + 180, 260)
     camera.position.set(x, y, z)
-    camera.updateMatrixWorld()
-    updateTerrain(camera.position)
-    stands.update(camera.position)
+    camera.rotation.y = Math.atan2(-63 * Math.cos(t * 0.015), 50)
+    camera.getWorldDirection(view)
+    updateTerrain(camera.position, view)
+    stands.update(camera.position, view)
     wildlife.update(0.1, camera, { x, y, z, throttle: 0.7 }, false)
     if (step === 60 || step === 120 || step === 180 || step === 239) {
       const snap = byteSize(scene)

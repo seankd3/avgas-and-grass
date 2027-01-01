@@ -49,6 +49,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   obstacles.firm = (p, test) => ground.firm(p, test) || settled.firm(p, test)
   const grass = shoulders(scene)
   const meadow = sward(scene, trees.shadows, plantWind)
+  const view = new T.Vector3()
   const readiness = import.meta.env.DEV ? sceneReadiness(!!worldReady) : undefined
   const inspection = readiness
     ? {
@@ -100,13 +101,14 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
       grass(camera.position)
       meadow(camera.position, current)
       close.update(camera.position)
-      ground(camera.position)
+      camera.getWorldDirection(view)
+      ground(camera.position, view)
       places(camera.position, light.system.time)
       wild.update(camera.position)
       crossings(camera.position)
       settled(camera.position, light.system.time)
       light(focus)
-      trees.update(camera.position)
+      trees.update(camera.position, view)
       river(seconds, camera.position, light.system)
     },
   }

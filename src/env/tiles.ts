@@ -9,6 +9,7 @@ import { dressing, needsTransition, transition, transitionWeight, type Dress } f
 import { crestIndices } from './alpine/crest'
 import { fixedTilePool, mergedGeometryPool, type FixedTileHandle, type MergedChunk } from './geometryPool'
 import { ridgesOf } from './ridges'
+import { viewOrder } from './viewOrder'
 import { terrainPatch, exteriorTile } from './perimeter'
 import { groundBatch } from './groundBatch'
 import { seat } from './close/seat'
@@ -78,8 +79,8 @@ type Tile = {
   points?: MergedChunk | null
   brush?: MergedChunk | null
   shoreline?: boolean
-  /** Metres from the eye when it was queued to be split. */
-  away?: number
+  /** Split priority only. Distances for geometry and transitions stay physical. */
+  order?: number
   alpine?: boolean
   // Rock steep enough to be drawn standing out from the slope.
   cliff?: boolean
@@ -783,7 +784,7 @@ export function stream(
     }
     dirtyTerrainBuckets.clear()
   }
-  function update(p: T.Vector3) {
+  function update(p: T.Vector3, view?: T.Vector3) {
     // The finest rings are only a few metres wide.
     if (!pendingTiles && !pendingGroves && !moved && !renewed.size && last.distanceToSquared(p) < (low ? 2 : 36) && (cut === trenches.version || !low)) {
       if (matching) {
@@ -806,7 +807,7 @@ export function stream(
     // underground. Cover both sides of a seam before the first draw.
     // Normal walking and low flight keep their asynchronous frame budget.
     const arrival = jumped && height < 12
-    const footing = 8
+    const footing = 8, foreground = 160
     pendingTiles = pendingGroves = 0
     let crownsCommitted = 0, brushCommitted = 0
     const queue: Tile[] = []
@@ -903,7 +904,7 @@ export function stream(
       setTileVisible(t, !ready)
       if (!ready) {
         for (const child of t.children) if (!child.built && !jobs?.hopeless(child)) pendingTiles++
-        t.away = d
+        t.order = viewOrder(d, t.x + size - p.x, t.z + size - p.z, view, foreground)
         queue.push(t)
         unsorted = true
         return
@@ -966,14 +967,14 @@ export function stream(
       while (queue.length) {
         // A visit puts more tiles on the end. Most turns it has not.
         if (unsorted) {
-          queue.sort((a, b) => b.away! - a.away!)
+          queue.sort((a, b) => b.order! - a.order!)
           unsorted = false
         }
         const t = queue.pop()!
         for (const child of t.children!) {
           if (child.built) continue
           // The title screen renders once. Finish its foreground immediately.
-          if (committed && (!initial || distance(t, p) > 160) && performance.now() > budget) return
+          if (committed && (!initial || distance(t, p) > foreground) && performance.now() > budget) return
           const result = results.get(child)
           if (worker && !initial && !result) {
             // Land that cannot be worked out keeps its coarser parent.

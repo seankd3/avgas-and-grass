@@ -967,18 +967,25 @@ function title() {
 }
 // Without its detailed land a place would not match what was left there.
 const comeTo = (s?: Snapshot) => s && world.settle(s.plane).catch(console.error)
+let resuming = false
 // Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
 async function carryOn() {
-  career.catchUp(true)
-  await Promise.all([
-    comeTo(career.model().state.parked as Snapshot | undefined),
-    ensureOnFoot(),
-    ensureField(),
-    ensureWildlifeAndDog(),
-  ])
-  if (!goOn()) return home()
-  career.play()
-  if (!p.ground) pause()
+  if (resuming) return
+  resuming = true
+  try {
+    career.catchUp(true)
+    await Promise.all([
+      comeTo(career.model().state.parked as Snapshot | undefined),
+      ensureOnFoot(),
+      ensureField(),
+      ensureWildlifeAndDog(),
+    ])
+    if (!goOn()) return home()
+    career.play()
+    if (!p.ground) pause()
+  } finally {
+    resuming = false
+  }
 }
 function resetSystems(how: Start, ensureFuel = false) {
   const savedCharge = systems.electrics.charge

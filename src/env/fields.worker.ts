@@ -11,9 +11,11 @@ export type Painted = { x: number; z: number; cover: Uint8Array; relief: Uint8Ar
 
 self.onmessage = async ({ data: { goal, from, home, planes } }: MessageEvent<Order>) => {
   try {
-    await worldReady
+    // Shared workers receive their starting land in `from` (which calls `hold(from)` and
+    // settles `worldReady`); only non-shared workers await their own initial `loadRegion`.
     if (from && planes) await layLand(from, home!, ...goal, planes)
     else if (from) hold(from)
+    else await worldReady
     self.postMessage('laid')
     const land = region!
     const cover = coverBytes(land)

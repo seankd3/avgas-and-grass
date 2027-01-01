@@ -6,7 +6,7 @@
 
 import { cacheGet, cacheSet } from './bootCache'
 import {
-  planesFor, readChart, readHorizon, readPlane, readTowns, Region, storedTiles,
+  hold, planesFor, readChart, readHorizon, readPlane, readTowns, Region, storedTiles,
   type Planes, type StreamPainted,
 } from './worldsim'
 import { coverBytes } from './env/cover'
@@ -125,6 +125,8 @@ self.onmessage = async ({ data }: MessageEvent<{ type: 'boot' | 'stream'; planes
       const townsPromise = readPlane('towns').then(readTowns)
       await fetchList(ring2)
       const towns = await townsPromise
+      // Install towns before coverBytes() drains town clearings via townGap().
+      hold({ row: 0, col: 0, planes: r.planes, towns })
 
       // Compute full 44 km cover + relief + glacier load + shade heightmap off the main thread.
       const cover = coverBytes(r)

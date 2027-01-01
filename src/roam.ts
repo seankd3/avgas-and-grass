@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import {
   bootPainted, held, homeRegion, homeWays, moveRegion, readPlane, region, returnHome, sharing, spareLand, squareSize,
-  takeLand, worldComplete, worldReady, worldUpgraded, type LandMove,
+  startWorldStreaming, takeLand, worldComplete, worldReady, worldUpgraded, type LandMove,
 } from './worldsim'
 import type { Order, Painted } from './env/fields.worker'
 
@@ -84,7 +84,10 @@ let moving: Promise<void> | undefined, retry = 0
 // Where the player last was, and where they stood when `settle` brought land somewhere else.
 let last = { x: 0, z: 0 }, leaving: typeof last | undefined
 async function move(row: number, col: number, rest: boolean) {
-  if (worldComplete) await worldComplete
+  if (worldComplete) {
+    startWorldStreaming()
+    await worldComplete
+  }
   let painting: Promise<Painted>
   if (sharing) {
     const atHome = homeRegion!.row === row && homeRegion!.col === col, planes = atHome ? undefined : spareLand()
@@ -127,7 +130,10 @@ export function roam({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
 export async function settle({ x, z }: Pick<T.Vector3, 'x' | 'z'>) {
   if (!worldReady) return
   await worldReady
-  if (worldComplete) await worldComplete
+  if (worldComplete) {
+    startWorldStreaming()
+    await worldComplete
+  }
   await moving
   if (!strayed(x, z)) return
   leaving = last

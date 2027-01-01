@@ -2,51 +2,70 @@ import * as T from 'three'
 import { canvas, normalMapFromCanvas, texture, type Finishes } from '../cockpit/materials'
 import { loaded } from '../env/snowCover'
 import { random } from '../land'
+import { beads, dropClock, dropLib } from '../weather/wetSurface'
+import { treat } from './paint'
+import { chord, dihedral, leadingZ, section } from './planform'
+import { wrecked } from './wreck'
 
-// One static, low-frequency reflection for the walkaround. Unlike the cabin's
-// window strips, this gives curved surfaces a cool sky and a dark tree line.
-// Direct sun and shadows still come from the weather system.
-function outdoors() {
-  const c = canvas(512, 256)
-  const gradient = c.createLinearGradient(0, 0, 0, 256)
-  for (const [t, color] of [
-    [0, '#567da9'],
-    [0.3, '#a2c7e0'],
-    [0.445, '#f5f4e8'],
-    [0.51, '#d9d8d2'],
-    [0.56, '#6b6b66'],
-    [1, '#55564f'],
-  ] as const)
-    gradient.addColorStop(t, color)
-  c.fillStyle = gradient
-  c.fillRect(0, 0, 512, 256)
-  const rand = random(632)
-  for (let i = 0; i < 512; i++) {
-    const a = (i * Math.PI) / 256
-    c.fillStyle = '#58666c'
-    c.fillRect(i, 110 + 9 * Math.sin(4 * a) + 4 * Math.cos(11 * a) + rand() * 2, 1, 27)
-    c.fillStyle = '#292e22'
-    c.fillRect(i, 121 + Math.sin(17 * a) * 2 - rand() * 5, 1, 13 + rand() * 7)
-  }
-  // Uneven banks of reflected sky leave a travelling highlight on turned
-  // hardware instead of a uniform white stripe all the way round the hub.
-  for (let i = 0; i < 24; i++) {
-    const x = rand() * 512, y = 45 + rand() * 55, r = 11 + rand() * 47
-    for (const dx of [-512, 0, 512]) {
-      c.save()
-      c.translate(x + dx, y)
-      c.scale(1, 0.29)
-      const cloud = c.createRadialGradient(0, 0, 0, 0, 0, r)
-      cloud.addColorStop(0, i % 3 ? '#fffdf2c0' : '#4c607e80')
-      cloud.addColorStop(1, '#ffffff00')
-      c.fillStyle = cloud
-      c.fillRect(-r, -r, r * 2, r * 2)
-      c.restore()
+// What the airplane's outer paint, bare metal and acrylic mirror: the sky of the hour and the weather
+// over the ground as it lies, with a dark line of trees between. The sun's own glint comes from its
+// light. It takes the place of a reflection map, which would show one day's sky in every weather.
+const outdoors = /* glsl */ `
+  #ifdef WX_CLOUD_LIGHT
+    // How much of the sky the wing leaves in view: little for what hangs close under it.
+    float wxOpen=1.;
+    vec3 wxGround(){ return wxLight*mix(vec3(.085,.08,.062),vec3(.55,.59,.64),max(smoothstep(0.,.03,wxLying.x),.7*wxSnow)); }
+    // The sky and ground as a dull surface gathers them.
+    vec3 wxAround(vec3 d,float soft){
+      vec3 up=normalize(vec3(d.x,max(d.y,0.)+.05+.6*soft,d.z));
+      vec3 blue=skyScatter(up)*gain;
+      // Its lobe takes in the pale sky round the horizon as well as the blue overhead.
+      blue=mix(blue,vec3(dot(blue,vec3(.25,.55,.2))),.25+.35*soft);
+      vec3 sky=mix(blue,wxLight*wxAirColor(0.)*(.74+.4*up.y),max(wxHaze.w,.6*smoothstep(.1,.7,wxDeck.z)));
+      return mix(wxGround(),sky*wxOpen,smoothstep(-.7*soft,1.3*soft,d.y));
     }
-  }
-  const map = texture(c)
-  map.mapping = T.EquirectangularReflectionMapping
-  return map
+    // And as a polished one shows them. Close things mirror each other too, which this leaves out.
+    vec3 wxMirrored(vec3 d,float rough){
+      float soft=.012+rough*rough*1.1;
+      if(soft>.2) return wxAround(d,min(1.,soft));
+      vec3 up=normalize(vec3(d.x,max(d.y,0.)+.02+.5*soft,d.z));
+      // Banks of cloud, drawn together toward the horizon.
+      float bank=textureLod(wxField,up.xz/(up.y+.2)*.13,2.+9.*soft).b;
+      vec3 grey=wxLight*wxAirColor(0.);
+      vec3 sky=mix(skyScatter(up)*gain,grey*(1.35-.5*bank),smoothstep(.72-.6*wxDeck.z,.86-.5*wxDeck.z,bank)*smoothstep(0.,.12,wxDeck.z));
+      sky=mix(sky,grey*(.6+.4*up.y+.36*bank),wxHaze.w);
+      float white=smoothstep(0.,.03,wxLying.x);
+      vec2 way=d.xz*inversesqrt(max(1e-4,dot(d.xz,d.xz)));
+      float tops=.015+.11*textureLod(wxField,way*1.7,1.+9.*soft).b;
+      vec3 trees=wxLight*mix(vec3(.028,.034,.022),vec3(.2,.22,.24),.6*white);
+      return mix(mix(wxGround()*mix(1.25,1.,white),trees,smoothstep(-.03-soft,-.01+soft,d.y)),sky*wxOpen,smoothstep(tops-soft,tops+soft,d.y));
+    }
+  #endif
+`
+// The middle of the wing's thickness, half way back and brought in to the centre line.
+const wingMid = ((section(1, 0.5, 1, false).y + section(1, 0.5, -1, false).y) / 2 - dihedral).toFixed(4)
+export const mirrored = <M extends T.MeshStandardMaterial>(paint: M, solid = true): M => {
+  paint.envMap = null
+  return treat(paint, 'outdoors', (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `${outdoors}\nvoid main() {`)
+      .replace('#include <lights_fragment_maps>', `
+        #ifdef WX_CLOUD_LIGHT
+          ${solid ? `{
+            vec3 at=(cameraPosition-wxMudFrame[3].xyz+wxRay)*mat3(wxMudFrame);
+            // The middle line is arched: it falls away to the trailing edge and round the nose.
+            float aft=clamp((at.z- ${leadingZ.toFixed(3)})/${chord.toFixed(3)},0.,1.), arch=(.032-.13*(aft-.33)*(aft-.33))*smoothstep(0.,.06,aft)-.0282;
+            float under=at.y-${wingMid}-${dihedral.toFixed(4)}*abs(at.x)-${chord.toFixed(3)}*arch;
+            wxOpen=1.-.94*smoothstep(-.4,-.15,under)*smoothstep(.015,-.01,under)*smoothstep(.43,.5,abs(at.x))*step(${leadingZ.toFixed(3)},at.z)*step(at.z,${(leadingZ + chord).toFixed(3)});
+          }` : ''}
+          iblIrradiance+=PI*wxAround(inverseTransformDirection(geometryNormal,viewMatrix),1.);
+          radiance+=wxMirrored(inverseTransformDirection(reflect(-geometryViewDir,geometryNormal),viewMatrix),material.roughness);
+          #ifdef USE_CLEARCOAT
+            clearcoatRadiance+=wxMirrored(inverseTransformDirection(reflect(-geometryViewDir,geometryClearcoatNormal),viewMatrix),material.clearcoatRoughness);
+          #endif
+        #endif
+        #include <lights_fragment_maps>`)
+  })
 }
 
 // A tileable smooth field: a few sine waves per axis, so the 512 px tile
@@ -147,12 +166,22 @@ function dope() {
 // Acrylic from outside. The sheet itself is almost clear, so its opacity is
 // whatever it reflects: faint face-on, a bright sky where it curves away.
 // One-sided, because the cabin draws its own view out through the panes.
-function glazing(envMap: T.Texture) {
+function glazing() {
   const glass = new T.MeshStandardMaterial({
-    color: 0x0c1412, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, envMap, envMapIntensity: 1,
+    color: 0x0c1412, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false,
   })
-  glass.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
+  return treat(mirrored(glass, false), 'outer-glazing', (shader) => {
+    shader.uniforms.wxClock = dropClock
+    shader.vertexShader = 'varying vec3 paneAt, paneOut;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      paneAt=position; paneOut=normal;`)
+    shader.fragmentShader = `
+      varying vec3 paneAt, paneOut;
+      uniform mat3 normalMatrix;
+      #ifdef WX_CLOUD_LIGHT
+        ${dropLib}
+      #endif
+    ` + shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
       float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
       // Both faces of the sheet give back their Fresnel share, the far one's dimmed by the near, and the
       // tint takes a little more from what stands behind. Light given back was not let through.
@@ -160,12 +189,30 @@ function glazing(envMap: T.Texture) {
       vec3 shine = reflectedLight.directSpecular + 2. / (1. + face) * reflectedLight.indirectSpecular;
       float cover = clamp(.05 + back, 0., .9);
       outgoingLight = shine / cover;
+      #ifdef WX_CLOUD_LIGHT
+        float wide = length(fwidth(paneAt));
+        if (wxHaze.z > .02 && wide < .006) {
+          vec4 drop = wxDrops(paneAt, normalize(paneOut), wxHaze.z * (1. - wxRoofed(wxAircraft)), wide);
+          if (drop.w > 0.) {
+            // A drop turns the view through it upside down: dark at the top, where it looks at the
+            // ground and the cabin, and bright with sky along its foot. Its skin mirrors the sky above.
+            vec3 lean = inverseTransformDirection(normalMatrix * drop.xyz, viewMatrix);
+            vec3 out_ = normalize(inverseTransformDirection(normal, viewMatrix) + lean * max(1., length(drop.xyz)));
+            vec3 ray = normalize(wxRay);
+            float glance = .03 + .97 * pow(1. - clamp(-dot(ray, out_), 0., 1.), 5.);
+            vec3 water = .75 * wxAround(vec3(0., 1., 0.), .5) * smoothstep(.1, .95, -drop.y - .5 * drop.z) + .05 * wxLight + glance * wxMirrored(reflect(ray, out_), .02);
+            outgoingLight = mix(outgoingLight, water, drop.w);
+            cover = mix(cover, .62, drop.w);
+          }
+        }
+      #endif
       diffuseColor.a = cover;
       #include <opaque_fragment>`)
-  }
-  glass.customProgramCacheKey = () => 'outer-glazing'
-  return glass
+  })
 }
+
+/** The doped fabric's name, which the paints made from it for each part keep: what can tear, and take tape. */
+export const cloth = 'Doped fabric'
 
 // The sun's map is coarse beside a curved skin a few centimetres off its own outline: seen on foot
 // one of its squares covers a hand. Read it from as far off the surface as a tilted square is deep,
@@ -176,10 +223,19 @@ const shadeSeat = T.ShaderChunk.shadowmap_vertex.replace(seat, `${seat} * (1. + 
 
 /** How the airframe's own skin takes light. `lined`: its back shows, bare cloth with the paint only a shadow through it. */
 export function skinned<M extends T.MeshStandardMaterial>(paint: M, lined = false): M {
-  paint.onBeforeCompile = (shader) => {
+  // Its lining stands a centimetre behind it, less than the depth buffer can tell apart at a hundred
+  // metres. A few of the buffer's own steps toward the eye keep the skin in front at any distance.
+  paint.polygonOffset = true
+  paint.polygonOffsetUnits = -4
+  treat(paint, 'airframe-skin', (shader) => {
+    shader.uniforms.wxClock = dropClock
     shader.vertexShader = shader.vertexShader.replace('#include <shadowmap_vertex>', shadeSeat)
-    if (!lined) return
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = beads(shader.fragmentShader)
+  })
+  wrecked(paint, paint.name === cloth)
+  if (!lined) return paint
+  return treat(paint, 'airframe-lined', (shader) => {
+    shader.fragmentShader = '#define SKIN_LINED\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         if (!gl_FrontFacing) diffuseColor.rgb = vec3(.4, .27, .1) * mix(.72, 1., smoothstep(.02, .3, diffuseColor.g));`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -188,17 +244,11 @@ export function skinned<M extends T.MeshStandardMaterial>(paint: M, lined = fals
         #ifdef USE_CLEARCOAT
           if (!gl_FrontFacing) material.clearcoat = 0.;
         #endif`)
-  }
-  paint.customProgramCacheKey = () => (lined ? 'airframe-lined' : 'airframe-skin')
-  return paint
+  })
 }
 
-/** The doped fabric's name, which the paints made from it for each part keep: what can tear, and take tape. */
-export const cloth = 'Doped fabric'
-
 export function exteriorFinishes(cabin: Finishes): Finishes {
-  const envMap = outdoors(),
-    peel = orangePeel(),
+  const peel = orangePeel(),
     weave = dope()
   const fogged = <M extends T.Material>(src: M): M => {
     const copy = src.clone() as M
@@ -208,10 +258,8 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   // Fabric and metal share the colour. The difference is in the surface:
   // enamel on formed metal is hard and glossy under a sharp clearcoat, doped
   // fabric is satin with no separate coat.
-  const enamel = loaded(fogged(cabin.yellow))
+  const enamel = mirrored(loaded(fogged(cabin.yellow)))
   enamel.color.setHex(0xffb012)
-  enamel.envMap = envMap
-  enamel.envMapIntensity = 1
   enamel.metalness = 0
   enamel.roughness = 0.5
   enamel.roughnessMap = peel.roughness
@@ -231,15 +279,11 @@ export function exteriorFinishes(cabin: Finishes): Finishes {
   linen.normalMap = weave.normal
   // Exterior fittings see the same sky as the enamel. Preserve the cabin's
   // warm window reflections on the cockpit controls and the inside glass.
-  const metal = loaded(fogged(cabin.metal)), rim = fogged(cabin.rim), glass = glazing(envMap),
-    polish = fogged(cabin.polish)
-  metal.envMap = rim.envMap = polish.envMap = envMap
+  const metal = mirrored(loaded(fogged(cabin.metal))), rim = mirrored(fogged(cabin.rim)), glass = glazing(),
+    polish = mirrored(fogged(cabin.polish))
   polish.roughnessMap = null
-  polish.envMapIntensity = 1.1
   metal.color.setHex(0xc8c7c1)
   metal.roughness = 0.51
-  metal.envMapIntensity = 0.97
-  rim.envMapIntensity = 0.86
   return {
     ...cabin,
     // Separate exterior hardware from interior panel/controls so cockpit materials

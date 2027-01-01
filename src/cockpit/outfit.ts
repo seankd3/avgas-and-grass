@@ -464,20 +464,21 @@ function baggage(fixed: T.Group, m: Finishes, label: Placard) {
   ])
 }
 
-// The headset hangs on a hook behind the pilot's right shoulder. A takes it down and puts it on
+// The headset hangs on a hook behind the pilot's left shoulder, where the
+// dog sits with its back to it. A takes it down and puts it on
 // (the cabin goes quiet and the radio clear); A at the empty hook hangs it back.
 function headset(fixed: T.Group, root: T.Group, m: Finishes, interaction: CockpitControls) {
-  const hook = group(fixed, 0.284, 0.93, 0.525)
-  const hang = group(root, 0.284, 0.93, 0.525)
-  rod(hook, m.metal, [0.025, 0.092, 0], [0.025, -0.01, 0], 0.005)
+  const hook = group(fixed, -0.284, 0.93, 0.525)
+  const hang = group(root, -0.284, 0.93, 0.525)
+  rod(hook, m.metal, [-0.025, 0.092, 0], [-0.025, -0.01, 0], 0.005)
   cord(hook, m.metal, 0.005, [
-    [0.025, 0, 0],
-    [0.02, -0.017, 0],
-    [-0.015, -0.017, 0],
-    [-0.022, 0, 0],
+    [-0.025, 0, 0],
+    [-0.02, -0.017, 0],
+    [0.015, -0.017, 0],
+    [0.022, 0, 0],
   ])
   const phones = group(hang)
-  phones.rotation.y = 0.48
+  phones.rotation.y = -0.48
   const shell = m.rim.clone()
   shell.color.setHex(0x91a890)
   shell.metalness = 0.16
@@ -500,33 +501,34 @@ function headset(fixed: T.Group, root: T.Group, m: Finishes, interaction: Cockpi
     rod(cup, m.rim, [s * 0.039, 0.005, 0], [s * 0.046, 0.005, 0], 0.018, 0.016, 16)
   }
   mesh(phones, new RoundedBoxGeometry(0.134, 0.022, 0.045, 2, 0.01), m.seal)
+  // The microphone is swung up beside the band while the set hangs, on the window's side.
   cord(phones, m.rim, 0.004, [
     [-0.135, -0.168, 0],
-    [-0.133, -0.206, -0.081],
-    [-0.075, -0.234, -0.135],
-    [-0.009, -0.236, -0.151],
+    [-0.133, -0.087, -0.038],
+    [-0.106, -0.031, -0.055],
+    [-0.062, -0.002, -0.058],
   ])
-  sphere(phones, m.seal, -0.009, -0.236, -0.151, 0.026, 0.014, 0.015)
+  sphere(phones, m.seal, -0.05, 0.001, -0.058, 0.024, 0.014, 0.015).rotation.z = 0.3
   // The lead stays in its jack at the bottom and follows the ear cup it comes from at the top.
-  const plug = new T.Vector3(0.086, -0.575, -0.119),
-    cup = new T.Vector3(0.071, -0.2, -0.05)
+  const plug = new T.Vector3(-0.086, -0.575, -0.119),
+    cup = new T.Vector3(-0.071, -0.2, -0.05)
   const lead = group(root, hang.position.x + plug.x, hang.position.y + plug.y, hang.position.z + plug.z)
   const fromPlug = (x: number, y: number, z: number): [number, number, number] => [x - plug.x, y - plug.y, z - plug.z]
   cord(lead, m.seal, 0.003, [
     fromPlug(cup.x, cup.y, cup.z),
-    fromPlug(0.067, -0.35, 0),
-    fromPlug(0.061, -0.564, -0.016),
-    fromPlug(0.064, -0.586, -0.09),
+    fromPlug(-0.067, -0.35, 0),
+    fromPlug(-0.061, -0.564, -0.016),
+    fromPlug(-0.064, -0.586, -0.09),
     [0, 0, 0],
   ], 22)
   const rest = cup.clone().sub(plug).normalize(),
     swung = new T.Vector3()
-  interaction.hanging.add(new Pendulum(0.17, { left: 0.45, right: 0.1, fore: 0.35, aft: 0.35 }), (turn) => {
+  interaction.hanging.add(new Pendulum(0.17, { left: 0.1, right: 0.2, fore: 0.35, aft: 0.35 }), (turn) => {
     hang.quaternion.copy(turn)
     swung.copy(cup).applyQuaternion(turn).sub(plug).normalize()
     lead.quaternion.setFromUnitVectors(rest, swung)
   })
-  interaction.bind('headset', hang, [0.03, -0.15, 0], 0.09, (s) => {
+  interaction.bind('headset', hang, [-0.03, -0.15, 0], 0.09, (s) => {
     hang.visible = lead.visible = !s.headset
   })
 }

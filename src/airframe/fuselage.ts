@@ -147,7 +147,7 @@ function pane(parent: T.Group, glass: T.Material, corners: Point[], reverse: boo
     at.lerpVectors(a, b, u).lerp(top.lerpVectors(d, c, u), v)
     at.addScaledVector(out, bow * Math.sin(Math.PI * u) ** 0.7 * Math.sin(Math.PI * v) ** 0.7)
     return [at.x, at.y, at.z, u, v]
-  }, reverse)
+  }, !reverse) // wound to face out, the way it bows
 }
 
 export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
@@ -231,7 +231,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
   loft(body, m.glass, 13, 25, (i, j) => {
     const [x, y, z] = windshield(j / 12 - 1, i / 12)
     return [x, y, z, j / 24, i / 12]
-  }, true)
+  })
   const foot = Array.from({ length: 25 }, (_, j) => new T.Vector3(...windshield(j / 12 - 1, 0)))
   const run = new T.CatmullRomCurve3(foot)
   mesh(body, new T.TubeGeometry(run, 40, 0.0075, 8), m.seal)
@@ -245,7 +245,7 @@ export function fuselage(body: T.Group, m: Finishes, doors: Clamshell) {
       [[x, 0.334, -0.915], [x, 0.334, 0.355], [x, 1.01, 0.355], [x, 1.01, -0.563]], s < 0, 0.007)
     pane(body, m.glass, [[x, 0.334, 0.365], [x, 0.348, 0.835], [x, 1.01, 0.835], [x, 1.01, 0.365]], s < 0, 0.006)
   }
-  pane(body, m.glass, [[-0.318, 1.04, -0.56], [0.318, 1.04, -0.56], [0.318, 1.04, 0.67], [-0.318, 1.04, 0.67]], true, 0.016)
+  pane(body, m.glass, [[-0.318, 1.04, -0.56], [0.318, 1.04, -0.56], [0.318, 1.04, 0.67], [-0.318, 1.04, 0.67]], false, 0.016)
   // Right clamshell door seam, piano hinge, grab handle and serrated step.
   for (const i of [1, 2]) {
     const z = frames[i][0]

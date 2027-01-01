@@ -51,7 +51,7 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   root.add(fixtures)
   const map = veil(), front = bowl()
   // Each lamp is its own modelled lens, lit all over, and the veil round it.
-  const lenses: { shell: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; glow: T.Sprite; key: keyof Lamps; level: number }[] = []
+  const lenses: { mount: T.Group; shell: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; glow: T.Sprite; key: keyof Lamps; level: number }[] = []
   const eye = new T.Vector3(), at = new T.Vector3(), ahead = new T.Vector3()
   // `bright`: the lens against a sunlit white wall. `reach`: how wide its veil is close by, m.
   const lens = (key: keyof Lamps, place: T.Vector3, shape: T.BufferGeometry, color: number, bright: number, reach: number, forward = false) => {
@@ -61,11 +61,13 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
     const glow = new T.Sprite(
       new T.SpriteMaterial({ map, color, blending: T.AdditiveBlending, depthWrite: false, opacity: 0, fog: false }),
     )
-    shell.position.copy(place)
-    glow.position.copy(place)
+    // The damage view (src/airframe/damage.ts) moves a lamp with the skin it is let into, and hides one that has broken.
+    const mount = new T.Group()
+    mount.name = 'Lamp'
+    mount.position.copy(place)
     if (forward) glow.position.z -= 0.03
     shell.visible = glow.visible = false
-    const lamp = { shell, glow, key, level: 0 }
+    const lamp = { mount, shell, glow, key, level: 0 }
     // The veil belongs to the eye, so it keeps a least size in the view as the lamp draws away. A
     // sealed beam only dazzles whoever stands in front of it.
     glow.onBeforeRender = (_r, _s, camera) => {
@@ -78,8 +80,10 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
       e[1] = e[2] = e[4] = e[6] = e[8] = e[9] = 0
       glow.material.opacity = lamp.level * (forward ? Math.min(1, 0.12 * facing + facing ** 8) : 1) * (1 - T.MathUtils.smoothstep(away, 250, 700))
     }
-    fixtures.add(shell, glow)
+    mount.add(shell, glow)
+    fixtures.add(mount)
     lenses.push(lamp)
+    return mount
   }
   const nav = new T.SphereGeometry(1, 20, 12).scale(0.0246, 0.0236, 0.0536)
   const bulb = new T.SphereGeometry(1, 16, 10)
@@ -90,7 +94,7 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   lens('strobe', anchors.strobeLeft, flash, 0xeaf1ff, 30, 2.2)
   lens('strobe', anchors.strobeRight, flash, 0xeaf1ff, 30, 2.2)
   const face = sealedBeam()
-  for (const { x, y, z } of anchors.landingLamps) lens('landing', new T.Vector3(x, y, z + 0.0122), face, 0xfff0d8, 9, 0.75, true)
+  const beams = anchors.landingLamps.map(({ x, y, z }) => lens('landing', new T.Vector3(x, y, z + 0.0122), face, 0xfff0d8, 9, 0.75, true))
 
   // One shadowless landing beam in the scene (constant light count so switching never recompiles).
   // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide
@@ -111,11 +115,14 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
       l.shell.visible = l.glow.visible = l.level > 0.01
       l.shell.material.opacity = l.level
     }
-    beam.intensity = 240 * lamps.landing
-    if (lamps.landing > 0.01) {
+    const lit = beams.filter((b) => b.visible)
+    beam.intensity = (240 * lamps.landing * lit.length) / beams.length
+    if (beam.intensity > 2) {
       root.updateWorldMatrix(true, false)
-      beam.position.copy(root.localToWorld(world.copy(anchors.landing)))
-      aim.position.copy(root.localToWorld(world.copy(anchors.landing).add(forward)))
+      // Between the lamps that still burn.
+      const from = lit.reduce((sum, b) => sum.addScaledVector(b.position, 1 / lit.length), at.set(0, 0, 0))
+      beam.position.copy(root.localToWorld(world.copy(from)))
+      aim.position.copy(root.localToWorld(world.copy(from).add(forward)))
     }
   }
 

@@ -9,7 +9,7 @@ import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
 import { channelGeometry } from './water/channel'
-import { vertexShader, fragmentShader } from './water/shader'
+import { vertexShader, fragmentShader, paintedMiddle } from './water/shader'
 import { waterTextures } from './water/textures'
 import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
@@ -124,7 +124,7 @@ export function glacialRiver(
     waterLight(next, sunlight, storm, climate, sunWater, bedSun)
   })
   Object.assign(material.uniforms, closeUniforms, textures.uniforms, {
-    windMap, windScale, discharge, headSea,
+    windMap, windScale, discharge, headSea, paintedMiddle,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
   // The water shares the weather's name for this map. See shader.ts.

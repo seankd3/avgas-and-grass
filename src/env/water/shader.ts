@@ -1,3 +1,4 @@
+import { Vector2 } from 'three'
 import { plunge } from './plunge'
 import { localWind, windSea } from './wind'
 import { wetLine } from './wetLine'
@@ -8,6 +9,9 @@ import { reflectionUV } from '../../render/reflection'
 import { sunkenSolids } from './sunken'
 import { iceShare } from './lakeSnow'
 import { closeLib, closeLift } from '../close/seat'
+
+/** The middle of the land whose cover map the ground is painted from (fields.ts). Shared as a uniform by all who draw that water. */
+export const paintedMiddle = { value: new Vector2(1e7, 1e7) }
 
 export const vertexShader = /* glsl */ `
   uniform mat4 textureMatrix;
@@ -105,6 +109,7 @@ export const fragmentShader = /* glsl */ `
   varying float frozen, stage, tributary, inside;
   flat varying float gravelPass;
   uniform sampler2D mirrorNear;
+  uniform vec2 paintedMiddle;
   uniform vec4 eyeOffset;
   uniform float rain;
   ${reflectionUV}
@@ -389,17 +394,23 @@ export const fragmentShader = /* glsl */ `
     return clamp(air*(1.+bubbles),0.,1.)*(1.-smoothstep(0.,.5,ice));
   }
 
+  // The ground is painted so far as the maps of the detailed land reach (terrain.ts).
+  float painted(){
+    vec2 off = abs(world.xz-paintedMiddle);
+    return 1.-smoothstep(21920.,22000.,max(off.x,off.y));
+  }
+
   // From afar the ground under fresh water is painted to match, with a finer
   // shore than these cells can follow. A lake fades over its last cell to
   // meet it, and a river, too narrow for the cells to come, fades out.
   float fromAfar(float dist){
-    return max(lake,tributary)*smoothstep(290.,410.,dist)*(1.-smoothstep(9000.,12000.,dist));
+    return max(lake,tributary)*smoothstep(290.,410.,dist)*painted();
   }
   // Cells beyond some 900 m end short of the shore, nearer ones on it. A cell with
   // one foot on land would carry the lake up its bank, so cut it along the true
   // shore. A flood moves the banks of a stream, so leave those.
   float shoreFade(float dist, float depth){
-    float cut = mix(1.,clamp(inside/max(.02,insidePixel)+.5,0.,1.),lake*(1.-step(12000.,dist)));
+    float cut = mix(1.,clamp(inside/max(.02,insidePixel)+.5,0.,1.),lake*painted());
     return cut*mix(1.,smoothstep(0.,.5,lake)*smoothstep(0.,mix(.02,.5,smoothstep(800.,1000.,dist)),depth),fromAfar(dist));
   }
 
@@ -603,7 +614,10 @@ export const fragmentShader = /* glsl */ `
     float path = depth / max(.4,-transmitted.y);
     // The banks of a narrow channel hide some of the sky from its shallows.
     float creek = tributary*(1.-smoothstep(.4,1.4,depth));
-    float openWater = 1.-creek*(.45-.20*smoothstep(0.,.4,depth));
+    // Where a stream drops over a step it breaks up. Its fall is smooth from one triangle
+    // to the next, so the white comes and goes without a crease.
+    float chute = tributary*river*(1.-influence)*smoothstep(.16,.46,fall+.30*(shoal.b-.5)+.18*(swell.b-.5));
+    float openWater = (1.-creek*(.45-.20*smoothstep(0.,.4,depth)))*(1.-.85*chute);
     // The waves too small to see still scatter what the water mirrors. A slick
     // or a lee keeps a third of the slope of the water the wind has reached.
     float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
@@ -726,7 +740,7 @@ export const fragmentShader = /* glsl */ `
           exposed = exposedStone(depth,relief.y,tone,wash,dist);
           cobble = coatStone(stone,relief,view,1.);
         }
-        vec3 nearBed = mix(stone*mix(.74,1.,creek),sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
+        vec3 nearBed = mix(stone*mix(.74,1.-.42*smoothstep(25.,130.,dist)*smoothstep(.03,.25,depth),creek),sand*(.78+.9*dot(stone,vec3(.3,.4,.3))),settle)
                      * mix(1., caustic, 1. - .55*settle);
         bottom = mix(nearBed,bottom,smoothstep(210.,320.,dist));
       }
@@ -798,6 +812,8 @@ export const fragmentShader = /* glsl */ `
     float fringe = smoothstep(.035,.18,abs(stream))*(1.-smoothstep(.18,.34,abs(stream)));
     air += fringe*trail*river*fast*(.18*shear+.32*riffle)*(1.-smoothstep(140.,470.,dist));
     air += bank*smoothstep(-.14-far,.19+far,broken+bubbles+.35*(shoal.b-.5));
+    // Torn into clots and threads by the rocks under it, all the way down a step.
+    air += chute*(.18+1.15*smoothstep(-.30-far,.34+far,broken+1.1*bubbles+.5*(shoal.r-.5)));
     if(salt>0. && depth<1.2 && frozen<.5){
       // Small waves run in, break along a ragged line and leave lace behind
       // that slides back down.
@@ -882,7 +898,7 @@ export const fragmentShader = /* glsl */ `
     opacity *= shoreFade(dist,min(depth,max(0.,channel.z)));
     // Far off the ground wears the whole lake, right up to its shore (farWater.ts). These
     // coarse cells would only lay a slab of another shine over the middle of it.
-    opacity *= 1.-lake*smoothstep(700.,1500.,dist)*(1.-smoothstep(9000.,12000.,dist));
+    if(lake+tributary>.5) opacity *= 1.-smoothstep(700.,1500.,dist)*painted();
     return vec4(water,opacity);
   }
 
@@ -952,24 +968,6 @@ export const fragmentShader = /* glsl */ `
     return vec4(color,edge*mix(1.,shoreFade(dist,depth),fromAfar(dist)));
   }
 
-  // Where a stream goes over an edge its surface stands on end. It mirrors
-  // nothing there. It comes apart into white strands that speed up as they fall.
-  vec4 fallingWater(vec4 color, float steep, vec2 face, vec3 pX, vec3 pY){
-    vec2 share = abs(face)/max(.0001,abs(face.x)+abs(face.y));
-    float run = 1.7*time;
-    // Long ropes of white, and finer threads that fall faster and split them up.
-    vec2 sc = vec2(.31,.013), fineSc = vec2(1.13,.071);
-    vec3 at = vec3(world.x,world.y+4.*run,world.z), fast = vec3(world.x,world.y+6.5*run,world.z);
-    vec4 a = textureGrad(field,at.zy*sc,pX.zy*sc,pY.zy*sc), a2 = textureGrad(field,fast.zy*fineSc,pX.zy*fineSc,pY.zy*fineSc);
-    vec4 b = textureGrad(field,at.xy*sc,pX.xy*sc,pY.xy*sc), b2 = textureGrad(field,fast.xy*fineSc,pX.xy*fineSc,pY.xy*fineSc);
-    float strand = mix(b.b,a.b,share.x), thread = mix(b2.b,a2.b,share.x);
-    float white = smoothstep(.34,.70,strand+.55*(thread-.5));
-    vec3 light = vec3(.42,.47,.52)+vec3(.48,.44,.38)*beam*(.4+.6*max(0.,sun.y));
-    vec3 torn = mix(vec3(.030,.052,.058),vec3(.74,.79,.80),white)*light;
-    wxReflW *= 1.-steep;
-    return vec4(mix(color.rgb,torn,steep),color.a*mix(1.,.22+.72*white,steep));
-  }
-
   void main(){
     beam = direct;
     wxReflW = 0.;
@@ -993,11 +991,6 @@ export const fragmentShader = /* glsl */ `
     mirrorX = dFdx(inMirror);
     mirrorY = dFdy(inMirror);
     vec2 pDx = dFdx(world.xz), pDy = dFdy(world.xz);
-    vec3 pX = dFdx(world), pY = dFdy(world), sheet = cross(pX,pY);
-    float steep = max(lake,tributary)*length(sheet.xz)/max(.000001,abs(sheet.y));
-    // It turns white here and there, not all at once along the crease between two triangles.
-    if(steep>.25) steep = smoothstep(.55,1.4,steep+1.1*(textureGrad(field,world.xz/5.3,pDx/5.3,pDy/5.3).b-.5));
-    else steep = 0.;
     vec4 reach = textureGrad(field,world.xz/156.,pDx/156.,pDy/156.);
     vec4 color;
     vec3 view = eye/max(.001,dist);
@@ -1007,7 +1000,7 @@ export const fragmentShader = /* glsl */ `
     if(lake+tributary<=0. && depth<1.2 && dist<160.) sheet2 = runup(surfBeat(reach.b,textureGrad(field,world.xz/61.,pDx/61.,pDy/61.).b),length(wind)*1.94384,sea.w)*(1.-smoothstep(110.,160.,dist));
     // The last cell of a far lake sinks to nothing only to fade. It is as deep as
     // the lake there, and must not show stones.
-    float sunk = mix(depth,max(depth,.5+2.5*smoothstep(.0,.5,inside)),fromAfar(dist)*lake*(1.-step(12000.,dist)));
+    float sunk = mix(depth,max(depth,.5+2.5*smoothstep(.0,.5,inside)),fromAfar(dist)*lake);
     if(gravelPass>.5){
       color = tributary>.5 ? bankStones(view,dist,reach,pDx,pDy) : wetGravel(view,dist,depthPixel,reach,pDx,pDy);
       if(sheet2+depth>.001 && color.a>0.){
@@ -1019,7 +1012,6 @@ export const fragmentShader = /* glsl */ `
       color = iceSheet(view,dist,max(0.,depth),reach,pDx,pDy);
     }else{
       color = surface(view,dist,max(0.,sunk+sheet2),reach,depthPixel,grade,pDx,pDy,depthGrad);
-      if(steep>0.) color = fallingWater(color,steep,sheet.xz,pX,pY);
     }
     #ifndef WX_CLOUD_LIGHT
       // Without the weather hook there is no incident-light multiplier.

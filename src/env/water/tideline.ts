@@ -60,7 +60,7 @@ export const tideBands = /* glsl */ `
 /** Declared before the ground is composed. Sets \`shore\` aside where rock takes its place. */
 export const coastline = /* glsl */ `
   // How near the sea this is, and how much of it is rock rather than beach.
-  float coast = (1.-smoothstep(42.,66.,land.x))*(1.-smoothstep(6.5,10.,ground.y));
+  float coast = (1.-smoothstep(36.,72.,land.x+26.*(rough.b-.5)+9.*(grain.b-.5)))*(1.-smoothstep(6.5,10.,ground.y));
   float crag = 0.;
   if(coast>0.){
     float climb = .5*sqrt(max(0.,1.-slope*slope));
@@ -136,7 +136,8 @@ export const tideline = /* glsl */ `
       surfaceRoughness = mix(surfaceRoughness,mix(.92-.50*band.x-.24*band.z,.88,matte),ledge);
       crownWeight *= 1.-ledge;
     }
-    float sandy = shore*dry*(1.-crag);
+    // Up a river the shingle of the beach gives way to the gravel of the bars.
+    float sandy = shore*dry*(1.-crag)*coast;
     if(sandy>0.){
       // Sand the last tide wetted lies dark and smooth. Above it each tide has
       // dropped a line of weed, and the winter storms one more, higher up.
@@ -178,7 +179,7 @@ export const tideline = /* glsl */ `
       soil = mix(soil,vec3(.034,.026,.015),min(1.,line)*torn*sandy*.85);
     }
     // The film still darkens what it no longer polishes.
-    float dull = .75*matte*wet;
+    float dull = .75*matte*wet*coast;
     soil *= 1.-.48*dull;
     wet -= dull;
   }

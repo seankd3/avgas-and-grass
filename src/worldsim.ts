@@ -153,6 +153,7 @@ export class Region {
     const corner = row * (half - 1) * wide + col * (half - 1), planes = 3 * count
     unwring(bytes, planes, half, (x, z, d) => { this.shore[corner + z * wide + x] = d })
     this.openMouths(first, corner)
+    this.joinThreads(first)
     for (let z = 0; z < half; z++) {
       const i = corner + z * wide
       const plane = (p: number) => bytes.subarray(planes + p * few + z * half, planes + p * few + (z + 1) * half)
@@ -226,12 +227,45 @@ export class Region {
         }
       if (!next || low < -1200) break
       ;[x, z] = next
-      const i = first + z * width + x, near = (n: number) => Math.min(blocks - 1, Math.floor(n / block))
-      const at = near(Math.floor(i / width)) * blocks + near(i % width)
-      water[i] = 224
+      const i = first + z * width + x
       head[i] = 2
-      this.freshwater[at] = Math.max(this.freshwater[at], depth(224))
+      this.flood(i, 224)
     }
+  }
+
+  /**
+   * A river wider than a node comes down in threads that lie askew, with dry nodes left between them
+   * that the shore already counts as water. Let the river cover those, or each stands in it as a
+   * heap of gravel. The edge nodes stay, for the next square holds them too.
+   */
+  private joinThreads(first: number) {
+    const { head, water } = this, sides = [-1, 1, -width, width], corners = [-width - 1, -width + 1, width - 1, width + 1]
+    const joined = new Map<number, [level: number, deep: number]>()
+    for (let z = 1; z < side - 1; z++) for (let x = 1, i = first + z * width + 1; x < side - 1; x++, i++) {
+      if (!channel(water[i])) continue
+      for (const n of sides) {
+        const k = i + n, col = (k - first) % width, row = Math.floor((k - first) / width)
+        if (water[k] || joined.has(k) || col < 1 || row < 1 || col > side - 2 || row > side - 2) continue
+        const beside = sides.filter(m => channel(water[k + m])), across = corners.filter(m => channel(water[k + m]))
+        if (4 * beside.length + across.length < 12) continue
+        const levels = beside.map(m => head[k + m]), low = Math.min(...levels)
+        // Rocks in a steep stream stand out of it.
+        if (Math.max(...levels, head[k]) - low > 12) continue
+        joined.set(k, [Math.round(levels.reduce((a, b) => a + b) / levels.length), Math.round(beside.reduce((sum, m) => sum + depth(water[k + m]), 0) / beside.length)])
+      }
+    }
+    for (const [i, [level, deep]] of joined) {
+      head[i] = level
+      this.flood(i, 220 + deep)
+    }
+  }
+
+  /** Lay water of a code over a node that the survey left without any. */
+  private flood(i: number, code: number) {
+    const near = (n: number) => Math.min(blocks - 1, Math.floor(n / block)), at = near(Math.floor(i / width)) * blocks + near(i % width)
+    this.water[i] = code
+    this.wet[at] = 1
+    this.freshwater[at] = Math.max(this.freshwater[at], depth(code))
   }
 
   /** Open water, far from any land. */

@@ -192,11 +192,27 @@ export const fragmentShader = /* glsl */ `
     return .00003+.0021*max(0.,speed);
   }
 
-  vec3 dropHash(vec2 cell, float beat){
-    uvec3 q = uvec3(ivec3(cell,beat))*uvec3(1597334677u,3812015801u,2798796415u);
-    uint h = (q.x^q.y^q.z)*1597334677u;
-    h = (h^(h>>15u))*2246822519u;
-    return vec3(h&1023u,(h>>10u)&1023u,(h>>20u)&1023u)/1023.;
+  // Waves a few pixels long, once the drawn ones are too fine to see. Each octave
+  // is a sheet of random slopes of its own, longer along the crests, that runs
+  // before the wind at the speed of waves that size. No print of it repeats.
+  // reach is how long the waves here grow.
+  vec2 waveGrain(vec2 p, float span, float reach){
+    float level = log2(max(.5,2.1*span)), part = smoothstep(.25,.75,fract(level));
+    vec2 slope = vec2(0.);
+    for(int k=0;k<2;k++){
+      float weight = k==0 ? 1.-part : part, octave = floor(level)+float(k), size = exp2(octave);
+      if(weight<=0.) continue;
+      float share = sqrt(weight)*(.55+.45/(1.+size*size/(reach*reach)));
+      float turn = .26+.55*sin(2.4*octave);
+      vec2 dir = vec2(sin(turn),cos(turn));
+      vec2 u = along(p-windDrift*min(.9,.24*sqrt(size)),dir)/size*vec2(.42,1.), cell = floor(u), f = u-cell;
+      f *= f*(3.-2.*f);
+      vec2 a = dropHash(cell,octave).xy, b = dropHash(cell+vec2(1.,0.),octave).xy;
+      vec2 c = dropHash(cell+vec2(0.,1.),octave).xy, d = dropHash(cell+1.,octave).xy;
+      vec2 h = 2.*mix(mix(a,b,f.x),mix(c,d,f.x),f.y)-1.;
+      slope += share*(h.x*dir+.45*h.y*vec2(dir.y,-dir.x));
+    }
+    return 3.2*slope;
   }
   // Slope of the rings that raindrops leave. Each cell of three grids takes a
   // drop in its turn, and the ring has died before it reaches the next cell.
@@ -401,11 +417,19 @@ export const fragmentShader = /* glsl */ `
     vec4 side = textureMatrix*vec4(-toEye.y*s,-toEye.x*s,0.,0.)*reach;
     vec2 u = (up.xy-uv*up.w)/w*size, v = (side.xy-uv*side.w)/w*size*lean;
     vec2 lift = u*c/max(.000001,dot(u,u));
+    float over = max(0.,abs(uv.y-.5)-.5), room = max(4.,s/max(.000001,length(lift))-over*size.y);
     u *= lean;
     // Water at another height than the mirror can only borrow its colours.
     float other = exp2(min(3.,.12*max(0.,abs(world.y-mirrorLevel)-2.)))-1.;
     vec3 spread = .3*vec3(mirrorX.x*mirrorX.x+mirrorY.x*mirrorY.x,mirrorX.x*mirrorX.y+mirrorY.x*mirrorY.y,mirrorX.y*mirrorX.y+mirrorY.y*mirrorY.y)
       + vec3(u.x*u.x+v.x*v.x,u.x*u.y+v.x*v.y,u.y*u.y+v.y*v.y)+other*other*vec3(1.,0.,1.);
+    // Through a long lens a steep wave shows sky far off the picture. Blur what is
+    // there no wider than the sky in it, or the void under its horizon glows
+    // through, red at dusk.
+    if(over>0.){
+      spread = mix(spread,spread*min(1.,.45*room*room/max(.01,spread.x+spread.z)),smoothstep(0.,.05,over));
+      uv.y = clamp(uv.y,-.08,1.08);
+    }
     return mirrorOver(uv,spread,s,lift);
   }
 
@@ -461,10 +485,19 @@ export const fragmentShader = /* glsl */ `
                 : sector>.99 ? textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b-.5
                 : mix(textureGrad(field,along(q,axes.xy)*stretch,along(pDx,axes.xy)*stretch,along(pDy,axes.xy)*stretch).b,
                       textureGrad(field,along(q,axes.zw)*stretch,along(pDx,axes.zw)*stretch,along(pDy,axes.zw)*stretch).b,sector)-.5);
-    // Gusts that cross a whole bay, for whoever looks down on it.
-    vec2 squallStretch = vec2(.00071,.00023);
-    float squall = textureGrad(field,along(p-windDrift*.4,axes.xy)*squallStretch,along(pDx,axes.xy)*squallStretch,along(pDy,axes.xy)*squallStretch).b-.5;
-    float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5)*(1.-smoothstep(.8,3.,side))+1.3*squall;
+    // Gusts that cross a whole bay, for whoever looks down on it, and the long
+    // lanes the wind combs the water into.
+    float veer = smoothstep(.35,.65,sector), squall = 0.;
+    for(int k=0;k<2;k++){
+      float share = k==0 ? 1.-veer : veer;
+      if(share<=0.) continue;
+      vec2 dir = k==0 ? axes.xy : axes.zw, broad = vec2(.00071,.00023), narrow = vec2(.0043,.00041);
+      vec2 at = along(p-windDrift*.4,dir), x = along(pDx,dir), y = along(pDy,dir);
+      float gusts = textureGrad(field,at*broad,x*broad,y*broad).b-.5;
+      squall += share*gusts;
+      if(fine<1.) lanes += (1.-fine)*share*(textureGrad(field,(at+vec2(150.*gusts,0.))*narrow+.31,x*narrow,y*narrow).b-.5);
+    }
+    float gust = .65*(swell.b-.5)+.7*lanes+.42*(reach.b-.5)*(1.-smoothstep(.8,3.,side))+.9*squall;
     float breeze = smoothstep(.2,20.,knots*(1.+gust));
     float gale = smoothstep(13.,32.,knots);
     float energy = smoothstep(.02,.85,depth)*(1.-.34*river);
@@ -541,8 +574,10 @@ export const fragmentShader = /* glsl */ `
       vec2 sc = vec2(.0021,.0036);
       vec2 catspawUv = (p-vec2(time*.9,-time*.45))*sc+(swell.rg-.5)*.16;
       float puff = textureGrad(field,catspawUv,pDx*sc,pDy*sc).b;
-      catspaw = min(1.,windScale)*ruffled*(1.-river)*smoothstep(.35,1.8,depth)
-              * smoothstep(.42,.64,.5+.95*(puff-.5)+.42*(swell.b-.5)+.38*lanes);
+      // From afar their edges are a blend of many small ones.
+      float afar = smoothstep(.12,.7,side), paw = mix(.11,.34,afar);
+      catspaw = mix(1.,.55,afar)*min(1.,windScale)*ruffled*(1.-river)*smoothstep(.35,1.8,depth)
+              * smoothstep(-paw,paw,.95*(puff-.5)+.42*(swell.b-.5)+.38*lanes-.03);
     }
     float force = min(1.65,.32*windScale*mix(.4,1.,ruffled)+.55*catspaw+.82*breeze+.41*gale)
                 * (.55+.45*energy)*(1.-.32*river);
@@ -574,6 +609,24 @@ export const fragmentShader = /* glsl */ `
       tilt += radial*(.114*pulse*resolve*influence/(1.+.25*impactR2));
     }
     tilt *= .48+.52*smoothstep(.01,.29,depth);
+    // The waves too small to see still scatter what the water mirrors. A slick
+    // or a lee keeps a third of the slope of the water the wind has reached.
+    float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
+    // The octaves just above a pixel are seen, but turn from one to the next, so
+    // they count in part.
+    float ruffle = windSlope(stirred)*(.25+.75*energy);
+    float scattered = variance*(ruffle*mix(.34,1.,max(open,salt))*mix(.34,1.25,patch2)*(1.-.4*river)*(1.-.5*slick) + .011*riffle)
+      + .14*smoothstep(.003,.03,span)*ruffle*mix(.45,1.2,patch2) + .004*rain*smoothstep(6.,40.,dist);
+    float grain = (1.-river)*(1.-influence)*smoothstep(.12,.7,side);
+    vec2 toEye = view.xz/max(.0001,length(view.xz));
+    float facets = 1.;
+    if(grain>0.){
+      vec2 lift = grain*sqrt(.30*ruffle*mix(.3,1.3,patch2))*waveGrain(p,mix(side,span,.75),2.+2.2*pow(stirred,.67));
+      tilt += lift;
+      // A wave that leans to the eye shows less of the low bright sky, and more
+      // of the dark water, than this one blurred look into the mirror tells.
+      facets = clamp(1.-(1.7+2.6*view.y)*dot(lift,toEye),.6,1.5);
+    }
     vec3 rings = rain>0. && dist<40. ? rainRings(p,span)*smoothstep(.0,.05,depth) : vec3(0.);
     tilt += rings.xy;
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
@@ -587,16 +640,7 @@ export const fragmentShader = /* glsl */ `
     // across its whole width. Leave the shallows bed-dominated.
     float creek = tributary*(1.-smoothstep(.4,1.4,depth));
     float openWater = 1.-creek*(.82-.32*smoothstep(0.,.4,depth));
-    // The waves too small to see still scatter what the water mirrors. A slick
-    // or a lee keeps a third of the slope of the water the wind has reached.
-    float patch2 = smoothstep(-.34,.40,gust+.55*(catspaw-.3));
-    // The octaves just above a pixel are seen, but turn from one to the next, so
-    // they count in part.
-    float ruffle = windSlope(stirred)*(.25+.75*energy);
-    float scattered = variance*(ruffle*mix(.34,1.,max(open,salt))*mix(.34,1.25,patch2)*(1.-.4*river)*(1.-.5*slick) + .011*riffle)
-      + .14*smoothstep(.003,.03,span)*ruffle + .004*rain*smoothstep(6.,40.,dist);
     // Seen low, the facets that lean towards the eye hide those that lean away.
-    vec2 toEye = view.xz/max(.0001,length(view.xz));
     float lean = scattered/(max(.0,view.y)+.8*sqrt(scattered)+.0001);
     vec3 facing = normalize(vec3(tilt.x+lean*toEye.x,1.,tilt.y+lean*toEye.y));
     float fresnel = filmFresnel(view,facing,path)*openWater;
@@ -641,11 +685,12 @@ export const fragmentShader = /* glsl */ `
     float tannin = lake*(1.-smoothstep(80.,320.,world.y));
     // Water by the sea and by the ice is not blue. Rock flour from the glaciers
     // hangs in it in long fronts, thickest off the beaches and the river mouths.
-    vec2 frontScale = vec2(.00044,.00036);
-    // Only its broad shapes, gently bent. Its finest texels, or a hard bend, would
-    // tear dark scraps out of the silt.
-    float fronts = textureLod(field,p*frontScale+.006*(reach.rg-.5),max(4.,log2(max(1.,sqrt(span*side)*frontScale.x*float(textureSize(field,0).x))))).b;
-    float milk = (1.-river)*(1.-influence)*(salt>0. ? smoothstep(.34,.70,fronts+.12*(shoal.b-.5)+.20*(1.-smoothstep(2.,14.,depth)))
+    // The tide draws them out and curls them over.
+    const mat2 eddies = mat2(.000105,.000079,-.000079,.000105), plumes = mat2(.00031,-.000071,.00017,.000132);
+    float pixels = log2(max(1.,sqrt(span*side)*.00034*float(textureSize(field,0).x)));
+    vec2 swirl = textureLod(field,eddies*p,max(3.,pixels-1.5)).gr-.5;
+    float fronts = textureLod(field,plumes*(p+vec2(700.,-700.)*swirl),max(2.,pixels)).b;
+    float milk = (1.-river)*(1.-influence)*(salt>0. ? smoothstep(.32,.86,fronts+.12*(shoal.b-.5)+.24*(1.-smoothstep(2.,16.,depth)))*mix(1.,.65,smoothstep(8.,30.,depth))
       : .55*smoothstep(.52,.70,fronts)*(1.-.8*tannin));
     // It hides the bed a few metres down, and the rocks and weed that stand on it.
     // The wash over the stones of a beach is thinner.
@@ -749,7 +794,7 @@ export const fragmentShader = /* glsl */ `
     }
 
     float rough = .010 + (.016+.052*breeze+.016*catspaw)*smoothstep(6.,110.,dist) + .016*riffle + .034*variance;
-    vec3 water = mix(body,sky,fresnel) + openWater*directSun(view,n,longSlope,force,1.-river,rough,fresnel,dist,pDx,pDy);
+    vec3 water = facets*mix(body,sky,fresnel) + openWater*directSun(view,n,longSlope,force,1.-river,rough,scattered,fresnel,dist,pDx,pDy);
 
     // Patches of entrained air break on shoals, then thin into bubble trails.
     // Damp uniform bank foam along sheer submerged rock cliff walls.
@@ -924,7 +969,7 @@ export const fragmentShader = /* glsl */ `
     #ifdef WX_CLOUD_LIGHT
       shown /= max(wxLight,vec3(.001)); // it is lit already, and the ice is not yet
     #endif
-    vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),fresnel,dist,dx,dy)*mix(1.,.35,white);
+    vec3 color = mix(body,shown,fresnel)+directSun(view,n,vec2(0.),0.,0.,mix(.022,.24,white),0.,fresnel,dist,dx,dy)*mix(1.,.35,white);
     wxReflW = fresnel;
     wxReflCol = sky;
     // It ends on the shore. The bed is far too flat and stepped to follow its depth.

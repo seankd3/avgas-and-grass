@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it, vi } from 'vitest'
-import { streamStands } from './stands'
+import { plotSize, streamStands } from './stands'
+import { StandCover } from './flora/standCover'
 import { shadeField } from './shade'
 import { sceneReadiness } from './readiness'
 
@@ -61,12 +62,72 @@ it('waits for undispatched plots, worker replies, attachment and the final shado
       expect(stands.pending()).toBe(pending)
       stands.update(camera)
     }
+    expect(stands.cover.fading).toBe(true)
+    clock.mockReturnValue(500)
+    stands.update(camera)
     expect(stands.pending()).toBe(0)
+    expect(stands.cover.origin.z).toBe(0)
     shadows.update(camera)
     expect(shadows.pending()).toBeGreaterThan(0)
     for (let i = 0; i < 50; i++) shadows.update(camera)
     expect(shadows.pending()).toBe(0)
     shadows.texture.dispose()
+  } finally {
+    cards.dispose()
+    clock.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps the canopy in world coordinates and fades only the plots that arrived', () => {
+  const cover = new StandCover()
+  const lookup = (x: number, z: number) => {
+    const edge = Math.sqrt(cover.gaps.length)
+    return cover.gaps[(z - cover.origin.y) * edge + x - cover.origin.x]
+  }
+  const ready = (x: number, z: number) => x === -4 && z === 3 ? 100 : undefined
+  cover.update(-5, 2, 100, true, ready)
+  expect(cover.origin.z).toBe(1)
+  expect(lookup(-4, 3)).toBe(1)
+  cover.update(-4, 3, 310, false, ready)
+  expect(lookup(-4, 3)).toBeCloseTo(.5)
+  expect(lookup(-5, 2)).toBe(1)
+  cover.update(-4, 3, 530, false, ready)
+  expect(cover.fading).toBe(false)
+  expect(lookup(-4, 3)).toBe(0)
+  cover.update(-5, 2, 1000, false, ready)
+  expect(lookup(-4, 3)).toBe(0)
+  expect(lookup(-5, 2)).toBe(1)
+})
+
+it('refills the worker on slow frames and admits ready collision plots ahead of the queue', () => {
+  const replies: { i: number; j: number; data: Float32Array; answer: () => void }[] = []
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: { id: number; data: Float32Array } }) => void
+    postMessage({ id, i, j }: { id: number; i: number; j: number }) {
+      if (id === undefined) return
+      const data = new Float32Array()
+      replies.push({ i, j, data, answer: () => this.onmessage({ data: { id, data } }) })
+    }
+    terminate() {}
+  })
+  let tick = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => tick++)
+  const cards = new T.PlaneGeometry()
+  try {
+    const stands = streamStands(new T.Scene(), [], cards, new T.MeshBasicMaterial(), [])
+    const eye = new T.Vector3(0, 100, 0)
+    stands.update(eye)
+    expect(replies.length).toBe(8)
+    replies.shift()!.answer()
+    stands.update(eye)
+    expect(replies.length).toBe(8)
+    replies.shift()!.answer()
+    const target = replies.shift()!
+    target.answer()
+    stands.update(eye.set(target.i * plotSize, 100, target.j * plotSize))
+    expect(stands.stems(target.i, target.j)).toBe(target.data)
+    expect(replies.length).toBeLessThanOrEqual(8)
   } finally {
     cards.dispose()
     clock.mockRestore()

@@ -773,6 +773,7 @@ export function forest(scene: T.Scene, obstacles: Obstacle[], surface: Surface, 
       for (const mat of [far, close, ground]) mat.color.setHex(color)
     },
     pendingGroves: () => surrounding.pending() + shadows.pending(),
+    standCover: surrounding.cover,
     shadows: shadows.texture,
     branches,
     prototypes: { models, map: detail.map },

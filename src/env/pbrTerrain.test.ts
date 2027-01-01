@@ -192,9 +192,15 @@ it('conserves height and albedo when weak hex and projection taps drop out', () 
   }
 })
 
-it('takes derivatives before branching and limits extra bed reads to the near ray and a single sun tap', () => {
+it('keeps derivatives outside branches and limits extra bed reads to the near ray and a single sun tap', () => {
   const fragment = terrainSource.slice(terrainSource.indexOf('bool submerged'))
-  const branches = fragment.slice(fragment.indexOf('if(!submerged')) + highCountry + slabs + strata + pbrTerrainLib + terrainLighting
+  // Texture gradients precede the branching material pass. Its final normal
+  // is only available after all lanes have rejoined, at top level.
+  const filter = 'vec3 dxN = dFdx(wNorm), dyN = dFdy(wNorm);'
+  const normals = fragment.slice(fragment.indexOf('#include <normal_fragment_maps>'), fragment.indexOf(filter))
+  expect(normals).toContain('vec3 wNorm = normalize(')
+  expect(normals.match(/{/g)?.length).toBe(normals.match(/}/g)?.length)
+  const branches = fragment.slice(fragment.indexOf('if(!submerged')).replace(filter, '') + highCountry + slabs + strata + pbrTerrainLib + terrainLighting
   expect(branches).not.toMatch(/\b(?:texture2D|texture|fwidth|dFdx|dFdy)\s*\(/)
   const ray = fragment.match(/if\(dist<28\.\)\{[^]*?uv = bedHit\([^;]+;\s*\}\s*\}/)![0]
   expect(ray).toContain('max(abs(viewDir.y),.25)')
@@ -386,10 +392,10 @@ it('keeps both layer-four reads strictly inside the post-attenuation snow branch
   expect(all.map(tap => tap.split(',')[0])).toEqual(['textureGrad(pbrAlbedo', 'textureGrad(pbrNormal'])
 })
 
-function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 0,
+function groundFilm({ rain = 0, soaked = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 0,
   baseRoughness, height = .5, slope = 1, worldCurv = 0, cavity = 0, rutDepth = 0,
   snow = 0, ice = 0, dist = 10, pool = 0, crownWeight = 0 }: {
-    rain?: number; wet?: number; wear?: number; damp?: number; gravel?: number; rock?: number
+    rain?: number; soaked?: number; wet?: number; wear?: number; damp?: number; gravel?: number; rock?: number
     baseRoughness?: number; height?: number; slope?: number; worldCurv?: number; cavity?: number
     rutDepth?: number; snow?: number; ice?: number; dist?: number; pool?: number; crownWeight?: number
   } = {}) {
@@ -397,7 +403,7 @@ function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 
   const film = terrainSource.match(/float groundShare = [^]*?float sheen = [^;]*;/)![0]
   const flatten = terrainSource.match(/bump \*= [^;]*puddle[^;]*;/)![0]
   const site = {
-    rain, wet, wear, damp, gravel, rock, height, slope, worldCurv, cavity, rutDepth, snow, ice, dist, pool, crownWeight,
+    rain, soaked, wet, wear, damp, gravel, rock, height, slope, worldCurv, cavity, rutDepth, snow, ice, dist, pool, crownWeight,
     initRoughness: baseRoughness ?? (.94 - .04 * damp),
   }
   const run = new Function('mix', 'smoothstep', 'clamp', 'site', `
@@ -405,7 +411,7 @@ function groundFilm({ rain = 0, wet = 0, wear = 0, damp = 0, gravel = 1, rock = 
     let surfaceRoughness = initRoughness, bump = 1;
     const land = { w: ice }, iceCover = ice, icy = ice, wxHaze = { z: rain }, diffuseColor = { rgb: 1 };
     const grit = { b: height }, grain = { b: .5 }, groundHeight = .5, submerged = false;
-    const wxDust = 0, wxSoaked = 0, slick = 0, standing = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
+    const wxDust = 0, wxSoaked = soaked, slick = 0, standing = 0, nearGround = 1-smoothstep(16,28,dist), { min, max } = Math;
     ${aggregate}
     ${film.replace(/#.*$/gm, '').replaceAll('float ', 'let ')}
     ${flatten}
@@ -462,6 +468,29 @@ it('pools rain and shore water in cavities, hollows and ruts while crowns stay r
       expect(groundFilm({ ...water, height: .2, ...excluded }).puddle).toBe(0)
     }
   }
+})
+
+it('retains a rain film in valley hollows while saturated hillsides drain', () => {
+  const hillside = { gravel: 0, slope: .72, dist: 450, worldCurv: -.5 }
+  const basin = { ...hillside, worldCurv: .9, slope: 1 }
+  expect(groundFilm({ ...hillside, soaked: 1 })).toEqual(groundFilm(hillside))
+  expect(groundFilm({ ...basin, soaked: 1 }).perceptual).toBeLessThan(.7)
+  const storm = { ...hillside, rain: 1 }
+  expect(groundFilm(storm).perceptual).toBeGreaterThan(groundFilm({ ...basin, rain: 1 }).perceptual)
+  const plate = { ...storm, rock: 1, baseRoughness: .65 }
+  expect(groundFilm({ ...plate, dist: 100 }).perceptual).toBeLessThan(.65)
+  expect(groundFilm({ ...plate, dist: 1200 }).perceptual).toBeGreaterThan(.65)
+})
+
+it('spreads the glint of a broken surface without blurring still water', () => {
+  const body = terrainLighting.match(/float terrainWidth\([^)]*\)\s*\{([^}]+)\}/)![1]
+  const width = new Function('alpha', 'variance', 'pool', 'min', 'sqrt', body.replaceAll('float ', 'const '))
+  const filtered = (variance: number, puddle = 0) => width(.3, variance, puddle, Math.min, Math.sqrt)
+  expect(filtered(0)).toBeCloseTo(.3)
+  expect(filtered(1, 1)).toBeCloseTo(.3)
+  expect(filtered(.5)).toBeGreaterThan(filtered(.05))
+  expect(filtered(100)).toBeLessThan(1)
+  expect(terrainSource).toContain('TerrainMaterial(diffuseColor.rgb,filteredAlpha,')
 })
 
 it('increases bedding and micro-normal contrast on steep diagonal rock, leaving flats unchanged', () => {

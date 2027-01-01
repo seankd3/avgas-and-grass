@@ -7,6 +7,7 @@ import { reflectLayer } from '../render/reflection'
 import type { Obstacle, Obstacles } from '../world'
 import type { Box } from './parts'
 import { behindRidges } from './ridges'
+import { StandCover } from './flora/standCover'
 import { plainCrown } from './crowns'
 import { plantPacked, size, STEM_STRIDE, crownRange } from './plant'
 export { flyway, crownRange, size as plotSize } from './plant'
@@ -20,6 +21,7 @@ const MAX_FREE_MESHES = 24
 const sprayRange = 190
 
 type Plot = {
+  arrived: number
   id: number
   cellId: number
   data: Float32Array
@@ -63,6 +65,8 @@ export function streamStands(
 ) {
   const plain = plainCrown(cards)
   const plots = new Map<number, Plot>()
+  const cover = new StandCover()
+  let changed = false
   const cells = new Map<number, SuperCell>()
   const dirtyCells = new Set<SuperCell>()
   const freeMeshes: T.InstancedMesh[] = []
@@ -272,7 +276,7 @@ export function streamStands(
     dirtyCells.clear()
   }
   let maxWidth = 0
-  function load(i: number, j: number, data: Float32Array) {
+  function load(i: number, j: number, data: Float32Array, arrived: number) {
     const id = key(i, j)
     const ci = cellCoord(i),
       cj = cellCoord(j)
@@ -291,7 +295,8 @@ export function streamStands(
       if (y < minY) minY = y
       if (y + h > maxY) maxY = y + h
     }
-    const plot: Plot = { id, cellId, data, count, minY, maxY }
+    const plot: Plot = { id, cellId, data, count, minY, maxY, arrived }
+    changed = true
     plots.set(id, plot)
     if (!count) return
     let cell = cells.get(cellId)
@@ -381,6 +386,7 @@ export function streamStands(
       }
     return false
   }
+  const arrival = (x: number, z: number) => plots.get(key(x, z))?.arrived
   const offsets: { a: number; b: number; d: number }[] = []
   const ring = Math.ceil(crownRange / size), keep = (ring + 1) ** 2
   for (let a = -ring; a <= ring; a++)
@@ -393,7 +399,8 @@ export function streamStands(
     visY = Infinity,
     visZ = Infinity
   return {
-    pending: () => offsets.length - next + waiting.size + ready.size,
+    cover,
+    pending: () => offsets.length - next + waiting.size + ready.size + Number(cover.fading),
     stems: (i: number, j: number) => plots.get(key(i, j))?.data,
     update(p: T.Vector3) {
       const i = Math.floor(p.x / size),
@@ -421,22 +428,30 @@ export function streamStands(
         }
         visDirty = true
       }
-      const end = performance.now() + (worker ? 0.5 : 1.1)
+      const now = performance.now(), end = now + (worker ? 0.5 : 1.1)
       for (const [id, data] of ready) {
         ready.delete(id)
         const dx = Math.round((id - last) / 1024)
         const dz = id - last - dx * 1024
         if (dx * dx + dz * dz <= keep && !plots.has(id)) {
-          load(i + dx, j + dz, data)
+          load(i + dx, j + dz, data, now)
         }
         if (performance.now() >= end) break
       }
-      while (next < offsets.length && (next < 9 || performance.now() < end)) {
+      // Attaching a plot can consume the whole frame allowance. Always
+      // refill the bounded worker queue, even on those frames. Only the
+      // nine collision plots must be made synchronously under load.
+      while (next < offsets.length && (next < 9 || worker || performance.now() < end)) {
         const { a, b } = offsets[next]
         const id = key(i + a, j + b)
-        if (!plots.has(id) && !ready.has(id) && surveyed(i + a, j + b)) {
-          if (next < 9 || !worker) load(i + a, j + b, plantPacked(i + a, j + b))
-          else if (!waiting.has(id)) {
+        if (!plots.has(id) && surveyed(i + a, j + b)) {
+          if (next < 9 || !worker) {
+            // A ready plot may have become a collision plot while the
+            // normal attachment budget was spent on a different reply.
+            const data = ready.get(id) ?? plantPacked(i + a, j + b)
+            ready.delete(id)
+            load(i + a, j + b, data, next < 9 ? -Infinity : now)
+          } else if (!ready.has(id) && !waiting.has(id)) {
             if (waiting.size + ready.size >= 8) break
             waiting.add(id)
             worker.postMessage({ id, i: i + a, j: j + b })
@@ -444,6 +459,8 @@ export function streamStands(
         }
         next++
       }
+      cover.update(i, j, now, changed, arrival)
+      changed = false
       flushCells()
       // Keep a buffer outside the shader fade. Returning across a plot edge
       // reuses the same matrices, and never draws a fully faded stand.

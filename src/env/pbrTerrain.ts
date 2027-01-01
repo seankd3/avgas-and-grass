@@ -290,6 +290,13 @@ export const terrainLighting = /* glsl */ `
     float sunVisibility;
   };
 
+  // GGX uses the squared lobe width. Add the local angular spread here
+  // before evaluating the distribution, so fine facets share the light.
+  float terrainWidth(float alpha, float variance, float pool){
+    float spread = min(.19,.25*variance)*(1.-pool);
+    return sqrt(min(1.,alpha*alpha+spread));
+  }
+
   float terrainGGX(float alpha, float nl, float nv, float nh){
     float a2 = alpha*alpha;
     float d = 1.-nh*nh*(1.-a2);

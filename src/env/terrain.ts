@@ -20,6 +20,7 @@ import { baseline } from '../wilderness/seasons'
 import type { WaterPool } from './river'
 import type { CloseGround } from './close'
 import { closeLib, closeLift, closeSample, closeUniforms } from './close/seat'
+import { canopyHandoff, standCover, StandCover } from './flora/standCover'
 import { canopyLift } from './flora/distantMix'
 import { succession } from './flora/succession'
 import type { pourer } from '../render/pour'
@@ -49,6 +50,7 @@ export function terrain(
   fullDetail = true,
   close?: CloseGround,
   pour?: Pour,
+  stands = new StandCover(),
 ) {
   const devAov = import.meta.env.DEV ? { value: 0 } : undefined
   // Use the small Lambert shader template for Three's light, weather and
@@ -87,6 +89,8 @@ export function terrain(
     shader.uniforms.patterns = { value: patterns }
     shader.uniforms.field = { value: field }
     shader.uniforms.shadows = { value: shadows }
+    shader.uniforms.plotOrigin = { value: stands.origin }
+    shader.uniforms.plotGap = { value: stands.gaps }
     shader.uniforms.bed = { value: bed }
     shader.uniforms.pbrAlbedo = pbr.albedo
     shader.uniforms.pbrNormal = pbr.normal
@@ -94,11 +98,11 @@ export function terrain(
     if (devAov) shader.uniforms.uAov = devAov
     Object.assign(shader.uniforms, closeUniforms)
     const varyings =
-      'varying float bluejoint; varying vec3 lying; varying vec4 species; varying vec3 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
+      'varying float bluejoint; varying vec3 lying; varying vec4 species; varying vec4 lightResponse; varying vec3 ground, up, toEye; varying vec4 land, strip; varying float risen;\n'
     shader.vertexShader =
       '#ifdef TERRAIN_FIELDS\nuniform sampler2D worldRelief;\nuniform vec2 landMiddle;\n#endif\nuniform sampler2D ridges; uniform vec3 sunDir; attribute vec4 grove, lie; attribute vec4 biome, airfield;\n' +
       varyings + closeLib + closeLift + trenchLib +
-      canopyLift +
+      standCover + canopyLift +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -110,6 +114,7 @@ export function terrain(
         species.z = clamp(grove.z,-1.,1.);
         toEye = cameraPosition-position;
         float range = length(toEye);
+        lightResponse.w = standGap(position.xz,range);
         ${ridgeLighting}
         // Inside the survey the weather pass brings a finer land shadow,
         // and the relief map how much sky each point can see.
@@ -612,7 +617,8 @@ export function terrain(
                 moss *= 1.-cover*(.34+.42*clump.a);
                 // Real trees stand out to two kilometres, the small ones to one. Paint the
                 // ground under them early, so it is dark forest wherever they thin out.
-                canopy = .99*cover * smoothstep(550.,1500.,dist);
+                float distant = smoothstep(550.,${canopyHandoff}.,dist);
+                canopy = .99*cover*mix(distant,1.,lightResponse.w);
                 if(canopy>0.){
                   // Past three kilometres single crowns blur into a flat green. The rotated
                   // stands take over, joined farther out by the same print four times as
@@ -947,15 +953,26 @@ export function terrain(
           ${groundMud}
         #endif
         float groundShare = (1.-crownWeight)*(1.-pool);
+        // Water in the soil darkens it long after the surface has drained.
+        // A coherent film survives on low benches and down in the hollows.
+        // Fresh rain beads on a face even when it runs off immediately.
+        float hollow = smoothstep(.12,.88,.4+.65*worldCurv+.45*cavity+.2*(.5-grain.b));
+        float hold = smoothstep(.83,.995,slope)*hollow;
+        float bareStone = rock*(1.-max(iceCover,snow));
         float moisture = wet;
+        float filmWater = wet;
         #ifdef WX_CLOUD_LIGHT
-          moisture = max(moisture,max(wxHaze.z,wxSoaked)*(1.-max(iceCover,snow))*(1.-wxDust));
+          float exposed = (1.-max(iceCover,snow))*(1.-wxDust);
+          moisture = max(moisture,max(wxHaze.z,wxSoaked)*exposed);
+          float beads = mix(.24,.64,bareStone);
+          float fresh = wxHaze.z*mix(beads,1.,hold);
+          float seep = wxSoaked*hold*mix(.64,.92,gravel);
+          filmWater = max(filmWater,max(fresh,seep)*exposed);
         #endif
-        // Keep the broad, filtered rain response in flight. Up close on loose
-        // ground, water pools in cavities while raised aggregate keeps its native
-        // matte roughness; exposed rock, snow and ice keep their own response.
-        float filmRoughness = mix(surfaceRoughness,min(.42,surfaceRoughness),moisture);
-        float dryFloor = .34+.17*smoothstep(75.,850.,dist);
+        float filmRoughness = mix(surfaceRoughness,min(.42,surfaceRoughness),filmWater);
+        // Broken rock reflects in many directions once the individual faces
+        // are too small to see. Keep the polished faces when close.
+        float dryFloor = .34+(.17+.16*bareStone*(1.-hold))*smoothstep(75.,850.,dist);
         float perceptual = max(filmRoughness,dryFloor);
         float puddle = 0.;
         if(dist<28. && !submerged){
@@ -995,6 +1012,12 @@ export function terrain(
         float bLen = length(bump);
         if(bLen>.85) bump *= .85/bLen;
         vec3 wNorm = normalize(axis+bump*mix(.86,1.38,rock));
+        // Filter the reflection over the pixel, including the actual
+        // normal-map detail. Mixing lobe widths keeps a level pool sharp.
+        vec3 dxN = dFdx(wNorm), dyN = dFdy(wNorm);
+        float variance = dot(dxN,dxN)+dot(dyN,dyN);
+        float alpha = perceptual*perceptual;
+        float filteredAlpha = terrainWidth(alpha,variance,puddle);
         normal = mat3(viewMatrix)*wNorm;
       `,
         )
@@ -1009,7 +1032,7 @@ export function terrain(
         float litFace = smoothstep(-.12,.1+.34*recess,facing);
         float sunlit = (1.-species.w)*litFace;
         float selfShade = 1.-recess*(.76-.46*max(facing,0.));
-        TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,perceptual*perceptual,
+        TerrainMaterial material = TerrainMaterial(diffuseColor.rgb,filteredAlpha,
           submerged ? 0. : sheen,sunlit*selfShade);
         material.sunVisibility *= beamVisibility*(1.-.62*crownWeight*crownShade);
         if(dist<24.) material.sunVisibility *= microShade;

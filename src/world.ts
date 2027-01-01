@@ -40,7 +40,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   let current: Season = baseline
   const close = closeGround(renderer)
   const maps = pourer(renderer)
-  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
+  const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour, trees.standCover)
   const windAt = (point: T.Vector3) => light.system.stripWind?.(point) ?? light.system.wind
   const places = destinations(scene, obstacles, windAt)
   const wild = wilderness(scene, obstacles, places)

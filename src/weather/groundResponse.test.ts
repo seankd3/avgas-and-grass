@@ -447,7 +447,7 @@ it('blocks the Split Tail 20:12 sunset highlight behind the ridge while leaving 
   const direct = shader.fragmentShader.match(/vec3 flux = light.color[^]*?reflected.directSpecular \+= [^;]+;/)![0]
   const specular = new Function('sunDir', 'azimuthLength', 'rise', 'direction', 'smoothstep', `
     const species = {}, facing = sunDir.y, recess = 0, max = Math.max;
-    const diffuseColor = {rgb: 1}, perceptual = .42, submerged = false, sheen = 1;
+    const diffuseColor = {rgb: 1}, filteredAlpha = .42*.42, submerged = false, sheen = 1;
     const TerrainMaterial = (rgb,alpha,specular,sunVisibility) => ({alpha,specular,sunVisibility});
     ${ridge}
     ${sun.replaceAll('float ', 'const ').replace('TerrainMaterial material', 'const mat')}

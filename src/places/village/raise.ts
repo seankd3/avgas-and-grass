@@ -122,7 +122,7 @@ export function raise({ id, street, patch, afloat = [], harbor }: Order): Raised
     return { boxes, merged: merged && pack(merged), panes: panes && pack(panes) }
   }
   // All marks lie in one draw with the street.
-  const marks = [...groups.values()].reduce((all, g) => (all.takeMarks(g.yard), all), shell).marks()
+  const marks = [...groups.values()].reduce((all, g) => (all.takeMarks(g.yard), all), shell).marks((x, z) => land.ground(x + center.x, z + center.z) - frame.y)
   return {
     id, smoke, buffers, loose: met.filter(o => !walls.has(spot(o.x, o.y, o.z))),
     marks: marks.ground && pack(marks.ground),

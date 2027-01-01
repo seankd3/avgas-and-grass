@@ -115,10 +115,10 @@ it('lights what stands before a lit window, and not the wall round it', () => {
   const { lamp } = yard.pieces().merged!.attributes
   expect([...Array(24)].every((_, i) => lamp.getW(i) === 0)).toBe(true)
   expect(lamp.getW(24)).toBeGreaterThan(0)
-  const { ground, pools } = yard.marks()
+  const { ground, pools } = yard.marks(() => 0)
   expect(ground).toBeUndefined()
   pools!.computeBoundingBox()
-  expect(pools!.boundingBox!.min.x).toBeCloseTo(0.1)
+  expect(pools!.boundingBox!.min.x).toBe(0)
   expect(pools!.boundingBox!.max.x).toBeGreaterThan(3)
 })
 
@@ -144,16 +144,20 @@ it('keeps the nearest solid things for puddles to show, counted from the eye', (
   expect(Math.atan2(standing.value[1].w, standing.value[1].z)).toBeCloseTo(0.3)
 })
 
-it('draws pools of light that overlap once, each piece with every lamp that reaches it', () => {
-  const pieces = (...at: number[]) => {
-    const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, [])
-    for (const x of at) yard.pool(x, 2, 0)
-    return yard.marks().pools!.attributes
+it('lays light on every place once, and tells it of each lamp that reaches there', () => {
+  const yard = new Yard({ x: 0, y: 0, z: 0, cos: 1, sin: 0, type: 'village', width: 0, length: 0 }, []), upstairs = yard.stand(0, 3, 0, 0)
+  for (const x of [0, 3, 40]) yard.pool(x, 2, 0)
+  upstairs.pool(0, 2, 0)
+  yard.adopt(upstairs, 3)
+  const { position, onLand, lamp0, aim0, aim1 } = yard.marks(x => x / 10).pools!.attributes
+  const corners = new Set<string>()
+  for (let i = 0; i < position.count; i += 4) {
+    const at = [position.getX(i), position.getY(i), position.getZ(i)].map(n => n.toFixed(2)).join()
+    expect(corners.has(at), at).toBe(false)
+    corners.add(at)
+    // The ground slopes, and the floor over it does not.
+    expect(position.getY(i)).toBeCloseTo((onLand.getX(i) ? position.getX(i) / 10 : 3) + 0.03)
+    if (Math.hypot(position.getX(i) - 1.5, position.getZ(i)) < 2 && onLand.getX(i)) expect([aim0.getW(i), aim1.getW(i)]).toEqual([1, 1])
+    if (position.getX(i) > 20) expect([lamp0.getX(i), aim1.getW(i)]).toEqual([40, 0])
   }
-  const alone = pieces(0), two = pieces(0, 3), apart = pieces(0, 40)
-  expect([...alone.aim1.array].every(n => n === 0)).toBe(true)
-  expect([...apart.aim1.array].every(n => n === 0)).toBe(true)
-  // Whoever's piece it is, it knows both lamps.
-  for (let i = 0; i < two.position.count; i++) if (Math.hypot(two.position.getX(i) - 1.5, two.position.getZ(i)) < 2)
-    expect([two.lamp0.getX(i), two.lamp1.getX(i)].sort(), `${two.position.getX(i)}`).toEqual([0, 3])
 })

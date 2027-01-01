@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { outposts, random, strips, type Strip } from '../land'
+import { localPoint, outposts, random, strips, surveyAltitude, type Strip } from '../land'
 import { group } from '../shapes'
 import { worthDrawing } from '../render/detail'
 import type { Obstacle } from '../world'
@@ -301,7 +301,7 @@ export function destinations(scene: T.Scene, obstacles: Obstacle[], windAt: (str
     const largest = obstacles.slice(walls).reduce((most, o) => Math.max(most, Math.min(o.h, 4), Math.max(o.w, o.d) * Math.min(1, o.h / 3)), 4)
     solids.push(...obstacles.slice(walls))
     shell.takeMarks(line)
-    shell.shade(root, updateLights.marks, near)
+    shell.shade(root, updateLights.marks, near, (x, z) => { const at = localPoint(s, x, z); return surveyAltitude(at.x, at.z) - s.y })
     shell.bake(root, material, trim, true)
     near.bake(details, material, trim, false)
     for (const { kind, x, y, z, turn } of shell.parked) {

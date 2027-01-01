@@ -143,14 +143,16 @@ export function groundMarks(field: T.Texture) {
         float mirror=(.021+.979*glance*glance*glance*glance*glance)*(1.-.5*frozen)*puddle;
         vec3 above=mirrored(cameraPosition+at,r);
         if(foot<.25){
-          vec3 side;
-          float met=standingAlong(at,r,side);
-          if(met<1e5){
+          // What stands about is known only as boxes. Looked for a little to each side, they lose their edges.
+          vec3 side, sky=above;
+          above=vec3(0.);
+          for(int i=0;i<5;i++){
+            float met=standingAlong(at,normalize(r+.035*(float(i)-2.)*vec3(-r.z,0.,r.x)),side);
             vec3 wall=vec3(.075,.07,.062);
             #ifdef WX_CLOUD_LIGHT
               wall=vec3(.18,.165,.145)*(wxLight*wxAirColor(0.)*.42+1.3*smoothstep(-.01,.12,wxSun.y)*max(0.,dot(side,wxSun))*(1.-wxHaze.w));
             #endif
-            above=mix(wall,above,smoothstep(30.,45.,met));
+            above+=.2*mix(wall,sky,smoothstep(30.,45.,met));
           }
         }
         #ifdef WX_CLOUD_LIGHT
@@ -238,9 +240,7 @@ export function lampPools(afterDark: T.IUniform<number>) {
       void main(){
         float lit[${shared}], sum=0.;
         for(int i=0;i<${shared};i++){ lit[i]=aim[i].w>0. ? glow(at[i],aim[i]) : 0.; sum+=lit[i]; }
-        // Pools that overlap are added up once, in the one whose lamp is the strongest here.
-        if(lit[0]<=.0004) discard;
-        for(int i=1;i<${shared};i++) if(lit[i]>lit[0]) discard;
+        if(sum<=.0002) discard;
         float grain=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5, reached=0.;
         vec3 side;
         for(int i=0;i<${shared};i++) if(lit[i]>.03*sum){

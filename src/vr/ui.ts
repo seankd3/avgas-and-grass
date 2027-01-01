@@ -379,6 +379,21 @@ export function createVRUI(
     snapBlink = 1
   }
 
+  function hide() {
+    slate.visible = false
+    hintMesh.visible = false
+    fadeMesh.visible = false
+    wasOpen = false
+    hoveredIndex = -1
+    hoverDistance = Infinity
+    scrollY = 0
+    maxScrollY = 0
+    hitRects = []
+    lastKey = ''
+    lastHint = ''
+    snapBlink = 0
+  }
+
   function update(opts: {
     presenting: boolean
     snapshot: VRMenuSnapshot
@@ -393,12 +408,7 @@ export function createVRUI(
     dt: number
   }) {
     if (!opts.presenting) {
-      slate.visible = false
-      hintMesh.visible = false
-      fadeMesh.visible = false
-      wasOpen = false
-      hoveredIndex = -1
-      hoverDistance = Infinity
+      hide()
       return { hovered: false, distance: Infinity }
     }
 
@@ -413,14 +423,18 @@ export function createVRUI(
     // On-foot world-space hint strip (hidden while a menu is open)
     updateHint(opts.snapshot.open ? '' : opts.hintText, opts.layer)
 
-    // Menu slate
+    // Menu slate: keep raycaster layer synchronized with slate layer so
+    // cockpit/hands passes on cabinLayer remain clickable.
     slate.layers.set(opts.layer)
+    raycaster.layers.set(opts.layer)
     if (!opts.snapshot.open) {
       slate.visible = false
       wasOpen = false
       hoveredIndex = -1
       hoverDistance = Infinity
       scrollY = 0
+      hitRects = []
+      lastKey = ''
       return { hovered: false, distance: Infinity }
     }
 
@@ -433,6 +447,23 @@ export function createVRUI(
 
     if (opts.scrollDelta !== 0 && maxScrollY > 0) {
       scrollY = T.MathUtils.clamp(scrollY + opts.scrollDelta * opts.dt * 420, 0, maxScrollY)
+    }
+
+    // Ensure hitRects are populated before raycasting when content or scroll changed.
+    const contentKey =
+      opts.snapshot.eyebrow +
+      '|' +
+      opts.snapshot.title +
+      '|' +
+      opts.snapshot.detailLines.join('\n') +
+      '|' +
+      opts.snapshot.items.map((it) => `${it.label}:${it.selected ? 1 : 0}`).join(',') +
+      '|' +
+      Math.round(scrollY)
+
+    if (!lastKey.startsWith(contentKey + '|')) {
+      redrawSlate(opts.snapshot)
+      lastKey = `${contentKey}|${hoveredIndex}`
     }
 
     // Intersect controller ray with slate plane
@@ -457,19 +488,7 @@ export function createVRUI(
     }
     hoveredIndex = nextHover
 
-    const key =
-      opts.snapshot.eyebrow +
-      '|' +
-      opts.snapshot.title +
-      '|' +
-      opts.snapshot.detailLines.join('\n') +
-      '|' +
-      opts.snapshot.items.map((it) => `${it.label}:${it.selected ? 1 : 0}`).join(',') +
-      '|' +
-      hoveredIndex +
-      '|' +
-      Math.round(scrollY)
-
+    const key = `${contentKey}|${hoveredIndex}`
     if (key !== lastKey) {
       redrawSlate(opts.snapshot)
       lastKey = key
@@ -496,5 +515,5 @@ export function createVRUI(
     fadeMat.dispose()
   }
 
-  return { overlay: slate, update, triggerSnapBlink, dispose }
+  return { overlay: slate, update, hide, triggerSnapBlink, dispose }
 }

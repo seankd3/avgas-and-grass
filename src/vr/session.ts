@@ -57,12 +57,56 @@ export function createVRSession(
   const headOffset = new T.Vector3()
   let yawOffset = 0
 
+  // Pre-entry renderer and desktop world-camera snapshots restored on normal exit
+  // or failed/fallback session setup.
+  let savedRenderer: { pixelRatio: number; width: number; height: number } | null = null
+  let savedCamera: {
+    camera: T.PerspectiveCamera
+    near: number
+    far: number
+    fov: number
+    aspect: number
+  } | null = null
+  const sizeScratch = new T.Vector2()
+
   const tmpPos = new T.Vector3()
   const tmpQuat = new T.Quaternion()
   const tmpScale = new T.Vector3()
   const unYaw = new T.Quaternion()
   const localHeadPos = new T.Vector3()
   const localHeadQuat = new T.Quaternion()
+
+  function captureRendererState() {
+    if (savedRenderer) return
+    if (typeof renderer.getSize !== 'function' || typeof renderer.getPixelRatio !== 'function') return
+    renderer.getSize(sizeScratch)
+    savedRenderer = {
+      pixelRatio: renderer.getPixelRatio(),
+      width: sizeScratch.x,
+      height: sizeScratch.y,
+    }
+  }
+
+  function restoreRendererState() {
+    if (!savedRenderer) return
+    const { pixelRatio, width, height } = savedRenderer
+    savedRenderer = null
+    if (typeof renderer.setPixelRatio === 'function') renderer.setPixelRatio(pixelRatio)
+    if (typeof renderer.setSize === 'function' && width > 0 && height > 0) {
+      renderer.setSize(width, height, false)
+    }
+  }
+
+  function restoreWorldCameraState() {
+    if (!savedCamera) return
+    const { camera: cam, near, far, fov, aspect } = savedCamera
+    savedCamera = null
+    cam.near = near
+    cam.far = far
+    cam.fov = fov
+    cam.aspect = aspect
+    cam.updateProjectionMatrix()
+  }
 
   async function probeSupport() {
     try {
@@ -85,6 +129,8 @@ export function createVRSession(
     session = null
     calibrated = false
     renderer.xr.enabled = false
+    restoreRendererState()
+    restoreWorldCameraState()
     callbacks.onEnd?.()
   }
 
@@ -109,27 +155,57 @@ export function createVRSession(
     session = nextSession
     calibrated = false
     enteredAt = performance.now()
-    session.addEventListener('end', onSessionEnd)
+    captureRendererState()
 
-    renderer.xr.setReferenceSpaceType('local-floor')
+    // Probe reference space BEFORE calling renderer.xr.setSession so Three's
+    // WebXRManager never overwrites its saved desktop size/DPR on a failed
+    // local-floor attempt before falling back to local.
+    let refSpaceType: XRReferenceSpaceType = 'local-floor'
+    if (typeof session.requestReferenceSpace === 'function') {
+      try {
+        await session.requestReferenceSpace('local-floor')
+      } catch {
+        refSpaceType = 'local'
+      }
+    }
+
+    renderer.xr.setReferenceSpaceType(refSpaceType)
     renderer.xr.setFramebufferScaleFactor(profile.framebufferScale)
     renderer.xr.setFoveation(profile.foveation)
     renderer.xr.enabled = true
     try {
       await renderer.xr.setSession(session)
-    } catch {
-      try {
-        // Fallback when guardian/floor reference space is unavailable (e.g. seated mode).
-        renderer.xr.setReferenceSpaceType('local')
-        await renderer.xr.setSession(session)
-      } catch (error) {
-        session.removeEventListener('end', onSessionEnd)
+    } catch (error) {
+      if (refSpaceType === 'local-floor') {
+        // Restore renderer size/DPR before retrying with 'local' so WebXRManager
+        // snapshots the original pre-entry size/DPR instead of XR layer dimensions.
+        const saved = savedRenderer
+        restoreRendererState()
+        if (saved) savedRenderer = saved
+        try {
+          renderer.xr.setReferenceSpaceType('local')
+          await renderer.xr.setSession(session)
+        } catch (fallbackError) {
+          await session.end().catch(() => {})
+          session = null
+          renderer.xr.enabled = false
+          restoreRendererState()
+          restoreWorldCameraState()
+          throw fallbackError
+        }
+      } else {
         await session.end().catch(() => {})
         session = null
         renderer.xr.enabled = false
+        restoreRendererState()
+        restoreWorldCameraState()
         throw error
       }
     }
+
+    // Register 'end' AFTER renderer.xr.setSession so Three's WebXRManager
+    // onSessionEnd runs first (clearing isPresenting) before our cleanup runs.
+    session.addEventListener('end', onSessionEnd)
 
     // Request 72 Hz on Quest 3 standalone for consistent 13.88 ms frame pacing.
     const rateSession = session as XRSession & {
@@ -202,6 +278,15 @@ export function createVRSession(
    */
   function syncWorldCamera(worldCamera: T.PerspectiveCamera) {
     if (!renderer.xr.isPresenting) return
+    if (!savedCamera) {
+      savedCamera = {
+        camera: worldCamera,
+        near: worldCamera.near,
+        far: worldCamera.far,
+        fov: worldCamera.fov,
+        aspect: worldCamera.aspect,
+      }
+    }
     renderer.xr.updateCamera(xrCamera)
     const camXR = renderer.xr.getCamera()
     camXR.matrixWorld.decompose(tmpPos, tmpQuat, tmpScale)
@@ -234,6 +319,8 @@ export function createVRSession(
       void session.end().catch(() => {})
       session = null
     }
+    restoreRendererState()
+    restoreWorldCameraState()
     rig.removeFromParent()
   }
 

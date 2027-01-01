@@ -738,6 +738,11 @@ const vr = createVRSession(renderer, scene, {
   },
   onStart(profile) {
     sound.start()
+    vrInput.reset(false)
+    vrUI.hide()
+    cockpitControls.release('vr', true)
+    lastVRUiHover = false
+    lastVRCockpitHover = false
     fires.marching = false
     world.weather.setCloudBudget(profile.cloudBudget)
     binoculars = false
@@ -757,7 +762,13 @@ const vr = createVRSession(renderer, scene, {
   onEnd() {
     fires.marching = activeQuality.post !== 'low'
     world.weather.setCloudBudget(1)
-    vrInput.hideVisuals()
+    vrInput.reset(true)
+    vrUI.hide()
+    cockpitControls.release('vr', true)
+    // Clear any synthetic VR gamepad ownership without disturbing a real Xbox controller
+    // or triggering a spurious disconnect pause on desktop.
+    pad.read(controllers())
+    if (pad.disconnected && usingPad) inputDevice(false)
     lastVRUiHover = false
     lastVRCockpitHover = false
     if (vrBtn) {
@@ -767,7 +778,9 @@ const vr = createVRSession(renderer, scene, {
     resize()
   },
 })
-const vrInput = createVRInput(vr.controllers, vr.grips, vr.rig)
+const vrInput = createVRInput(vr.controllers, vr.grips, vr.rig, {
+  onPointerCancel: () => cockpitControls.release('vr', true),
+})
 const vrUI = createVRUI(scene, vr.camera, {
   recenter: () => vr.recenter(),
   exitVR: () => void vr.exit(),

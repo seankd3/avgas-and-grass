@@ -168,12 +168,16 @@ export function createVRInput(
   controllers: readonly [T.Object3D, T.Object3D],
   grips: readonly [T.Object3D, T.Object3D],
   rig: T.Group,
+  callbacks: { readonly onPointerCancel?: () => void } = {},
 ) {
-  const handIndex: Record<Handedness, number> = { left: 0, right: 1 }
-  const leftObj = () => controllers[handIndex.left]
-  const rightObj = () => controllers[handIndex.right]
-  const leftGripObj = () => grips[handIndex.left]
-  const rightGripObj = () => grips[handIndex.right]
+  // Bind each Three.js controller/grip slot (0 or 1) strictly to the XRInputSource
+  // identity that Three.js WebXRManager connects to that slot. Never index slots
+  // by session.inputSources position, which shifts when a controller disconnects.
+  const slotSources: [XRInputSource | null, XRInputSource | null] = [null, null]
+  let leftSlot: 0 | 1 | -1 = -1
+  let rightSlot: 0 | 1 | -1 = -1
+  const slotObj = (slot: 0 | 1 | -1) => (slot === 0 ? controllers[0] : slot === 1 ? controllers[1] : undefined)
+  const slotGripObj = (slot: 0 | 1 | -1) => (slot === 0 ? grips[0] : slot === 1 ? grips[1] : undefined)
 
   // Subtle 3D laser beam + brass tip dot for pointing at cockpit switches & VR menus.
   const beamGeo = new T.BufferGeometry().setFromPoints([
@@ -285,35 +289,140 @@ export function createVRInput(
     if (hand === 'right' || hand === 'both') fire(rightPad)
   }
 
-  function readInputSources(session: XRSession | null) {
-    leftPad = undefined
-    rightPad = undefined
-    if (!session) return
-    const sources = session.inputSources
-    for (let i = 0; i < sources.length; i++) {
-      const src = sources[i]
-      if (!src.gamepad) continue
-      if (src.handedness === 'left') {
-        leftPad = src.gamepad as unknown as XRControllerGamepad
-        handIndex.left = i < 2 ? i : 0
-      } else if (src.handedness === 'right') {
-        rightPad = src.gamepad as unknown as XRControllerGamepad
-        handIndex.right = i < 2 ? i : 1
-      }
+  function clearHandState(hand: Handedness) {
+    if (hand === 'left') {
+      leftPad = undefined
+      prevLeftTrig = false
+      grabbingThrottle = false
+      grab.throttleActive = false
+      grab.throttleTarget = 0
+    } else {
+      rightPad = undefined
+      prevRightTrig = false
+      rightStickHeldSec = 0
+      rightStickRecentered = false
+      snapArmed = true
+      grabbingStick = false
+      grab.stickActive = false
+      grab.pitch = 0
+      grab.roll = 0
+    }
+    if (activeHand === hand) {
+      triggerDown = false
+      triggerPressed = false
+      triggerReleased = false
+      callbacks.onPointerCancel?.()
     }
   }
 
+  function handleSlotConnected(slot: 0 | 1, event: { data?: XRInputSource }) {
+    const src = event.data ?? null
+    // If this inputSource was somehow recorded on the other slot, clear the stale entry first.
+    const other: 0 | 1 = slot === 0 ? 1 : 0
+    if (src && slotSources[other] === src) slotSources[other] = null
+    slotSources[slot] = src
+  }
+
+  function handleSlotDisconnected(slot: 0 | 1, event: { data?: XRInputSource }) {
+    const prev = slotSources[slot] ?? event.data ?? null
+    slotSources[slot] = null
+    if (prev?.handedness === 'left' || prev?.handedness === 'right') {
+      clearHandState(prev.handedness)
+    } else {
+      callbacks.onPointerCancel?.()
+    }
+  }
+
+  const slotListeners: {
+    readonly obj: T.Object3D
+    readonly onConnect: (e: { data?: XRInputSource }) => void
+    readonly onDisconnect: (e: { data?: XRInputSource }) => void
+  }[] = ([0, 1] as const).map((slot) => {
+    const obj = controllers[slot]
+    const onConnect = (e: { data?: XRInputSource }) => handleSlotConnected(slot, e)
+    const onDisconnect = (e: { data?: XRInputSource }) => handleSlotDisconnected(slot, e)
+    obj.addEventListener('connected' as never, onConnect as never)
+    obj.addEventListener('disconnected' as never, onDisconnect as never)
+    return { obj, onConnect, onDisconnect }
+  })
+
+  function readInputSources(session: XRSession | null) {
+    const hadLeft = Boolean(leftPad)
+    const hadRight = Boolean(rightPad)
+    leftPad = undefined
+    rightPad = undefined
+    leftSlot = -1
+    rightSlot = -1
+    if (!session) {
+      if (hadLeft) clearHandState('left')
+      if (hadRight) clearHandState('right')
+      return
+    }
+    const activeSources = new Set<XRInputSource>()
+    const sources = session.inputSources
+    for (let i = 0; i < sources.length; i++) activeSources.add(sources[i])
+
+    // Drop any slot binding whose source is no longer in session.inputSources.
+    for (const s of [0, 1] as const) {
+      const bound = slotSources[s]
+      if (bound && !activeSources.has(bound)) {
+        slotSources[s] = null
+        if (bound.handedness === 'left' || bound.handedness === 'right') {
+          clearHandState(bound.handedness)
+        }
+      }
+    }
+
+    // Bind hands strictly from connected Three.js controller slots.
+    for (const s of [0, 1] as const) {
+      const bound = slotSources[s]
+      if (!bound?.gamepad) continue
+      if (bound.handedness === 'left') {
+        leftSlot = s
+        leftPad = bound.gamepad as unknown as XRControllerGamepad
+      } else if (bound.handedness === 'right') {
+        rightSlot = s
+        rightPad = bound.gamepad as unknown as XRControllerGamepad
+      }
+    }
+
+    // Fallback only if a test/runtime populated session.inputSources without firing
+    // Three.js 'connected' events on any slot: assign each unbound source to a free slot.
+    for (let i = 0; i < sources.length; i++) {
+      const src = sources[i]
+      if (!src.gamepad) continue
+      if (slotSources[0] === src || slotSources[1] === src) continue
+      const freeSlot: 0 | 1 | -1 = slotSources[0] === null ? 0 : slotSources[1] === null ? 1 : -1
+      if (freeSlot === -1) break
+      slotSources[freeSlot] = src
+      if (src.handedness === 'left' && leftSlot === -1) {
+        leftSlot = freeSlot
+        leftPad = src.gamepad as unknown as XRControllerGamepad
+      } else if (src.handedness === 'right' && rightSlot === -1) {
+        rightSlot = freeSlot
+        rightPad = src.gamepad as unknown as XRControllerGamepad
+      }
+    }
+
+    if (hadLeft && !leftPad) clearHandState('left')
+    if (hadRight && !rightPad) clearHandState('right')
+  }
+
   function readPointerRay(): VRPointerRay {
-    const srcObj = activeHand === 'right' ? rightObj() : leftObj()
-    srcObj.updateWorldMatrix(true, false)
-    srcObj.getWorldPosition(rayOrigin)
-    srcObj.getWorldQuaternion(rayQuat)
-    rayDir.set(0, 0, -1).applyQuaternion(rayQuat).normalize()
+    const slot = activeHand === 'right' ? rightSlot : leftSlot
+    const srcObj = slotObj(slot)
+    const active = Boolean(srcObj && (activeHand === 'right' ? rightPad : leftPad))
+    if (srcObj && active) {
+      srcObj.updateWorldMatrix(true, false)
+      srcObj.getWorldPosition(rayOrigin)
+      srcObj.getWorldQuaternion(rayQuat)
+      rayDir.set(0, 0, -1).applyQuaternion(rayQuat).normalize()
+    }
     return {
       hand: activeHand,
       origin: rayOrigin,
       direction: rayDir,
-      active: Boolean(activeHand === 'right' ? rightPad : leftPad),
+      active,
     }
   }
 
@@ -328,9 +437,10 @@ export function createVRInput(
 
     // Right hand -> PA-18 control stick grab (within 22 cm of the stick grip).
     const stick = cfg.aircraftRoot.getObjectByName('Stick')
-    if (stick && rightPad) {
-      rightGripObj().updateWorldMatrix(true, false)
-      rightGripObj().getWorldPosition(tmpA)
+    const rGripObj = slotGripObj(rightSlot)
+    if (stick && rightPad && rGripObj) {
+      rGripObj.updateWorldMatrix(true, false)
+      rGripObj.getWorldPosition(tmpA)
       cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
       // Stick grip top is ~0.62 m above the stick pivot along local +Y.
       stickAnchor.set(0, 0.58, 0).applyQuaternion(stick.quaternion).add(stick.position)
@@ -360,9 +470,10 @@ export function createVRInput(
 
     // Left hand -> PA-18 throttle lever grab (within 22 cm of throttle knob).
     const throttle = cfg.aircraftRoot.getObjectByName('Throttle')
-    if (throttle && leftPad) {
-      leftGripObj().updateWorldMatrix(true, false)
-      leftGripObj().getWorldPosition(tmpB)
+    const lGripObj = slotGripObj(leftSlot)
+    if (throttle && leftPad && lGripObj) {
+      lGripObj.updateWorldMatrix(true, false)
+      lGripObj.getWorldPosition(tmpB)
       cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpB))
       throttleAnchor.set(0.06, 0.14, 0).add(throttle.position)
       if (!grabbingThrottle && lGrip && handLocal.distanceTo(throttleAnchor) < 0.22) {
@@ -397,20 +508,27 @@ export function createVRInput(
     // Let either hand become the active pointer when its trigger is pulled in menus/cockpit.
     const rTrig = Boolean(rightPad?.buttons[0]?.pressed || (rightPad?.buttons[0]?.value ?? 0) > 0.55)
     const lTrig = Boolean(leftPad?.buttons[0]?.pressed || (leftPad?.buttons[0]?.value ?? 0) > 0.55)
+    const prevHand = activeHand
     if (cfg.modal || cfg.mode === 'home') {
-      if (rTrig && !prevRightTrig) activeHand = 'right'
-      else if (lTrig && !prevLeftTrig) activeHand = 'left'
+      if (rTrig && !prevRightTrig && rightPad) activeHand = 'right'
+      else if (lTrig && !prevLeftTrig && leftPad) activeHand = 'left'
+      else if (activeHand === 'right' && !rightPad && leftPad) activeHand = 'left'
+      else if (activeHand === 'left' && !leftPad && rightPad) activeHand = 'right'
     } else {
-      activeHand = rightPad ? 'right' : 'left'
+      activeHand = rightPad ? 'right' : leftPad ? 'left' : activeHand
+    }
+    if (activeHand !== prevHand && (prevHand === 'right' ? prevRightTrig : prevLeftTrig)) {
+      callbacks.onPointerCancel?.()
     }
 
+    const activePad = activeHand === 'right' ? rightPad : leftPad
     const activeTrig = activeHand === 'right' ? rTrig : lTrig
     const prevActiveTrig = activeHand === 'right' ? prevRightTrig : prevLeftTrig
-    triggerDown = activeTrig
-    triggerPressed = activeTrig && !prevActiveTrig
-    triggerReleased = !activeTrig && prevActiveTrig
-    prevRightTrig = rTrig
-    prevLeftTrig = lTrig
+    triggerDown = Boolean(activePad && activeTrig)
+    triggerPressed = Boolean(activePad && activeTrig && !prevActiveTrig)
+    triggerReleased = Boolean(activePad && !activeTrig && prevActiveTrig)
+    prevRightTrig = Boolean(rightPad && rTrig)
+    prevLeftTrig = Boolean(leftPad && lTrig)
 
     // Right thumbstick click: short tap (<0.38s) toggles Pause/Menu; hold (>=0.42s) recenters VR view.
     const rStickClick = Boolean(rightPad?.buttons[3]?.pressed)
@@ -482,10 +600,10 @@ export function createVRInput(
     leftMarker.layers.set(opts.layer)
     rightMarker.layers.set(opts.layer)
 
-    const src = activeHand === 'right' ? rightObj() : leftObj()
-    beam.visible = opts.showBeam && Boolean(activeHand === 'right' ? rightPad : leftPad)
+    const src = slotObj(activeHand === 'right' ? rightSlot : leftSlot)
+    beam.visible = opts.showBeam && Boolean(src && (activeHand === 'right' ? rightPad : leftPad))
     tip.visible = beam.visible
-    if (beam.visible) {
+    if (beam.visible && src) {
       const len = clamp(opts.beamLength, 0.08, 4.0)
       beam.position.copy(src.position)
       beam.quaternion.copy(src.quaternion)
@@ -493,17 +611,57 @@ export function createVRInput(
       tip.position.set(0, 0, -len).applyQuaternion(src.quaternion).add(src.position)
     }
 
-    leftMarker.visible = opts.showMarkers && Boolean(leftPad)
-    rightMarker.visible = opts.showMarkers && Boolean(rightPad)
-    if (leftMarker.visible) leftMarker.position.copy(leftGripObj().position)
-    if (rightMarker.visible) rightMarker.position.copy(rightGripObj().position)
+    const lGrip = slotGripObj(leftSlot)
+    const rGrip = slotGripObj(rightSlot)
+    leftMarker.visible = opts.showMarkers && Boolean(leftPad && lGrip)
+    rightMarker.visible = opts.showMarkers && Boolean(rightPad && rGrip)
+    if (leftMarker.visible && lGrip) leftMarker.position.copy(lGrip.position)
+    if (rightMarker.visible && rGrip) rightMarker.position.copy(rGrip.position)
   }
 
   function hideVisuals() {
     beam.visible = tip.visible = leftMarker.visible = rightMarker.visible = false
   }
 
+  /** Clear VR-owned controller, grab, trigger, and stick-hold state across session boundaries. */
+  function reset(clearSlots = true) {
+    if (clearSlots) {
+      slotSources[0] = null
+      slotSources[1] = null
+      leftSlot = -1
+      rightSlot = -1
+    }
+    leftPad = undefined
+    rightPad = undefined
+    activeHand = 'right'
+    prevRightTrig = false
+    prevLeftTrig = false
+    rightStickHeldSec = 0
+    rightStickRecentered = false
+    snapArmed = true
+    grabbingStick = false
+    grabbingThrottle = false
+    grab.stickActive = false
+    grab.pitch = 0
+    grab.roll = 0
+    grab.throttleActive = false
+    grab.throttleTarget = 0
+    recenterRequested = false
+    pauseRequested = false
+    snapTurnDelta = 0
+    analogRudder = 0
+    triggerDown = false
+    triggerPressed = false
+    triggerReleased = false
+    hideVisuals()
+  }
+
   function dispose() {
+    reset()
+    for (const { obj, onConnect, onDisconnect } of slotListeners) {
+      obj.removeEventListener('connected' as never, onConnect as never)
+      obj.removeEventListener('disconnected' as never, onDisconnect as never)
+    }
     visuals.removeFromParent()
     beamGeo.dispose()
     beamMat.dispose()
@@ -519,6 +677,7 @@ export function createVRInput(
     readPointerRay,
     poseVisuals,
     hideVisuals,
+    reset,
     pulse,
     dispose,
     get grab(): Readonly<VRGrabState> {

@@ -24,7 +24,7 @@ function square(ring: number, i: number, j: number) {
 }
 
 self.onmessage = async ({ data }: MessageEvent<{ ring: number; i: number; j: number } | LandMove>) => {
-  if ('land' in data) return // worldsim.ts sees to it
+  if ('land' in data || 'trailsBytes' in data) return // worldsim.ts / trails.ts sees to it
   const { ring, i, j } = data
   let tile: ReturnType<typeof finish>
   // Always answer. A square that fails stays as smooth as the survey, and the

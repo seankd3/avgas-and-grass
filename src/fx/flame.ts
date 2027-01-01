@@ -233,25 +233,37 @@ const spriteFragment = /* glsl */ `
     #include <colorspace_fragment>
   }`
 
-/** Four tiling channels of soft noise. */
+/** Four tiling channels of soft noise (allocation-free hot loop). */
 export function flameGrain(n = 32) {
   const data = new Uint8Array(4 * n ** 3), rng = random(5521)
   const field = new Float32Array(4 * n ** 3)
   for (const [cells, weight] of [[8, 0.62], [16, 0.38]]) {
     const lattice = Float32Array.from({ length: 4 * cells ** 3 }, rng), k = cells / n
-    const at = (x: number, y: number, z: number, c: number) => lattice[4 * ((x % cells) + cells * ((y % cells) + cells * (z % cells))) + c]
-    const ease = (x: number) => x * x * (3 - 2 * x)
-    for (let i = 0, z = 0; z < n; z++)
-      for (let y = 0; y < n; y++)
+    const cMask = cells - 1
+    for (let i = 0, z = 0; z < n; z++) {
+      const zf = z * k, Z0 = Math.floor(zf), Z1 = (Z0 + 1) & cMask
+      const wt = zf - Z0, w = wt * wt * (3 - 2 * wt)
+      const z0o = Z0 * cells, z1o = Z1 * cells
+      for (let y = 0; y < n; y++) {
+        const yf = y * k, Y0 = Math.floor(yf), Y1 = (Y0 + 1) & cMask
+        const vt = yf - Y0, v = vt * vt * (3 - 2 * vt)
+        const y00 = (Y0 + z0o) * cells, y10 = (Y1 + z0o) * cells
+        const y01 = (Y0 + z1o) * cells, y11 = (Y1 + z1o) * cells
         for (let x = 0; x < n; x++) {
-          const X = Math.floor(x * k), Y = Math.floor(y * k), Z = Math.floor(z * k)
-          const u = ease(x * k - X), v = ease(y * k - Y), w = ease(z * k - Z)
+          const xf = x * k, X0 = Math.floor(xf), X1 = (X0 + 1) & cMask
+          const ut = xf - X0, u = ut * ut * (3 - 2 * ut)
+          const i000 = 4 * (X0 + y00), i100 = 4 * (X1 + y00)
+          const i010 = 4 * (X0 + y10), i110 = 4 * (X1 + y10)
+          const i001 = 4 * (X0 + y01), i101 = 4 * (X1 + y01)
+          const i011 = 4 * (X0 + y11), i111 = 4 * (X1 + y11)
           for (let c = 0; c < 4; c++, i++) {
-            const layer = (d: number) =>
-              lerp(lerp(at(X, Y, Z + d, c), at(X + 1, Y, Z + d, c), u), lerp(at(X, Y + 1, Z + d, c), at(X + 1, Y + 1, Z + d, c), u), v)
-            field[i] += weight * lerp(layer(0), layer(1), w)
+            const l0 = lerp(lerp(lattice[i000 + c], lattice[i100 + c], u), lerp(lattice[i010 + c], lattice[i110 + c], u), v)
+            const l1 = lerp(lerp(lattice[i001 + c], lattice[i101 + c], u), lerp(lattice[i011 + c], lattice[i111 + c], u), v)
+            field[i] += weight * lerp(l0, l1, w)
           }
         }
+      }
+    }
   }
   for (let i = 0; i < field.length; i++) data[i] = Math.round(255 * field[i])
   return data

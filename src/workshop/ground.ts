@@ -1,5 +1,5 @@
 import R from '@dimforge/rapier3d-compat'
-import { obstacleCollider } from '../collision'
+import { obstacleCollider } from '../sim/rapierCollider'
 import { Vector3 } from 'three'
 import type { Obstacle, Obstacles } from '../world'
 

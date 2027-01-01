@@ -35,8 +35,19 @@ export function aircraft(scene: T.Scene) {
   const tail = empennage(body, root, m, tape)
   const prop = engine(body, root, m)
   const tires = gear(body, root, m, tail.rudder)
-  const hulls = floats(root, m)
-  const planks = skis(root, m)
+  // Build floats and skis lazily on first equip instead of on Tundra-tire boot.
+  let hulls: ReturnType<typeof floats> | undefined
+  let planks: ReturnType<typeof skis> | undefined
+  const ensureShadeAttr = (obj: T.Object3D) => {
+    obj.traverse((o) => {
+      if (!(o instanceof T.Mesh)) return
+      if (o.material.transparent) o.receiveShadow = false
+      if (o.material.transparent || o.geometry.attributes.position.count < 750) o.castShadow = false
+      if (!o.geometry.attributes.shade && o.geometry.attributes.position) {
+        o.geometry.setAttribute('shade', new T.BufferAttribute(new Uint8Array(o.geometry.attributes.position.count), 1, true))
+      }
+    })
+  }
   const cockpitControls = new CockpitControls()
   const lining = group(body)
   const beforeInterior = root.children.length
@@ -77,8 +88,18 @@ export function aircraft(scene: T.Scene) {
       tail.pose(motion)
     }
     tires(p, cockpit)
-    hulls(p)
-    planks(p)
+    if (p.floats && !hulls) {
+      const before = root.children.length
+      hulls = floats(root, m)
+      for (let i = before; i < root.children.length; i++) ensureShadeAttr(root.children[i])
+    }
+    hulls?.(p)
+    if (p.skis && !planks) {
+      const before = root.children.length
+      planks = skis(root, m)
+      for (let i = before; i < root.children.length; i++) ensureShadeAttr(root.children[i])
+    }
+    planks?.(p)
     wreckage.update(p, dt)
     if (cockpit || !posedInterior) {
       instruments(p, motion, systems)

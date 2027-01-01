@@ -29,19 +29,30 @@ export function normalMapFromCanvas(
   const { width: w, height: h } = c.canvas
   const src = c.getImageData(0, 0, w, h).data
   const out = new Uint8Array(w * h * 4)
-  const sample = (x: number, y: number) => {
-    const u = wrap ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x))
-    const v = wrap ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y))
-    const idx = (v * w + u) * 4
-    if (channel < 0) return (src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114) / 255
-    return src[idx + channel] / 255
-  }
+  const luma = channel < 0
+  const inv255 = strength / 255
   for (let y = 0; y < h; y++) {
+    const ym1 = (wrap ? (y === 0 ? h - 1 : y - 1) : Math.max(0, y - 1)) * w
+    const yp1 = (wrap ? (y === h - 1 ? 0 : y + 1) : Math.min(h - 1, y + 1)) * w
+    const row = y * w
     for (let x = 0; x < w; x++) {
-      const nx = (sample(x - 1, y) - sample(x + 1, y)) * strength
-      const ny = (sample(x, y + 1) - sample(x, y - 1)) * strength
-      const inv = 1 / Math.hypot(nx, ny, 1)
-      const k = (y * w + x) * 4
+      const xm1 = wrap ? (x === 0 ? w - 1 : x - 1) : Math.max(0, x - 1)
+      const xp1 = wrap ? (x === w - 1 ? 0 : x + 1) : Math.min(w - 1, x + 1)
+      const iL = (row + xm1) * 4, iR = (row + xp1) * 4, iD = (yp1 + x) * 4, iU = (ym1 + x) * 4
+      let nx: number, ny: number
+      if (luma) {
+        const sL = src[iL] * 0.299 + src[iL + 1] * 0.587 + src[iL + 2] * 0.114
+        const sR = src[iR] * 0.299 + src[iR + 1] * 0.587 + src[iR + 2] * 0.114
+        const sD = src[iD] * 0.299 + src[iD + 1] * 0.587 + src[iD + 2] * 0.114
+        const sU = src[iU] * 0.299 + src[iU + 1] * 0.587 + src[iU + 2] * 0.114
+        nx = (sL - sR) * inv255
+        ny = (sD - sU) * inv255
+      } else {
+        nx = (src[iL + channel] - src[iR + channel]) * inv255
+        ny = (src[iD + channel] - src[iU + channel]) * inv255
+      }
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1)
+      const k = (row + x) * 4
       out[k] = Math.round(127.5 + 127.5 * nx * inv)
       out[k + 1] = Math.round(127.5 + 127.5 * ny * inv)
       out[k + 2] = Math.round(127.5 + 127.5 * inv)
@@ -90,10 +101,15 @@ function grain(weave: boolean) {
   const rng = random(346)
   const c = canvas(256)
   const data = c.createImageData(256, 256)
+  const buf = data.data
   for (let i = 0; i < 256 * 256; i++) {
     const thread = weave ? ((i & 2) === ((i >> 8) & 2) ? 40 : -40) : 0
     const n = 153 + (rng() - 0.5) * 105 + thread
-    data.data.set([n, n, n, 255], i * 4)
+    const k = i * 4
+    buf[k] = n
+    buf[k + 1] = n
+    buf[k + 2] = n
+    buf[k + 3] = 255
   }
   c.putImageData(data, 0, 0)
   const map = new T.CanvasTexture(c.canvas)
@@ -167,13 +183,18 @@ function vinylLining(c: CanvasRenderingContext2D, rand: () => number) {
     mottle = field(rand, 19),
     pebble = field(rand, 170)
   const image = c.createImageData(512, 512)
+  const buf = image.data
   for (let y = 0; y < 512; y++)
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
         v = y / 512
       const edge = Math.min(u, v, 1 - u, 1 - v)
       const value = 197 + 10 * broad(u, v) + 5 * mottle(u, v) + 5 * pebble(u, v) + (rand() - 0.5) * 4 + 12 * Math.exp(-edge * 16)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+      const k = 4 * (512 * y + x)
+      buf[k] = value
+      buf[k + 1] = value
+      buf[k + 2] = value
+      buf[k + 3] = 255
     }
   c.putImageData(image, 0, 0)
   // Soft creases: a dark fold with a faint lit lip beside it.
@@ -240,6 +261,7 @@ function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
   const broad = field(rand, 6),
     slub = field(rand, 64)
   const image = c.createImageData(512, 512)
+  const buf = image.data
   for (let y = 0; y < 512; y++)
     for (let x = 0; x < 512; x++) {
       const u = x / 512,
@@ -250,7 +272,11 @@ function clothLining(c: CanvasRenderingContext2D, rand: () => number) {
       const thread = ((x ^ y) & 1 ? 2.5 : -2.5) + ((y >> 1) & 1 ? 1.5 : -1.5)
       const value =
         168 + 9 * (1 - v) ** 2 + 6 * broad(u, v) + 3 * slub(u, v) + thread + (rand() - 0.5) * 6 + scallop - 34 * Math.exp(-edge * 28)
-      image.data.set([value, value, value, 255], 4 * (512 * y + x))
+      const k = 4 * (512 * y + x)
+      buf[k] = value
+      buf[k + 1] = value
+      buf[k + 2] = value
+      buf[k + 3] = 255
     }
   c.putImageData(image, 0, 0)
   const line = (color: string | CanvasGradient, width: number, points: number[]) => {

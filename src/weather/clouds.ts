@@ -9,7 +9,7 @@ import { random } from '../land'
 const size = 128,
   mask = size - 1
 let billow: Uint8Array | undefined
-function billows() {
+export function billows() {
   if (billow) return billow
   const rng = random(7023)
   const data = new Uint8Array(size ** 3)
@@ -75,8 +75,17 @@ function trilinear(data: ArrayLike<number>, n: number, u: number, v: number, w: 
 export const billowAt = (x: number, y: number, z: number) =>
   0.55 * trilinear(billows(), size, x, y, z) + 0.45 * trilinear(coarse(), size / 2, x, y, z)
 
-export function cloudVolume() {
-  const map = new T.Data3DTexture(billows() as Uint8Array<ArrayBuffer>, size, size, size)
+/** Accept a worker-computed 128^3 cloud volume so CPU physics and GPU share one copy. */
+export function setBillows(data: Uint8Array) {
+  billow = data
+  half = undefined
+}
+
+export function cloudVolume(defer = false) {
+  const bytes = defer && !billow
+    ? new Uint8Array(size ** 3).fill(110)
+    : billows()
+  const map = new T.Data3DTexture(bytes as Uint8Array<ArrayBuffer>, size, size, size)
   map.format = T.RedFormat
   map.wrapS = map.wrapT = map.wrapR = T.RepeatWrapping
   map.generateMipmaps = true

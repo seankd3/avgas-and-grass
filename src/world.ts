@@ -3,7 +3,7 @@ import { baseline, seasonModifiers, type Season, type SeasonName } from './wilde
 import * as T from 'three'
 import { contact as waterContact } from './wilderness/water'
 import { altitude, surveyAltitude, type Strip } from './land'
-import { region, worldReady } from './worldsim'
+import { worldFullyLoaded, worldReady } from './worldsim'
 import { roam, roaming, settle } from './roam'
 import { pourer } from './render/pour'
 import { sceneReadiness } from './env/readiness'
@@ -18,6 +18,9 @@ import { bridges } from './places/bridges'
 import { towns } from './places/towns'
 import { destinations } from './places/destinations'
 import { surfaceNoise, weather } from './env/weather'
+import { setBillows } from './weather/clouds'
+import { upgradeWearNoise } from './render/wear'
+import { upgradeOptics } from './sky/optics'
 
 export type Obstacle = { x: number; z: number; y: number; w: number; d: number; h: number; lean?: { x: number; z: number } }
 export type Obstacles = Obstacle[] & {
@@ -28,7 +31,8 @@ export type Obstacles = Obstacle[] & {
 type LandscapeQuality = { reflection: number; highDetailCrowns: boolean }
 export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflection, highDetailCrowns }: LandscapeQuality) {
   const obstacles: Obstacles = []
-  const detail = surfaceNoise()
+  const asyncProc = typeof Worker !== 'undefined'
+  const detail = surfaceNoise(512, asyncProc)
   const light = weather(scene, detail)
   light.system.bare = (x, z, ground) => {
     const { top, bed, ice } = waterContact(x, z, current, ground)
@@ -41,6 +45,56 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
   const close = closeGround(renderer)
   const maps = pourer(renderer)
   const ground = terrain(scene, detail, trees.shadows, trees.branches, river.createPool(), () => current, highDetailCrowns, close, maps.pour)
+  let procPending = false
+  if (asyncProc) {
+    procPending = true
+    const procWorker = new Worker(new URL('./env/procTex.worker.ts', import.meta.url), { type: 'module' })
+    let disposed = false
+    ground.material.addEventListener('dispose', () => {
+      disposed = true
+      procPending = false
+      procWorker.terminate()
+    })
+    procWorker.onmessage = ({ data }: MessageEvent<{ kind?: string; bytes?: Uint8Array; done?: boolean }>) => {
+      if (disposed) return
+      if (data.done) {
+        procPending = false
+        procWorker.terminate()
+        return
+      }
+      if (!data.bytes) return
+      if (data.kind === 'cloudBillows') {
+        const dest = light.cloudVolume.image.data as Uint8Array
+        if (dest.length === data.bytes.length) {
+          dest.set(data.bytes)
+          light.cloudVolume.needsUpdate = true
+          setBillows(data.bytes.slice())
+        }
+      } else if (data.kind === 'surfaceNoise') {
+        const dest = detail.image.data as Uint8Array
+        if (dest.length === data.bytes.length) {
+          dest.set(data.bytes)
+          detail.needsUpdate = true
+        }
+      } else if (data.kind === 'crownAtlas') {
+        ground.upgradePattern(0, data.bytes)
+      } else if (data.kind === 'jointMap') {
+        ground.upgradePattern(1, data.bytes)
+      } else if (data.kind === 'waveSlopes') {
+        river.upgradeWaves(data.bytes, 512)
+      } else if (data.kind === 'wearNoise') {
+        upgradeWearNoise(data.bytes)
+      } else if (data.kind === 'optics') {
+        upgradeOptics(data.bytes)
+      }
+    }
+    procWorker.onerror = () => {
+      procPending = false
+      procWorker.terminate()
+    }
+    // Build cloud billows & surface noise first so sky & runway polish snaps in within ~60 ms.
+    procWorker.postMessage({ kinds: ['cloudBillows', 'surfaceNoise', 'wearNoise', 'optics', 'crownAtlas', 'jointMap', 'waveSlopes'] })
+  }
   const places = destinations(scene, obstacles, (s: Strip) => light.system.stripWind?.(s) ?? light.system.wind)
   const wild = wilderness(scene, obstacles, places)
   const crossings = bridges(scene, obstacles, places)
@@ -55,7 +109,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
         resetReadiness: readiness.reset,
         rendered() {
           readiness.rendered(
-            !!region?.surface,
+            worldFullyLoaded(),
             ground.pendingTiles() + close.pending() + +(roaming() || maps.busy),
             ground.pendingGroves() + trees.pendingGroves(),
             ground.textureStatus ? ground.textureStatus() : !!ground.texturesReady?.(),
@@ -88,6 +142,8 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     waterControls: river.waterControls,
     prepareReflection: river.prepare,
     ...inspection,
+    /** True while initial terrain tiles, procedural textures, oblique crowns, or Stage 1 maps are still pouring in. */
+    streaming: () => procPending || maps.busy || ground.pendingTiles() > 0 || trees.pendingGroves() > 0 || !worldFullyLoaded(),
     /** Bring the detailed land to a place before anyone stands there. */
     settle,
     update(camera: T.Camera, focus: T.Vector3) {

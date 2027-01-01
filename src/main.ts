@@ -15,20 +15,23 @@ import { createTracks } from './fx/tracks'
 import { Drifts } from './sim/drifts'
 import { aircraft } from './aircraft'
 import { cockpitState } from './cockpit/interaction'
-import { createTapes, type TapeFrame } from './cockpit/tape'
+import type { TapeFrame } from './cockpit/tape'
 import { landscape } from './world'
 import { arrivals } from './env/arrival'
 import { loadPlants } from './env/flora/atlas'
-import { createDog } from './dog'
+import { startPbrTerrain } from './env/pbrTerrain'
+import { startWaterTextures } from './env/water/textures'
+import { startWorldStreaming } from './worldsim'
+import { broadcastTrails } from './roam'
 import { rooms } from './render/rooms'
 import { castShade } from './env/shade'
 import { sides } from './places/solid'
 import { fires } from './fx/flame'
 import { blaze } from './player/blaze'
-import { createWildlife, type Env as WildlifeEnv } from './wildlife'
+import type { Env as WildlifeEnv } from './wildlife'
 import { Against, collisions, standing } from './collision'
 import { walkMap } from './wildlife/paths'
-import { trails, trailsReady } from './wildlife/trails'
+import { startTrailsLoading, trails } from './wildlife/trails'
 import { soundscape, type Surroundings as WildScene } from './audio/soundscape'
 import { country } from './audio/country'
 import { brokenStems } from './trees/broken'
@@ -41,16 +44,12 @@ import { listControls } from './ui/tree'
 import { Sound, type AudioState } from './audio'
 import type { EngineOutput } from './audio/engine'
 import { configurations, createSystems, UNUSABLE_FUEL, type Start } from './systems'
-import { onFoot as walkAround } from './player/onfoot'
+import type { Saved as OnFootSaved } from './player/onfoot'
 import { waveAt } from './env/water/seaWaves'
 import type { Swell } from './sim/floats'
 import { chaseView } from './player/chase'
 import { drainSump } from './player/sump'
 import type { Exposure } from './player/survival'
-import { createField } from './build'
-import { orders } from './build/orders'
-import { bayFloor } from './build/outfit'
-import { WORKSHOP_KEY } from './build/workshop'
 import { contact } from './wilderness/water'
 import { hangarBay, hangarRoof, shopStations } from './places/hangar'
 import type { Live } from './live'
@@ -70,7 +69,15 @@ import { Jolts } from './sim/jolt'
 import { DamageSound } from './audio/damage'
 import { country as echoLand, snowHush } from './audio/echo'
 import { depthInside, hangarRoom, roomUnder, Surroundings, type Room } from './audio/rooms'
-import { snowLoadPa } from './build/machines'
+import { snowLoadPa } from './weather/snowLoad'
+
+const WORKSHOP_KEY = 'gg-workshop-v1'
+let browserStorage: Storage | undefined
+try {
+  browserStorage = typeof localStorage !== 'undefined' ? localStorage : undefined
+} catch {
+  browserStorage = undefined
+}
 
 // During `npm run live`, an edit to this module or anything it imports re-runs this module in
 // place (see the end of the file). The renderer, controller, sound and crew radio carry over,
@@ -107,6 +114,8 @@ function createRenderer() {
     antialias: true,
     powerPreference: 'high-performance',
   })
+  // Avoid synchronous getShaderInfoLog/getProgramInfoLog pipeline stalls in production builds.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   return renderer
@@ -122,21 +131,15 @@ const postParam = queryParams.get('post') as PostQuality | null
 const baseQuality = qualityParam && qualityParam in quality ? quality[qualityParam] : defaultQuality
 const activeQuality =
   postParam && postParam in quality ? { ...baseQuality, post: postParam } : baseQuality
-if (worldReady) {
-  try {
-    await Promise.all([worldReady, trailsReady])
-  } catch (error) {
-    $('loading').textContent = 'Could not load the simulated world. Reload to try again.'
-    throw error
-  }
-}
-if (!keepWorld) {
-  try {
-    await loadPlants(activeQuality.highDetailCrowns)
-  } catch (error) {
-    $('loading').textContent = 'Could not load the plant textures. Check the connection and reload.'
-    throw error
-  }
+// Fetch Stage 0 home square + horizon and leaf atlas in parallel (never sequentially).
+try {
+  await Promise.all([
+    worldReady,
+    keepWorld ? undefined : loadPlants(activeQuality.highDetailCrowns),
+  ])
+} catch (error) {
+  $('loading').textContent = 'Could not load the simulated world. Check the connection and reload.'
+  throw error
 }
 const world = keepWorld ? carried.world! : landscape(scene, renderer, activeQuality)
 const keepAircraft = keepWorld && carried.aircraft === aircraft && !!carried.aircraftModel
@@ -147,7 +150,8 @@ if (keepWorld && !keepAircraft && carried.aircraftModel) {
 const aircraftModel = keepAircraft ? carried.aircraftModel! : aircraft(scene),
   p = new Plane(world.season)
 const effects = createEffects(scene, aircraftModel.root, world.weather)
-const tracks = createTracks(renderer, world.season, trails, new Drifts(world.obstacles), { scene, soil: world.soil })
+const liveTrails = { within: (x0: number, z0: number, x1: number, z1: number, visit: Parameters<NonNullable<typeof trails>['within']>[4]) => trails?.within(x0, z0, x1, z1, visit) }
+const tracks = createTracks(renderer, world.season, liveTrails, new Drifts(world.obstacles), { scene, soil: world.soil })
 const nav = createNavigation(aircraftModel.root)
 // Engine, fuel, electrics, pitot and exterior lights. The gauges read `systems.read`, passed to
 // the airplane model each frame (never hung on the plane, whose fields a code swap copies over).
@@ -212,7 +216,7 @@ const career = createCareer(scene, {
   strips,
   altitude,
   going: (x, z, reach) => tracks.at(x, z, true, reach),
-  storage: localStorage,
+  storage: browserStorage,
   // A wreck or a mauling is not somewhere to come back to.
   parked: () => (mode === 'home' || modal === 'result' || p.crash ? undefined : snapshot()),
   radioPowered: () => systems.read.busPowered,
@@ -349,18 +353,56 @@ off.push(
     sound.levels = c
   }),
 )
-// Bears, moose, caribou, sheep and birds, spawned by habitat around the player.
-const wildlife = createWildlife(scene, {
-  altitude, obstacles: world.obstacles, sound, solids, ways, trails, kills: () => (career.model().state.kills ??= []),
-  print: tracks.print,
-})
 // Loons, wolves, mosquitoes and the rest that are heard and not seen.
 const wild = soundscape(sound, career.model().state.seed, country)
-const dog = createDog(scene, aircraftModel.root, {
-  season: world.season,
-  blocked: collision.blocked, nearby: world.obstacles.nearby, danger: wildlife.nearestDanger, sound, standing: solids, ways,
-  print: (x, z, dx, dz) => tracks.print('dog', x, z, dx, dz),
-})
+
+type RealWildlife = ReturnType<typeof import('./wildlife').createWildlife>
+type RealDog = ReturnType<typeof import('./dog').createDog>
+type RealOnFoot = Awaited<ReturnType<typeof import('./player/onfoot').onFoot>>
+type RealField = ReturnType<typeof import('./build').createField>
+type RealTapes = ReturnType<typeof import('./cockpit/tape').createTapes>
+
+// Lightweight proxies keep non-boot modules (Rapier3D 4.5 MB WASM, player/onfoot, build/engineering,
+// wildlife, dog, tapes) completely out of the initial JS bundle and off the Frame 0 critical path.
+let realWildlife: RealWildlife | undefined
+let realDog: RealDog | undefined
+let realOnFoot: RealOnFoot | undefined
+let realField: RealField | undefined
+let realTapes: RealTapes | undefined
+let pendingOnFootSnap: OnFootSaved | undefined
+let pendingDogSnap: ReturnType<RealDog['snapshot']> | undefined
+let pendingFieldSolids: Parameters<RealOnFoot['solids']>[0] | undefined
+
+const wildlifeStub = {
+  get threat() { return realWildlife?.threat ?? 0 },
+  get attacker() { return realWildlife?.attacker },
+  nearestDanger: (p: T.Vector3, r = 60) => realWildlife?.nearestDanger(p, r),
+  bearNear: (p: T.Vector3, r: number) => realWildlife?.bearNear(p, r) ?? false,
+  ram: (root: T.Object3D, plane: Plane, mass: number) => realWildlife?.ram(root, plane, mass),
+  update: (dt: number, cam: T.Camera, plane: Plane, walking: boolean, hour: number, env: WildlifeEnv) => {
+    realWildlife?.update(dt, cam, plane, walking, hour, env)
+  },
+  dispose: () => { realWildlife?.dispose() },
+}
+const wildlife = wildlifeStub
+
+const emptyMesh = new T.Object3D()
+const dogStub = {
+  get payload() { return realDog?.payload ?? 0 },
+  get brain() { return realDog?.brain ?? { mode: 'aboard' as const, x: 0, z: 0 } },
+  get mesh() { return realDog?.mesh ?? emptyMesh },
+  reset: () => { realDog?.reset() },
+  whistle: (cam: T.Camera) => { realDog?.whistle(cam) },
+  update: (...args: Parameters<RealDog['update']>) => { realDog?.update(...args) },
+  snapshot: () => realDog?.snapshot() ?? pendingDogSnap,
+  restore: (s?: ReturnType<RealDog['snapshot']>) => {
+    pendingDogSnap = s
+    if (s) realDog?.restore(s)
+  },
+  dispose: () => { realDog?.dispose() },
+}
+const dog = dogStub
+
 type Mode = 'home' | 'flight' | 'walk'
 let mode: Mode = 'home',
   modal = '',
@@ -368,95 +410,84 @@ let mode: Mode = 'home',
   practice = false,
   from = 0,
   drag = false
-// ── On foot (src/player): walking, guns, items, fueling, the door, climbing in and out. ──
-const onFoot = await walkAround({
-  scene,
-  root: aircraftModel.root,
-  plane: p,
-  obstacles: [...world.obstacles, ...career.obstacles], // the career's office porch is solid too
-  pad,
-  canvas,
-  camera,
-  doors: aircraftModel,
-  cockpitControls,
-  latch: (latched) => (aircraftModel.cockpitControls.state.doorLatched = latched),
-  latched: () => aircraftModel.cockpitControls.state.doorLatched,
-  audio: () => sound.context,
-  muted: () => sound.muted,
-  walking: () => mode === 'walk' && !modal,
-  board: () => {
-    setMode('flight')
-    cockpit = true
+
+// Default tanks port reads & writes systems.fuel directly before onFoot hydrates.
+fuelPort = {
+  get capacityL() {
+    return tankLimit(career.model().kit.longRange) * 2
   },
-  cabin: (inside) => (cockpit = inside),
-  pause: () => pause(),
-  tanks: () => systems.fuel,
-  tankCapacityL: () => tankLimit(career.model().kit.longRange),
-  pourTarget: (eye, dir) => field.pourTarget(eye, dir),
-  // The use button falls through to field repairs with the toolbox, then to the career (slips,
-  // freight, the office), when nothing of the on-foot module's is under the dot. Job freight
-  // is carried and loaded on foot.
-  // Before them, what the pilot has built: a switch to throw or a stove to stoke (src/build).
-  use: () => tapePlayers.use() ?? field.use() ?? fieldRepair() ?? career.interact(),
-  usable: () => tapePlayers.usable() || field.usable() || canFieldRepair() || !!career.hovered(),
-  exposure: (feet, seated) => exposure(feet, seated),
-  busy: () => field.busy(),
-  floats: () => career.model().state.upgrades.includes('floats'),
-  skis: () => career.model().state.upgrades.includes('skis'),
-  moved: () => aircraftModel.place(p),
-  snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
-  ground: tracks,
-  tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
-  footfall: (feet, facing, kg, speed, shod) => {
-    // Not on a floor, a porch or a wing.
-    const water = contact(feet.x, feet.z, world.season())
-    const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
-    if (onGround(feet)) {
-      if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
-      else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
-      muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg, shod).depth, wading)
-    } else if (wading) muddyBoots(world.weather, { soak: 0, fresh: 0 }, 0, wading)
+  level: () => systems.fuel.left + systems.fuel.right,
+  add: (liters: number) => {
+    const cap = tankLimit(career.model().kit.longRange)
+    const before = systems.fuel.left + systems.fuel.right
+    const half = Math.min(liters / 2, Math.max(0, cap - systems.fuel.left))
+    const rest = Math.min(liters - half, Math.max(0, cap - systems.fuel.right))
+    systems.fuel.left += half
+    systems.fuel.right += rest
+    return systems.fuel.left + systems.fuel.right - before
   },
-  // Avgas pumped from the drums into a can is bought like any other fuel at this strip.
-  fueled: (liters) => career.notify({ type: 'refueled', liters }),
-  // The gascolator drain under the cowl: sumping on foot clears the systems' water.
-  sump: () => drainSump(systems),
-  freight: career.freight,
-  weatherAt: (at) => {
-    if (world.weather.shelters.at(at)) return { rain: 0, windX: 0, windZ: 0 }
-    const { rain, wx, wz } = world.weather.conditions
-    return { rain, windX: wx, windZ: wz }
+}
+
+const emptyBody = {
+  state: {} as RealOnFoot['body']['state'],
+  cues: { frost: 0 } as RealOnFoot['body']['cues'],
+  reset() { realOnFoot?.body.reset() },
+}
+const emptyFires: RealOnFoot['fires'] = []
+const emptyStowed: ReturnType<RealOnFoot['stowed']> = []
+const onFootStub = {
+  get body() { return realOnFoot?.body ?? emptyBody },
+  get fires() { return realOnFoot?.fires ?? emptyFires },
+  get aiming() { return realOnFoot?.aiming ?? false },
+  stowed: () => realOnFoot?.stowed() ?? emptyStowed,
+  heldFreight: () => realOnFoot?.heldFreight(),
+  hasToolbox: () => realOnFoot?.hasToolbox() ?? false,
+  feet: () => realOnFoot?.feet() ?? aircraftModel.root.position,
+  yaw: () => realOnFoot?.yaw() ?? 0,
+  doorUnderDot: () => realOnFoot?.doorUnderDot() ?? false,
+  hint: (padOn: boolean) => realOnFoot?.hint(padOn) ?? '',
+  tip: (padOn: boolean) => realOnFoot?.tip(padOn) ?? '',
+  frame: (dt: number, walking: boolean, mag: number, lagS: number) => { realOnFoot?.frame(dt, walking, mag, lagS) },
+  step: (dt: number) => { realOnFoot?.step(dt) },
+  shove: (dt: number) => realOnFoot?.shove(dt),
+  posePilot: (seated: boolean, walking: boolean, dt: number) => { realOnFoot?.posePilot(seated, walking, dt) },
+  view: (cam: T.PerspectiveCamera, mag: number, felt: Parameters<RealOnFoot['view']>[2]) => { realOnFoot?.view(cam, mag, felt) },
+  hurt: (amount: number) => realOnFoot?.hurt(amount) ?? 100,
+  cargoThud: (gain: number) => { realOnFoot?.cargoThud(gain) },
+  solids: (list: Parameters<RealOnFoot['solids']>[0]) => {
+    pendingFieldSolids = list
+    realOnFoot?.solids(list)
   },
-  timber: (x, z) => treesNear(x, z, 9) > 0,
-  woodWet: () => world.weather.wetness,
-})
-pipeline.setViewModel(onFoot.viewRig)
-rooms.lightAll(onFoot.viewRig)
-rooms.lightAll(dog.mesh)
-// Shots on foot reach the animals: each pellet is tested against them, hits are reported back,
-// and the report of the gun startles nearby wildlife even on a warning shot.
-onFoot.addTarget(wildlife.target)
-onFoot.onHit(wildlife.onHit)
-onFoot.onShot(wildlife.notifyShot)
-onFoot.onShot(() => wild.hush.startle())
-fuelPort = onFoot.tanks
-// ── end on foot ──
+  fireHeatAt: (at: T.Vector3) => realOnFoot?.fireHeatAt(at) ?? 0,
+  describe: () => realOnFoot?.describe(),
+  exit: (cam?: T.Camera) => { realOnFoot?.exit(cam) },
+  spawn: () => { realOnFoot?.spawn() },
+  snapshot: () => realOnFoot?.snapshot() ?? pendingOnFootSnap,
+  restore: (s?: OnFootSaved) => {
+    pendingOnFootSnap = s
+    if (s) realOnFoot?.restore(s)
+  },
+  dispose: () => { realOnFoot?.dispose() },
+}
+const onFoot = onFootStub
+
 function treesNear(x: number, z: number, r: number) {
   let n = 0
   for (const o of world.obstacles) if (o.w === o.d && o.w < 4.5 && o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r) n++
   if (!n && world.obstacles.nearby?.(new T.Vector3(x, 0, z), (o) => o.h > 4 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r)) n++
   return n
 }
-// ── Building in the field (src/build): real assemblies placed anywhere, staked strips, the multimeter. ──
+
 const hangarAt = localPoint(strips[0], hangarBay.x, hangarBay.z)
+let inHangarFn: (at: { x: number; z: number }) => boolean = () => false
 const outfit = {
   model: career.model,
   plane: () => p,
   home: hangarAt,
-  held: onFoot.heldFreight,
-  toolbox: onFoot.hasToolbox,
+  held: () => onFoot.heldFreight(),
+  toolbox: () => onFoot.hasToolbox(),
   // The bay itself, or its open door: not the runway or the apron beyond it.
-  inHangar: bayFloor(strips[0], hangarBay),
+  inHangar: (at: { x: number; z: number }) => inHangarFn(at),
   hangarPose(x: number, z: number, turns: number) {
     const strip = strips[0]
     return {
@@ -468,53 +499,199 @@ const outfit = {
 }
 // The settlements' walls shade the ground beyond the live shadow map. Trees have their own stamp there.
 castShade('places', world.obstacles.filter((o) => o.h > 1.8 && !(o.w === o.d && o.w < 4.5 && o.h > 4)).map(sides))
-const field = createField({
-  outfit,
-  shopAudio: () => {
-    const ctx = sound.context, bus = sound.bus('environment')
-    return ctx && bus ? { ctx, bus } : undefined
-  },
-  scene,
-  camera,
-  canvas,
-  altitude,
-  season: () => world.season(),
-  conditions: () => {
-    const c = world.weather.conditions
-    return { temp: c.temp, wx: c.wx, wz: c.wz, rain: c.rain, snow: c.snow, cover: c.cover, sun: world.weather.clock.sun }
-  },
-  // Each build stands in its own weather: the regional front the airplane's weather follows, sampled where it is,
-  // snowfall included, so what is built carries the snow falling on it.
-  weatherAt: (at) => {
-    const w = career.model().weatherAt(at)
-    return { temp: w.temperatureC, wx: w.windX, wz: w.windZ, cover: w.cover, snow: w.snow }
-  },
-  load: () => career.field.get(),
-  save: (builds, strips, persist) => career.field.set(builds, strips, persist),
-  walking: () => mode === 'walk' && !modal,
-  feet: () => onFoot.feet(),
-  yaw: () => onFoot.yaw(),
-  solids: (list) => (onFoot.solids(list), solids.setParts(list)),
-  built: (list) => {
-    ;(collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list)
-    castShade('builds', list.map(sides))
-  },
-  stakes: (list) => nav.stakes(list),
-  // Standing trees: the forest's stems are obstacles, as are the streamed stands near the camera.
-  timber: treesNear,
-  keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
-  // The Vehicle Workshop's named drawings can be built here, and a build saved back to it (K).
-  workshop: { read: () => localStorage.getItem(WORKSHOP_KEY), write: (text) => localStorage.setItem(WORKSHOP_KEY, text) },
-})
-// The cassette players (src/cockpit/tape.ts): one on the dash, one on the hangar workbench.
-const [, benchX, benchZ] = shopStations.find(([id]) => id === 'workbench')!
-const benchTop = outfit.hangarPose(benchX + 0.12, benchZ - 0.05, 0)
-const tapePlayers = createTapes({
-  aircraft: aircraftModel.root, scene, controls: cockpitControls, sound,
-  bench: { ...benchTop, y: benchTop.y + 0.92 },
-  indoors: (at) => world.weather.shelters.at(at)?.kind === 'hangar',
-})
-const tapeFrame: TapeFrame = { run: false, seated: false, door: 0, volts: 0, camera }
+
+const fieldStub = {
+  get building() { return realField?.building ?? false },
+  get api() { return realField?.api ?? {} },
+  roofs: () => realField?.roofs() ?? [],
+  radiantAt: (at: T.Vector3) => realField?.radiantAt(at) ?? 0,
+  pourTarget: (eye: T.Vector3, dir: T.Vector3) => realField?.pourTarget(eye, dir),
+  use: () => realField?.use(),
+  usable: () => realField?.usable() ?? false,
+  busy: () => realField?.busy() ?? false,
+  hint: (padOn: boolean) => realField?.hint(padOn) ?? '',
+  key: (k: string) => realField?.key(k) ?? false,
+  pad: (controller: Xbox, dt: number) => { realField?.pad(controller, dt) },
+  frame: (dt: number, simDt: number) => { realField?.frame(dt, simDt) },
+  flush: () => { realField?.flush() },
+  restock: () => { realField?.restock() },
+  dispose: () => { realField?.dispose() },
+}
+const field = fieldStub
+
+const tapePlayersStub = {
+  get drawing() { return realTapes?.drawing ?? false },
+  use: () => realTapes?.use(),
+  usable: () => realTapes?.usable() ?? false,
+  hint: (padOn: boolean) => realTapes?.hint(padOn) ?? '',
+  list: () => realTapes?.list() ?? [],
+  update: (dt: number, f: TapeFrame, active: boolean) => { realTapes?.update(dt, f, active) },
+  dispose: () => { realTapes?.dispose() },
+}
+const tapePlayers = tapePlayersStub
+
+let wildlifePromise: Promise<void> | undefined
+function ensureWildlifeAndDog() {
+  if (wildlifePromise) return wildlifePromise
+  wildlifePromise = Promise.all([import('./wildlife'), import('./dog')]).then(([{ createWildlife }, { createDog }]) => {
+    realWildlife = createWildlife(scene, {
+      altitude, obstacles: world.obstacles, sound, solids, ways, trails, kills: () => (career.model().state.kills ??= []),
+      print: tracks.print,
+    })
+    realDog = createDog(scene, aircraftModel.root, {
+      season: world.season,
+      blocked: collision.blocked, nearby: world.obstacles.nearby, danger: realWildlife.nearestDanger, sound, standing: solids, ways,
+      print: (x, z, dx, dz) => tracks.print('dog', x, z, dx, dz),
+    })
+    rooms.lightAll(realDog.mesh)
+    if (pendingDogSnap) realDog.restore(pendingDogSnap)
+    if (realOnFoot && realWildlife) {
+      realOnFoot.addTarget(realWildlife.target)
+      realOnFoot.onHit(realWildlife.onHit)
+      realOnFoot.onShot(realWildlife.notifyShot)
+    }
+  })
+  return wildlifePromise
+}
+
+let onFootPromise: Promise<RealOnFoot> | undefined
+function ensureOnFoot(): Promise<RealOnFoot> {
+  if (onFootPromise) return onFootPromise
+  onFootPromise = import('./player/onfoot').then(async ({ onFoot: walkAround }) => {
+    const instance = await walkAround({
+      scene,
+      root: aircraftModel.root,
+      plane: p,
+      obstacles: [...world.obstacles, ...career.obstacles],
+      pad,
+      canvas,
+      camera,
+      doors: aircraftModel,
+      cockpitControls,
+      latch: (latched) => (aircraftModel.cockpitControls.state.doorLatched = latched),
+      latched: () => aircraftModel.cockpitControls.state.doorLatched,
+      audio: () => sound.context,
+      muted: () => sound.muted,
+      walking: () => mode === 'walk' && !modal,
+      board: () => {
+        setMode('flight')
+        cockpit = true
+      },
+      cabin: (inside) => (cockpit = inside),
+      pause: () => pause(),
+      tanks: () => systems.fuel,
+      tankCapacityL: () => tankLimit(career.model().kit.longRange),
+      pourTarget: (eye, dir) => field.pourTarget(eye, dir),
+      use: () => tapePlayers.use() ?? field.use() ?? fieldRepair() ?? career.interact(),
+      usable: () => tapePlayers.usable() || field.usable() || canFieldRepair() || !!career.hovered(),
+      exposure: (feet, seated) => exposure(feet, seated),
+      busy: () => field.busy(),
+      floats: () => career.model().state.upgrades.includes('floats'),
+      skis: () => career.model().state.upgrades.includes('skis'),
+      moved: () => aircraftModel.place(p),
+      snowCold: () => creaky(world.weather.conditions.temp - 0.0065 * Math.max(0, camera.position.y)),
+      ground: tracks,
+      tread: (feet, kg, shod) => onGround(feet) ? tracks.walk(feet.x, feet.z, kg, shod) : undefined,
+      footfall: (feet, facing, kg, speed, shod) => {
+        const water = contact(feet.x, feet.z, world.season())
+        const wading = water.ice ? 0 : Math.max(0, water.top - feet.y)
+        if (onGround(feet)) {
+          if (shod) tracks.tramp(feet.x, feet.z, facing.x, facing.z, kg)
+          else tracks.boot(feet.x, feet.z, facing.x, facing.z, kg, speed)
+          muddyBoots(world.weather, tracks.at(feet.x, feet.z), tracks.walk(feet.x, feet.z, kg, shod).depth, wading)
+        } else if (wading) muddyBoots(world.weather, { soak: 0, fresh: 0 }, 0, wading)
+      },
+      fueled: (liters) => career.notify({ type: 'refueled', liters }),
+      sump: () => drainSump(systems),
+      freight: career.freight,
+      weatherAt: (at) => {
+        if (world.weather.shelters.at(at)) return { rain: 0, windX: 0, windZ: 0 }
+        const { rain, wx, wz } = world.weather.conditions
+        return { rain, windX: wx, windZ: wz }
+      },
+      timber: (x, z) => treesNear(x, z, 9) > 0,
+      woodWet: () => world.weather.wetness,
+    })
+    realOnFoot = instance
+    pipeline.setViewModel(instance.viewRig)
+    rooms.lightAll(instance.viewRig)
+    if (realWildlife) {
+      instance.addTarget(realWildlife.target)
+      instance.onHit(realWildlife.onHit)
+      instance.onShot(realWildlife.notifyShot)
+    }
+    instance.onShot(() => wild.hush.startle())
+    fuelPort = instance.tanks
+    if (pendingFieldSolids) instance.solids(pendingFieldSolids)
+    if (pendingOnFootSnap) instance.restore(pendingOnFootSnap)
+    return instance
+  })
+  return onFootPromise
+}
+
+let fieldPromise: Promise<RealField> | undefined
+function ensureField(): Promise<RealField> {
+  if (fieldPromise) return fieldPromise
+  fieldPromise = Promise.all([import('./build'), import('./build/outfit')]).then(([{ createField }, { bayFloor }]) => {
+    inHangarFn = bayFloor(strips[0], hangarBay)
+    realField = createField({
+      outfit,
+      shopAudio: () => {
+        const ctx = sound.context, bus = sound.bus('environment')
+        return ctx && bus ? { ctx, bus } : undefined
+      },
+      scene,
+      camera,
+      canvas,
+      altitude,
+      season: () => world.season(),
+      conditions: () => {
+        const c = world.weather.conditions
+        return { temp: c.temp, wx: c.wx, wz: c.wz, rain: c.rain, snow: c.snow, cover: c.cover, sun: world.weather.clock.sun }
+      },
+      weatherAt: (at) => {
+        const w = career.model().weatherAt(at)
+        return { temp: w.temperatureC, wx: w.windX, wz: w.windZ, cover: w.cover, snow: w.snow }
+      },
+      load: () => career.field.get(),
+      save: (builds, strips, persist) => career.field.set(builds, strips, persist),
+      walking: () => mode === 'walk' && !modal,
+      feet: () => onFoot.feet(),
+      yaw: () => onFoot.yaw(),
+      solids: (list) => (onFoot.solids(list), solids.setParts(list)),
+      built: (list) => {
+        ;(collision as { setBuilt?: (l: typeof list) => void }).setBuilt?.(list)
+        castShade('builds', list.map(sides))
+      },
+      stakes: (list) => nav.stakes(list),
+      timber: treesNear,
+      keepClear: () => world.sites.map((s) => ({ x: s.x, z: s.z, radius: s.radius, name: s.name })),
+      workshop: {
+        read: () => { try { return browserStorage?.getItem(WORKSHOP_KEY) ?? null } catch { return null } },
+        write: (text) => { try { browserStorage?.setItem(WORKSHOP_KEY, text) } catch { /* ignore unavailable storage */ } },
+      },
+    })
+    return realField
+  })
+  return fieldPromise
+}
+
+let tapesPromise: Promise<RealTapes> | undefined
+function ensureTapes(): Promise<RealTapes> {
+  if (tapesPromise) return tapesPromise
+  tapesPromise = import('./cockpit/tape').then(({ createTapes }) => {
+    const [, benchX, benchZ] = shopStations.find(([id]) => id === 'workbench')!
+    const benchTop = outfit.hangarPose(benchX + 0.12, benchZ - 0.05, 0)
+    realTapes = createTapes({
+      aircraft: aircraftModel.root, scene, controls: cockpitControls, sound,
+      bench: { ...benchTop, y: benchTop.y + 0.92 },
+      indoors: (at) => world.weather.shelters.at(at)?.kind === 'hangar',
+    })
+    return realTapes
+  })
+  return tapesPromise
+}
+
 // A drawing saved in the Workshop in another tab is in the build list at once.
 on('storage', (e) => (e.key === WORKSHOP_KEY || e.key === null) && field.restock())
 // What the pilot's body is exposed to (src/player/survival.ts): the Cub's cabin when seated, a
@@ -525,7 +702,7 @@ shelters.fixed = [
   hangarRoof(strips[0]),
   ...career.obstacles.map(o => ({ kind: 'cabin' as const, x: o.x, z: o.z, yaw: 0, halfX: o.w / 2, halfZ: o.d / 2, floor: o.y - 0.3, top: o.y + o.h })),
 ]
-shelters.built = field.roofs
+shelters.built = () => field.roofs()
 const peal = thunder(world.weather.lightning)
 // Blowing snow, and what the wheels are rolling through.
 const softBeds = softAudio(), softLevels = quiet()
@@ -594,10 +771,11 @@ let tilt = 0,
   zoom = 1
 const temp = new T.Vector3()
 // `npm run live` adds the crew radio, which sends spoken notes with this snapshot of play.
+const tapeFrame: TapeFrame = { run: false, seated: false, door: 0, volts: 0, camera }
 const radio = import.meta.env.VITE_LIVE ? (await import('./live')).Live : undefined
 if (carried.live && !(radio && carried.live instanceof radio))
   (carried.live as { dispose?: () => void }).dispose?.()
-const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, onFoot))
+const live = radio && (carried.live instanceof radio ? carried.live : new radio(canvas, await ensureOnFoot()))
 // Lightning crackles on every radio that is on and near enough.
 world.weather.lightning.onStrike = (s) => {
   live?.radio.strike(s, sound.context, sound.bus('effects'))
@@ -706,7 +884,10 @@ function adaptResolution(dt: number) {
 }
 function resize() {
   frozen = false
-  sizeDrawingBuffer(renderer, innerWidth, innerHeight, devicePixelRatio)
+  // Cap DPR at 2x on touch/mobile displays to prevent GPU OOM while keeping desktop 4K native.
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+  const ratio = coarse ? Math.min(devicePixelRatio, 2) : devicePixelRatio
+  sizeDrawingBuffer(renderer, innerWidth, innerHeight, ratio)
   pipeline.resize(scale)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
@@ -789,7 +970,12 @@ const comeTo = (s?: Snapshot) => s && world.settle(s.plane).catch(console.error)
 // Pick up the career where it was left: the airplane, the pilot, the hour and the weather.
 async function carryOn() {
   career.catchUp(true)
-  await comeTo(career.model().state.parked as Snapshot | undefined)
+  await Promise.all([
+    comeTo(career.model().state.parked as Snapshot | undefined),
+    ensureOnFoot(),
+    ensureField(),
+    ensureWildlifeAndDog(),
+  ])
   if (!goOn()) return home()
   career.play()
   if (!p.ground) pause()
@@ -838,21 +1024,30 @@ function launch(origin = 0, approach = false, how = start) {
   setMode('flight')
 }
 // On foot (src/player): climb out of the seat, or start the walk beside the aircraft.
-function walk() {
+async function walk() {
   if (!p.parked) return
   const seated = mode === 'flight' && cockpit
+  await Promise.all([ensureOnFoot(), ensureField()])
   setMode('walk')
   onFoot.exit(seated ? camera : undefined)
 }
-function startWalk() {
-  home()
-  career.play()
-  // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
-  start = 'cold'
-  Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
-  resetSystems('cold')
-  setMode('walk')
-  onFoot.spawn()
+let startingWalk = false
+async function startWalk() {
+  if (startingWalk) return
+  startingWalk = true
+  try {
+    home()
+    career.play()
+    // Walking up to the airplane, it is parked cold and dark: switches off, engine cold.
+    start = 'cold'
+    Object.assign(cockpitControls.state, cockpitState(), configurations.cold)
+    resetSystems('cold')
+    await Promise.all([ensureOnFoot(), ensureField()])
+    setMode('walk')
+    onFoot.spawn()
+  } finally {
+    startingWalk = false
+  }
 }
 function resume() {
   modal = ''
@@ -979,9 +1174,10 @@ function openSettings() {
   backToPause = modal === 'pause'
   settings.open()
 }
-function workOrders() {
+async function workOrders() {
+  const [f, { orders }] = await Promise.all([ensureField(), import('./build/orders')])
   orders(
-    field,
+    f,
     outfit,
     (title, detail, choices, back) => {
       dialog('orders', 'Workshop  /  Work orders', title, detail, choices)
@@ -1025,7 +1221,9 @@ function finish() {
     // Arrival is logged quietly and the flight carries on. Climb out and walk around, or fly on.
     try {
       const record = 'gg-time-' + from + '-' + practice
-      localStorage.setItem(record, String(Math.min(p.time, Number(localStorage.getItem(record)) || Infinity)))
+      try {
+        browserStorage?.setItem(record, String(Math.min(p.time, Number(browserStorage?.getItem(record)) || Infinity)))
+      } catch { /* ignore unavailable storage */ }
     } catch {
       /* Persistence may be disabled. */
     }
@@ -2039,7 +2237,7 @@ function frame(now: number) {
     raf = requestAnimationFrame(frame)
     return
   }
-  frozen = freeze
+  frozen = freeze && !(mode === 'home' && world.streaming())
   const simStart = performance.now()
   if (!modal && mode !== 'home') {
     if (stageLock?.holdPlane) {
@@ -2123,12 +2321,12 @@ function frame(now: number) {
   const frostNow = mode === 'home' || modal ? 0 : Math.round(onFoot.body.cues.frost * 100) / 100
   if (frostNow !== frostShown) frost.style.opacity = String((frostShown = frostNow))
   onFoot.posePilot(mode === 'flight' && cockpit, mode === 'walk', modal ? 0 : dt)
-  if (live && !modal) {
+  if (live && !modal && realOnFoot) {
     live.radio.frame(
       dt,
       mode === 'walk' && !binoculars,
       seated,
-      onFoot,
+      realOnFoot,
       aircraftModel.root,
       sound.muted ? undefined : sound.context,
       sound.bus('effects') ?? sound.mixer?.input,
@@ -2401,10 +2599,11 @@ on('storage', (e) => {
 })
 let raf = 0
 // ── Development inspection handle for playtests (like src/player's __onFoot). ──
-if (import.meta.env.DEV)
+  if (import.meta.env.DEV)
   (globalThis as { __gg?: object }).__gg = {
-    plane: p, tracks, scene, effects, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls, onFoot,
-    build: { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) },
+    plane: p, tracks, scene, effects, camera, renderer, aircraftModel, career, systems, nav, world, wildlife, dog, cockpitControls,
+    get onFoot() { return realOnFoot ?? onFoot },
+    get build() { return { ...field.api, body: () => ({ ...onFoot.body.state, cues: { ...onFoot.body.cues } }) } },
     state: () => ({ mode, cockpit, modal, from, practice, scale }),
     launch,
     home,
@@ -2552,7 +2751,9 @@ if (import.meta.env.DEV)
   }
 // ── end inspection handle ──
 const parked = live && (carried.career || reloaded()) ? (career.model().state.parked as Snapshot | undefined) : undefined
-await comeTo(parked)
+if (parked) {
+  await Promise.all([comeTo(parked), ensureOnFoot(), ensureField(), ensureWildlifeAndDog()])
+}
 if (parked && goOn()) career.play(!!carried.career)
 else home()
 nav.setJob(from, p.destination)
@@ -2563,7 +2764,6 @@ if (!carried.scene) {
   world.update(camera, initialFocus)
   world.weather.update(camera, aircraftModel.root)
   aircraftModel.illuminate(camera, world.weather, true, true)
-  await pipeline.precompile(camera)
 }
 // Release consumed HMR carry-over references so replaced worlds, scenes,
 // physics worlds, and snapshots are not pinned in import.meta.hot.data.
@@ -2575,6 +2775,23 @@ canvas.addEventListener('webglcontextlost', () => {
 })
 canvas.addEventListener('webglcontextrestored', () => visible('loading', false))
 raf = requestAnimationFrame(frame)
+// Kick off Stage 1 world streaming, terrain PBR, water textures, trails, progressive
+// shader precompile, and deferred subsystems strictly AFTER the first live frame is painted.
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    startWorldStreaming()
+    startPbrTerrain()
+    startWaterTextures()
+    void startTrailsLoading(broadcastTrails)
+    if (!carried.scene) void pipeline.precompile(camera, true)
+    requestAnimationFrame(() => {
+      void ensureTapes()
+      void ensureWildlifeAndDog()
+      const savedField = career.field.get()
+      if (savedField.builds.length > 0 || savedField.strips.length > 0) void ensureField()
+    })
+  })
+})
 if (live && import.meta.hot) {
   const hot = import.meta.hot
   // Vite finds the boundary by this literal call, so it cannot go through `hot`.

@@ -29,11 +29,12 @@ export const surveyStep = step
 type Read = (name: string) => Promise<Uint8Array>
 /** What a holder of land has use for. */
 type Need = 'all' | 'surface' | 'chart'
-const stored = new Set(survey.tiles)
+export const storedTiles = new Set(survey.tiles)
+const stored = storedTiles
 const pause = () => new Promise<void>(done => setTimeout(done))
 
 // Undo field.py `wrung`: steps along rows, then down them.
-function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z: number, value: number) => void, rows = n) {
+export function unwring(bytes: Uint8Array, at: number, n: number, visit: (x: number, z: number, value: number) => void, rows = n) {
   const above = new Uint16Array(n), all = n * rows
   for (let z = 0, k = at; z < rows; z++)
     for (let x = 0, run = 0; x < n; x++, k++) {
@@ -52,7 +53,7 @@ const bytesFor = (n: number) => new Uint8Array(room(n))
 
 /** The arrays of one piece of land. Shared ones can be handed to a worker as they are. */
 export type Planes = ReturnType<typeof planesFor>
-function planesFor(need: Need) {
+export function planesFor(need: Need) {
   return {
     /** Height of the ground, or of the water over it, in decimetres. */
     head: new Uint16Array(room(2 * cells)),
@@ -70,6 +71,8 @@ function planesFor(need: Need) {
     freshwater: bytesFor(blocks * blocks),
     wet: bytesFor(blocks * blocks),
     nearWater: bytesFor(blocks * blocks),
+    /** Per-square readiness flags (5x5), shared across workers so streaming squares appear atomically. */
+    loaded: bytesFor(across * across),
   }
 }
 
@@ -88,7 +91,9 @@ export class Region {
   readonly surface?: Uint8Array
   readonly freshwater: Uint8Array
   readonly nearWater: Uint8Array
+  readonly loaded: Uint8Array
   private readonly wet: Uint8Array
+  private allLoaded = false
   constructor(readonly row = 0, readonly col = 0, need: Need = 'all', readonly planes: Planes = planesFor(need)) {
     this.left = col * squareSize - limit
     this.top = row * squareSize - limit
@@ -103,14 +108,47 @@ export class Region {
     this.freshwater = planes.freshwater
     this.nearWater = planes.nearWater
     this.wet = planes.wet
-  }
-  /** How far inside the edge a place lies, in metres. */
-  within(x: number, z: number) {
-    const u = x - this.left, v = z - this.top
-    return Math.min(u, v, heldSize - u, heldSize - v)
+    this.loaded = planes.loaded
   }
 
-  private indexWater() {
+  /** Whether all 25 squares of this region are populated. */
+  get complete() {
+    if (this.allLoaded) return true
+    for (let i = 0; i < this.loaded.length; i++) if (!this.loaded[i]) return false
+    this.allLoaded = true
+    return true
+  }
+
+  /** How far inside the detailed loaded land a place lies, in metres. Negative outside. */
+  within(x: number, z: number) {
+    const u = x - this.left, v = z - this.top
+    const edge = Math.min(u, v, heldSize - u, heldSize - v)
+    if (edge < 0 || this.complete) return edge
+    const sc = Math.min(across - 1, Math.floor(u / squareSize))
+    const sr = Math.min(across - 1, Math.floor(v / squareSize))
+    if (!this.loaded[sr * across + sc]) {
+      // Negative distance to the nearest loaded square so exteriorTile()/detail() stay signed during Stage 0.
+      let best = Infinity
+      for (let r = 0; r < across; r++) {
+        for (let c = 0; c < across; c++) {
+          if (!this.loaded[r * across + c]) continue
+          const du = Math.max(c * squareSize - u, 0, u - (c + 1) * squareSize)
+          const dv = Math.max(r * squareSize - v, 0, v - (r + 1) * squareSize)
+          const dist = Math.max(du, dv)
+          if (dist < best) best = dist
+        }
+      }
+      return Number.isFinite(best) ? -best : -heldSize
+    }
+    let d = edge
+    if (sc === 0 || !this.loaded[sr * across + sc - 1]) d = Math.min(d, u - sc * squareSize)
+    if (sc === across - 1 || !this.loaded[sr * across + sc + 1]) d = Math.min(d, (sc + 1) * squareSize - u)
+    if (sr === 0 || !this.loaded[(sr - 1) * across + sc]) d = Math.min(d, v - sr * squareSize)
+    if (sr === across - 1 || !this.loaded[(sr + 1) * across + sc]) d = Math.min(d, (sr + 1) * squareSize - v)
+    return d
+  }
+
+  indexWater() {
     this.nearWater.fill(0)
     for (let row = 0; row < blocks; row++)
       for (let col = 0; col < blocks; col++) {
@@ -131,6 +169,14 @@ export class Region {
       for (let col = startX; col <= endX; col++)
         if (this.freshwater[row * blocks + col] > minDm) return true
     return false
+  }
+
+  /** Unpack one stored square (or open sea when bytes is undefined) and mark it loaded. */
+  putSquare(row: number, col: number, bytes?: Uint8Array) {
+    if (bytes) this.put(row, col, bytes)
+    else this.sea(row, col)
+    this.indexWater()
+    this.loaded[row * across + col] = 1
   }
 
   /** Unpack one stored square, `row` and `col` counted from this region's own corner. */
@@ -243,10 +289,11 @@ export class Region {
   async fill(read: Read, old?: Region, rest = false) {
     // The arrays may have held other land.
     for (const plane of Object.values(this.planes)) plane?.fill(0)
+    this.allLoaded = false
     const shared: [number, number][] = [], fresh: Promise<[number, number, Uint8Array?]>[] = []
     for (let row = 0; row < across; row++) for (let col = 0; col < across; col++) {
       const r = row + this.row - (old?.row ?? 0), c = col + this.col - (old?.col ?? 0)
-      if (old && r >= 0 && c >= 0 && r < across && c < across) shared.push([row, col])
+      if (old && r >= 0 && c >= 0 && r < across && c < across && old.loaded[r * across + c]) shared.push([row, col])
       else {
         const name = `${this.row + row}_${this.col + col}`
         fresh.push(stored.has(name) ? read(name).then(bytes => [row, col, bytes]) : Promise.resolve([row, col, undefined]))
@@ -264,6 +311,8 @@ export class Region {
       if (rest) await pause()
     }
     this.indexWater()
+    this.loaded.fill(1)
+    this.allLoaded = true
     return this
   }
 
@@ -284,7 +333,7 @@ export class Region {
 
 /** The whole map at 200 m: ground, lakes, forest and ice. */
 export type Chart = ReturnType<typeof readChart>
-function readChart(bytes: Uint8Array, distant: Uint8Array) {
+export function readChart(bytes: Uint8Array, distant: Uint8Array) {
   const { cols, rows } = survey.map, n = cols * rows
   if (bytes.length !== 5 * n || distant.length !== 8 * n) throw Error('Invalid world chart')
   const height = new Float32Array(room(4 * n))
@@ -304,13 +353,44 @@ function readChart(bytes: Uint8Array, distant: Uint8Array) {
   return { cols, rows, height, far, lake: plane(2), canopy: plane(3), ice: plane(4) }
 }
 
+/** Compact home-horizon slice (~147 KB) used on frame 0 until full chart.bin + far.bin finish streaming. */
+export type Horizon = ReturnType<typeof readHorizon>
+export function readHorizon(bytes: Uint8Array) {
+  if (bytes.length < 24 || bytes[0] !== 0x47 || bytes[1] !== 0x47 || bytes[2] !== 0x48 || bytes[3] !== 0x5a) {
+    throw Error('Invalid boot horizon')
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const cols = dv.getUint32(4, true)
+  const rows = dv.getUint32(8, true)
+  const cell = dv.getFloat32(12, true)
+  const west = dv.getFloat32(16, true)
+  const north = dv.getFloat32(20, true)
+  const n = cols * rows
+  if (bytes.length !== 24 + 5 * n) throw Error('Invalid boot horizon size')
+  const far = new Uint16Array(room(2 * n))
+  unwring(bytes, 24, cols, (x, z, h) => { far[z * cols + x] = h }, rows)
+  const slice = (offset: number) => {
+    const out = bytesFor(n)
+    out.set(bytes.subarray(offset, offset + n))
+    return out
+  }
+  return { cols, rows, cell, west, north, far, lake: slice(24 + 2 * n), canopy: slice(24 + 3 * n), ice: slice(24 + 4 * n) }
+}
+
 /** The land about the player, and the land about home, which is often the same. */
 export let region: Region | undefined
 export let homeRegion: Region | undefined
 export let chart: Chart | undefined
-let homeWays: Uint8Array
+export let horizon: Horizon | undefined
+export let homeWays: Uint8Array | undefined
 /** Towns, with every lot, walk and wall in place. */
 export let towns: readonly Town[] = []
+
+/** Listeners notified as streaming boot stages upgrade the world (chart, rings, full cover/towns). */
+export const worldUpgraded = new Set<() => void>()
+export const townsLoaded = new Set<(list: readonly Town[]) => void>()
+export type StreamPainted = { x: number; z: number; cover: Uint8Array; relief: Uint8Array; heights: Uint16Array; load: { left: number; top: number; bytes: Uint8Array } }
+export const bootPainted = new Set<(maps: StreamPainted) => void>()
 
 /** The detailed land that holds a place, if any does. */
 export function landAt(x: number, z: number) {
@@ -328,7 +408,7 @@ export function hasFreshwater(x: number, z: number, size: number, minDm = 0) {
   return !!landAt(x + size / 2, z + size / 2)?.hasFreshwater(x, z, size, minDm)
 }
 
-const readTowns = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as Town[]
+export const readTowns = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as Town[]
 
 export async function loadRegion(read: Read, surface = false, chartOnly = false, row = 0, col = 0) {
   const need = chartOnly ? 'chart' : surface ? 'surface' : 'all'
@@ -336,7 +416,10 @@ export async function loadRegion(read: Read, surface = false, chartOnly = false,
     read('chart'), read('far'), chartOnly ? undefined : read('ways'), chartOnly ? undefined : read('towns'),
     new Region(row, col, need).fill(read)])
   if (roads) data.lay(homeWays = roads)
-  if (places) towns = readTowns(places)
+  if (places) {
+    towns = readTowns(places)
+    for (const fn of townsLoaded) fn(towns)
+  }
   chart = readChart(map, far)
   region = data
   // Only the page has places to look after. Workers build near the player.
@@ -346,8 +429,10 @@ export async function loadRegion(read: Read, surface = false, chartOnly = false,
 /** Hold other squares. Nothing changes until all of them are here. */
 export async function moveRegion(read: Read, row: number, col: number, rest = false) {
   const old = region!, need = old.surface ? 'surface' : 'all'
-  if (old.row === row && old.col === col) return
-  region = homeRegion?.row === row && homeRegion.col === col ? homeRegion : (await new Region(row, col, need).fill(read, old, rest)).lay(homeWays)
+  if (old.row === row && old.col === col && old.complete) return
+  region = homeRegion?.row === row && homeRegion.col === col && homeRegion.complete
+    ? homeRegion
+    : (await new Region(row, col, need).fill(read, old, rest)).lay(homeWays!)
 }
 
 /**
@@ -371,12 +456,14 @@ export function wayGap(x: number, z: number) {
 }
 
 // A worker is told by its name what land to hold: 'world-sim' and the row and
-// column of the first square, or 'world-sim-chart' for the paper map.
+// column of the first square, 'world-sim-chart' for the paper map, or 'world-sim-boot'
+// for the dedicated streaming boot loader.
 const onPage = typeof document !== 'undefined'
 const [title, row, col] = !onPage && typeof self !== 'undefined' ? (self.name ?? '').split(' ') : []
+const bootWorker = title === 'world-sim-boot'
 const chartWorker = title === 'world-sim-chart'
 const shared = title === 'world-sim-shared'
-const requested = typeof location !== 'undefined' && (onPage || chartWorker || title?.startsWith('world-sim'))
+const requested = typeof location !== 'undefined' && !bootWorker && (onPage || chartWorker || title?.startsWith('world-sim'))
 
 export async function readPlane(name: string) {
   const response = await fetch(`${import.meta.env.BASE_URL}worldsim/${name}.bin`)
@@ -385,34 +472,157 @@ export async function readPlane(name: string) {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+// Two-stage streaming boot on the page: Stage 0 loads only the home square 2_2.bin + ways.bin +
+// horizon-home.bin (~930 KB) inside a Web Worker; Stage 1 streams the remaining 24 tiles, full chart/far,
+// towns, and cover/relief maps in the background after Frame 0.
+let streamWorker: Worker | undefined
+let streamStarted = false
+let resolveComplete: (() => void) | undefined
+let rejectComplete: ((e: unknown) => void) | undefined
+export let worldComplete: Promise<void> | undefined
+
+function bootPage(): Promise<void> {
+  if (typeof Worker === 'undefined') {
+    const p = loadRegion(readPlane, true)
+    worldComplete = p
+    return p
+  }
+  worldComplete = new Promise<void>((res, rej) => {
+    resolveComplete = res
+    rejectComplete = rej
+  })
+  return new Promise<void>((resolveBoot, rejectBoot) => {
+    const planes = sharing ? planesFor('surface') : undefined
+    const worker = new Worker(new URL('./worldsim.worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'world-sim-boot',
+    })
+    streamWorker = worker
+    let booted = false
+    worker.onmessage = ({ data }: MessageEvent) => {
+      if (data.type === 'boot') {
+        const usePlanes: Planes = planes ?? planesFor('surface')
+        const r = new Region(0, 0, 'surface', usePlanes)
+        if (!planes && data.tile22) {
+          r.putSquare(2, 2, data.tile22)
+          if (data.homeWays) r.lay(data.homeWays)
+        }
+        region = homeRegion = r
+        homeWays = data.homeWays
+        horizon = data.horizon
+        booted = true
+        resolveBoot()
+        if (streamStarted) worker.postMessage({ type: 'stream' })
+        return
+      }
+      if (data.type === 'chart') {
+        chart = data.chart
+        for (const fn of worldUpgraded) fn()
+        return
+      }
+      if (data.type === 'ring') {
+        if (!sharing && data.planes && homeRegion) {
+          const next = new Region(0, 0, 'surface', data.planes)
+          if (region === homeRegion) region = next
+          homeRegion = next
+        }
+        for (const fn of worldUpgraded) fn()
+        return
+      }
+      if (data.type === 'complete') {
+        if (!sharing && data.planes && homeRegion) {
+          const next = new Region(0, 0, 'surface', data.planes)
+          if (region === homeRegion) region = next
+          homeRegion = next
+        }
+        if (data.towns) {
+          towns = data.towns
+          for (const fn of townsLoaded) fn(towns)
+        }
+        for (const fn of worldUpgraded) fn()
+        if (data.painted) for (const fn of bootPainted) fn(data.painted)
+        worker.terminate()
+        streamWorker = undefined
+        resolveComplete?.()
+        return
+      }
+      if (data.type === 'error') {
+        const err = new Error(data.message || 'World boot failed')
+        worker.terminate()
+        streamWorker = undefined
+        if (!booted) rejectBoot(err)
+        else rejectComplete?.(err)
+      }
+    }
+    worker.onerror = (event) => {
+      worker.terminate()
+      streamWorker = undefined
+      const err = new Error(event.message || 'World boot worker error')
+      if (!booted) rejectBoot(err)
+      else rejectComplete?.(err)
+    }
+    worker.postMessage({ type: 'boot', planes, sharing })
+  })
+}
+
+/** Begin streaming the outer home tiles, full-Alaska chart/far, towns, and cover/relief maps after Frame 0. */
+export function startWorldStreaming() {
+  if (streamStarted) return
+  streamStarted = true
+  if (streamWorker && region) streamWorker.postMessage({ type: 'stream' })
+}
+
+/** True once the full 5x5 home survey, chart, and surface fields are loaded. */
+export function worldFullyLoaded() {
+  return Boolean(region?.surface && region.complete && chart)
+}
+
+let resolveSharedLand: (() => void) | undefined
+function receiveLand() {
+  // Shared workers receive the page's SharedArrayBuffer planes immediately via LandMove;
+  // never re-fetch towns.bin across 6 workers on startup!
+  return new Promise<void>((res) => { resolveSharedLand = res })
+}
+
 /** Settles when the land asked for last is here. In a worker, await it before every job. */
-export let worldReady = shared ? receiveLand() : requested ? loadRegion(readPlane, onPage || title === 'world-sim-colour', chartWorker, +(row ?? 0), +(col ?? 0)) : undefined
+export let worldReady: Promise<void> | undefined = shared
+  ? receiveLand()
+  : requested
+    ? onPage
+      ? bootPage()
+      : loadRegion(readPlane, title === 'world-sim-colour', chartWorker, +(row ?? 0), +(col ?? 0))
+    : undefined
+
 /** Name for a worker that starts out with the same land as this page. */
 export const workerName = (title = sharing ? 'world-sim-shared' : 'world-sim') => worldReady ? `${title} ${region?.row ?? 0} ${region?.col ?? 0}` : ''
 
 /** Land as one thread hands it to another without copying it. */
-export type Held = { row: number; col: number; planes: Planes; chart: Chart }
-export const held = (land = region!): Held => ({ row: land.row, col: land.col, planes: land.planes, chart: chart! })
+export type Held = { row: number; col: number; planes: Planes; chart?: Chart; horizon?: Horizon; towns?: readonly Town[] }
+export const held = (land = region!): Held => ({
+  row: land.row, col: land.col, planes: land.planes, chart, horizon, towns: towns.length ? towns : undefined,
+})
 /** Look at land that another thread has laid out. */
-export function hold({ row, col, planes, chart: map }: Held) {
+export function hold({ row, col, planes, chart: map, horizon: hz, towns: list }: Held) {
   region = new Region(row, col, 'all', planes)
-  chart = map
+  if (map) chart = map
+  if (hz) horizon = hz
+  if (list) towns = list
+  resolveSharedLand?.()
+  resolveSharedLand = undefined
 }
 
 /** Orders to hold other land: the land itself where it is shared, else where to find it. */
-export type LandMove = { land: Held | [row: number, col: number] }
+export type LandMove = { land: Held | [row: number, col: number]; trailsBytes?: Uint8Array } | { land?: undefined; trailsBytes: Uint8Array }
+export const onWorkerMessage = new Set<(data: LandMove) => void>()
 if (requested && !onPage) self.addEventListener('message', ({ data }: MessageEvent<LandMove | undefined>) => {
-  const land = data?.land
+  if (!data) return
+  for (const fn of onWorkerMessage) fn(data)
+  const land = data.land
   if (!land) return
   if (!Array.isArray(land)) return hold(land)
   // A square that will not load leaves the worker on the land it has.
   worldReady = worldReady!.then(() => moveRegion(readPlane, ...land)).catch(console.error)
 })
-
-/** A worker that shares the page's land only has the towns to read. Orders arrive in turn, so its first is for land. */
-async function receiveLand() {
-  towns = readTowns(await readPlane('towns'))
-}
 
 let spare: Planes | undefined
 /** Arrays for land that is still to come, taken from land nobody looks at any more. */
@@ -439,32 +649,51 @@ export function returnHome() {
 
 /** Cubic through the nodes of the whole map, metres above the sea. */
 export function farHeight(x: number, z: number) {
-  if (!chart) return 0
-  const { far } = chart, cols = 2 * chart.cols, rows = 2 * chart.rows, { west, north } = survey.map, cell = survey.map.cell / 2
-  const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
+  if (chart) {
+    const { far } = chart, cols = 2 * chart.cols, rows = 2 * chart.rows, { west, north } = survey.map, cell = survey.map.cell / 2
+    const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
+    const a = Math.floor(u), b = Math.floor(v)
+    const acrossRow = (row: number) => {
+      const at = clip(row, 0, rows - 1) * cols
+      return cubic(far[at + Math.max(0, a - 1)], far[at + a], far[at + Math.min(cols - 1, a + 1)],
+        far[at + Math.min(cols - 1, a + 2)], u - a)
+    }
+    return cubic(acrossRow(b - 1), acrossRow(b), acrossRow(b + 1), acrossRow(b + 2), v - b) * 0.1 - 1000
+  }
+  if (!horizon) return 0
+  const { far, cols, rows, west, north, cell } = horizon
+  const u = clip((x - west) / cell - 0.5, 0, cols - 1.001), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
   const a = Math.floor(u), b = Math.floor(v)
-  const across = (row: number) => {
+  const acrossRow = (row: number) => {
     const at = clip(row, 0, rows - 1) * cols
     return cubic(far[at + Math.max(0, a - 1)], far[at + a], far[at + Math.min(cols - 1, a + 1)],
       far[at + Math.min(cols - 1, a + 2)], u - a)
   }
-  return cubic(across(b - 1), across(b), across(b + 1), across(b + 2), v - b) * 0.1 - 1000
+  return cubic(acrossRow(b - 1), acrossRow(b), acrossRow(b + 1), acrossRow(b + 2), v - b) * 0.1 - 1000
 }
 
 function charted(plane: 'lake' | 'canopy' | 'ice', x: number, z: number) {
-  if (!chart) return 0
-  const { cols, rows } = chart, { cell, west, north } = survey.map
-  const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
+  if (chart) {
+    const { cols, rows } = chart, { cell, west, north } = survey.map
+    const u = fold((x - west) / cell - 0.5, cols), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
+    const a = Math.floor(u), b = Math.floor(v), i = b * cols + a, tx = u - a, tz = v - b
+    const p = chart[plane]
+    return (1 - tz) * ((1 - tx) * p[i] + tx * p[i + 1]) + tz * ((1 - tx) * p[i + cols] + tx * p[i + cols + 1])
+  }
+  if (!horizon) return 0
+  const { cols, rows, cell, west, north } = horizon
+  const u = clip((x - west) / cell - 0.5, 0, cols - 1.001), v = clip((z - north) / cell - 0.5, 0, rows - 1.001)
   const a = Math.floor(u), b = Math.floor(v), i = b * cols + a, tx = u - a, tz = v - b
-  const p = chart[plane]
+  const p = horizon[plane]
   return (1 - tz) * ((1 - tx) * p[i] + tx * p[i + 1]) + tz * ((1 - tx) * p[i + cols] + tx * p[i + cols + 1])
 }
 /** Metres of lake on the 200 m map, whose heights are those of the water. */
 export const chartDepth = (x: number, z: number) => charted('lake', x, z) * 0.1
 /** Whether that map has a lake in a square. */
 export function chartHasLake(x: number, z: number, size: number) {
-  if (!chart) return false
-  const { cols, rows, lake } = chart, { cell, west, north } = survey.map
+  const src = chart ? { ...survey.map, lake: chart.lake } : horizon
+  if (!src) return false
+  const { cols, rows, lake, cell, west, north } = src
   const at = (n: number, count: number) => Math.max(0, Math.min(count - 1, Math.floor(n / cell)))
   for (let r = at(z - north, rows); r <= at(z + size - north, rows); r++)
     for (let c = at(x - west, cols); c <= at(x + size - west, cols); c++) if (lake[r * cols + c]) return true

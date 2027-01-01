@@ -272,7 +272,7 @@ export function skyDome(
   const debug = new URLSearchParams(globalThis.location?.search).get('debug') === 'fog'
   const tint = new T.Color(0xa5bbcd)
   scene.background = tint
-  const volume = cloudVolume(), optics = opticsTable(), cells = cloudCellTexture(), map = new WeatherMap()
+  const volume = cloudVolume(typeof Worker !== 'undefined'), optics = opticsTable(), cells = cloudCellTexture(), map = new WeatherMap()
   const { base, depth, cover } = atmosphere.conditions
   const lighting = daylight(scene, clock, sun, hemi)
   const uniforms = {
@@ -466,5 +466,5 @@ export function skyDome(
     await rainMap.precompile(renderer)
     await volumetric.precompile(renderer)
   }
-  return { sky, update, volumetric, precompile, incident: uniforms.wxLight.value }
+  return { sky, update, volumetric, precompile, volume, incident: uniforms.wxLight.value }
 }

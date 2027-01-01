@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { collisions, obstacleCollider } from '../collision'
+import { collisions } from '../collision'
+import { obstacleCollider } from '../sim/rapierCollider'
 import { sides, covers, overlap, solid, corners } from './solid'
 import { Yard } from './yard'
 

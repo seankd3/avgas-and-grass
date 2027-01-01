@@ -268,15 +268,41 @@ const surface = /* glsl */ `
     }
   }`
 
+let cachedWearNoise: Uint8Array | undefined
+const pendingWearTextures = new Set<T.DataTexture>()
+
+/** Upgrade all browser wear-noise textures once the worker finishes computing (or loading from cache) rankedNoise(). */
+export function upgradeWearNoise(bytes: Uint8Array) {
+  cachedWearNoise = bytes
+  for (const tex of pendingWearTextures) {
+    const dest = tex.image.data as Uint8Array
+    if (dest.length === bytes.length) {
+      dest.set(bytes)
+      tex.needsUpdate = true
+    }
+  }
+  pendingWearTextures.clear()
+}
+
 /** Let a standard material show the wear its geometries carry. A geometry without any looks as new. */
 export function weathered(m: T.MeshStandardMaterial) {
-  const noise = new T.DataTexture(rankedNoise(), TEXELS, TEXELS)
+  const asyncBuild = typeof Worker !== 'undefined' && !cachedWearNoise
+  const data = cachedWearNoise
+    ? cachedWearNoise.slice()
+    : asyncBuild
+      ? new Uint8Array(4 * TEXELS * TEXELS).fill(128)
+      : (cachedWearNoise = rankedNoise()).slice()
+  const noise = new T.DataTexture(data, TEXELS, TEXELS)
   noise.wrapS = noise.wrapT = T.RepeatWrapping
   noise.magFilter = T.LinearFilter
   noise.minFilter = T.LinearMipmapLinearFilter
   noise.generateMipmaps = true
   noise.needsUpdate = true
-  m.addEventListener('dispose', () => noise.dispose())
+  if (asyncBuild) pendingWearTextures.add(noise)
+  m.addEventListener('dispose', () => {
+    pendingWearTextures.delete(noise)
+    noise.dispose()
+  })
   const prepare = m.onBeforeCompile, key = m.customProgramCacheKey() + '-worn'
   m.customProgramCacheKey = () => key
   m.onBeforeCompile = (shader, renderer) => {

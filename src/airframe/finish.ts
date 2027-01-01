@@ -82,8 +82,15 @@ function cells(size: number, seed: number, radius: number, passes: number) {
 function surface(size: number, height: (x: number, y: number) => number, gloss: (x: number, y: number) => number, strength: number) {
   const c = canvas(size),
     data = c.createImageData(size, size)
+  const buf = data.data
   for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) data.data.set([height(x, y), gloss(x, y), 0, 255], 4 * (size * y + x))
+    for (let x = 0; x < size; x++) {
+      const k = 4 * (size * y + x)
+      buf[k] = height(x, y)
+      buf[k + 1] = gloss(x, y)
+      buf[k + 2] = 0
+      buf[k + 3] = 255
+    }
   c.putImageData(data, 0, 0)
   const roughness = new T.CanvasTexture(c.canvas)
   roughness.wrapS = roughness.wrapT = T.RepeatWrapping
@@ -99,6 +106,17 @@ export function baseRelief(paint: T.MeshStandardMaterial, width: number, height 
   return c
 }
 
+const peelWaves: [number, number, number][] = [
+  [2, 1, 0.3],
+  [-1, 3, 1.9],
+  [5, 2, 4.1],
+]
+const dopeWaves: [number, number, number][] = [
+  [1, 2, 0.8],
+  [3, -1, 2.6],
+  [2, 4, 5.2],
+]
+
 // Enamel on formed metal: a fine orange peel under a hard clearcoat. Gloss
 // varies only a little, so the sky stays a narrow strip that the peel and the
 // panel's curvature break up.
@@ -109,14 +127,7 @@ function orangePeel() {
   return surface(
     size,
     (x, y) => 128 + peel[y * size + x] * 70,
-    (x, y) =>
-      158 +
-      14 *
-        waves(x * turn, y * turn, [
-          [2, 1, 0.3],
-          [-1, 3, 1.9],
-          [5, 2, 4.1],
-        ]),
+    (x, y) => 158 + 14 * waves(x * turn, y * turn, peelWaves),
     0.45,
   )
 }
@@ -131,14 +142,7 @@ function dope() {
   return surface(
     size,
     (x, y) => 128 + tooth[y * size + x] * 34,
-    (x, y) =>
-      219 +
-      12 *
-        waves(x * turn, y * turn, [
-          [1, 2, 0.8],
-          [3, -1, 2.6],
-          [2, 4, 5.2],
-        ]),
+    (x, y) => 219 + 12 * waves(x * turn, y * turn, dopeWaves),
     0.6,
   )
 }

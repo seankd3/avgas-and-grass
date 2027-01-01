@@ -4,7 +4,7 @@ import { clamp, random, smooth } from '../../land'
 // Seamless stratified fractured rock. RG store the surface gradient, B stores
 // crevice/bedding cavity AO, and A stores mineral/strata lithology. Used both
 // at macro mountain scale (bedding ribs and couloirs) and close cliff scale.
-export function jointMap() {
+export function jointMapBytes() {
   const size = 512, cells = 12, pitch = size / cells
   const rng = random(8137)
   const vorHeight = new Float32Array(size * size)
@@ -98,7 +98,11 @@ export function jointMap() {
       data[k * 4] = 255 * clamp(0.5 + gx * 0.48)
       data[k * 4 + 1] = 255 * clamp(0.5 + gy * 0.48)
     }
-  const map = new T.DataTexture(data, size, size)
+  return data
+}
+
+export function jointMap() {
+  const map = new T.DataTexture(jointMapBytes(), 512, 512)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter

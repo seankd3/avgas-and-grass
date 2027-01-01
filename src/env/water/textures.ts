@@ -13,9 +13,8 @@ function tile(bytes: Uint8Array, size: number) {
 
 // Periodic wave trains with a spread of headings. Packing slopes rather than
 // normals lets unresolved capillary waves average out in the mip chain.
-export function waveSlopes() {
-  const n = 512,
-    mask = n - 1,
+export function waveSlopesBytes(n = 512) {
+  const mask = n - 1,
     rng = random(709)
   const height = new Float32Array(n * n)
   const sine = Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * i) / n))
@@ -40,7 +39,10 @@ export function waveSlopes() {
       bytes[i + 2] = clamp(0.5 + at(x, y) * 0.34) * 255
       bytes[i + 3] = rng() * 255
     }
-  return tile(bytes, n)
+  return bytes
+}
+export function waveSlopes(n = 512) {
+  return tile(waveSlopesBytes(n), n)
 }
 
 // Overlapping river stones. Pack albedo, warmth and relief, with fine sand
@@ -81,10 +83,25 @@ export function gravel() {
   return tile(bytes, n)
 }
 
-// Keep the existing packed gravel and wave noise usable while the images
-// decode, on network failure, and in simulations without a DOM.
+let waterTexturesStarted = false
+const waterTextureStarters = new Set<() => void>()
+
+/** Begin fetching water froth & pebble textures after Frame 0 so they never contend with boot fetches. */
+export function startWaterTextures() {
+  if (waterTexturesStarted) return
+  waterTexturesStarted = true
+  for (const fn of waterTextureStarters) fn()
+  waterTextureStarters.clear()
+}
+
+// Keep a lightweight placeholder usable while the images and full 512x512 wave map
+// build asynchronously, on network failure, and in simulations without a DOM.
 export function waterTextures() {
-  const fallback = gravel(), waves = waveSlopes()
+  const hasDom = typeof document !== 'undefined'
+  const fallback = hasDom
+    ? tile(new Uint8Array([96, 160, 128, 128]), 1)
+    : gravel()
+  const waves = hasDom && typeof Worker !== 'undefined' ? waveSlopes(64) : waveSlopes(512)
   const uniforms = {
     waves: { value: waves },
     stones: { value: fallback as T.Texture },
@@ -94,7 +111,10 @@ export function waterTextures() {
   }
   const owned = new Set<T.Texture>([fallback, waves])
   let disposed = false
-  if (typeof document !== 'undefined') {
+  let began = false
+  const beginLoads = () => {
+    if (began || disposed || !hasDom) return
+    began = true
     const loader = new T.TextureLoader()
     function load(file: string, ready: (texture: T.Texture) => void) {
       const texture = loader.load(`${import.meta.env.BASE_URL}textures/water/${file}.webp`, map => {
@@ -127,10 +147,25 @@ export function waterTextures() {
     })
     load('froth', map => { uniforms.frothMap.value = map })
   }
+  if (hasDom) {
+    if (waterTexturesStarted || typeof Worker === 'undefined') beginLoads()
+    else waterTextureStarters.add(beginLoads)
+  }
   return {
     uniforms,
+    upgradeWaves(bytes: Uint8Array, size: number) {
+      if (disposed) return
+      const full = tile(bytes, size)
+      const prev = uniforms.waves.value
+      uniforms.waves.value = full
+      if (uniforms.frothMap.value === prev) uniforms.frothMap.value = full
+      owned.add(full)
+      owned.delete(prev)
+      prev.dispose()
+    },
     dispose() {
       disposed = true
+      waterTextureStarters.delete(beginLoads)
       for (const texture of owned) texture.dispose()
       owned.clear()
     },

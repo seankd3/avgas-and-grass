@@ -124,7 +124,7 @@ if (existsSync('public/voices')) errors.push('Remove the obsolete voice pack bef
 const runtimeGraph = new Map()
 const headlessModules = new Set(['flight.ts', 'sim', 'career', 'engineering'])
 const browserStores = new Set(['localStorage', 'sessionStorage', 'indexedDB', 'caches'])
-const storageAllowed = new Set(['src/main.ts', 'src/live.ts', 'src/career/save.ts', 'src/workshop/main.ts', 'src/ui/store.ts', 'src/voice/store.ts'])
+const storageAllowed = new Set(['src/main.ts', 'src/live.ts', 'src/career/save.ts', 'src/workshop/main.ts', 'src/ui/store.ts', 'src/voice/store.ts', 'src/bootCache.ts'])
 
 function checkImport(file, specifier, eager) {
   if (specifier.startsWith('node:')) return

@@ -58,9 +58,38 @@ export function terrain(
   const material = new T.MeshLambertMaterial({ depthFunc: T.LessDepth })
   const bed = groundRelief()
   // The crowns of the canopy, the cracks of the ice, then which rock lies where.
-  const patterns = stack([crownAtlas(), jointMap(), bedrockMap()])
+  const deferPatterns = typeof Worker !== 'undefined' && Boolean(pour)
+  const patterns = deferPatterns
+    ? (() => {
+        const rock = bedrockMap()
+        const side = rock.image.width
+        const layerSize = side * side * 4
+        const data = new Uint8Array(layerSize * 3)
+        data.fill(128, 0, layerSize * 2)
+        data.set(rock.image.data as Uint8Array, layerSize * 2)
+        rock.dispose()
+        const arr = new T.DataArrayTexture(data, side, side, 3)
+        arr.wrapS = arr.wrapT = T.RepeatWrapping
+        arr.generateMipmaps = true
+        arr.minFilter = T.LinearMipmapLinearFilter
+        arr.magFilter = T.LinearFilter
+        arr.anisotropy = 8
+        arr.needsUpdate = true
+        return arr
+      })()
+    : stack([crownAtlas(), jointMap(), bedrockMap()])
+  let patternsUploaded = false
+  patterns.onUpdate = () => { patternsUploaded = true }
+  function upgradePattern(layer: 0 | 1, bytes: Uint8Array) {
+    const dest = patterns.image.data as Uint8Array
+    const layerSize = patterns.image.width * patterns.image.height * 4
+    if (bytes.length !== layerSize) return
+    dest.set(bytes, layer * layerSize)
+    if (patternsUploaded) patterns.addLayerUpdate(layer)
+    patterns.needsUpdate = true
+  }
   const ridges = ridgeMap()
-  const pbr = createPbrTerrain(fullDetail)
+  const pbr = createPbrTerrain(fullDetail, pour, Boolean(pour))
   const fields = providers['./fields.ts']?.createTerrainFields(pour)
   if (fields) material.defines = { TERRAIN_FIELDS: 1 }
   function release() {
@@ -146,6 +175,7 @@ export function terrain(
         // Metres from the middle of the nearest road or trail, signed by side,
         // and half the width of its bed. src/worldsim.ts reads it alike.
         vec2 wayAt(vec2 p){
+          if(textureSize(cover,0).x<=1) return vec2(999.,0.);
           vec2 c = clamp((p-landMiddle+22000.)/20.,vec2(0.),vec2(2199.999));
           ivec2 i = ivec2(c);
           vec2 f = c-vec2(i);
@@ -224,7 +254,7 @@ export function terrain(
         #ifdef TERRAIN_FIELDS
           vec2 off = p-landMiddle;
           vec2 reliefUV = (off+22005.)/44010.;
-          float reliefRegion = 1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)));
+          float reliefRegion = (1.-smoothstep(21920.,22000.,max(abs(off.x),abs(off.y)))) * step(1.5, float(textureSize(cover,0).x));
           if(!submerged && reliefRegion>0. && dist>180.){
             vec4 wRel = textureGrad(worldRelief,reliefUV,pDx/44010.,pDy/44010.);
             vec2 wNxz = wRel.rg*2.-1.;
@@ -1077,6 +1107,7 @@ export function terrain(
   }, {
     /** What the ground is drawn with, for whatever is heaped on it. */
     material,
+    upgradePattern,
     firm: fronts.firm,
     pendingTiles: () => tiles.pendingTiles() + (rocks.pending() || strewn.pending() ? 1 : 0) + (fronts.pending() ? 1 : 0),
     pendingGroves: () => tiles.pendingGroves(),

@@ -1,10 +1,10 @@
 import { siteClearing } from '../wilderness/sites'
 import * as T from 'three'
 import { scatter } from './scatter'
-import { bank, noise, random, surveyAltitude } from '../land'
+import { noise, random, surveyAltitude } from '../land'
 import type { Obstacle } from '../world'
 import { species } from './boughs'
-import { ecology, hardwoods, lastTree, steepest } from './ecology'
+import { hardwoods, treeSite } from './ecology'
 import { trailGap } from '../wildlife/trails'
 
 // The authored flyway keeps its dense old-growth stands. Outside it, a
@@ -23,14 +23,8 @@ export function sampleStem(
   rng: () => number,
 ): Stem | undefined {
   const y = surface(x, z)
-  if (y < 2.4 || y > lastTree) return
-  const shore = bank(x, z)
-  if (shore < 8) return
-  const dx = (y - surface(x + 6, z)) / 6
-  const south = (y - surface(x, z + 6)) / 6
-  const slope = Math.max(Math.abs(dx), Math.abs(south))
-  if (slope > steepest) return
-  const site = ecology(x, z, y, shore, slope, south)
+  const site = treeSite(x, z, y, surface)
+  if (!site) return
   // Low brush on the inner bank belongs to the flexible understory.
   if (rng() >= site.canopy * (1 - site.willow - site.alder * 0.5)) return
   const young = noise(x / 22, z / 31 - 45)

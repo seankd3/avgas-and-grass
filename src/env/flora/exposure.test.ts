@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { glsl, matrix } from '../../../tests/glsl'
 import { Atmosphere } from '../../weather/atmosphere'
 import { airFloor } from '../../weather/ridge'
+import { localFlow } from '../../weather/woodwind'
 import { PlantWind, plantMotion } from './wind'
 
 // Run the actual shader against the uploaded half floats. Sample the
@@ -12,12 +13,12 @@ function textureLod(texture: Data3DTexture, uv: number[]) {
   const p = [width, height, depth].map((size, i) => uv[i] * size - .5)
   const [x, z, slice] = p.map(Math.floor)
   const [u, v, t] = p.map((n, i) => n - Math.floor(n))
-  const result = [0, 0, 0]
+  const result = [0, 0, 0, 0]
   for (const k of [0, 1]) for (const j of [0, 1]) for (const i of [0, 1]) {
     const weight = (i ? u : 1 - u) * (j ? v : 1 - v) * (k ? t : 1 - t)
     if (!weight) continue
     const index = ((slice + k) * height + z + j) * width + x + i
-    for (let c = 0; c < 3; c++) result[c] += weight * DataUtils.fromHalfFloat(data![index * 4 + c])
+    for (let c = 0; c < 4; c++) result[c] += weight * DataUtils.fromHalfFloat(data![index * 4 + c])
   }
   return result
 }
@@ -49,6 +50,11 @@ it('shelters the grove and sends the same local wind to crowns, branches and the
   expect(wind[0]).toBeLessThan(.6 * 7)
   expect(wind[1]).toBeCloseTo(mast.z, 2)
   const pose = matrix(u.plantAir.value)
+  const [,, lee, through] = shader.windAtRoot(pose, [x, z])
+  const flow = localFlow(x, y + 4, z, y, air.conditions.wx, air.conditions.wz)
+  expect(through).toBeCloseTo(flow.through, 3)
+  expect(through).toBeLessThan(.8)
+  expect(lee).toBeCloseTo(flow.lee, 3)
   const root = [x, y, z], id = 8
   const card = shader.trunkSway(pose, wind, id, root, 14, .85)
   const mesh = shader.treeMotion(pose, [id, 1, 0, 0], root, 14, 4, [0, .85, 0], 1)

@@ -27,7 +27,7 @@ export const windShear = (y: number, h: number, rise = 0) => {
   return open * (1 - 0.48 * shadow)
 }
 
-export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0 })
+export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0, through: 1 })
 
 /** Mean airflow over a section parallel to the incoming wind. Wind is
  * in world axes, m/s. The gust field adds its own motion afterwards. */
@@ -36,6 +36,7 @@ export function ridgeFlow(
   out = flowSample(), height = ridgeHeight,
 ) {
   const speed = Math.hypot(wx, wz)
+  out.through = 1
   if (!speed) {
     out.x = out.y = out.z = out.lee = 0
     return out

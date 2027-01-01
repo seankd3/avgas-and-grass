@@ -1,5 +1,6 @@
 import { Data3DTexture, DataUtils, HalfFloatType, LinearFilter, Vector4 } from 'three'
-import { flowSample, ridgeFlow, ridgeHeight } from '../../weather/ridge'
+import { flowSample, ridgeHeight } from '../../weather/ridge'
+import { localFlow } from '../../weather/woodwind'
 import { landAt, region } from '../../worldsim'
 
 // A fixed world lattice. Only the window on it follows the view. Keep
@@ -71,13 +72,13 @@ export class Exposure {
       }
       const a = x + i * pitch, b = z + j * pitch
       const ground = ridgeHeight(a, b)
-      const flow = ridgeFlow(a, ground + 4, b, ground, dx, dz, this.flow)
+      const flow = localFlow(a, ground + 4, b, ground, dx, dz, this.flow)
       // Store along and across the unit wind. The shader rotates and
       // scales them by the actual wind, including during a lull.
       this.data[k++] = DataUtils.toHalfFloat(dx * flow.x + dz * flow.z)
       this.data[k++] = DataUtils.toHalfFloat(dx * flow.z - dz * flow.x)
       this.data[k++] = DataUtils.toHalfFloat(flow.lee)
-      k++
+      this.data[k++] = DataUtils.toHalfFloat(flow.through)
     }
   }
 }
@@ -93,8 +94,8 @@ export const localAir = /* glsl */ `
     float share=air[3].w>0. ? localShare(d) : 0.;
     return (.5+.5*share)*length(air[0].xy)+(1.5+.5*share)*air[0].z;
   }
-  vec3 windAtRoot(mat4 air, vec2 root) {
-    vec3 openAir=vec3(.5*air[0].xy,0.);
+  vec4 windAtRoot(mat4 air, vec2 root) {
+    vec4 openAir=vec4(.5*air[0].xy,0.,1.);
     float layer=air[3].w-1.;
     if(layer<0.) return openAir;
     vec4 view=plantWindow[int(layer)];
@@ -103,9 +104,9 @@ export const localAir = /* glsl */ `
     float share=localShare(distance(root,view.zw));
     if(share<=0.) return openAir;
     vec2 uv=(root-view.xy)/${size*pitch}.+.5;
-    vec3 response=textureLod(plantExposure,vec3(uv,plantDepth[int(layer)]),0.).xyz;
+    vec4 response=textureLod(plantExposure,vec3(uv,plantDepth[int(layer)]),0.);
     vec2 wind=air[0].xy;
     vec2 mean=wind*response.x+vec2(-wind.y,wind.x)*response.y;
-    return mix(openAir,vec3(mean,response.z),share*smoothstep(0.,1.,length(wind)));
+    return mix(openAir,vec4(mean,response.zw),share*smoothstep(0.,1.,length(wind)));
   }
 `

@@ -3,7 +3,8 @@ import { bank, blend, clamp, noise, smooth } from '../land'
 import type { Stations, SurfaceIce } from '../sim/icing'
 import { cloudExtinction, immersion } from './cloudField'
 import { fallLag, fallingShare, rainSpeed, snowSpeed } from './fall'
-import { airFloor, flowSample, ridgeFlow, windShear } from './ridge'
+import { airFloor, flowSample, windShear } from './ridge'
+import { localFlow } from './woodwind'
 import { Thermals } from './thermals'
 import { basinDensity, mistExtinction, valleyMist } from './valley'
 import { Lightning } from './lightning'
@@ -354,16 +355,16 @@ export class Atmosphere {
       dz = c.wz / Math.max(1, v)
     const lift = this.solarDirection ? this.thermals.sample(this, this.solarDirection, x, y, z, h, v, t) : 0
     if (!v && !c.gust && !c.convection && !cloud) return out.set(0, lift * smooth(0, 17, h), 0)
-    const flow = ridgeFlow(x, y, z, ground, c.wx, c.wz, this.ridge)
+    const flow = localFlow(x, y, z, ground, c.wx, c.wz, this.ridge)
     // The integrated drift prevents phase jumps as a front changes direction.
     const u = x - this.advectionX - c.wx * (t - this.time)
     const w = z - this.advectionZ - c.wz * (t - this.time)
-    const gust = noise(u / 114, w / 114 + y / 180) * 2 - 1
+    const gust = (noise(u / 114, w / 114 + y / 180) * 2 - 1) * flow.through
     const eddy = (offset: number) =>
       noise(u / 21 + y / 29 + offset, w / 21 + t * 0.7) +
       0.43 * noise(w / 7 - t * 1.3, u / 7 - y / 12 + offset) -
       0.715
-    const rough = c.gust * (0.23 + 0.8 * Math.exp(-h / 65) + flow.lee) + cloud * (0.5 + 3 * c.convection)
+    const rough = c.gust * ((0.23 + 0.8 * Math.exp(-h / 65)) * flow.through + flow.lee) + cloud * (0.5 + 3 * c.convection)
     const convection = (noise(u / 180, w / 180 + t * 0.04) - 0.46) * 7 * c.convection
     return out.set(
       flow.x + c.gust * gust * dx + rough * eddy(3),

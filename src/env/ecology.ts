@@ -31,6 +31,19 @@ export const steepest = 1.12
 
 /** No tree grows higher than this anywhere on the map, in metres. */
 export const lastTree = 1150
+
+/** The same bank, clearing and slope tests for planting and wind shelter. */
+export function treeSite(x: number, z: number, y: number, surface: typeof altitude) {
+  if (y < 2.4 || y > lastTree) return
+  const shore = bank(x, z)
+  if (shore < 8) return
+  const dx = (y - surface(x + 6, z)) / 6
+  const south = (y - surface(x, z + 6)) / 6
+  const slope = Math.max(Math.abs(dx), Math.abs(south))
+  if (slope > steepest) return
+  return ecology(x, z, y, shore, slope, south)
+}
+
 // Where the simulated forest gives out, by how far south a place lies: below these heights
 // stand 98 of 100 trees. tests/treeline.test.ts measures it on the land that ships.
 const lines = [[-145e3, 600], [-115e3, 735], [-92e3, 810], [-50e3, 900], [-17e3, 990]] as const

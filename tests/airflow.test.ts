@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Plane, neutral, rad, step } from '../src/flight'
-import { setCloseRelief, surveyAltitude } from '../src/land'
+import { localPoint, setCloseRelief, strips, surveyAltitude } from '../src/land'
 import { Atmosphere } from '../src/weather/atmosphere'
+import { airFloor, ridgeFlow } from '../src/weather/ridge'
 
 const still = { x: 0, y: 0, z: 0 }
 function approach(heading = 0) {
@@ -98,6 +99,36 @@ describe('air across the Cub', () => {
     expect(peak).toBeLessThan(45)
     expect(p.crash).toBe('')
   })
+})
+
+it('loads the two wings differently beside the trees at Loon Lake', () => {
+  const field = strips.find(s => s.name === 'Loon Lake')!
+  const { x, z } = localPoint(field, -40, 151)
+  const wx = 12 * field.cos, wz = 12 * field.sin
+  function pass(woods: boolean, drawEvery: number) {
+    const p = approach(field.heading), air = new Atmosphere()
+    air.set({ wx, wz, gust: 0, cover: 0, convection: 0 }, 0)
+    Object.assign(p, { x, z, y: airFloor(x, z) + 24 })
+    const sample = (a: number, b: number, c: number) => woods
+      ? air.windAt(a, b, c)
+      : ridgeFlow(a, b, c, airFloor(a, c), wx, wz)
+    let initial = 0
+    for (let i = 0; i < 120; i++) {
+      air.advance(step, p)
+      p.sampleWind(sample(p.x, p.y, p.z), sample)
+      p.tick(neutral)
+      if (!i) initial = p.rollRate / rad
+      if (i % drawEvery === 0) air.windAt(p.x + 2560, 12, p.z)
+    }
+    expect(p.crash).toBe('')
+    return { initial, bank: p.bank / rad, x: p.x, y: p.y, z: p.z }
+  }
+  const sheltered = pass(true, 4), open = pass(false, 4)
+  console.log('Loon Lake, bank after one second (deg), open and sheltered', open.bank, sheltered.bank)
+  expect(sheltered).toEqual(pass(true, 1))
+  // The left wing, nearer the trees, enters stronger descending air.
+  expect(sheltered.initial).toBeLessThan(open.initial)
+  expect(Math.abs(sheltered.bank - open.bank)).toBeGreaterThan(.1)
 })
 
 it('rolls across a surveyed ridge without depending on how often the world draws', () => {

@@ -1,5 +1,5 @@
 import { presets, surfaceVisibility, type Preset, type Conditions } from './atmosphere'
-import { ridgeFlow } from './ridge'
+import { localFlow } from './woodwind'
 
 export type FrontCue = { cue: 'storm' | 'freeze'; start: number; until: number }
 export type Station = { x: number; z: number; y: number }
@@ -70,7 +70,7 @@ export function sampleFront(seed: number, minutes: number, x: number, z: number,
   const trend: 'improving' | 'steady' | 'deteriorating' = delta > 0.08 ? 'deteriorating' : delta < -0.08 ? 'improving' : 'steady'
   const c = fixed ?? frontConditions(seed, minutes, x, z, elevationM, cue, temperatureBias, { ...presets.clear })
   const temperatureC = c.temp - 0.0065 * elevationM
-  const wind = ridgeFlow(x, elevationM + 4, z, elevationM, c.wx, c.wz)
+  const wind = localFlow(x, elevationM + 4, z, elevationM, c.wx, c.wz)
   const { visibility } = surfaceVisibility(c, x, elevationM + 2, z, drift.x, drift.z, undefined, pooling?.(c))
   const preset: Preset = c.mist > 0.9 && c.temp < 0 ? 'freezingFog' : c.snow > c.rain ? 'snow' : c.rain > 0.5 ? 'rain' :
     c.rain > 0 ? 'drizzle' : c.cover > 0.55 ? 'overcast' : 'clear'

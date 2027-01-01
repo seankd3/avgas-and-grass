@@ -70,8 +70,18 @@ it('aligns reported visibility, windsock shear and barometric pressure with phys
 
   const rain = sampleFront(1997, 1860, 0, -190, 8, undefined, presets.rain)
   const shear = windShear(12, 4)
-  expect(rain.windX).toBeCloseTo(presets.rain.wx * shear)
-  expect(rain.windZ).toBeCloseTo(presets.rain.wz * shear)
+  // This bearing crosses the west edge of the woods before reaching
+  // Spruce Creek. A mast reports the mean, without the moving gusts.
+  const steady = new Atmosphere()
+  steady.set({ wx: presets.rain.wx, wz: presets.rain.wz, gust: 0, convection: 0, cover: 0 }, 0)
+  const atMast = steady.windAt(0, 12, -190)
+  expect([rain.windX, rain.windZ]).toEqual([atMast.x, atMast.z])
+  expect(rain.windX).toBeLessThan(presets.rain.wx * shear)
+  expect(rain.windZ).toBeLessThan(presets.rain.wz * shear)
+  // The same wind running along the cleared centreline has no forest drag.
+  const along = sampleFront(1997, 1860, 0, -190, 8, undefined, { ...presets.rain, wx: 0 })
+  expect(along.windX).toBe(0)
+  expect(along.windZ).toBeCloseTo(presets.rain.wz * shear)
 
   const low = sampleFront(1997, 1990, corridors[0].x, corridors[0].z, corridors[0].y)
   expect(low.altimeterInHg).toBeLessThan(29.5)

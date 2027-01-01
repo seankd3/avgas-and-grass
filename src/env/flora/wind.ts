@@ -71,14 +71,14 @@ export const plantMotion = /* glsl */ `
     vec2 p=(at.xz+air[0].xy*ago)/${gustSpan}.-air[2].xy+vec2(0.,at.y/180.);
     // Turn the small lattice, or the two draw one checkerboard on a meadow.
     vec2 q=vec2(.8*p.x-.6*p.y,.6*p.x+.8*p.y)*${(gustSpan / eddySpan).toFixed(4)};
-    vec3 meanWind=windAtRoot(air,at.xz);
+    vec4 meanWind=windAtRoot(air,at.xz);
     float steady=length(meanWind.xy);
     vec2 way=steady>0. ? meanWind.xy/steady : air[1].xy;
     float eddy=plantNoise(q)-.5, gust=2.*plantNoise(p)-1.+eddy;
     // The broad gust crosses the whole stand. In the lee the slower
     // flow also tumbles sideways, strongest on the short eddies.
     float strength=air[0].z*min(1.,length(air[0].xy));
-    vec2 flow=way*max(.35*steady,steady+strength*gust);
+    vec2 flow=way*max(.35*steady,steady+strength*gust*meanWind.w);
     flow+=vec2(-way.y,way.x)*(strength*meanWind.z*eddy);
     if(air[1].w>0.) {
       vec3 d=at-air[3].xyz;

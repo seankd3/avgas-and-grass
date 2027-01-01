@@ -14,6 +14,7 @@ import { blow, touching, tumble, weight } from './impact'
 import { carcassDays, expire, remember, type Kill } from './kills'
 import { footfall, lightFrom, type Sense } from './senses'
 import { follow, leave } from './travel'
+import { marks } from './under'
 import { strike } from './wounds'
 import { standing, type Standing } from '../collision'
 import type { WalkMap } from './paths'
@@ -40,6 +41,8 @@ export type Env = {
   dog?: { x: number; z: number; alert?: boolean }
   /** Sine of the sun's height. Full daylight when left out. */
   sun?: number
+  /** Snowfall, 0 to 1. */
+  snow?: number
   /** Career day, for how long carcasses lie. */
   day?: number
 }
@@ -78,14 +81,15 @@ export function createWildlife(scene: T.Scene, options: Options) {
   if (worker)
     worker.onmessage = ({ data }: MessageEvent<Grown | Feathered>) => {
       if ('mesh' in data) return herd.add(data.species, data.level, data.mesh)
-      const { bird, pose, shape, motion } = data, g = unpackPart(shape)
-      g.setAttribute('motion', new T.BufferAttribute(motion, 1))
-      const group = batch(root, bird, 128, g)
+      const { bird, pose, shape, lay, other } = data, g = unpackPart(shape)
+      g.setAttribute('lay', new T.BufferAttribute(lay, 4))
+      if (other) g.setAttribute('other', new T.BufferAttribute(other.position, 3)).setAttribute('otherNormal', new T.BufferAttribute(other.normal, 3))
+      const group = batch(root, bird, 128, g, pose !== 'far')
       group.mesh.name = `${bird} ${pose}`
       group.mesh.visible = false
       birds.set(bird + pose, group)
     }
-  const flocks = createFlocks(options)
+  const flocks = createFlocks(options), under = marks(root)
   function prepare(species: Mammal) {
     if (!worker || requested.has(species)) return
     requested.add(species)
@@ -112,6 +116,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     light = 1,
     noise = 0,
     low = false,
+    snowed = NaN,
     surroundings: Env = {}
   const unsaved: Kill[] = []
   let kills = options.kills?.() ?? unsaved
@@ -478,6 +483,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
     group?.add(p, yaw, scale, b.hp ? wing : 0, !b.hp, b.hp ? bend : 0, p, a.bank, a.pitch)
   }
   type Seen = { a: Animal; distance: number; late: number; visible: boolean; passed: number; fresh: boolean }
+  const inSight = (p: T.Vector3) => frustum.intersectsSphere(bounds.set(p, 2))
   const about: Seen[] = [], close: Seen[] = []
   function update(dt: number, camera: T.Camera, aircraft: Plane, onFoot: boolean, hour = 17, env: Env = {}) {
     dt = dt > 0 ? Math.min(dt, 1) : 0
@@ -507,7 +513,10 @@ export function createWildlife(scene: T.Scene, options: Options) {
     stream(player, hour)
     if (options.sound?.muted || !dt) voices.stop()
     else voices.update(ear)
-    herd.begin()
+    // It gathers on them in the first minute of a snowfall, and shakes and melts off more slowly.
+    const falling = Math.min(1, 1.4 * (env.snow ?? 0))
+    snowed = Number.isNaN(snowed) ? falling : snowed + (falling - snowed) * (1 - Math.exp(-dt / (falling > snowed ? 9 : 60)))
+    herd.begin(snowed)
     for (const batch of birds.values()) batch.mesh.count = 0
     about.length = close.length = 0
     carcasses.length = 0
@@ -547,11 +556,13 @@ export function createWildlife(scene: T.Scene, options: Options) {
     herd.finish()
     const range = Math.min(birdsight, 1100 * zoom)
     flocks.update(dt, time, player, onFoot, plane, noiseRange, range)
-    flocks.show(time, player, range, (p) => frustum.intersectsSphere(bounds.set(p, 2)), (bird, p, yaw, scale, flap, bend, bank, pitch) => {
-      const grounded = typeof flap === 'string', near = p.distanceTo(player) < 130 * wingUnit[bird] * zoom
-      const group = grounded ? birds.get(bird + flap) : (birds.get(bird + (near ? 'near' : 'far')) ?? birds.get(bird + 'far'))
-      if (group && group.mesh.count < 128) group.add(p, yaw, scale, grounded ? 0 : flap, false, bend, p, bank, pitch)
-    })
+    under.begin()
+    flocks.show(time, player, range, 45 * zoom, inSight, ({ id, kind, p, yaw, scale, grounded, flap, bend, over, bank, pitch }) => {
+      const near = over > 0 || p.distanceTo(player) < 130 * wingUnit[kind] * zoom
+      const group = grounded ? birds.get(kind + 'down') : (birds.get(kind + (near ? 'near' : 'far')) ?? birds.get(kind + 'far'))
+      if (group && group.mesh.count < 128) group.add(p, yaw, scale, flap, false, bend, id, bank, pitch, over)
+    }, under.add)
+    under.finish()
     for (const batch of birds.values()) batch.finish()
   }
 
@@ -716,6 +727,7 @@ export function createWildlife(scene: T.Scene, options: Options) {
       voices.stop()
       herd.dispose()
       for (const group of birds.values()) group.dispose()
+      under.dispose()
       plots.clear()
     },
   }

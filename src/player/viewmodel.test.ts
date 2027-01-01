@@ -3,7 +3,8 @@ import { expect, it } from 'vitest'
 import { contacts, expectContact } from './contact-test'
 import { durations, newGun, update } from './guns'
 import { lookForward, shotDirection } from './look'
-import type { Materials } from './models'
+import { catalog } from './catalog'
+import { snowshoes, type Materials } from './models'
 import { viewModel, type ViewInput, type Kind } from './viewmodel'
 
 function fixture(kind: Kind | null) {
@@ -107,6 +108,22 @@ it('grips both crate handles, releases the dropped item once and excludes the ri
   expect(scene.children).toHaveLength(0)
   expect(disposed).toBe(meshes)
   expect(instances).toBe(1)
+})
+
+it('closes both hands round the two frames of the snowshoes', () => {
+  const { vm, input, step, left, right } = fixture(null), material = new T.MeshStandardMaterial()
+  const pair = snowshoes(new Proxy({} as Materials, { get: () => material }))
+  vm.carry(pair, catalog.snowshoes.half)
+  input.kind = 'freight'
+  step(0.3)
+  step(0.3)
+  for (const hand of [left, right]) {
+    const hold = vm.rig.getObjectByName(hand === left ? 'Left hold' : 'Right hold')!
+    // Two rims of 19 mm, one on the other: every finger comes round them.
+    const gaps = contacts(hand, hold, (p) => Math.min(Math.hypot(p.x - 0.0095, p.z), Math.hypot(p.x + 0.0095, p.z)) - 0.0095)
+    for (const gap of gaps.slice(0, 4)) expect(gap).toBeLessThan(0.008)
+    expect(Math.min(...gaps)).toBeGreaterThan(-0.004)
+  }
 })
 
 it('keeps swaps, binoculars and the pickup continuous, including a half-open hand', () => {

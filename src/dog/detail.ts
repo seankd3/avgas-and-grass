@@ -36,6 +36,30 @@ export class DetailedCoat extends Coat {
     this.details.push(g)
   }
 
+  /** Loose hairs laid one at a time, each from its root to its tip. */
+  hairs(count: number, strand: (i: number) => { root: Point; tip: Point; out: Point; color: T.Color; wide: number }) {
+    const positions: number[] = [], normals: number[] = [], colors: number[] = [], finish: number[] = [], indices: number[] = []
+    const across = new T.Vector3(), a = new T.Vector3(), b = new T.Vector3(), n = new T.Vector3()
+    for (let i = 0; i < count; i++) {
+      const { root, tip, out, color, wide } = strand(i)
+      across.copy(b.set(...tip)).sub(a.set(...root)).cross(n.set(...out).normalize()).setLength(wide / 2)
+      for (const [p, side, light] of [[a, 1, 1], [a, -1, 1], [b, 0, 1.18]] as const) {
+        positions.push(p.x + side * across.x, p.y + side * across.y, p.z + side * across.z)
+        normals.push(n.x, n.y, n.z)
+        colors.push(color.r * light, color.g * light, color.b * light)
+        finish.push(0, side ? 0 : 60)
+      }
+      indices.push(i * 3, i * 3 + 1, i * 3 + 2)
+    }
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+    g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
+    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+    g.setAttribute('surface', new T.Uint8BufferAttribute(finish, 2, true))
+    g.setIndex(indices)
+    this.details.push(g)
+  }
+
   override geometry() {
     // Shape the skin and its guard hairs together before fitting the details.
     const g = super.geometry()

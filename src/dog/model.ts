@@ -111,9 +111,10 @@ export function dogModel() {
   const tip = new T.Vector3(), muzzle = new T.Vector3()
 
   const home = new T.Matrix4()
-  let sit = 0, curl = 0, disposed = false
+  let sit = 0, curl = 0, nosed = 0, gaze = 0, gape = 0, disposed = false
   function pose(b: Companion, ride: Ride, snow: number, dt: number) {
-    const aboard = b.mode === 'aboard', alert = b.mode === 'alert', resting = b.mode === 'resting'
+    const aboard = b.mode === 'aboard', alert = b.mode === 'alert', pastime = b.mode === 'exploring' ? b.pastime : undefined
+    const sits = aboard || (b.mode === 'resting' && b.stay) || pastime === 'sit', lies = (b.mode === 'resting' && !b.stay) || pastime === 'lie'
     if (aboard) {
       mesh.position.set(0, 0, 0.479)
       mesh.rotation.set(0, Math.PI / 2, 0)
@@ -123,11 +124,12 @@ export function dogModel() {
     const t = b.time, gait = clamp(b.speed / 1.4), lope = smooth(3.6, 6, b.speed)
     const shake = b.mode === 'shaking' ? Math.sin(b.age * Math.PI / 1.25) : 0
     const settle = aboard || !dt ? 1 : 1 - Math.exp(-dt * 6)
-    sit = blend(sit, aboard || (resting && b.stay) ? 1 : 0, settle)
-    curl = blend(curl, resting && !b.stay ? 1 : 0, settle)
+    sit = blend(sit, sits ? 1 : 0, settle)
+    curl = blend(curl, lies ? 1 : 0, settle)
+    nosed = blend(nosed, pastime === 'sniff' ? 1 : pastime === 'wander' ? 0.45 : 0, aboard || !dt ? 1 : 1 - Math.exp(-dt * 4))
     const breath = Math.sin(t * 2.6), lean = aboard ? clamp(ride.bank, -1, 1) * 0.043 : 0
     const bounce = gait * (0.012 + 0.023 * lope) * Math.cos(b.stride * (2 - lope))
-    const pitch = -sit * 1.31 + (alert ? 0.07 : 0)
+    const pitch = -sit * 1.31 + (alert ? 0.07 : 0) + 0.16 * nosed
     const roll = aboard ? 0.12 : 0.33 * shake * Math.sin(t * 38)
     const base = aboard ? 0.068 : 0
     const seat = aboard ? 0.15 : 0.13
@@ -135,14 +137,16 @@ export function dogModel() {
     body.rotation.set(pitch, 0, roll, 'ZXY')
     body.scale.set(1 + breath * 0.012, 1 + breath * 0.017, 1 - 0.125 * sit)
     neck.position.set(0, 0.016, 0.377 * body.scale.z).applyQuaternion(body.quaternion).add(body.position)
-    neck.rotation.set(blend(0.67, 0.13, sit) + 0.77 * curl + (alert ? 0.29 : 0), -curl * 1.1, lean + roll, 'YXZ')
+    neck.rotation.set(blend(0.67, 0.13, sit) + 0.77 * curl + (alert ? 0.29 : 0) + 1.25 * nosed, -curl * 1.1, lean + roll, 'YXZ')
     head.position.set(0, 0.205, 0.012).applyQuaternion(neck.quaternion).add(neck.position)
-    const glance = aboard ? (ride.door ? 0.56 : 0.18 + 0.47 * Math.sin(t * 0.47)) :
-      alert ? 0 : 0.24 * Math.sin(t * 1.3) - curl * 2
-    const sniff = b.mode === 'exploring' ? 0.49 + 0.11 * Math.sin(8 * t) : 0
+    const look = aboard ? (ride.door ? 0.56 : 0.18 + 0.47 * Math.sin(t * 0.47)) :
+      alert ? 0 : pastime === 'look' || pastime === 'sit' ? 0.55 * Math.sin(t * 0.7) + 0.2 * Math.sin(t * 1.9) : 0.24 * Math.sin(t * 1.3) * (1 - curl) - curl * 2
+    gaze = blend(gaze, look, settle)
+    gape = blend(gape, alert || lies || b.mode === 'resting' || pastime === 'sniff' ? 0.012 : 0.105 + 0.095 * gait, settle)
+    const sniff = nosed * (1.02 + 0.05 * Math.sin(8 * t))
     head.rotation.set(sniff + 0.019 * breath + 0.15 * curl + (aboard ? 0.07 * clamp(ride.load, -1, 1) : 0),
-      glance, lean + shake * 0.67 * Math.sin(t * 38 + 1.1), 'YXZ')
-    jaw.rotation.x = (alert || resting ? 0.012 : 0.105 + 0.095 * gait + 0.041 * Math.sin(t * 11))
+      gaze, lean + shake * 0.67 * Math.sin(t * 38 + 1.1), 'YXZ')
+    jaw.rotation.x = gape * (1 + 0.39 * Math.sin(t * 11))
     const perk = alert || b.mode === 'finding' ? 1 : aboard ? ride.perk : gait
     for (let i = 0; i < 2; i++) {
       const s = sides[i]
@@ -200,7 +204,7 @@ export function dogModel() {
     mesh, pose, legs, muzzle,
     reset() {
       sit = 1
-      curl = 0
+      curl = nosed = 0
       for (const leg of legs) leg.step.x = NaN
     },
     dispose() {

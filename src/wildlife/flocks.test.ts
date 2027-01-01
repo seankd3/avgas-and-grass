@@ -2,7 +2,7 @@ import * as T from 'three'
 import { expect, it } from 'vitest'
 import { altitude } from '../land'
 import { signedInland } from '../worldsim'
-import { createFlocks, settleFlock } from './flocks'
+import { createFlocks, openGround, settleFlock, type Pose } from './flocks'
 
 const all: ReturnType<typeof settleFlock> = []
 for (let i = -30; i < 30; i++) for (let j = -20; j < 20; j++) all.push(...settleFlock(i, j, { altitude }))
@@ -16,6 +16,8 @@ it('puts each kind of bird where it lives', () => {
       else {
         expect(home.y).toBeCloseTo(altitude(home.x, home.z))
         expect(signedInland(home.x, home.z)).toBeLessThan(0.02)
+        // Never down in tall grass or brush.
+        expect(openGround(home.x, home.z), f.kind).toBe(true)
       }
     }
   }
@@ -31,6 +33,48 @@ function stage(find: (f: (typeof all)[number]) => boolean, fps = 30) {
   const flock = [...flocks.cells.values()].flat().find((f) => f.kind === at.kind && f.homeX === at.homeX && f.passing === at.passing)!
   return { flock, flocks, player, plane, run }
 }
+
+it('finds open ground for as many flocks as before', () => {
+  const count = (kind: string) => all.filter((f) => f.kind === kind && !f.passing)
+  for (const kind of ['gull', 'goose', 'crane']) expect(count(kind).length, kind).toBeGreaterThan(8)
+})
+
+it('walks between places to feed, lowers its neck little by little and opens its wings before it is off', () => {
+  const { flock, flocks, player, run, plane } = stage((f) => f.kind === 'goose' && !f.passing && f.birds.length > 6, 60), drawn = new Map<object, Pose>()
+  const show = () => flocks.show(0, player, 600, 45, () => true, (pose) => drawn.set(pose.id, { ...pose, p: pose.p.clone() }), () => {})
+  show()
+  const from = flock.birds.map((b) => b.p.clone()), last = new Map(drawn)
+  let lowered = 0, walked = 0, fastest = 0
+  const look = () => {
+    for (const [id, now] of drawn) {
+      const was = last.get(id)!
+      lowered = Math.max(lowered, now.over && was.over && now.grounded && was.grounded ? Math.abs(now.over - was.over) : 0)
+      fastest = Math.max(fastest, now.grounded && was.grounded ? now.p.distanceTo(was.p) : 0)
+      last.set(id, now)
+    }
+  }
+  for (let i = 0; i < 40 * 60; i++) run(1 / 60), show(), look()
+  flock.birds.forEach((b, i) => { walked += Number(b.p.distanceTo(from[i]) > 0.3) })
+  expect(walked).toBeGreaterThan(flock.birds.length / 2)
+  expect(lowered).toBeGreaterThan(0)
+  expect(lowered).toBeLessThan(0.05)
+  expect(fastest).toBeLessThan(0.03)
+  plane.set(flock.homeX + 80, flock.birds[0].home.y + 40, flock.homeZ)
+  let half = 0, jump = 0
+  for (let i = 0; i < 5 * 60; i++) {
+    run(1 / 60, 100)
+    show()
+    for (const [id, now] of drawn) {
+      const was = last.get(id)!
+      if (!now.grounded && now.over > 0.1 && now.over < 0.9) half++
+      jump = Math.max(jump, now.grounded || was.grounded ? 0 : now.p.distanceTo(was.p))
+      last.set(id, now)
+    }
+  }
+  expect(flock.birds.every((b) => b.up)).toBe(true)
+  expect(half).toBeGreaterThan(flock.birds.length * 5)
+  expect(jump).toBeLessThan(0.5)
+})
 
 it('geese get up when an airplane comes low, form a V and come down again where they were', () => {
   const { flock, plane, run } = stage((f) => f.kind === 'goose' && !f.passing && f.birds.length > 6)
@@ -49,7 +93,7 @@ it('geese get up when an airplane comes low, form a V and come down again where 
   for (let k = 3; k < places.length; k++) expect(places[k].ahead).toBeLessThan(places[k - 2].ahead + 1)
   run(150)
   expect(flock.state).toBe('down')
-  for (const b of flock.birds) expect(b.p.distanceTo(b.home)).toBeLessThan(0.01)
+  for (const b of flock.birds) expect(b.p.distanceTo(b.home)).toBeLessThan(2.6)
 })
 
 it('a passing skein keeps to the air and out of the way of an airplane', () => {

@@ -10,6 +10,7 @@ import { terrain } from '../env/terrain'
 import { weather } from '../env/weather'
 import { smooth, strips } from '../land'
 import { layingLib } from '../sim/lie'
+import { rainWaves } from './impacts'
 import { groundDusting, groundMud, groundRain, mudLib, mudSky } from './groundResponse'
 
 // Stop at the streaming boundary. Keep both real onBeforeCompile hooks.
@@ -296,6 +297,57 @@ function compute(input: string, cases: number) {
     rmSync(temp, { recursive: true })
   }
 }
+
+it('sends ripples out from stationary impacts, only on nearby, exposed liquid water', ({ skip }) => {
+  const source = terrainProgram().shader.fragmentShader
+  const start = source.indexOf('vec3 rainWave =')
+  const ripple = source.slice(start, source.indexOf('#endif', start))
+  const cases = [
+    '', 'wxDrops.y=.25;', 'wxDrops.y=0.;', 'standing=0.;', 'wxFrozen=1.;',
+    'wxTemp=-1.;', 'roof=1.;', 'dist=30.;', 'pDx.x=.05;',
+    'standing=0.; peatPool=1.; pool=1.;', 'standing=0.; peatPool=1.; pool=0.;',
+  ]
+  const results = compute(`#version 310 es
+    layout(local_size_x=1) in;
+    layout(std430,binding=0) buffer Counts { int out_[]; };
+    ${rainWaves}
+    float roof=0.;
+    float wxRoofed(vec3 at){ return roof; }
+    void main(){
+      uint i=gl_GlobalInvocationID.x;
+      vec2 wxDrops=vec2(13.75,1.);
+      float dist=2., standing=1., peatPool=0., pool=0., wxFrozen=0., wxTemp=10.;
+      vec2 pDx=vec2(.004,0.), pDy=pDx.yx;
+      ${cases.map((code, i) => `if(i==${i}u){ ${code} }`).join('\n')}
+      int moving=0;
+      for(int j=0;j<4096;j++){
+        vec2 p=vec2(j%64,j/64)*.073-vec2(3.7,12.);
+        vec3 ground=vec3(p.x,8.,p.y), wNorm=vec3(0.,1.,0.);
+        ${ripple}
+        if(length(wNorm.xz)>.005 || abs(rainWave.z)>.05) moving++;
+      }
+      out_[i]=moving;
+      // A crest travels 28 mm over 0.1 s. Its centre cannot move with the viewer.
+      for(int k=-50;k<50;k++){
+        ivec2 cell=ivec2(k,3*k);
+        vec4 a=wxImpact(cell,0,vec2(1023.99,1.));
+        vec4 b=wxImpact(cell,0,vec2(.01,1.));
+        if(a.z<.95 && (distance(a.xy,b.xy)>.0001 || abs(b.z-a.z-.04)>.001)) out_[i]=-1;
+        if(any(notEqual(ivec2(floor(a.xy/wxPitch(0))),cell))) out_[i]=-2;
+      }
+      vec2 crest=vec2(wxRadius(.3),0.);
+      if(wxSlope(crest,.3,.004).x<.1 || wxSlope(crest,.5,.004).x>0. ||
+         wxSlope(crest+vec2(.028,0.),.5,.004).x<.07) out_[i]=-3;
+    }
+  `, cases.length)
+  if (!results) return skip()
+  const [heavy, light, ...rest] = results
+  console.log('Moving samples per 4096 in heavy and light rain', heavy, light)
+  expect(heavy).toBeGreaterThan(100)
+  expect(light).toBeGreaterThan(10)
+  expect(light).toBeLessThan(heavy / 2)
+  expect(rest).toEqual([0, 0, 0, 0, 0, 0, 0, heavy, 0])
+})
 
 // The mud itself, over 400 points of noise like the ground's own for each case.
 it('makes puddles that grow and join, bogs in low ground, water in ruts and ice in frost, and leaves dry ground alone', ({ skip }) => {

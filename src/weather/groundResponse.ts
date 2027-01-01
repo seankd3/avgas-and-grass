@@ -208,7 +208,7 @@ export const mudSky = /* glsl */ `
   if(standing>0. || peatPool>0.){
     // The pool surface lies level even where the peat below it tilts.
     // Keep the low ripples but lose the normals of individual grass clumps.
-    vec3 plane = normalize(mix(wNorm,vec3(.028*(grain.r-.5),1.,.028*(grain.g-.5)),peatPool));
+    vec3 plane = normalize(mix(wNorm,vec3(.028*(grain.r-.5)+rainWave.x,1.,.028*(grain.g-.5)+rainWave.y),peatPool));
     vec3 look = wxRay/max(dist,.001), away = reflect(look,plane);
     away = normalize(vec3(away.x,max(away.y,.02),away.z));
     float edge = 1.-clamp(-dot(look,plane),0.,1.);
@@ -219,6 +219,9 @@ export const mudSky = /* glsl */ `
     // blue haze. Soften the crest across the ripples.
     float blocked = smoothstep(-.018,.032,mirrorRise*length(away.xz)-away.y);
     above *= mix(vec3(1.),vec3(.095,.145,.19),blocked);
+    // A shallow pool shows light focused on the bed. At grazing
+    // angles the reflected sky obscures it naturally.
+    outgoingLight *= 1.+.52*clamp(rainWave.z,-1.,1.);
     outgoingLight = mix(outgoingLight,above,mirror);
   }
 `

@@ -27,6 +27,8 @@ import type { pourer } from '../render/pour'
 import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/shader'
 import { layingLib } from '../sim/lie'
 import { stripWaterLib } from '../sim/stripWater'
+import { rainWaves } from '../weather/impacts'
+import { roofed } from '../weather/shelter'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
 import { farWaterLib } from './water/farWater'
@@ -192,6 +194,10 @@ export function terrain(
       ${trackLib}
       ${wedgeLib}
       ${mudLib}
+      #ifdef WX_CLOUD_LIGHT
+        ${roofed}
+        ${rainWaves}
+      #endif
       ${carpetLib}
       ${tideBands}
     ` +
@@ -1028,6 +1034,15 @@ export function terrain(
         float bLen = length(bump);
         if(bLen>.85) bump *= .85/bLen;
         vec3 wNorm = normalize(axis+bump*mix(.86,1.38,rock));
+        #ifdef WX_CLOUD_LIGHT
+          vec3 rainWave = vec3(0.);
+          float openWater = max(standing,min(pool,peatPool));
+          if(wxDrops.y>0. && openWater>0. && dist<24. && wxFrozen==0. && wxTemp>.0065*ground.y){
+            float foot = max(length(pDx),length(pDy));
+            rainWave = wxWaves(p,wxDrops,openWater*(1.-wxRoofed(ground+vec3(0.,.012,0.))),foot);
+            wNorm = normalize(wNorm+vec3(rainWave.x,0.,rainWave.y));
+          }
+        #endif
         // Filter the reflection over the pixel, including the actual
         // normal-map detail. Mixing lobe widths keeps a level pool sharp.
         vec3 dxN = dFdx(wNorm), dyN = dFdy(wNorm);

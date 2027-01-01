@@ -9,6 +9,7 @@ import { opticsTable } from '../sky/optics'
 import { shadowSampling } from './cloudShadow'
 import { cloudVolume } from './clouds'
 import { cloudCellTexture, sheetWeight } from './cloudField'
+import { impactWeather } from './impacts'
 import { groundDusting, groundRipples, groundRain } from './groundResponse'
 import { air, airSurface } from './fog'
 import { scattering } from '../sky/dome'
@@ -297,6 +298,8 @@ export function skyDome(
     wxFlat: { value: new T.Vector2() },
     wxMud: { value: new T.Vector2() },
     wxLain: { value: atmosphere.lain },
+    ...atmosphere.shelters.uniforms,
+    wxDrops: { value: new T.Vector2() },
     wxFall: { value: new T.Vector4() },
     wxPooling: { value: 0 },
     wxCloudShadow: { value: null as T.Texture | null },
@@ -338,6 +341,7 @@ export function skyDome(
     wxSpan: uniforms.wxSpan,
     wxThick: uniforms.wxThick,
     wxFall: uniforms.wxFall,
+    wxDrops: uniforms.wxDrops,
     ...atmosphere.shelters.uniforms,
   }
   const rainMap = new RainMap(scene)
@@ -452,6 +456,7 @@ export function skyDome(
     uniforms.wxDeck.value.set(c.base, c.depth, c.cover, sheetWeight(c.cover))
     uniforms.wxHaze.value.set(lowHaze(c.range), c.mist, atmosphere.wetness, overcast)
     uniforms.wxDrift.value.set(atmosphere.driftX, atmosphere.driftZ)
+    impactWeather(uniforms.wxDrops.value, atmosphere.time, rain)
     uniforms.wxSnow.value = c.snow
     uniforms.wxTemp.value = c.temp
     // Cold still air grows its own ice, which lies flat. The high veil is mostly tumbling, partly flat,

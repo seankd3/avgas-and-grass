@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { stripKinds } from '../sim/stripWater'
 import { roofed } from './shelter'
 
 // The highest solid thing over every spot near the camera, looked at straight from above. Falling
@@ -23,13 +24,17 @@ function material(kind: number, frame: T.Vector4, tide?: Tide) {
   return new T.ShaderMaterial({
     side: T.DoubleSide,
     blending: T.NoBlending,
-    defines: tide ? { WATER: '' } : {},
+    defines: tide ? { WATER: '' } : kind === soil ? { GROUND: '' } : {},
     uniforms: { frame: { value: frame }, kind: { value: kind }, ...tide },
     vertexShader: /* glsl */ `
       #include <common>
       #include <batching_pars_vertex>
       uniform vec4 frame;
       varying float height;
+      #ifdef GROUND
+        attribute vec4 airfield;
+        varying vec4 strip;
+      #endif
       #ifdef WATER
         attribute float response;
         uniform float stageM;
@@ -48,6 +53,9 @@ function material(kind: number, frame: T.Vector4, tide?: Tide) {
           // The river's own shader raises it to the season's stage.
           p.y+=max(0.,response)*stageM;
         #endif
+        #ifdef GROUND
+          strip=airfield;
+        #endif
         height=p.y-frame.y;
         // u runs with x and v with z. Depth keeps the highest surface.
         gl_Position=vec4((p.xz-frame.xz)*2.*frame.w,-height/${headroom}.,1.);
@@ -58,6 +66,17 @@ function material(kind: number, frame: T.Vector4, tide?: Tide) {
       #ifdef WATER
         uniform bool freeze;
         void main(){ gl_FragColor=vec4(height,freeze ? .5 : kind,0.,1.); }
+      #elif defined(GROUND)
+        varying vec4 strip;
+        float wxBed(float material,float edge){
+          if(edge>0.) return 0.;
+          return material==${stripKinds.gravel}. || material==${stripKinds.rock}. || material==${stripKinds.ice}. ? .5 : 0.;
+        }
+        void main(){
+          float surface=floor(strip.w*.001);
+          vec2 edge=abs(strip.xy)-vec2(strip.z,strip.w-surface*1000.);
+          gl_FragColor=vec4(height,wxBed(surface,max(edge.x,edge.y)),0.,1.);
+        }
       #else
         void main(){ gl_FragColor=vec4(height,kind,0.,1.); }
       #endif`,

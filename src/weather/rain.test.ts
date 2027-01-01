@@ -4,10 +4,11 @@ import { canCompile, shaderFunction, validate } from '../../tests/shaderProbe'
 import { Atmosphere } from './atmosphere'
 import { precipitation } from './precipitation'
 import { RainMap, rainMapLib, rainSpan, struck } from './rainMap'
+import { impactWeather } from './impacts'
 import { splashLib } from './splashes'
 
 const lib = (name: string, globals = {}) => shaderFunction(splashLib, name, globals)
-const wrap = lib('wxWrap'), landed = lib('wxLanded')
+const landed = lib('wxLanded')
 
 it('ends a drop strictly below the surface it met', () => {
   // The guide's worked case: a pad at 10 m, the drop stepped to 9.8 m.
@@ -17,25 +18,30 @@ it('ends a drop strictly below the surface it met', () => {
   expect(landed(10.5, 10)).toBe(0)
 })
 
-it('wraps the far edge onto the near one', () => {
-  expect(wrap(24, 5, 20)).toBeCloseTo(4)
-  expect(wrap(15, 5, 20)).toBeCloseTo(-5)
-  expect(wrap(-5, 5, 20)).toBeCloseTo(-5)
-  expect(wrap(14.999, 5, 20)).toBeCloseTo(14.999)
+it('opens a crown as its ring spreads and loses the crown first', () => {
+  const crown = lib('wxCrownLife'), radius = lib('wxRadius')
+  expect(crown(0)).toBe(0)
+  expect(crown(.2)).toBeCloseTo(.7)
+  expect(crown(.4)).toBe(1)
+  expect(radius(0)).toBeLessThan(.01)
+  expect(radius(.8)).toBeGreaterThan(radius(.4))
+  expect(radius(1)).toBeLessThan(.16)
+  expect(lib('wxFrameOf')(.5)).toBe(2)
+  expect(lib('wxFrameBlend')(.5)).toBe(.5)
+  const drops = new T.Vector2()
+  impactWeather(drops, 1024 * 500 + .125, .75)
+  expect(drops.toArray()).toEqual([.125, .75])
 })
 
-it('times splashes on their own clock, on the surface, between two frames', () => {
-  const q = lib('wxPhase', { wxHash: () => 0 })(0.25, 6, 0)
-  expect(q).toBe(1.5)
-  const life = q - Math.floor(q)
-  expect(lib('wxFrameOf')(life)).toBe(2)
-  expect(lib('wxFrameBlend')(life)).toBe(0.5)
-  expect(lib('wxPerch')(10)).toBeCloseTo(10.06)
-  // A new cycle picks a new spot with no drop involved.
-  const seen: number[] = []
-  const spot = lib('wxSpot', { wxHash: (n: number) => (seen.push(n), 0.5) })
-  spot(3, 1, 0); spot(3, 2, 0); spot(3, 2, 1)
-  expect(new Set(seen).size).toBe(3)
+it('lets hard runways throw a larger crown than their soft shoulders', () => {
+  const s = stage(), map = new RainMap(s.scene)
+  map.capture(s.renderer, new T.Vector3())
+  const ground = (s.drawn[0][0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material
+  expect(ground.defines.GROUND).toBeDefined()
+  const bed = shaderFunction(ground.fragmentShader, 'wxBed')
+  expect([1, 2, 3, 4, 5].map(k => bed(k, -1))).toEqual([.5, 0, 0, .5, .5])
+  expect(bed(1, .1)).toBe(0)
+  map.dispose()
 })
 
 /** The map as the capture shader fills it, read back through the shader's own lookup. */
@@ -72,6 +78,7 @@ function stage() {
   const scene = new T.Scene()
   const solid = () => { const m = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial()); m.castShadow = true; return m }
   const ground = new T.Mesh(new T.PlaneGeometry(), new T.MeshLambertMaterial())
+  ground.geometry.setAttribute('airfield', new T.Float32BufferAttribute(new Float32Array(16), 4))
   ground.geometry.setAttribute('biome', new T.Float32BufferAttribute(new Float32Array(16), 4))
   const river = new T.Mesh(new T.BufferGeometry().setAttribute('flow', new T.Float32BufferAttribute(4, 4)), new T.ShaderMaterial())
   const glass = solid(), pilot = solid(), hidden = solid(), wing = solid(), crate = solid(), sky = new T.Mesh(new T.SphereGeometry(), new T.ShaderMaterial())

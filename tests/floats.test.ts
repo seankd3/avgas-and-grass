@@ -134,6 +134,7 @@ describe('flying off the water', () => {
     p.setLoad({ passenger: 80 })
     expect(p.balance.weight).toBeGreaterThan(1740)
     const t = takeOff(p)
+    console.log('gross float takeoff', t.metres / 0.3048, 'ft', t.seconds, 's')
     expect(t.metres / 0.3048).toBeGreaterThan(550)
     expect(t.metres / 0.3048).toBeLessThan(850)
     expect(t.seconds).toBeGreaterThan(9)
@@ -230,12 +231,24 @@ it('lets the pilot wade out to a floatplane, and to nothing else', async () => {
 })
 
 describe('landing on the water', () => {
+  it('wets extra bottom with spray only while planing into the water', () => {
+    const spray = Float.sprayArea
+    expect(spray(0.5, 2, 0.4)).toBe(0)
+    expect(spray(0.5, -12, 1)).toBe(0)
+    expect(spray(0.5, 12, -1)).toBe(0)
+    expect(spray(0.5, 12, 0)).toBe(0)
+    expect(spray(0.5, 12, 1e-9)).toBeLessThan(1e-7)
+    expect(spray(0.5, 12, 1)).toBeGreaterThan(0)
+    expect(spray(0.5, 12, 1)).toBeCloseTo(4 * spray(0.25, 12, 1), 8)
+    expect(spray(0.5, 12, 12)).toBe(0)
+  })
   it('takes a gentle one on glassy water without a mark, and slows down off the step', () => {
     const { p, bottoms, frame, upright } = arrive(0.8, 8, 48)
     expect(bottoms + frame).toBe(0)
     expect(upright).toBe(true)
     expect(p.touchdown).toBeGreaterThan(0.2)
     expect(p.touchdown).toBeLessThan(1.2)
+    console.log('glassy water after 10 s', p.groundSpeed * kt, 'kt')
     expect(p.groundSpeed * kt).toBeLessThan(18)
   })
   it('takes a one foot chop', () => {

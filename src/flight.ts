@@ -453,7 +453,6 @@ export class Plane {
           cg: m.cg,
           air,
           ice: this.weather.ice ?? 0,
-          height: 1e4,
           surfaces,
           omega,
           dt: 0,
@@ -680,7 +679,22 @@ export class Plane {
     const survey = contact(this.x, this.z, this.season, surveyAltitude(this.x, this.z)).top
     const above = this.y - this.clearance - survey
     const reach = above < 12 ? this.agl : above
-    const wingClearance = reach + (above - reach) * smooth(4, 12, above)
+    // Project each half wing and the stabiliser onto the surface. A bank
+    // and the slope below it can reinforce or cancel each other.
+    const world = (b: V3) => toWorld([f, u, r], b)
+    const detail = 1 - smooth(4, 12, above)
+    const heights = above < 4 * craft.wing.span ? craft.groups.map(group => {
+      if (group.kind === 'vtail') return 0
+      const at = world(group.at)
+      // Above the last span use the centre survey for the whole airplane.
+      // Below it blend in the local surface directly under each group.
+      let surface = survey
+      if (detail) {
+        const local = contact(this.x + at[0], this.z + at[2], this.season).top
+        surface += detail * (local - survey)
+      }
+      return this.y + at[1] - surface
+    }) : undefined
     const o = this.sim.aero.evaluate({
       velocity: [along, up, side],
       windOffsets: typeof this.weather.wind === 'object' ? this.weather.wind.offsets : undefined,
@@ -689,7 +703,7 @@ export class Plane {
       air,
       ice: this.weather.ice ?? 0,
       vgs: this.vgs,
-      height: Math.max(0, wingClearance) + this.clearance + craft.wing.height,
+      heights,
       surfaces: {
         aileron: this.aileron * broken.aileron,
         elevator: shapeStick(this.elevator) * stickFeel(V) * broken.elevator,
@@ -722,13 +736,13 @@ export class Plane {
 
     // Forces in world space; moments about the body axes (roll, pitch, yaw) with the propeller's
     // gyroscopic precession.
-    const F = toWorld([f, u, r], o.force)
+    const F = world(o.force)
     F[1] -= weight
     const H = prop.turning * prop.inertia * this.omega
     const M: V3 = [o.moment[0], o.moment[2] - H * yr, -o.moment[1] + H * pq]
     // The damage's drag, lost lift and lost thrust, in the air model's axes.
     const fix = Damage.aeroLoads(broken, [along, up, side], air.density, o.force[1], o.propeller.thrust)
-    const fixForce = toWorld([f, u, r], fix.force)
+    const fixForce = world(fix.force)
     for (let k = 0; k < 3; k++) F[k] += fixForce[k]
     M[0] += fix.moment[0]
     M[1] += fix.moment[2]
@@ -747,7 +761,6 @@ export class Plane {
       M[1] += dot(t, r)
       M[2] -= dot(t, u)
     }
-    const world = (b: V3) => toWorld([f, u, r], b)
     if (c.shove) {
       for (let k = 0; k < 3; k++) F[k] += c.shove.force[k]
       torque(sub(world(c.shove.at), world(ms.cg)), c.shove.force)
@@ -985,7 +998,7 @@ export class Plane {
       // `cap` is what this tyre gives now, `most` what the ground holds in that direction alone:
       // ploughing through soft ground is drag on top of grip, not part of it.
       // A wheel that turns freely hands what it ploughs through to its axle. Only the brakes hold it at the ground.
-      const met = plough && !ski ? add(at, scale(n, (s.radius * (plough + sinking * load)) / (drag + braking))) : at
+      const met = drag > 0 && !ski ? add(at, scale(n, (s.radius * drag) / (drag + braking))) : at
       const row = (at: V3, dir: V3, cap: number, most: number): Row => ({ at, dir, cap: cap * dt, most: most * dt, mass: effective(at, dir), sum: 0 })
       const building = Math.min(1, Math.abs(slip) / s.slip) || 1 // of the way to its peak
       tyres.push([row(met, along, drag + braking, drag + adhesion), row(at, across, side + frozen, side / building + frozen)])
@@ -1167,6 +1180,7 @@ export class Plane {
     return (
       !this.crash &&
       this.ground &&
+      Math.cos(this.pitch) * Math.cos(this.bank) > 0 &&
       this.groundSpeed < 0.1 &&
       this.airborne > 2 &&
       runway(this.x, this.z) === this.target

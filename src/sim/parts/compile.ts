@@ -28,7 +28,8 @@ export type Strip = {
   kind: N72AK.Surface['kind']
 }
 
-export type Group = { name: string; kind: N72AK.Surface['kind']; area: number; span: number; aspect: number; induced: number }
+// Area-weighted quarter chord of this group, for its clearance over the surface.
+export type Group = { at: V3; name: string; kind: N72AK.Surface['kind']; area: number; span: number; aspect: number; induced: number }
 
 export type MassItem = { name: string; kg: number; at: V3; spread?: [0 | 1 | 2, number] }
 
@@ -172,11 +173,11 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
     if (s.kind === 'wing')
       for (const side of sides) {
         groupOf[side] = groups.length
-        groups.push({ name: s.name + (side > 0 ? ' right' : ' left'), kind: s.kind, area, span: full, aspect, induced })
+        groups.push({ at: [0, 0, 0], name: s.name + (side > 0 ? ' right' : ' left'), kind: s.kind, area, span: full, aspect, induced })
       }
     else {
       for (const side of sides) groupOf[side] = groups.length
-      groups.push({ name: s.name, kind: s.kind, area, span: full, aspect, induced })
+      groups.push({ at: [0, 0, 0], name: s.name, kind: s.kind, area, span: full, aspect, induced })
     }
     const vertical = s.dihedral >= 89
     for (const side of sides) {
@@ -203,13 +204,17 @@ export function compile(wheels: Footing = 'Tundra', doc: Doc = N72AK): Craft {
         const lead = root[0] - 0.42 * (chord - c)
         const at: V3 = [lead - 0.25 * c, root[1] + out[1] * y, root[2] + out[2] * y]
         const ctrl = s.controls.find((k) => y >= k.from * IN && y <= k.to * IN)
+        const stripArea = areaBetween(a, b)
+        const centre = groups[groupOf[side]].at
+        const share = stripArea / (s.kind === 'wing' ? area / 2 : area)
+        for (let j = 0; j < 3; j++) centre[j] += share * at[j]
         strips.push({
           group: groupOf[side],
           at,
           span: spanVec,
           chord: chordVec,
           normal: cross(spanVec, chordVec),
-          area: areaBetween(a, b),
+          area: stripArea,
           chordLength: c,
           section: sections[s.section],
           control: ctrl && { kind: ctrl.kind, share: ctrl.share },

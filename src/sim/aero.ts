@@ -35,7 +35,7 @@ export type AeroInput = {
   air: Air
   ice: number // airframe ice 0..1
   vgs?: boolean // leading-edge vortex generators fitted on the wing
-  height: number // the wing's height above the ground, m
+  heights?: number[] // clearance at each lifting group's quarter chord, m. Omitted in free air.
   surfaces: Surfaces
   omega: number // propeller speed, rad/s
   dt: number // time since the last evaluation (0: settle the lags at once)
@@ -63,10 +63,24 @@ export const flapDegrees = (lever: number) => 15 * 3 * lever + 5 * Math.max(0, 3
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
-// The ground's image (McCormick): the induced angle at height h over span b falls by this factor.
-export const groundFactor = (h: number, b: number) => {
-  const x = (16 * Math.max(0, h)) / b
-  return (x * x) / (1 + x * x)
+// Phillips & Hunsaker (2013), eqs. 13, 16–17, rectangular planform. The ratio
+// of induced drag at fixed lift also scales the induced angle in the small-angle
+// strip model. This changes the local incidence without raising the section's
+// peak lift. Treat each half as flying at its own height, using the full span.
+export function wingGroundFactor(height: number, span: number, aspect: number, lift: number) {
+  // Outside the range of normal flight, hold the low end of the fit rather
+  // than letting the high-lift correction diverge as the wing hits the ground.
+  const h = Math.max(0.1, height / span)
+  if (h >= 3) return 1
+  const delta = 1 - 0.157 * (1 - 0.373) * (aspect ** 0.417 - 1.27)
+  const beta = 1 + 0.0361 * Math.abs(lift) ** 1.21 / (aspect ** 1.19 * h ** 1.51)
+  const ratio = (1 - delta * Math.exp(-4.74 * h ** 0.814) - h * h * Math.exp(-3.88 * h ** 0.758)) * beta
+  // Fade the small residual out over the third span.
+  return 1 - Math.max(0, 1 - ratio) * Math.min(1, 3 - h)
+}
+
+function imageFactor(h: number) {
+  return 1 - Math.min(1, Math.max(0, 3 - h)) / (1 + (16 * Math.max(0, h)) ** 2)
 }
 
 export class Aero {
@@ -86,14 +100,14 @@ export class Aero {
     margin: -1,
     wingAlpha: 0,
   }
-  private sums: { lift: number; q: number }[]
+  private sums: { lift: number; q: number; ground: number }[]
   private flaps: FlapShift[]
   constructor(craft: Craft) {
     this.flaps = craft.strips.map(() => flapCache())
     this.craft = craft
     this.propState = new PropellerState(craft.propeller.annuli.length)
     this.groupLift = craft.groups.map(() => 0)
-    this.sums = craft.groups.map(() => ({ lift: 0, q: 0 }))
+    this.sums = craft.groups.map(() => ({ lift: 0, q: 0, ground: 1 }))
   }
   // Swap in another compiled craft (a part fitted or the tyres changed) keeping the air's state.
   refit(craft: Craft) {
@@ -101,7 +115,7 @@ export class Aero {
     if (craft.propeller.annuli.length !== this.craft.propeller.annuli.length)
       this.propState = new PropellerState(craft.propeller.annuli.length)
     this.craft = craft
-    this.sums = craft.groups.map(() => ({ lift: 0, q: 0 }))
+    this.sums = craft.groups.map(() => ({ lift: 0, q: 0, ground: 1 }))
     this.flaps = craft.strips.map(() => flapCache())
   }
   // The air's state as plain data, to go on from exactly here after a reload.
@@ -205,27 +219,29 @@ export class Aero {
 
     // The wing's downwash reaches the tail a tail arm's flight later.
     const speed = Math.hypot(v0, v1, v2)
-    let wingCL = 0,
-      n = 0
+    let wingCL = 0, washed = 0, n = 0
     for (let i = 0; i < k.groups.length; i++) {
-      if (k.groups[i].kind === 'wing') {
+      const g = k.groups[i], sum = this.sums[i]
+      sum.lift = sum.q = 0
+      sum.ground = 1
+      if (g.kind === 'wing') {
+        if (input.heights) sum.ground = wingGroundFactor(input.heights[i], g.span, g.aspect, this.groupLift[i])
         wingCL += this.groupLift[i]
+        // The drag ratio describes flow at the wing, not the tail.
+        const h = input.heights ? input.heights[i] / g.span : 3
+        washed += this.groupLift[i] * imageFactor(h)
         n++
+      } else if (input.heights && g.kind === 'htail') {
+        // Retain the simple image approximation on the short stabiliser.
+        const h = Math.max(0, input.heights[i]) / g.span
+        sum.ground = imageFactor(h)
       }
     }
     wingCL /= Math.max(1, n)
-    const wing = k.wing
-    const ground = groundFactor(input.height, wing.span)
-    // The downwash at the tail from the wing's lift (DATCOM's gradient, ./parts/compile.ts),
-    // weakened near the ground like the wing's own induced angle.
-    const target = k.downwash * wingCL * ground
+    const target = k.downwash * washed / Math.max(1, n)
     const lag = input.dt > 0 ? 1 - Math.exp(-(input.dt * Math.max(speed, 5)) / Math.max(1, k.tailArm)) : 1
     this.downwash += (target - this.downwash) * lag
 
-    for (let i = 0; i < this.sums.length; i++) {
-      this.sums[i].lift = 0
-      this.sums[i].q = 0
-    }
     const stab = s.trim > 0 ? -travel.stabDown * s.trim : -travel.stabUp * s.trim
     const caStab = Math.cos(stab),
       saStab = Math.sin(stab)
@@ -335,8 +351,8 @@ export class Aero {
       }
       // The surface's own induced angle, as air coming down through it.
       const g = k.groups[strip.group]
-      const groundHere = g.kind === 'vtail' ? 1 : g.kind === 'wing' ? ground : groundFactor(input.height - 1, g.span)
-      const inducedAngle = this.groupLift[strip.group] * g.induced * groundHere
+      const sum = this.sums[strip.group]
+      const inducedAngle = this.groupLift[strip.group] * g.induced * sum.ground
       const vc0 = dot(vel, chord),
         vn0 = dot(vel, normal)
       const inPlane = Math.hypot(vc0, vn0)
@@ -375,7 +391,6 @@ export class Aero {
         m1 += sr2 * sf0 - sr0 * sf2 + pm * sp[1]
         m2 += sr0 * sf1 - sr1 * sf0 + pm * sp[2]
       }
-      const sum = this.sums[strip.group]
       sum.lift += c.lift * q
       sum.q += q
       if (strip.kind === 'wing') {

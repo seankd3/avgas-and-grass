@@ -190,43 +190,45 @@ export function staticRun(p: Plane) {
 }
 
 // The minimum-distance take-off the handbook describes (Section II): flaps up for the roll, full
-// flaps at 30 to 35 mph, lift off, and climb at the best angle (45 mph, flaps down) over a 50 ft
-// obstacle. Distances in feet from brake release.
+// flaps at 30 to 35 mph, then aim for 45 mph indicated with full flap over a 50 ft
+// obstacle. Distances in feet from the start of the throttle advance on gravel.
 export function takeoff(p: Plane) {
   p.flaps = p.flap = 0
   p.reset()
   const a = new TestPilot()
   const x0 = p.x,
     z0 = p.z
-  let roll = 0,
-    over = 0,
-    liftoff = 0,
-    to43 = 0
-  for (let i = 0; i < 60 / step && !p.crash && !over; i++) {
-    const c: Partial<Controls> = { power: 1, rudder: a.heading(p, 0) }
+  let roll = 0, over = 0, liftoff = 0, to43 = 0, at50 = 0
+  let grounded = true
+  for (let i = 0; i < 60 / step && !p.crash; i++) {
+    const distance = Math.hypot(p.x - x0, p.z - z0) * FT
     const ias = p.indicated / MPH
-    if (!to43 && p.speed >= 43 * MPH) to43 = Math.hypot(p.x - x0, p.z - z0) * FT
-    if (p.ground && !roll) {
-      if (ias < 33) c.pitch = -0.25
-      else {
-        p.flaps = 1
-        // Ease back to just short of the three-point attitude: the tailwheel light, the wing at
-        // the most it can get on the ground.
-        c.pitch = a.attitude(p, p.gear.threePoint - 0.01)
-      }
-    } else {
-      if (!roll) {
-        roll = Math.hypot(p.x - x0, p.z - z0) * FT
-        liftoff = ias
-      }
-      c.pitch = p.agl < 3 ? a.climb(p, 1) : a.airspeed(p, 48 * MPH)
-      c.roll = a.bank(p, 0)
-      c.rudder = a.ball(p) * 0.5 + a.heading(p, 0) * 0.5
-      if (p.agl * FT >= 50) over = Math.hypot(p.x - x0, p.z - z0) * FT
+    if (!to43 && p.speed >= 43 * MPH) to43 = distance
+    // A wheel can skip and touch again. Count the last release, including the tailwheel.
+    if (grounded && !p.ground) {
+      roll = distance
+      liftoff = ias
     }
-    p.tick({ ...neutral, ...c })
+    grounded = p.ground
+    if (p.agl * FT >= 50) {
+      over = distance
+      at50 = ias
+      break
+    }
+    const c = { ...neutral, power: 1, rudder: a.heading(p, 0) }
+    if (ias >= 33) p.flaps = 1
+    if (grounded && ias < 43) {
+      c.pitch = p.flaps ? a.attitude(p, p.gear.threePoint - 0.01) : -0.25
+    } else {
+      // As the wheels unload, stop pressing the nose down. Let the Cub
+      // accelerate to the climb target before trading excess speed for height.
+      c.pitch = grounded && ias < 45 ? a.climb(p, 0) : a.airspeed(p, 45 * MPH)
+      c.roll = a.bank(p, 0)
+      c.rudder = a.ball(p) * 0.5 + c.rudder * 0.5
+    }
+    p.tick(c)
   }
-  return { roll, over, liftoff, to43, crash: p.crash }
+  return { roll, over, liftoff, to43, at50, crash: p.crash }
 }
 
 // A full-flap landing (the handbook's "minimum speed landings"): a power-off glide at 55 mph, round
@@ -237,15 +239,21 @@ export function landing(p: Plane) {
   p.reset(0, true)
   p.flap = 1
   const t = p.target
-  // Over the threshold at 40 ft, gliding.
+  // Start the glide 150 m before the threshold.
   Object.assign(p, { x: t.x, z: t.z + t.length / 2 + 150 })
   p.y = t.y + p.clearance + 15 + 150 * Math.tan(5 * Math.PI / 180)
   const a = new TestPilot()
   let touch: [number, number] | undefined
-  let roll = 0
+  let roll = 0, flare = false, touchdown = 0, speed = 0, pitch = 0
   for (let i = 0; i < 90 / step && !p.crash; i++) {
     const c: Partial<Controls> = { power: -1 }
-    if (!touch && p.ground) touch = [p.x, p.z]
+    if (!touch && p.ground) {
+      touch = [p.x, p.z]
+      // Later skips can overwrite the first impact.
+      touchdown = p.touchdown
+      speed = p.indicated / MPH
+      pitch = p.pitch
+    }
     if (touch) {
       c.brake = true
       c.pitch = 1
@@ -257,10 +265,14 @@ export function landing(p: Plane) {
     } else {
       c.roll = a.bank(p, 0)
       c.rudder = a.ball(p)
-      if (p.agl > 4) c.pitch = a.airspeed(p, 55 * MPH)
-      else c.pitch = a.climb(p, p.agl > 1 ? -0.6 - 0.2 * p.agl : -0.25)
+      // Allow two seconds to arrest the descent. The old fixed 4 m
+      // trigger left about a second and the stick reached its stop.
+      flare ||= p.agl <= -2 * p.vy
+      if (!flare) c.pitch = a.airspeed(p, 55 * MPH)
+      else if (p.agl > 1) c.pitch = a.climb(p, -0.6 - 0.2 * p.agl)
+      else c.pitch = a.climb(p, p.indicated > 43 * MPH ? 0.5 * (0.3 - p.agl) : -0.25)
     }
     p.tick({ ...neutral, ...c })
   }
-  return { roll, crash: p.crash, touchdown: p.touchdown }
+  return { roll, crash: p.crash, touchdown, speed, pitch }
 }

@@ -29,6 +29,20 @@ const cosV = Math.cos((lines.deadrise * Math.PI) / 180)
 const rig = (lines.rigged * Math.PI) / 180
 const climb = Math.tan((lines.rise * Math.PI) / 180)
 
+// While planing, a sheet of spray runs along the bottom ahead of the
+// immersed patch. Savitsky's effective friction area for a prismatic V hull
+// (Ombor 2023, eqs. 6.40–44). Estimate it once per float at the step, using
+// the local water velocity and wetted beam. Limit the spray root to the bow:
+// at zero trim even a very wide float must lose the sheet continuously.
+export function sprayArea(beam: number, run: number, into: number) {
+  if (run <= 3.5 || into <= 0 || beam <= 0) return 0
+  const slope = Math.PI * into / (2 * tanV * run)
+  const angle = 2 * Math.atan(slope)
+  if (angle >= Math.PI / 2 * cosV) return 0
+  const width = Math.min(beam, 2 * lines.fore * slope)
+  return smooth(3.5, 7, run) * width * width * Math.cos(angle / cosV) / (4 * Math.sin(angle) * cosV)
+}
+
 /** The hull's lines at `s` metres ahead of the step: the keel's height over the step's, the beam and the deck's height. */
 export function hull(s: number) {
   const bow = Math.max(0, s - 0.9) / (lines.fore - 0.9)
@@ -269,9 +283,11 @@ export class Floats {
           const sinking = rise - py
           if (sinking > 0 && into > 0 && d < st.chine) normal += ((rho * Math.PI * beam) / 4) * (2 / tanV) * st.l * sinking * into
           const wetted = st.l * (beam / cosV + 2 * Math.max(0, Math.min(d, st.height) - st.chine))
+          // Use the same skin friction estimate on the thin sheet as on the hull.
+          const spray = i === half - 1 ? sprayArea(beam, run, into) : 0
           // A bow driven under shoves its deck through the water.
           const buried = i < half && d > st.height ? 0.5 * rho * 0.35 * st.beam * st.l * run * Math.abs(run) : 0
-          const drag = 0.5 * rho * 0.0035 * wetted * run * Math.abs(run) + making * buoy * Math.sign(run) + buried
+          const drag = 0.5 * rho * 0.0035 * (wetted + spray) * run * Math.abs(run) + making * buoy * Math.sign(run) + buried
           const sheer = st.l * Math.min(d, st.height)
           // The V of the forebody lets the water by under it; the keel at the step and the skegged
           // afterbody hold (judgement), so a float tracks straight with its weight ahead of them.

@@ -60,9 +60,20 @@ describe('approach and recovery', () => {
         expect(p.crash).toBe('')
         expect(p.touchdown).toBeGreaterThan(0)
         expect(p.touchdown).toBeLessThan(1.5)
+        expect(p.damage.parts.prop).toBe(0)
+        expect(Math.abs(p.bank)).toBeLessThan(5 * rad)
         expect(p.completed).toBe(true)
       })
     }
+  it('does not count a wreck resting on its roof as an arrival', () => {
+    const p = new Plane()
+    p.x = p.target.x
+    p.z = p.target.z
+    p.airborne = 30
+    expect(p.completed).toBe(true)
+    p.bank = Math.PI
+    expect(p.completed).toBe(false)
+  })
   it('starts the landing practice trimmed on a stable approach', () => {
     const p = new Plane()
     p.reset(0, true)

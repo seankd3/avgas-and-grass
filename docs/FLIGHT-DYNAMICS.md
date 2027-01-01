@@ -39,13 +39,25 @@ In the live world, the same air samples include fair-weather thermals. Rising co
 
 Mist can collect in hollows on damp, calm nights and mornings. The aircraft and current station observations sample the same local bank for visibility. The aircraft also samples its suspended water. The view integrates that air over distance, so a pilot above a bank can see a clear horizon while losing sight of the strip below. The local estimate samples sixteen survey points around the observer. The renderer uses filtered terrain over a similar area, so edges can differ. Forecasts exclude current moisture pooling.
 
-Wing ground effect uses the survey above 12 m of clearance, blends in local relief from 12 to 4 m, and uses full local detail below 4 m. This keeps late terrain tiles from changing the airborne approach. Surface contacts still require the same detailed ground for a matched test.
-
 The samples are stored with the flight inputs for exact replay within a matching JavaScript runtime and terrain state. This is a sparse approximation of a prescribed wind field. It can miss an eddy between stations. It does not solve the air around the aircraft or leave a wake behind it. The tests in `tests/airflow.test.ts` check direction, symmetry, separation, recovery and a rain encounter. They do not establish the real Cub’s gust response.
+
+### Ground effect
+
+Each half wing and the stabiliser have their own height above the land, water or ice. The sample point is the area-weighted average of that group’s quarter-chord positions. Pitch, bank and the ground slope all matter. Above 12 m of clearance the whole plane uses the centre survey. Below 4 m each group uses the detailed surface directly beneath it. The blend in between keeps late terrain tiles from changing the airborne approach. Contacts still require the same detailed ground for a matched test.
+
+The wings use the rectangular approximation in [Phillips and Hunsaker, 2013](https://doi.org/10.2514/1.C032152), equations 13, 16 and 17. Each side uses the full span and its own previous lift coefficient. The induced drag ratio at fixed lift scales the induced angle. The resulting local angle of attack goes through the same section polar, including stall. The simpler image approximation still applies to the downwash reaching the tail from each wing and to the stabiliser’s own induced angle.
+
+This is an approximation for a twisted, flapped wing over uneven terrain. The two sides still share a full-span aspect ratio. We hold the wing fit below 0.1 span to avoid extrapolating the high-lift correction into a wing strike. The remaining change fades away between two and three spans. `tests/ground-effect.test.ts` checks the force and roll response.
+
+### Ground and water contact
+
+Rolling resistance and the drag of a rut act at the axle of a freely turning wheel. Braking and chocks act at the contact patch. The tyre solver uses their force-weighted lever arm. Applying all rolling resistance at the ground added enough forward pitching moment to flip a standard-tyre Cub during a stop. An inverted wreck on a runway no longer counts as an arrival.
+
+Each float also feels friction from the spray sheet ahead of the immersed part of the hull. The estimate uses the velocity through the water at the step, wetted width and deadrise. It fades in with planing and uses the hull’s existing friction coefficient. The spray angle follows the [US Naval Academy spray notes](https://www.usna.edu/NAOE/_files/documents/Courses/EN486/07_-_Spray.pdf#page=2). The area estimate follows [Ombor, 2023, equations 6.40 to 6.44](https://dspace.ncl.ac.uk/jspui/bitstream/10443/6199/1/Ombor%20P%20G%202023.pdf#page=175). Treating a tapered float as a V hull at one station is an approximation.
 
 ## Handbook checks
 
-`tests/handbook.test.ts` flies these at 1,750 lb in standard sea-level air on the 8.00-4 tyres:
+`tests/handbook.test.ts` compares the game with the [PA-18 owner’s handbook](https://alaskafloatratings.com/wp-content/uploads/2021/12/Piper-Super-Cub-PA-18-owners-manual.pdf#page=4) at 1,750 lb in standard sea-level air on the 8.00-4 tyres.
 
 | Figure | Handbook | Model | Check |
 |---|---|---|---|
@@ -56,21 +68,23 @@ The samples are stored with the flight inputs for exact replay within a matching
 | Cruise at 75 % power (mph) | 115 | 110.9 at 2,390 rpm | ±5 % |
 | Top speed (mph) | 130 | 122.4 | ±7 % |
 | Glide | 70 mph best | 9.1 best at 60 mph, 8.8 at 70 | ratio 8 to 11 |
-| Take-off roll (ft) | 200 | 277 | known gap |
-| Over 50 ft (ft) | 500 | 759 | known gap |
-| Landing roll (ft) | 350 | 426 | ±25 % |
+| Take-off roll (ft) | 200 | 329 | known gap |
+| Over 50 ft (ft) | 500 | 666 | known gap |
+| Landing roll (ft) | 350 | 292 | ±30 % |
 
 Two figures are fitted, and each is marked in the parts list. The pitot position error is sized to the flaps-up stall, so the full-flap stall is the independent check. The blade chord is widened 27 % to give the static rpm. The cruise rpm then falls out unfitted.
 
-**Take-off gap.** The test pilot aims 0.01 rad below the fitted gear’s three-point pitch once the flaps go down. The model reaches 43 mph in 209 ft and lifts off at 45.9 mph indicated. Lifting 1,750 lb at 43 mph still requires a lift coefficient of 2.07 against the model’s 1.81 with full flap. The distance checks retain their original limits.
+**Take-off gap.** The test pilot on gravel selects full flaps at 33 mph indicated and aims for 45 mph in the climb. The Cub reaches 43 mph true in 207 ft, leaves the ground for the last time at 48.4 mph indicated and crosses 50 ft at 51.8 mph indicated. A brief skip no longer ends the ground roll. With this same pilot, the previous model (`9b8bd4e5`) took 361 ft to leave the ground and 674 ft to clear 50 ft. The remaining differences from the handbook are substantial.
+
+**Landing.** Starting the round-out with 4 m left at a descent rate of 3.7 m/s left the test pilot holding full elevator into touchdown. The pilot now starts with two seconds of descent left, then holds off while slowing. The first contact is at 43.9 mph indicated, 10.6° pitch and 1.08 m/s sink. With this technique the previous model stopped in 299 ft. These scripted control changes only apply to the tests.
 
 ## Behaviour checks
 
 `tests/behaviour.test.ts`:
 
 - **Forward slip:** full rudder with opposite aileron holds the track with the nose 19° off it and 23° of bank. It sinks 923 ft/min against 611 straight.
-- **Crosswind take-off (10 kt from the left):** the test pilot doubles the heading correction on the ground as the wing unloads the wheels. With rudder and into-wind aileron the worst heading error is 5.3°. Without rudder it reaches 57°.
-- **Spin entry and recovery:** at the stall with full rudder the wing drops, it rolls to 75° and yaws 21°/s. Opposite rudder with the stick forward stops it in 2.1 s and 24° of turn. It loses 300 ft.
+- **Crosswind take-off (10 kt from the left):** the test pilot doubles the heading correction on the ground as the wing unloads the wheels. With rudder and into-wind aileron the worst heading error is 5.7°. Without rudder it reaches 35°.
+- **Spin entry and recovery:** at the stall with full rudder the wing drops, it rolls to 75° and yaws 21°/s. Opposite rudder with the stick forward stops it in 2.1 s and 24° of turn. It loses 297 ft.
 - **Aft CG:** at the aft limit (+19.9 in) there is less trim between 80 and 55 mph than at the forward end (+14.2 in), and three times the angle of attack for the same pull.
 
 The spin is an incipient spin. With pro-spin controls held, it turns into a spiral dive rather than a steady spin.

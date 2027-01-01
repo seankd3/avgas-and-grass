@@ -98,24 +98,30 @@ describe('PA-18-150 handbook figures at 1,750 lb, standard sea level', { timeout
     expect(best).toBeLessThan(11)
     expect(ratios[speeds.indexOf(70)]).toBeGreaterThan(best * 0.95)
   })
-  it('takes off on the handbook\'s acceleration, then needs more run than its 200 ft to lift off (known gap)', () => {
+  it('measures the final wheel release and the 50 ft crossing on a full-flap takeoff', () => {
     const r = H.takeoff(H.gross())
     note('take-off', r)
     expect(r.crash).toBe('')
-    // 200 ft implies lift-off near 43 mph: the model gets there on the handbook's distance, ±15 %.
+    // The acceleration check uses true speed. The handbook only gives
+    // distances, and the airspeed indicator reads low at high incidence.
     expect(Math.abs(r.to43 / 200 - 1)).toBeLessThan(0.15)
-    // Lifting 1,750 lb at 43 mph still needs C_L 2.07, beyond the wing's
-    // full-flap 1.81. Keep the original limits on the remaining gap.
+    // Missing events must fail too. Keep the original distance ceilings.
+    expect(r.roll).toBeGreaterThan(0)
+    expect(r.over).toBeGreaterThan(r.roll)
+    expect(r.at50).toBeGreaterThan(0)
     expect(r.roll).toBeLessThan(2 * 200)
     expect(r.over).toBeLessThan(1.7 * 500)
   })
   it('stops in 350 ft from a full-flap touchdown with the brakes, ±30 %', () => {
-    const r = H.landing(H.gross())
+    const p = H.gross()
+    const r = H.landing(p)
     note('landing roll', r)
     expect(r.crash).toBe('')
-    // About 425 ft with brakes that came on the instant they were pressed; the heel brakes now
-    // build over a quarter second as a foot squeezes them (src/flight.ts, brakes), which adds
-    // 10 to 15 ft at touchdown speed.
+    // First contact at low speed, close to three points, without a hard arrival.
+    expect(r.touchdown).toBeGreaterThan(0)
+    expect(r.touchdown).toBeLessThan(1.5)
+    expect(r.speed).toBeLessThan(48)
+    expect(Math.abs(r.pitch - p.gear.threePoint)).toBeLessThan(2 * Math.PI / 180)
     expect(Math.abs(r.roll / 350 - 1)).toBeLessThan(0.3)
   })
 })

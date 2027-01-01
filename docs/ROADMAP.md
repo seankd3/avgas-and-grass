@@ -4,6 +4,8 @@ The direction lives in [VISION.md](VISION.md), and lessons from Vehicle Build La
 
 **Where we are:** a playable 44 km Alaska with ten strips, a Super Cub with working controls and surfaces, a realistic flight model, weather, water, wildlife, optional freight contracts, a physical chart and GPS, and live development with no reloads. Sean: "Controls are great. Now everything else." Everything else means graphics, performance, jobs, flight dynamics, buildings and ground.
 
+See the [simulator survey and flight trials](FLIGHT-SIMULATORS.md) for references and ways to test progress.
+
 ## How we work
 
 - **Agents:** each track has one owner agent at a time. It works in its own worktree, tests on the desktop, and commits small, self-contained changes. The lead reviews each one, merges it into `live`, and the change swaps in during play.

@@ -54,7 +54,7 @@ it('keeps gaps in the glacier sheets when distant noise averages to grey and fad
     m instanceof T.Mesh && m.geometry.hasAttribute('curtain') && !m.material.uniforms.form.value.x)
   expect(sheets).toHaveLength(falls.filter(f => !f.rope).length)
   for (const { geometry, material } of sheets) {
-    expect(material.fragmentShader.match(/texture2D\(field,/g)).toHaveLength(3)
+    expect(material.fragmentShader.match(/texture2D\(field,/g)).toHaveLength(4)
     const profile = geometry.getAttribute('curtain')
     const middle = Array.from({ length: columns }, (_, i) => profile.getX(38 * columns + i))
     expect(middle.filter((v, i) => v < .1 && middle[i - 1] >= .1)).toHaveLength(3)

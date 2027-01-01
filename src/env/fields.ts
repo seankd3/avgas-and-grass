@@ -6,6 +6,7 @@ import type { Painted } from './fields.worker'
 import { coverBytes } from './cover'
 import { loadOf, setLoad } from './alpine/flow'
 import { buildReliefBytes } from './relief'
+import { paintedMiddle } from './water/shader'
 
 // Maps of the detailed land, with v increasing south. From its middle, sample
 // the 20 m cover at (xz + 22010.) / 44020. and the 10 m relief at (xz + 22005.)
@@ -45,7 +46,8 @@ function firstRelief(uniform: T.IUniform<T.DataTexture>, head: Uint16Array, wate
 export function createTerrainFields(pour?: ReturnType<typeof pourer>['pour']) {
   if (!region?.surface) return
   const { head, water, left, top } = region
-  const middle = { value: new T.Vector2(left + heldSize / 2, top + heldSize / 2) }
+  const middle = paintedMiddle
+  middle.value.set(left + heldSize / 2, top + heldSize / 2)
   const painted = coverBytes(region), cover = { value: coverMap(painted) }
   setLoad(loadOf(painted, left, top))
   const relief = { value: reliefMap(new Uint8Array([128, 128, 128, 255]), 1) }

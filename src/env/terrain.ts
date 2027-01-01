@@ -28,7 +28,7 @@ import { trackGround, trackLib, trackUniforms, trenchLib } from '../fx/tracks/sh
 import { layingLib } from '../sim/lie'
 import { groundMud, mudLib, mudSky } from '../weather/groundResponse'
 import { wedgeFloor, wedgeLib, wedgePool } from './close/wedges'
-import { farWaterLib } from './water/farWater'
+import { farWaterLib, farWaterSky } from './water/farWater'
 import { muskegBog, muskegFloor, muskegPool, muskegSky } from './flora/muskeg'
 export { canopy } from './canopy'
 
@@ -369,6 +369,7 @@ export function terrain(
           grit = mix(vec4(.5),grit,contrast);
           gravel = heightSplat(gravel,edgeRise+.42*(grain.a-.5),contrast);
         }
+        float waterFar = 0.; // painted water that mirrors the sky
         float pool = 0., flark = 0., bog = 0., hummock = 0., shore = 0., wet = 0.;
         float rock = 0., snow = 0., glint = 0., icy = 0.;
         // Level ground that frost has broken into a sheet of loose stones.
@@ -457,6 +458,11 @@ export function terrain(
           // Roots hold soil and moss on any slope the forest can climb. Only the
           // faces too steep for it stay bare.
           rock *= 1.-.94*smoothstep(.20,.42,land.z+.5*(rough.b-.5)+.3*(grain.b-.5))*smoothstep(.54,.66,slope);
+          #ifdef TERRAIN_FIELDS
+            // The steep bed of a lake is water from afar, and no cliff.
+            float wetFar = region>0. && dist>200. ? textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a : 0.;
+            if(wetFar>.2) rock = min(rock,.999);
+          #endif
           if(rock<1. && extent<1.){
             ${muskegBog}
             // Warm, open benches carry crimson dwarf birch and bearberry.
@@ -756,7 +762,7 @@ export function terrain(
               // Beyond the reach of drawn rivers, and where a coarse tile
               // misses a shore, the ground wears the water that lies on it.
               if(region>0. && dist>200.){
-                vec2 lying = farWater(p,pDx,pDy,textureGrad(cover,vec3(regionUV,2.),pDx/44020.,pDy/44020.).a);
+                vec2 lying = farWater(p,pDx,pDy,wetFar);
                 float reach = region*smoothstep(200.,290.,dist), open = lying.x*reach;
                 // The bank stays dark where waves and floods wet it.
                 soil *= 1.-.38*reach*(1.-open)*smoothstep(.1,.29,lying.y);
@@ -779,6 +785,7 @@ export function terrain(
                   // Close to shore it mirrors the hills behind as much as the sky.
                   // Wind roughens it in lanes, which turn dark or bright together.
                   float lanes = clamp(.35+.8*rough.b+.5*grain.b,.3,1.5);
+                  waterFar = open*(1.-frozenWater)*(1.-broken)*mix(.55,1.,lake)*(1.-.92*gully);
                   pool = max(pool,open*(1.-frozenWater)*mix(.34,.62,smoothstep(1500.,7000.,dist))*lanes*(1.-.8*broken)*(1.-.92*gully));
                   soil = mix(soil,mix(body,vec3(.62,.69,.76),frozenWater),open);
                   // The ground under it has no say in its waves.
@@ -790,6 +797,9 @@ export function terrain(
                   closeHollow *= 1.-open;
                 }
                 axis = normalize(mix(axis,vec3(0.,1.,0.),open*(1.-.9*gully)));
+                // A river runs on open over the beach.
+                shore *= 1.-open;
+                crag *= 1.-open;
                 crownWeight *= 1.-open;
                 rock *= 1.-open;
               }
@@ -805,6 +815,7 @@ export function terrain(
             crownWeight *= 1.-verge;
             // Ditches drain the ground a road stands on.
             pool *= 1.-verge;
+            waterFar *= 1.-verge;
             bog *= 1.-verge;
             soil = mix(soil,mix(vec3(.105,.098,.038),vec3(.185,.152,.066),rough.b+.5*(grain.b-.5)),.62*verge);
             float bedCover = (1.-smoothstep(way.y-.3-.5*foot,way.y+.3+.5*foot,off))*min(1.,2.*way.y/max(foot,.01))*step(off,900.);
@@ -914,6 +925,7 @@ export function terrain(
           cavity *= 1.-gravel;
           rock *= 1.-gravel;
           pool *= 1.-gravel;
+          waterFar *= 1.-gravel;
           crownWeight *= 1.-gravel;
         }
         if(closeSeen>0.){
@@ -960,7 +972,8 @@ export function terrain(
                              +.14*worldCurv+.20*rutDepth+.16*(.5-grain.b);
             float filled = smoothstep(.17,.24,depression+.10*moisture);
             float basin = smoothstep(.96,.997,slope)*(1.-smoothstep(.49,.59,grit.b));
-            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare;
+            // Further off a dip is smaller than a pixel, and would flash the sun as one white dot.
+            puddle = filled*basin*smoothstep(0.,.55,moisture)*groundShare*(1.-smoothstep(11.,22.,dist));
           }
           float bankSlope = wet*(1.-smoothstep(.94,.985,slope));
           float dampBase = mix(max(surfaceRoughness,dryFloor),max(.54,filmRoughness),bankSlope);
@@ -1038,11 +1051,14 @@ export function terrain(
         #ifdef WX_CLOUD_LIGHT
           ${mudSky}
           ${muskegSky}
+          #ifdef TERRAIN_FIELDS
+            ${farWaterSky}
+          #endif
         #endif
         if(pool>flark){
           float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
           float fresnel = grazing*grazing;
-          outgoingLight += (1.-flark/pool)*pool*vec3(.36,.49,.62)*(.02+.86*fresnel*fresnel);
+          outgoingLight += (1.-flark/pool)*pool*vec3(.36,.49,.62)*(1.-waterFar)*(.02+.86*fresnel*fresnel);
         }
         ${
           devAov

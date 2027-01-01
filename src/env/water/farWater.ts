@@ -68,3 +68,17 @@ export const farWaterLib = /* glsl */ `
     return mix(sharp,blurred,coarse);
   }
 `
+
+/**
+ * What that water mirrors, once the ground is lit: the sky behind it, and low down the dark
+ * hills around. `waterFar` is its share of the pixel. The drawn sheets beside it do the same.
+ */
+export const farWaterSky = /* glsl */ `
+  if(waterFar>0.){
+    vec3 look = wxRay/max(dist,.001);
+    vec3 away = vec3(look.x,max(-look.y,.02),look.z);
+    float edge = 1.-away.y, mirror = .021+.979*edge*edge*edge*edge*edge;
+    vec3 above = mix(skyScatter(normalize(away))*gain,wxLight*wxAirColor(0.),wxHaze.w)*lightResponse.x;
+    outgoingLight = mix(outgoingLight,above*mix(.5,1.,smoothstep(.03,.25,away.y)),waterFar*mirror);
+  }
+`

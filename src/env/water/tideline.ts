@@ -60,7 +60,7 @@ export const tideBands = /* glsl */ `
 /** Declared before the ground is composed. Sets \`shore\` aside where rock takes its place. */
 export const coastline = /* glsl */ `
   // How near the sea this is, and how much of it is rock rather than beach.
-  float coast = (1.-smoothstep(42.,66.,land.x))*(1.-smoothstep(6.5,10.,ground.y));
+  float coast = (1.-smoothstep(36.,72.,land.x+26.*(rough.b-.5)+9.*(grain.b-.5)))*(1.-smoothstep(6.5,10.,ground.y));
   float crag = 0.;
   if(coast>0.){
     float climb = .5*sqrt(max(0.,1.-slope*slope));
@@ -79,6 +79,10 @@ export const coastline = /* glsl */ `
 export const tideline = /* glsl */ `
   if(coast>0.){
     float dry = 1.-pool;
+    // Turf and moss soak the sea up. Only bare stone and sand keep a film of it.
+    wet *= mix(1.,max(.15,max(shore,crag)),coast);
+    // Seen from afar every stone turns another way, and no strip of shore shines as one.
+    float across = max(length(pDx),length(pDy)), matte = smoothstep(.04,.7,across);
     float soft = .07+.5*heightPixel;
     float level = ground.y+.62*(rough.b-.5)+.55*(grain.b-.5)+.22*(grain.a-.5);
     float ledge = crag*dry*(1.-smoothstep(3.1-soft,4.5+soft,level+1.4*(rough.b-.5)));
@@ -127,31 +131,46 @@ export const tideline = /* glsl */ `
       grain.rg = mix(grain.rg,vec2(.5),.7*ledge);
       rock *= 1.-ledge*smoothstep(.55,.80,slope);
       snow *= 1.-ledge;
-      wet = max(wet,.8*band.x*ledge);
+      wet = max(wet,.8*band.x*ledge*(1.-.7*matte));
       cavity = mix(cavity,.7*crack,ledge);
-      surfaceRoughness = mix(surfaceRoughness,.92-.50*band.x-.24*band.z,ledge);
+      surfaceRoughness = mix(surfaceRoughness,mix(.92-.50*band.x-.24*band.z,.88,matte),ledge);
       crownWeight *= 1.-ledge;
     }
-    float sandy = shore*dry*(1.-crag);
+    // Up a river the shingle of the beach gives way to the gravel of the bars.
+    float sandy = shore*dry*(1.-crag)*coast;
     if(sandy>0.){
       // Sand the last tide wetted lies dark and smooth. Above it each tide has
       // dropped a line of weed, and the winter storms one more, higher up.
       float damp2 = 1.-smoothstep(.30-soft,.62+soft,level);
-      // Shingle, the same stones that the water lays along its edge
-      // (shader.ts), sorted in bands along the beach with grit between them.
-      vec2 su = p*vec2(.35,-.35), sx = pDx*vec2(.35,-.35), sy = pDy*vec2(.35,-.35);
-      vec4 pebble = textureGrad(pbrAlbedo,vec3(su*.46,1.),sx*.46,sy*.46);
-      vec4 pebbleN = textureGrad(pbrNormal,vec3(su*.46,1.),sx*.46,sy*.46);
-      float lumaP = dot(pebble.rgb,vec3(.3,.58,.12))/.096;
+      // Washed gravel, finer than the cobbles that the water lays along its edge
+      // (shader.ts), sorted in bands along the beach with grit between them. From
+      // further off its print would line up, so a turned and larger one takes over,
+      // and past that the bands alone tell.
+      float woven = smoothstep(.012,.06,across);
+      vec4 pebble = vec4(.5), pebbleN = vec4(.5);
+      if(woven<1.){
+        pebble = textureGrad(pbrAlbedo,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5);
+        pebbleN = textureGrad(pbrNormal,vec3(nearEye/2.5,5.),pDx/2.5,pDy/2.5);
+      }
+      vec2 lumps2 = photoNormal(pebbleN.rg,5.);
+      if(woven>0.){
+        const mat2 lie2 = mat2(.071,.045,-.045,.071);
+        vec4 wide = textureGrad(pbrAlbedo,vec3(lie2*p,5.),lie2*pDx,lie2*pDy);
+        vec2 lean = photoNormal(textureGrad(pbrNormal,vec3(lie2*p,5.),lie2*pDx,lie2*pDy).rg,5.)*lie2/.084;
+        pebble = mix(pebble,wide,woven);
+        lumps2 = mix(lumps2,lean,woven)*(1.-.7*matte);
+      }
+      float lumaP = mix(dot(pebble.rgb,vec3(.3,.58,.12))/.237,1.,smoothstep(.25,1.2,across));
       float bands = .5+.5*sin(level*7.5+3.*(broad.b-.5));
       float stony = smoothstep(.30,.62,.42*bands+.36*rough.b+.24*grain.b+.12*(1.-damp2));
-      vec3 cobble2 = mix(vec3(.186,.170,.140),vec3(.236,.217,.180),grain.b)*mix(1.,clamp(lumaP,.18,2.4),.92);
+      vec3 cobble2 = mix(vec3(.186,.170,.140),vec3(.236,.217,.180),grain.b)*clamp(lumaP,.3,2.2);
       vec3 grit2 = mix(vec3(.128,.112,.086),vec3(.182,.162,.126),grain.a)*(.86+.28*grit.b)*mix(1.,clamp(lumaP,.5,1.5),.35);
       soil = mix(soil,mix(grit2,cobble2,stony),.92*sandy);
       soil *= 1.-.42*damp2*sandy;
-      vec2 lumps2 = vec2(pebbleN.r-.5097,.4994-pebbleN.g)*2.6;
-      groundPbrNorm = mix(groundPbrNorm,lumps2,sandy*stony);
-      surfaceRoughness = mix(surfaceRoughness,.52,.85*damp2*sandy);
+      groundPbrNorm = mix(groundPbrNorm,lumps2*(.35+.65*stony),sandy);
+      // Water sinks between the stones and stands in none of them.
+      grit = mix(grit,vec4(.5),.85*sandy);
+      surfaceRoughness = mix(surfaceRoughness,mix(.56,.90,matte),.85*damp2*sandy);
       float frayed = .20*(grain.b-.5)+.34*(rough.b-.5)+.10*(grit.b-.5);
       float torn = smoothstep(.36,.62,grain.a+.5*(grit.a-.5));
       float line = strand(abs(ground.y+frayed-.86),.045,.02+.5*heightPixel)
@@ -159,6 +178,10 @@ export const tideline = /* glsl */ `
                  + .8*strand(abs(ground.y+1.6*frayed-1.72),.075,.03+.5*heightPixel);
       soil = mix(soil,vec3(.034,.026,.015),min(1.,line)*torn*sandy*.85);
     }
+    // The film still darkens what it no longer polishes.
+    float dull = .75*matte*wet*coast;
+    soil *= 1.-.48*dull;
+    wet -= dull;
   }
 `
 

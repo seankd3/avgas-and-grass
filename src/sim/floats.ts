@@ -128,7 +128,15 @@ const strength = {
   spring: 60000,
 }
 
+// Water actually touching a hull this step. Keep this separate from tyre
+// contact: beam is the immersed width, depth the water column above the bed.
+function contact() {
+  return { x: 0, y: 0, z: 0, beam: 0, depth: 0, run: 0, into: 0, slide: 0, flowX: 0, flowZ: 0, spray: 0 }
+}
+export type HullContact = Readonly<ReturnType<typeof contact>>
+
 export class Floats {
+  contacts = [contact(), contact()] // port, starboard. A dry hull has no wet beam.
   force: V3 = [0, 0, 0] // world, N, this step
   moment: V3 = [0, 0, 0] // about the centre of gravity, world, N m
   wet = false // any of the bottoms is in the water
@@ -153,6 +161,7 @@ export class Floats {
   private rise = new Float64Array(inner * 2)
 
   forget() {
+    for (const c of this.contacts) c.beam = c.spray = 0
     this.seen = false
   }
   private sample(x: number, z: number, fx: number, fz: number, waves: Waves, dt: number) {
@@ -230,6 +239,8 @@ export class Floats {
       const right = (side ? 1 : -1) * lines.track
       const sound = 1 - flooded[side]
       let carried = 0 // the added mass of the station ahead, kg/m
+      const wet = this.contacts[side]
+      wet.beam = wet.spray = 0
       let stepDepth = 0
       this.depth[side] = this.load[side] = this.ground[side] = 0
       for (let i = 0; i < count; i++) {
@@ -285,6 +296,21 @@ export class Floats {
           const wetted = st.l * (beam / cosV + 2 * Math.max(0, Math.min(d, st.height) - st.chine))
           // Use the same skin friction estimate on the thin sheet as on the hull.
           const spray = i === half - 1 ? sprayArea(beam, run, into) : 0
+          // Prefer the last immersed forebody section by the step. When
+          // only the afterbody touches, use its first wet section instead.
+          if (i < half || !wet.beam) {
+            wet.x = x
+            wet.y = top
+            wet.z = z
+            wet.depth = top - here.bed
+            wet.beam = beam
+            wet.run = run
+            wet.into = into
+            wet.slide = slide
+            wet.spray = spray
+            wet.flowX = flow.x
+            wet.flowZ = flow.z
+          }
           // A bow driven under shoves its deck through the water.
           const buried = i < half && d > st.height ? 0.5 * rho * 0.35 * st.beam * st.l * run * Math.abs(run) : 0
           const drag = 0.5 * rho * 0.0035 * (wetted + spray) * run * Math.abs(run) + making * buoy * Math.sign(run) + buried

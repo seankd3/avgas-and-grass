@@ -10,7 +10,8 @@ import { sampleSurface } from '../surface'
 import { seasonModifiers, type Season } from '../wilderness/seasons'
 import { createEffects } from '.'
 import { chip, drop, exhaust, particles, rollDust, sprayMist, washDust } from './particles'
-import { probe, wakeAngle, waterProbe } from './stream'
+import { probe, waterProbe } from './stream'
+import { hullWake, wakeAngle } from '../env/water/wake'
 import { puddles, trails } from './trails'
 
 const winter = seasonModifiers('winter')
@@ -33,7 +34,8 @@ function rig(season?: Season) {
     axle.position.set(sign * track, main[1], -main[0])
     root.add(axle)
   }
-  const effects = createEffects(scene, root, weather)
+  const wake = hullWake()
+  const effects = createEffects(scene, root, weather, wake)
   function tick(rpm = 0, dt = 1 / 60) {
     root.position.set(p.x, p.y, p.z)
     root.rotation.set(p.pitch, -p.heading, -p.bank, 'YXZ')
@@ -57,7 +59,7 @@ function rig(season?: Season) {
         'foam' in o.material.uniforms === ribbon,
     )!.geometry
   }
-  return { scene, root, p, weather, effects, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
+  return { scene, root, p, weather, effects, wake, tick, instances, spray: () => pool(1024, false), air: () => pool(1024, true), tires: () => pool(1536, true) }
 }
 
 // Live instances of one kind, with their attributes unpacked.
@@ -114,6 +116,69 @@ it('scratches lake ice under the loaded wheel only, breaks on liftoff and leaves
   slide()
   slide()
   expect(tires().instanceCount).toBe(0)
+  effects.dispose()
+})
+
+it('draws the float run from the immersed hulls even without wheel meshes', () => {
+  const { p, root, scene, tick, effects, wake, spray, air } = rig()
+  root.remove(...root.children.filter(o => o.name.endsWith(' axle')))
+  p.floats = true
+  p.place(gulf.x, gulf.z, 0)
+  p.pitch = .14
+  p.vz = -15
+  for (let i = 0; i < 12; i++) {
+    p.tick({ ...neutral, rpm: 0 })
+    if (i % 2) tick()
+  }
+  const [left, right] = p.floatContacts!
+  expect(left.x).toBeLessThan(p.x - 1)
+  expect(right.x).toBeGreaterThan(p.x + 1)
+  expect(left.beam).toBeGreaterThan(0)
+  expect(left.spray).toBeGreaterThan(0)
+  expect(left.depth).toBeGreaterThan(p.wheelContacts[0].water)
+  const path = wake.uniforms.keelPath.value
+  expect(path[0].x).toBe(left.x)
+  expect(path[path.length / 2].x).toBe(right.x)
+  expect(live(spray(), drop).length).toBeGreaterThan(0)
+  expect(live(spray(), sprayMist).length).toBeGreaterThan(0)
+  expect(live(air(), 1)).toHaveLength(0)
+  expect(finite(scene)).toBe(true)
+  const old = path.map(k => k.toArray())
+  tick(0, 0)
+  expect(path.map(k => k.toArray())).toEqual(old)
+  p.y += 6
+  p.tick(neutral)
+  tick()
+  expect(p.floatContacts!.every(c => c.beam === 0)).toBe(true)
+  expect(path[0].w).toBe(0)
+  expect(path.some(k => k.w > 0)).toBe(true)
+  effects.reset()
+  expect(path.every(k => k.w === 0)).toBe(true)
+  effects.dispose()
+})
+
+it('only throws spray from the immersed float in a bank', () => {
+  const { p, tick, effects, wake, spray } = rig()
+  p.floats = true
+  p.place(gulf.x, gulf.z, 0)
+  p.pitch = .14
+  p.y = 1.78
+  p.bank = .17
+  p.vz = -17
+  p.tick({ ...neutral, rpm: 0 })
+  tick(0, 1 / 30)
+  const [left, right] = p.floatContacts!
+  expect(left.beam).toBe(0)
+  expect(right.beam).toBeGreaterThan(0)
+  const path = wake.uniforms.keelPath.value
+  expect(path[0].w).toBe(0)
+  expect(path[path.length / 2].w).toBeGreaterThan(0)
+  const particles = spray()
+  expect(particles.instanceCount).toBeGreaterThan(0)
+  for (let i = 0; i < particles.instanceCount; i++) {
+    expect(particles.getAttribute('birth').getX(i)).toBeGreaterThan(p.x)
+    expect(particles.getAttribute('shape').getW(i)).toBeCloseTo(right.y, 4)
+  }
   effects.dispose()
 })
 
@@ -336,7 +401,7 @@ it('matches the shared channel current sampler and tracks snow-covered ice vs li
 })
 
 it('rings and blows mist off open water under a low running prop, and nowhere else', () => {
-  function blast(rpm: number, height: number, season?: Season, x = gulf.x, z = gulf.z, throttle = 1) {
+  function blast(rpm: number, height: number, season?: Season, x = gulf.x, z = gulf.z, throttle = 1, speed = 3) {
     const { p, tick, effects, spray, air, scene } = rig(season)
     p.x = x
     p.z = z
@@ -344,10 +409,11 @@ it('rings and blows mist off open water under a low running prop, and nowhere el
     p.gearCompression.fill(0)
     p.y = level({ x, z }) + height
     if (bank(x, z) < 0) p.y = height
-    p.speed = 3
+    p.speed = speed
+    p.vz = -speed
     p.throttle = throttle
     for (let i = 0; i < 60; i++) {
-      p.z -= 0.05
+      p.z -= speed / 60
       tick(rpm)
     }
     const rings = live(air(), 4)
@@ -359,6 +425,9 @@ it('rings and blows mist off open water under a low running prop, and nowhere el
   const low = blast(2450, 3)
   expect(low.rings.length).toBeGreaterThan(3)
   expect(low.mist).toBeGreaterThan(10)
+  const fast = blast(2450, 3, undefined, gulf.x, gulf.z, 1, 20)
+  expect(fast.mist).toBeLessThan(low.mist / 4)
+  expect(fast.rings.length).toBeLessThan(low.rings.length)
   // Rings expand.
   for (const r of low.rings) expect(r.lateral).toBeGreaterThan(0)
   const high = blast(2450, 10),

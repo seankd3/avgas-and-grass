@@ -9,6 +9,7 @@ import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergedGeometryPool, type MergedChunk } from './geometryPool'
 import { channelGeometry } from './water/channel'
 import { vertexShader, fragmentShader } from './water/shader'
+import { hullWake } from './water/wake'
 import { waterTextures } from './water/textures'
 import { sierraControls, type WaterSettings } from './water/sierraControls'
 import { createSpectrum } from './water/sierraSpectrum'
@@ -122,7 +123,8 @@ export function glacialRiver(
     discharge.value = next.flow / 60
     waterLight(next, sunlight, storm, climate, sunWater, bedSun)
   })
-  Object.assign(material.uniforms, closeUniforms, textures.uniforms, {
+  const wake = hullWake()
+  Object.assign(material.uniforms, closeUniforms, textures.uniforms, wake.uniforms, {
     windMap, windScale, discharge, headSea,
     climate: { value: climate }, sunWater: { value: sunWater }, bedSun: { value: bedSun },
   })
@@ -368,5 +370,5 @@ export function glacialRiver(
     material.uniforms.time.value = time
     if (sun) material.uniforms.direct.value = sun.intensity / clear
   }
-  return Object.assign(update, { attach, createPool, prepare, season, waterControls })
+  return Object.assign(update, { attach, createPool, prepare, season, waterControls, wake })
 }

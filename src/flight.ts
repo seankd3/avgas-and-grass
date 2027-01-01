@@ -297,6 +297,9 @@ export class Plane {
   get gearRest() {
     return Gear.gear(this.fitted).map((s) => s.rest)
   }
+  get floatContacts(): readonly Float.HullContact[] | undefined {
+    return this.floats ? this.sim.hulls.contacts : undefined
+  }
   get buffetLeft() { return this.sim.last?.buffetLeft ?? 0 }
   get buffetRight() { return this.sim.last?.buffetRight ?? 0 }
   get stallWarning() {
@@ -404,6 +407,7 @@ export class Plane {
     this.resetContacts()
     this.refit()
     this.sim.aero = new Aero(this.craft)
+    this.sim.hulls.forget()
     this.omega = this.craft.engine.idleSpeed
     this.sim.last = undefined
     if (approach) {

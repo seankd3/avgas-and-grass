@@ -1,5 +1,7 @@
 import * as T from 'three'
 import { anchors } from '../airframe/lights'
+import type { HullWake } from '../env/water/wake'
+import type { HullContact } from '../sim/floats'
 import type { Plane } from '../flight'
 import { altitude, clamp, random, runway, smooth, stripDistance, stripsBy } from '../land'
 import { sampleSurface } from '../surface'
@@ -24,7 +26,7 @@ const sunlit = new T.Color(0xf6f2e4),
   crystal = new T.Color(0xeef6fb)
 const tips = [anchors.navLeft, anchors.navRight]
 
-export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere) {
+export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere, wake?: HullWake) {
   const axles = ['Left axle', 'Right axle'].map((name) => root.getObjectByName(name))
   const field = turbulence(),
     drift = new T.Vector3(),
@@ -100,6 +102,7 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     spray.reset()
     breath.reset()
     lines.reset()
+    wake?.reset()
     flock.reset()
     cloud.reset()
     mud.reset()
@@ -151,6 +154,41 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       kind,
       floor,
     )
+  }
+
+  // The V bottom deflects water out both sides. Most of the visible
+  // spray escapes outboard. The finer drops break off above that sheet
+  // and slow more quickly in the wind. Rates and launch speeds are visual
+  // estimates, driven by the same wetted width and flow as the water load.
+  function floatSpray(i: number, c: HullContact) {
+    if (!c.beam) return
+    const run = Math.abs(c.run)
+    const slam = smooth(.35, 3, c.into)
+    const sheet = smooth(0, .15, c.spray)
+    const pace = smooth(2, 19, run)
+    const drive = smooth(.01, .25, c.beam) * clamp(.42 * pace + .38 * sheet + .65 * slam + .15 * Math.abs(c.slide))
+    if (!drive) return
+    carry.set(c.flowX, 0, c.flowZ)
+    const side = i ? 1 : -1
+    const jet = Math.min(8, .25 * run + 1.4 * Math.max(0, c.into))
+    for (let j = count(slot.skimSpray + i, 430 * drive); j > 0; j--) {
+      const dir = rng() < .18 ? -side : side
+      point.set(c.x, c.y, c.z).addScaledVector(right, dir * c.beam * .5).addScaledVector(aft, spread() * .33)
+      point.y = c.y + .025
+      const v = jet * (.38 + .62 * rng())
+      const rise = .32 + v * (.25 + .35 * rng())
+      emit(drop, water, .8, .005 + .012 * rng(), 0, .13 + .21 * rise,
+        dir * v + .5 * c.slide, rise, -c.run * (.12 + .25 * rng()), c.y)
+    }
+    // Overlap many translucent puffs near the chine, leaving the water
+    // visible beneath them as they settle back into the track.
+    for (let j = count(slot.skimMist + i, 128 * drive); j > 0; j--) {
+      point.set(c.x, c.y, c.z).addScaledVector(right, side * c.beam * .5).addScaledVector(aft, spread() * .38)
+      point.y = c.y + .045
+      emit(sprayMist, water, .13 + .16 * drive, .06 + .11 * rng(), .24 + .47 * drive, .44 + .52 * rng(),
+        side * jet * (.18 + .46 * rng()) + .4 * c.slide, .45 + jet * (.12 + .18 * rng()), -.2 * c.run, c.y)
+    }
+    carry.set(0, 0, 0)
   }
 
   function update(
@@ -254,7 +292,14 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
     breath.update(time)
     breath.mesh.visible &&= seated
 
+    const contacts = p.floatContacts
+    wake?.update(time, contacts)
     for (let i = 0; i < 2; i++) {
+      if (contacts) {
+        lines.breakTrail(i)
+        floatSpray(i, contacts[i])
+        continue
+      }
       const sign = i ? 1 : -1
       const axle = axles[i]
       const wheel = p.wheelContacts[i]
@@ -485,7 +530,13 @@ export function createEffects(scene: T.Scene, root: T.Group, weather: Atmosphere
       flat.normalize()
       point.copy(root.position).addScaledVector(flat, 2.4 + 0.75 * clamp(root.position.y - blast.top, 0, 14))
       probe(blast, point.x, point.z, p.season)
-      if (blast.depth > 0.05) blow = thrust * (1 - smooth(2.5, 14, root.position.y - blast.top))
+      if (blast.depth > 0.05) {
+        // The faster the footprint sweeps over a parcel of water, the
+        // less time the propeller has to raise mist and roughen it.
+        const sweep = Math.hypot(p.vx - blast.flowX, p.vz - blast.flowZ)
+        const residence = 1 / Math.hypot(1, sweep / 6)
+        blow = thrust * residence * (1 - smooth(2.5, 14, root.position.y - blast.top))
+      }
     }
     if (blow > 0.01) {
       point.y = blast.top + 0.02

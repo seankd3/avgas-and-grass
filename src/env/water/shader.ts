@@ -1,3 +1,4 @@
+import { keelShader } from './wake'
 import { plunge } from './plunge'
 import { localWind, windSea } from './wind'
 import { wetLine } from './wetLine'
@@ -112,6 +113,7 @@ export const fragmentShader = /* glsl */ `
   ${sierraOptics}
   ${sunkenSolids}
   ${wetLine}
+  ${keelShader}
   uniform bool pebblesReady;
   uniform sampler2D stoneNormal, frothMap;
   vec3 gravel(vec2 p, vec2 dx, vec2 dy, vec4 light, out vec3 normal, out float tone){
@@ -461,6 +463,10 @@ export const fragmentShader = /* glsl */ `
       float resolve = 1.-smoothstep(.54,1.78,max(length(pDx),length(pDy)));
       tilt += radial*(.114*pulse*resolve*influence/(1.+.25*impactR2));
     }
+    // The moving crests perturb refraction and the reflected sky before
+    // the water's own lighting pass. No floating decal over the waves.
+    vec3 keels = hullDisturbance(p, pDx, pDy);
+    tilt += keels.xy;
     tilt *= .48+.52*smoothstep(.01,.29,depth);
     vec3 n = normalize(vec3(tilt.x,1.,tilt.y));
     float nv = clamp(dot(n,view),0.,1.);
@@ -642,7 +648,7 @@ export const fragmentShader = /* glsl */ `
     float clump = smoothstep(.38-far,.58+far,.5+1.15*(shoal.r-.5)+.75*(reach.g-.5)+.42*(stream-.14));
     float broken = .8*wave.b+.67*chop.b+.15*chop.a+.52*(swell.b-.5);
     float bubbles = 0.;
-    if(dist<320. && (river>0. || blown>0. || caps>0. || bank>0. || (salt>0. && depth<1.2))){
+    if(dist<320. && (keels.z>0. || river>0. || blown>0. || caps>0. || bank>0. || (salt>0. && depth<1.2))){
       vec2 driftUV = (velocity+.05*wind)*(.87/.31);
       vec3 grain = drift(frothMap,p*.87+.06*tilt,pDx*.87,pDy*.87,driftUV,time*.31+reach.b*.48).rgb;
       bubbles = dot(grain,vec3(.42,.27,.16))*(1.-smoothstep(150.,320.,dist));
@@ -708,6 +714,7 @@ export const fragmentShader = /* glsl */ `
     }
     float windGain = 1.+breeze*(.48*lanes+.21*gust);
     water *= windGain;
+    air += keels.z*(.32+.86*smoothstep(.08,.54,bubbles))*smoothstep(.015,.14,depth);
     float foamCover = foamCoverage(air,bubbles,frozen);
     // Open the foam into lace around its bubbles. A creek or a breaking wave
     // always shows water between them. Only the plunge under a fall is solid.

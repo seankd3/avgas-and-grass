@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { attributes, pool } from './particles'
 import { clamp, localPoint, random, smooth, type Strip } from '../land'
-import { wakeAngle } from './stream'
+import { wakeAngle } from '../env/water/wake'
 
 const track = 0,
   wake = 1,
@@ -112,9 +112,12 @@ function ribbons(scene: T.Scene, field: T.Texture, capacity: number) {
         } else if (kind == 4.) {
           float r = length(uvFx);
           float bubbles = texture2D(field,groundUV*.31).r;
-          float crest = 1.-smoothstep(.0,.07+.08*bubbles,abs(r-.84+.1*(bubbles-.5)));
-          float chop = sheen*(1.-smoothstep(.45,.86,r))*smoothstep(.42,.78,grit);
-          a = (crest*(.5+.6*grit)+.45*chop)*(1.-smoothstep(.94,1.,r));
+          // Prop wash breaks into patches on the existing chop. A continuous
+          // foam rim reads as a string of white hoops at takeoff speed.
+          float rim = r-.73+.38*(bubbles-.5)+.17*(grit-.5);
+          float crest = (1.-smoothstep(.02,.16,abs(rim)))*smoothstep(.41,.73,.6*grit+.4*bubbles);
+          float chop = sheen*(1.-smoothstep(.28,.91,r))*smoothstep(.44,.72,grit);
+          a = (.52*crest+.39*chop)*(1.-smoothstep(.83,1.,r));
         } else if (kind == 5.) {
           // Polished centre with chipped white edges.
           a *= (.45+.55*smoothstep(.28,.74,lateral))*(.78+.36*grit);

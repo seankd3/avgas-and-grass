@@ -87,6 +87,7 @@ export function landscape(scene: T.Scene, renderer: T.WebGLRenderer, { reflectio
     prototypes: trees.prototypes,
     soil: ground.material,
     waterControls: river.waterControls,
+    hullWake: river.wake,
     prepareReflection: river.prepare,
     ...inspection,
     /** Bring the detailed land to a place before anyone stands there. */

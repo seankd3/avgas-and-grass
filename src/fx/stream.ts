@@ -1,5 +1,5 @@
 import { surfaceCurrent } from '../env/water/channel'
-import { altitude, smooth } from '../land'
+import { altitude } from '../land'
 import type { Season } from '../wilderness/seasons'
 import { contact } from '../wilderness/water'
 
@@ -38,15 +38,4 @@ export function clear(out: WaterProbe) {
   out.top = out.depth = out.flowX = out.flowZ = 0
   out.ice = false
   return out
-}
-
-// Half-angle of a point source's wake. Deep water keeps Kelvin's 19.5°
-// cusp, which opens toward a broad bow wave near the shallow-water wave
-// speed; beyond it only the Mach-like asin(1/Fr) wedge remains, so a tyre
-// planing over a bar leaves a narrow V and the same pass over a pool a wide one.
-const kelvin = Math.asin(1 / 3)
-export function wakeAngle(speed: number, depth: number) {
-  const froude = Math.max(0, speed) / Math.sqrt(9.81 * Math.max(0.02, depth))
-  if (!(froude < 1.05)) return Number.isFinite(froude) ? Math.asin(1 / froude) : 0
-  return kelvin + (Math.asin(1 / 1.05) - kelvin) * smooth(0.6, 1.05, froude)
 }

@@ -1,4 +1,4 @@
-import { Group, Mesh, Scene, Vector2, Vector3 } from 'three'
+import { Group, Mesh, Raycaster, Scene, Vector2, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { floats as drawFloats } from '../src/airframe/floats'
 import { Plane, kt, neutral, step, type Controls } from '../src/flight'
@@ -389,6 +389,21 @@ it('draws each hull outside in, on the lines the water meets', () => {
     expect(n.x * (middle.x + lines.track) + n.y * (middle.y - axis)).toBeGreaterThan(0)
   }
   expect(faces).toBeGreaterThan(160)
+  // Look straight aft between the two bumpers. Both bows must have
+  // a front-facing plate at the last station, with no open hole.
+  const [bow, y] = Float.place(lines.fore, Float.hull(lines.fore).deck - .04)
+  root.updateMatrixWorld(true)
+  for (const side of [-1, 1]) {
+    const eye = new Vector3(side * (lines.track + .03), y, -bow - .1)
+    const ray = new Raycaster(eye, new Vector3(0, 0, 1), 0, .12)
+    expect(ray.intersectObject(root)[0]?.distance).toBeCloseTo(.1, 5)
+    // A boot resting on the outboard tread should meet the top of the
+    // strip before the deck beneath it, on either mirrored float.
+    const s = .4, t = .7, h = Float.hull(s)
+    const [forward, up] = Float.place(s, h.deck + .035 * (1 - t))
+    ray.set(new Vector3(side * (lines.track + .465 * h.beam * t), up + .1, -forward), new Vector3(0, -1, 0))
+    expect(ray.intersectObject(root)[0]?.distance).toBeCloseTo(.097, 4)
+  }
   p.floats = false
   pose(p)
   expect(root.children[0].visible).toBe(false)

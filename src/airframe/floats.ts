@@ -39,14 +39,54 @@ export function floats(root: T.Group, m: Finishes) {
         for (let panel = 0; panel < 3; panel++)
           loft(rigging, m.metal, rows, 2, (i, j) => [...section(i, across)[panel + j], i / rows, j], side * across > 0)
       const end = (i: number) => {
-        const [keel, a, b] = section(i, side), [, c, d, top] = section(i, -side)
+        const face = i ? side : -side
+        const [keel, a, b] = section(i, face), [, c, d, top] = section(i, -face)
         const middle: Point = [(a[0] + c[0]) / 2, a[1], a[2]]
         for (const [p, q] of [[keel, a], [a, b], [b, top]] as const) sheet(rigging, m.metal, middle, p, q, middle)
         for (const [p, q] of [[keel, c], [c, d], [d, top]] as const) sheet(rigging, m.metal, middle, q, p, middle)
       }
       end(rows - 1) // the step's face, or the stern
+      if (!aft) {
+        // The bow still has width where the curved plates end.
+        end(0)
+        const [, a, b] = section(0, 1), [, c, d] = section(0, -1)
+        rod(rigging, m.rubber, a, c, .026)
+        rod(rigging, m.rubber, b, d, .026)
+      }
+      // Follow the actual panel edges, including the discontinuity at
+      // the step. The chine rail and deck rub strip catch different light.
+      for (const across of [-1, 1]) {
+        let previous = section(0, across)
+        for (let i = 1; i < rows; i++) {
+          const row = section(i, across)
+          rod(rigging, m.metal, previous[1], row[1], .012, .012, 6)
+          rod(rigging, m.rim, previous[2], row[2], .009, .009, 6)
+          previous = row
+        }
+      }
     }
-    // Rub strip on the bow, mooring cleats, pump-out caps over each compartment.
+    // Non-slip tread follows the deck crown along the boarding area.
+    // Keep the outer edge back from the rail and leave the caps clear.
+    loft(rigging, m.pad, 12, 2, (i, j) => {
+      const s = -1.1 + i * .24
+      const { deck, beam } = hull(s)
+      const t = j ? .46 : .92
+      return [...at(side, s, deck + .035 * (1 - t) + .003, beam * .465 * t), i, j]
+    }, side < 0)
+    // Narrow lap seams down the outer panels. Seat each rivet in the
+    // sloping side plate instead of projecting them from a flat rectangle.
+    for (const s of [-1.62, -.86, -.17, .62, 1.4, 2.03]) {
+      const { keel, beam, deck } = hull(s)
+      const chine = keel + .5 * beam * tanV
+      const skin = (t: number, gap: number) =>
+        at(side, s, chine + (deck - chine) * t, .5 * beam * (1 - .07 * t) + gap)
+      rod(rigging, m.metal, skin(0, 0), skin(1, 0), .004, .004, 5)
+      for (let j = 0; j < 5; j++) {
+        const t = .1 + .2 * j
+        rod(rigging, m.rim, skin(t, 0), skin(t, .006), .006, .004, 6)
+      }
+    }
+    // Mooring cleats and pump-out caps over each compartment.
     for (const s of [2.2, -1.9]) {
       const cleat = at(side, s, hull(s).deck + 0.07, 0)
       box(rigging, m.rim, ...cleat, 0.03, 0.02, 0.16)

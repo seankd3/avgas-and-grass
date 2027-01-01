@@ -55,6 +55,8 @@ Rolling resistance and the drag of a rut act at the axle of a freely turning whe
 
 Each float also feels friction from the spray sheet ahead of the immersed part of the hull. The estimate uses the velocity through the water at the step, wetted width and deadrise. It fades in with planing and uses the hull’s existing friction coefficient. The spray angle follows the [US Naval Academy spray notes](https://www.usna.edu/NAOE/_files/documents/Courses/EN486/07_-_Spray.pdf#page=2). The area estimate follows [Ombor, 2023, equations 6.40 to 6.44](https://dspace.ncl.ac.uk/jspui/bitstream/10443/6199/1/Ombor%20P%20G%202023.pdf#page=175). Treating a tapered float as a V hull at one station is an approximation.
 
+Each float leaves its own wake. The renderer reads the immersed section nearest the step, preferring the forebody. Local flow, wetted width, speed through the water and entry speed drive the spray. The water surface carries the two tracks downstream for up to four seconds. A skip breaks that float’s track, so the other float can stay in contact through a bank. The foam and ripples are visual estimates and add no second force to the airframe.
+
 ## Handbook checks
 
 `tests/handbook.test.ts` compares the game with the [PA-18 owner’s handbook](https://alaskafloatratings.com/wp-content/uploads/2021/12/Piper-Super-Cub-PA-18-owners-manual.pdf#page=4) at 1,750 lb in standard sea-level air on the 8.00-4 tyres.

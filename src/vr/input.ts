@@ -349,10 +349,12 @@ export function createVRInput(
   // grip squeezed for pad/remapped input never gets hijacked by the virtual stick/throttle.
   type TriggerOwner = 'none' | 'pointer' | 'throttle' | 'muted'
   type GripOwner = 'none' | 'grab' | 'pad' | 'muted'
+  type StickClickOwner = 'none' | 'active' | 'muted'
   let leftTriggerOwner: TriggerOwner = 'none'
   let rightTriggerOwner: TriggerOwner = 'none'
   let leftGripOwner: GripOwner = 'none'
   let rightGripOwner: GripOwner = 'none'
+  let rightStickOwner: StickClickOwner = 'none'
 
   let prevRightTrig = false
   let prevLeftTrig = false
@@ -412,6 +414,7 @@ export function createVRInput(
       rightStaleButtons = mask
       rightTriggerOwner = (mask & 1) !== 0 ? 'muted' : 'none'
       rightGripOwner = (mask & (1 << 1)) !== 0 ? 'muted' : 'none'
+      rightStickOwner = (mask & (1 << 3)) !== 0 ? 'muted' : 'none'
       prevRightTrig = false
       rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
       rightTrigger.value = 0
@@ -439,6 +442,7 @@ export function createVRInput(
       rightStaleButtons = 0
       rightTriggerOwner = 'none'
       rightGripOwner = 'none'
+      rightStickOwner = 'none'
       rightTrackedPrev = false
       prevRightTrig = false
       rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
@@ -857,23 +861,38 @@ export function createVRInput(
       activeHand = 'right'
     }
 
-    // Right thumbstick click (masked if stale on connect): short tap pauses, hold recenters.
-    const rStickBtn = rightStaleButtons & (1 << 3) ? undefined : rightPad?.buttons[3]
-    const rStickClick = Boolean(rStickBtn?.pressed)
-    if (rStickClick) {
+    // Right thumbstick click: short tap pauses on physical release, hold >= 0.42s recenters.
+    // Tracking loss, visibility blur, or source replacement cancels any pending gesture
+    // without reinterpreting it as a tap or recenter, and stays muted until physical release.
+    const rStickRaw = Boolean(rightPad?.buttons[3]?.pressed)
+    const rStickStale = (rightStaleButtons & (1 << 3)) !== 0
+    if (!rightPad || !rStickRaw) {
+      if (
+        rightPad &&
+        rightTracked &&
+        rightStickOwner === 'active' &&
+        rightStickHeldSec > 0 &&
+        !rightStickRecentered &&
+        rightStickHeldSec < 0.38
+      ) {
+        pauseRequested = true
+        pulse('right', 0.25, 25)
+      }
+      rightStickOwner = 'none'
+      rightStickHeldSec = 0
+      rightStickRecentered = false
+    } else if (!rightTracked || rStickStale || rightStickOwner === 'muted') {
+      rightStickOwner = 'muted'
+      rightStickHeldSec = 0
+      rightStickRecentered = false
+    } else {
+      rightStickOwner = 'active'
       rightStickHeldSec += cfg.dt
       if (rightStickHeldSec >= 0.42 && !rightStickRecentered) {
         rightStickRecentered = true
         recenterRequested = true
         pulse('both', 0.55, 45)
       }
-    } else {
-      if (rightStickHeldSec > 0 && !rightStickRecentered && rightStickHeldSec < 0.38) {
-        pauseRequested = true
-        pulse('right', 0.25, 25)
-      }
-      rightStickHeldSec = 0
-      rightStickRecentered = false
     }
 
     // Comfort snap-turn on foot (30 deg per flick) or analog rudder in flight.
@@ -966,6 +985,7 @@ export function createVRInput(
       rightTriggerOwner = 'none'
       leftGripOwner = 'none'
       rightGripOwner = 'none'
+      rightStickOwner = 'none'
     } else {
       // Preserve and re-sample neutral-rearm masks for controllers that connected
       // during renderer.xr.setSession() before sessionstart / onStart ran.
@@ -985,6 +1005,7 @@ export function createVRInput(
           rightStaleButtons |= mask
           rightTriggerOwner = (rightStaleButtons & 1) !== 0 ? 'muted' : 'none'
           rightGripOwner = (rightStaleButtons & (1 << 1)) !== 0 ? 'muted' : 'none'
+          rightStickOwner = (rightStaleButtons & (1 << 3)) !== 0 ? 'muted' : 'none'
         }
       }
       if (!sawLeft) {
@@ -996,6 +1017,7 @@ export function createVRInput(
         rightStaleButtons = 0
         rightTriggerOwner = 'none'
         rightGripOwner = 'none'
+        rightStickOwner = 'none'
       }
     }
     leftPad = undefined

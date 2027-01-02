@@ -1289,4 +1289,105 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
 
     vrInput.dispose()
   })
+
+  it('cancels pending right-stick click on tracking loss, visibility blur, release during loss, and source replacement without firing pause or recenter', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig)
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    const sessionState = {
+      inputSources: [rightSrc] as XRInputSource[],
+      visibilityState: 'visible' as XRVisibilityState,
+    }
+    const session = sessionState as unknown as XRSession
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+
+    const cfg = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      aircraftRoot: new T.Group(),
+      currentThrottle: 0.5,
+      dt: 1 / 72,
+    }
+
+    // 1. Tracking loss while holding right stick click (7 frames @ 72 Hz): no pause, no recenter after recovery, neutral on release.
+    rightPad.buttons[3] = mkBtn(true, 1)
+    for (let i = 0; i < 7; i++) {
+      vrInput.update(session, cfg)
+      expect(vrInput.pauseRequested).toBe(false)
+      expect(vrInput.recenterRequested).toBe(false)
+    }
+    c1.visible = false
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+    expect(vrInput.recenterRequested).toBe(false)
+    c1.visible = true
+    for (let i = 0; i < 35; i++) {
+      vrInput.update(session, cfg)
+      expect(vrInput.pauseRequested).toBe(false)
+      expect(vrInput.recenterRequested).toBe(false)
+    }
+    rightPad.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+    expect(vrInput.recenterRequested).toBe(false)
+
+    // 2. Visibility blur + release during blur: no pause on blur or release.
+    rightPad.buttons[3] = mkBtn(true, 1)
+    for (let i = 0; i < 7; i++) vrInput.update(session, cfg)
+    sessionState.visibilityState = 'visible-blurred'
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+    rightPad.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+    sessionState.visibilityState = 'visible'
+
+    // 3. Source replacement while held (new source already pressed): cancels old hold and requires neutral.
+    rightPad.buttons[3] = mkBtn(true, 1)
+    for (let i = 0; i < 7; i++) vrInput.update(session, cfg)
+    const rightPad2 = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(true, 1), mkBtn(), mkBtn()] }
+    const rightSrc2 = { handedness: 'right', gamepad: rightPad2 } as unknown as XRInputSource
+    sessionState.inputSources = [rightSrc2]
+    c1.dispatchEvent({ type: 'connected', data: rightSrc2 } as never)
+    for (let i = 0; i < 35; i++) {
+      vrInput.update(session, cfg)
+      expect(vrInput.pauseRequested).toBe(false)
+      expect(vrInput.recenterRequested).toBe(false)
+    }
+    rightPad2.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+
+    // 4. Fresh short tap pauses; fresh long press (>= 0.42s) recenters without pausing.
+    rightPad2.buttons[3] = mkBtn(true, 1)
+    for (let i = 0; i < 5; i++) vrInput.update(session, cfg)
+    rightPad2.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(true)
+
+    rightPad2.buttons[3] = mkBtn(true, 1)
+    let recentered = false
+    for (let i = 0; i < 40; i++) {
+      vrInput.update(session, cfg)
+      if (vrInput.recenterRequested) recentered = true
+      expect(vrInput.pauseRequested).toBe(false)
+    }
+    expect(recentered).toBe(true)
+    rightPad2.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.pauseRequested).toBe(false)
+
+    vrInput.dispose()
+  })
 })

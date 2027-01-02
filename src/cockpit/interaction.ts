@@ -483,7 +483,7 @@ export class CockpitControls {
   // Called once per frame, including the release frame when the pad is idle.
   // Return true only while the pilot is using stick Y to adjust a lever.
   update(enabled: boolean, pad: Xbox, dt: number) {
-    if (!enabled || pad.disconnected) {
+    if (!enabled) {
       this.held = undefined
       this.springBack()
       this.speed = 1
@@ -496,11 +496,18 @@ export class CockpitControls {
       glow.value = T.MathUtils.damp(glow.value, 0.9, 22, dt)
       if (this.navigationRim) this.navigationRim.opacity = glow.value
     }
-    if (pad.pressed(button.leftStick)) this.press('stick')
-    if (!pad.down(button.leftStick)) this.release('stick')
-    // A works the highlighted control too, the natural "select" button; it then isn't a brake.
-    if (pad.pressed(button.a) && this.press('a')) pad.consumeSelect()
-    if (!pad.down(button.a)) this.release('a')
+    // Scope gamepad disconnect strictly to gamepad-owned holds so an unrelated
+    // Xbox drop never cancels an active VR trigger, mouse, or keyboard hold.
+    if (pad.disconnected) {
+      this.release('a', true)
+      this.release('stick', true)
+    } else {
+      if (pad.pressed(button.leftStick)) this.press('stick')
+      if (!pad.down(button.leftStick)) this.release('stick')
+      // A works the highlighted control too, the natural "select" button; it then isn't a brake.
+      if (pad.pressed(button.a) && this.press('a')) pad.consumeSelect()
+      if (!pad.down(button.a)) this.release('a')
+    }
     const grip = this.held
     if (!grip) return false
     grip.seconds += dt

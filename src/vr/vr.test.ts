@@ -1011,7 +1011,7 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     expect(vrInput.grab.roll).toBeGreaterThan(0.95)
 
     rightPad.buttons[0] = mkBtn(true, 1)
-    vrInput.update(session, cfg)
+    vrInput.update(session, { ...cfg, suppressRightTrigger: true })
     expect(vrInput.rightTrigger.pressed).toBe(true)
     expect(controls.press('vr')).toBe(true)
     vrHeldHand = 'right'
@@ -1123,5 +1123,170 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     } finally {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav })
     }
+  })
+
+  it('keeps consumed triggers out of throttle across tracking loss, blur, return, and menu Resume, and keeps RB pad grips from faking release on grip loss or stick entry', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    c0.position.set(-0.25, 0.6, -0.1)
+    c1.position.set(0.25, 0.6, -0.1)
+    g0.position.set(-0.25, 0.6, -0.1)
+    g1.position.set(0.5, 0.6, -0.1) // away from stick
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const aircraftRoot = new T.Group()
+    const stick = new T.Group()
+    stick.name = 'Stick'
+    stick.position.set(0, -0.315, -0.335)
+    aircraftRoot.add(stick)
+
+    const controls = new CockpitControls()
+    const magsPart = new T.Group()
+    magsPart.position.set(0.25, 0.6, -0.5)
+    magsPart.updateMatrixWorld(true)
+    controls.bind('mags', magsPart, [0, 0, 0], 0.03)
+
+    const xbox = new Xbox()
+    const bindings = new Bindings()
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig, {
+      onHandLost: (hand) => {
+        controls.release('vr', true)
+        if (!xbox.isOwnedBy(vrInput.padSource)) return
+        if (vrInput.handForButton(xbox.physicalButton(button.a)) === hand) controls.release('a', true)
+        if (vrInput.handForButton(xbox.physicalButton(button.leftStick)) === hand) controls.release('stick', true)
+      },
+    })
+
+    const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const leftSrc = { handedness: 'left', gamepad: leftPad } as unknown as XRInputSource
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    const sessionState = {
+      inputSources: [leftSrc, rightSrc],
+      visibilityState: 'visible' as XRVisibilityState,
+    }
+    const session = sessionState as unknown as XRSession
+    c0.dispatchEvent({ type: 'connected', data: leftSrc } as never)
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+
+    const baseCfg = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      aircraftRoot,
+      currentThrottle: 0.5,
+      dt: 1 / 90,
+    }
+
+    // 1. Trigger consumed by cockpit hold must stay at 0 throttle across tracking loss,
+    //    visible-blurred, and return into free space until physically released.
+    rightPad.buttons[0] = mkBtn(true, 1)
+    let pad = vrInput.update(session, { ...baseCfg, suppressRightTrigger: true })!
+    xbox.read([pad])
+    expect(xbox.throttle).toBe(0)
+    expect(vrInput.rightTrigger.pressed).toBe(true)
+
+    // Tracking lost -> still 0 throttle while squeezed.
+    c1.visible = false
+    g1.visible = false
+    pad = vrInput.update(session, { ...baseCfg, suppressRightTrigger: false })!
+    xbox.read([pad])
+    expect(xbox.throttle).toBe(0)
+
+    // Visibility blurred -> still 0 throttle while squeezed.
+    c1.visible = true
+    g1.visible = true
+    sessionState.visibilityState = 'visible-blurred'
+    pad = vrInput.update(session, { ...baseCfg, suppressRightTrigger: false })!
+    xbox.read([pad])
+    expect(xbox.throttle).toBe(0)
+
+    // Tracking and visibility return in empty space while still squeezed -> still 0 throttle.
+    sessionState.visibilityState = 'visible'
+    pad = vrInput.update(session, { ...baseCfg, suppressRightTrigger: false })!
+    xbox.read([pad])
+    expect(xbox.throttle).toBe(0)
+
+    // Release and pull fresh in free space -> deliberate throttle works (+1).
+    rightPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, baseCfg)
+    rightPad.buttons[0] = mkBtn(true, 1)
+    pad = vrInput.update(session, baseCfg)!
+    xbox.read([pad])
+    expect(xbox.throttle).toBeCloseTo(1, 4)
+    rightPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, baseCfg)
+
+    // 2. Trigger pulled on menu Resume must stay at 0 throttle after modal closes until released.
+    leftPad.buttons[0] = mkBtn(true, 1)
+    pad = vrInput.update(session, { ...baseCfg, modal: true, uiHover: true, suppressLeftTrigger: true })!
+    xbox.read([pad])
+    expect(vrInput.leftTrigger.pressed).toBe(true)
+    expect(xbox.throttle).toBe(0)
+    // Next frames after Resume closes modal while left trigger is still squeezed -> 0 throttle.
+    for (let i = 0; i < 4; i++) {
+      pad = vrInput.update(session, { ...baseCfg, modal: false, uiHover: false, suppressLeftTrigger: false })!
+      xbox.read([pad])
+      expect(xbox.throttle).toBe(0)
+    }
+    // Release and squeeze fresh in free space -> deliberate throttle down (-1).
+    leftPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, baseCfg)
+    leftPad.buttons[0] = mkBtn(true, 1)
+    pad = vrInput.update(session, baseCfg)!
+    xbox.read([pad])
+    expect(xbox.throttle).toBeCloseTo(-1, 4)
+    leftPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, baseCfg)
+
+    // 3. Remap A to RB (right grip): holding RB away from stick, then losing only grip pose
+    //    or moving the squeezed hand onto the stick must NOT fake-release RB (ignition stays BOTH).
+    bindings.choose('pad', 'flight', 'a', 'rb')
+    xbox.layout = bindings.layout('flight')
+    const rRay = vrInput.readHandRay('right')
+    controls.lookRay(rRay.origin, rRay.direction)
+    expect(controls.target).toBe('mags')
+
+    rightPad.buttons[1] = mkBtn(true, 1)
+    for (let i = 0; i < 3; i++) {
+      pad = vrInput.update(session, baseCfg)!
+      xbox.read([pad])
+      controls.update(true, xbox, baseCfg.dt)
+    }
+    expect(controls.heldContact?.key).toBe('mags')
+
+    // Lose only grip pose (ray stays visible) -> RB remains held, ignition stays BOTH.
+    g1.visible = false
+    pad = vrInput.update(session, baseCfg)!
+    xbox.read([pad])
+    controls.update(true, xbox, baseCfg.dt)
+    expect(controls.state.mags).toBe('BOTH')
+    expect(controls.heldContact?.key).toBe('mags')
+
+    // Restore grip pose directly on top of Stick while still squeezed -> does not hijack or tap.
+    g1.visible = true
+    g1.position.set(0, 0.265, -0.335)
+    rig.updateMatrixWorld(true)
+    pad = vrInput.update(session, baseCfg)!
+    xbox.read([pad])
+    controls.update(true, xbox, baseCfg.dt)
+    expect(vrInput.grab.stickActive).toBe(false)
+    expect(controls.state.mags).toBe('BOTH')
+    expect(controls.heldContact?.key).toBe('mags')
+
+    // Physical release still taps ignition BOTH -> OFF.
+    rightPad.buttons[1] = mkBtn(false, 0)
+    pad = vrInput.update(session, baseCfg)!
+    xbox.read([pad])
+    controls.update(true, xbox, baseCfg.dt)
+    expect(controls.state.mags).toBe('OFF')
+
+    vrInput.dispose()
   })
 })

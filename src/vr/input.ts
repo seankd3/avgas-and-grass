@@ -99,7 +99,8 @@ function rawButtonMask(gp: XRControllerGamepad | undefined): number {
   const n = Math.min(gp.buttons.length, 16)
   for (let i = 0; i < n; i++) {
     const b = gp.buttons[i]
-    if (b?.pressed || (b?.value ?? 0) > 0.15) mask |= 1 << i
+    const threshold = i === 0 ? 0.04 : 0.15
+    if (b?.pressed || (b?.value ?? 0) > threshold) mask |= 1 << i
   }
   return mask
 }
@@ -335,14 +336,23 @@ export function createVRInput(
   let leftPad: XRControllerGamepad | undefined
   let rightPad: XRControllerGamepad | undefined
 
-  // Neutral-rearm masks per hand: any button/trigger already pressed when a
-  // controller connects/reconnects is ignored until physically released to neutral.
+  // Neutral-rearm masks per hand: any button already pressed when a controller
+  // connects/reconnects or loses tracking is ignored until released to neutral.
   let leftStaleButtons = 0
   let rightStaleButtons = 0
-  let leftRearmTrigger = false
-  let rightRearmTrigger = false
   let leftTrackedPrev = false
   let rightTrackedPrev = false
+  let sessionVisible = true
+
+  // Per-hand physical gesture ownership from press until physical release to neutral:
+  // a trigger consumed by UI/cockpit/tracking-loss never leaks into throttle, and a
+  // grip squeezed for pad/remapped input never gets hijacked by the virtual stick/throttle.
+  type TriggerOwner = 'none' | 'pointer' | 'throttle' | 'muted'
+  type GripOwner = 'none' | 'grab' | 'pad' | 'muted'
+  let leftTriggerOwner: TriggerOwner = 'none'
+  let rightTriggerOwner: TriggerOwner = 'none'
+  let leftGripOwner: GripOwner = 'none'
+  let rightGripOwner: GripOwner = 'none'
 
   let prevRightTrig = false
   let prevLeftTrig = false
@@ -350,8 +360,6 @@ export function createVRInput(
   let rightStickRecentered = false
   let snapArmed = true
 
-  let grabbingStick = false
-  let grabbingThrottle = false
   const stickGrabOrigin = new T.Vector3()
   let throttleGrabOriginZ = 0
   let throttleGrabStart = 0
@@ -391,18 +399,19 @@ export function createVRInput(
   function armRearmForSource(hand: Handedness, src: XRInputSource) {
     const gp = src.gamepad as unknown as XRControllerGamepad | undefined
     const mask = rawButtonMask(gp)
-    const trigDown = Boolean((mask & 1) !== 0)
     if (hand === 'left') {
       leftSource = src
       leftStaleButtons = mask
-      leftRearmTrigger = trigDown
+      leftTriggerOwner = (mask & 1) !== 0 ? 'muted' : 'none'
+      leftGripOwner = (mask & (1 << 1)) !== 0 ? 'muted' : 'none'
       prevLeftTrig = false
       leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
       leftTrigger.value = 0
     } else {
       rightSource = src
       rightStaleButtons = mask
-      rightRearmTrigger = trigDown
+      rightTriggerOwner = (mask & 1) !== 0 ? 'muted' : 'none'
+      rightGripOwner = (mask & (1 << 1)) !== 0 ? 'muted' : 'none'
       prevRightTrig = false
       rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
       rightTrigger.value = 0
@@ -416,19 +425,20 @@ export function createVRInput(
       leftPad = undefined
       leftSource = null
       leftStaleButtons = 0
-      leftRearmTrigger = false
+      leftTriggerOwner = 'none'
+      leftGripOwner = 'none'
       leftTrackedPrev = false
       prevLeftTrig = false
       leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
       leftTrigger.value = 0
-      grabbingThrottle = false
       grab.throttleActive = false
       grab.throttleTarget = 0
     } else {
       rightPad = undefined
       rightSource = null
       rightStaleButtons = 0
-      rightRearmTrigger = false
+      rightTriggerOwner = 'none'
+      rightGripOwner = 'none'
       rightTrackedPrev = false
       prevRightTrig = false
       rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
@@ -436,7 +446,6 @@ export function createVRInput(
       rightStickHeldSec = 0
       rightStickRecentered = false
       snapArmed = true
-      grabbingStick = false
       grab.stickActive = false
       grab.pitch = 0
       grab.roll = 0
@@ -479,6 +488,7 @@ export function createVRInput(
   })
 
   function syncSources(session: XRSession | null) {
+    sessionVisible = session?.visibilityState !== 'visible-blurred'
     const hadLeft = Boolean(leftPad)
     const hadRight = Boolean(rightPad)
     leftPad = undefined
@@ -555,7 +565,7 @@ export function createVRInput(
       active: boolean
     }
     const srcObj = slotObj(slot)
-    out.active = Boolean(srcObj && srcObj.visible && pad)
+    out.active = Boolean(sessionVisible && srcObj && srcObj.visible && pad)
     if (srcObj && out.active) {
       srcObj.updateWorldMatrix(true, false)
       srcObj.getWorldPosition(out.origin)
@@ -573,113 +583,208 @@ export function createVRInput(
     activeHand = hand
   }
 
-  function updateVirtualGrabs(cfg: VRInputConfig) {
-    if (!cfg.cockpit || cfg.mode !== 'flight' || cfg.modal) {
-      grabbingStick = grabbingThrottle = false
-      grab.stickActive = grab.throttleActive = false
-      return
-    }
-    const rGripBtn = rightStaleButtons & (1 << 1) ? undefined : rightPad?.buttons[1]
-    const lGripBtn = leftStaleButtons & (1 << 1) ? undefined : leftPad?.buttons[1]
-    const rGrip = Boolean(rGripBtn?.pressed || (rGripBtn?.value ?? 0) > 0.65)
-    const lGrip = Boolean(lGripBtn?.pressed || (lGripBtn?.value ?? 0) > 0.65)
+  function updateGripGestures(cfg: VRInputConfig, leftTracked: boolean, rightTracked: boolean) {
+    const inMenu = cfg.modal || cfg.mode === 'home'
+    const cockpitFlight = cfg.cockpit && cfg.mode === 'flight' && !cfg.modal
 
-    // Right hand -> PA-18 control stick grab (within 22 cm of the stick grip).
-    const stick = cfg.aircraftRoot.getObjectByName('Stick')
+    // Right grip (buttons[1]): binds on squeeze to either physical stick grab ('grab')
+    // or synthetic RB ('pad') until released to neutral. Never hijacks a 'pad' squeeze
+    // into a stick grab or fakes a release when gripSpace alone loses pose.
+    const rBtn = rightPad?.buttons[1]
+    const rRawVal = rBtn?.value ?? 0
+    const rRawActive = Boolean(rBtn?.pressed || rRawVal > 0.15)
+    const rSqueezed = Boolean(rBtn?.pressed || rRawVal > 0.65)
+    const stick = cockpitFlight ? cfg.aircraftRoot.getObjectByName('Stick') : null
     const rGripObj = slotGripObj(rightSlot)
-    if (stick && rightPad && rGripObj && rGripObj.visible) {
-      rGripObj.updateWorldMatrix(true, false)
-      rGripObj.getWorldPosition(tmpA)
-      cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
-      stickAnchor.set(0, 0.58, 0).applyQuaternion(stick.quaternion).add(stick.position)
-      if (!grabbingStick && rGrip && handLocal.distanceTo(stickAnchor) < 0.22) {
-        grabbingStick = true
-        stickGrabOrigin.copy(handLocal)
-        pulse('right', 0.45, 30)
-      } else if (grabbingStick && !rGrip) {
-        grabbingStick = false
+    const rGripVisible = Boolean(rightTracked && rGripObj?.visible)
+    if (!rightPad || !rRawActive) {
+      rightGripOwner = 'none'
+      grab.stickActive = false
+      grab.pitch = 0
+      grab.roll = 0
+    } else if ((rightStaleButtons & (1 << 1)) !== 0 || !rightTracked) {
+      rightGripOwner = 'muted'
+      grab.stickActive = false
+      grab.pitch = 0
+      grab.roll = 0
+    } else if (rightGripOwner === 'muted') {
+      grab.stickActive = false
+      grab.pitch = 0
+      grab.roll = 0
+    } else if (rightGripOwner === 'none') {
+      if (inMenu) {
+        rightGripOwner = 'muted'
+        grab.stickActive = false
+        grab.pitch = 0
+        grab.roll = 0
+      } else if (rSqueezed) {
+        let nearStick = false
+        if (stick && rGripVisible && rGripObj) {
+          rGripObj.updateWorldMatrix(true, false)
+          rGripObj.getWorldPosition(tmpA)
+          cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
+          stickAnchor.set(0, 0.58, 0).applyQuaternion(stick.quaternion).add(stick.position)
+          nearStick = handLocal.distanceTo(stickAnchor) < 0.22
+        }
+        if (nearStick) {
+          rightGripOwner = 'grab'
+          stickGrabOrigin.copy(handLocal)
+          pulse('right', 0.45, 30)
+          grab.stickActive = true
+          grab.pitch = 0
+          grab.roll = 0
+        } else {
+          rightGripOwner = 'pad'
+          grab.stickActive = false
+          grab.pitch = 0
+          grab.roll = 0
+        }
       }
-      if (grabbingStick) {
+    } else if (rightGripOwner === 'grab') {
+      if (stick && rGripVisible && rGripObj && rSqueezed) {
+        rGripObj.updateWorldMatrix(true, false)
+        rGripObj.getWorldPosition(tmpA)
+        cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
         const dx = handLocal.x - stickGrabOrigin.x
         const dz = handLocal.z - stickGrabOrigin.z
         grab.stickActive = true
         grab.roll = clamp(dx / 0.14, -1, 1)
         grab.pitch = clamp(dz / 0.14, -1, 1)
       } else {
+        rightGripOwner = 'muted'
         grab.stickActive = false
         grab.pitch = 0
         grab.roll = 0
       }
     } else {
-      if (rightPad && rGripObj && !rGripObj.visible && rGrip) rightStaleButtons |= 1 << 1
-      grabbingStick = false
+      // rightGripOwner === 'pad': keep RB stable until released (or menu opens).
+      if (inMenu) rightGripOwner = 'muted'
       grab.stickActive = false
       grab.pitch = 0
       grab.roll = 0
     }
 
-    // Left hand -> PA-18 throttle lever grab (within 22 cm of throttle knob).
-    const throttle = cfg.aircraftRoot.getObjectByName('Throttle')
+    // Left grip (buttons[1]): binds on squeeze to either physical throttle grab ('grab')
+    // or synthetic LB ('pad') until released to neutral.
+    const lBtn = leftPad?.buttons[1]
+    const lRawVal = lBtn?.value ?? 0
+    const lRawActive = Boolean(lBtn?.pressed || lRawVal > 0.15)
+    const lSqueezed = Boolean(lBtn?.pressed || lRawVal > 0.65)
+    const throttle = cockpitFlight ? cfg.aircraftRoot.getObjectByName('Throttle') : null
     const lGripObj = slotGripObj(leftSlot)
-    if (throttle && leftPad && lGripObj && lGripObj.visible) {
-      lGripObj.updateWorldMatrix(true, false)
-      lGripObj.getWorldPosition(tmpB)
-      cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpB))
-      throttleAnchor.set(0.06, 0.14, 0).add(throttle.position)
-      if (!grabbingThrottle && lGrip && handLocal.distanceTo(throttleAnchor) < 0.22) {
-        grabbingThrottle = true
-        throttleGrabOriginZ = handLocal.z
-        throttleGrabStart = cfg.currentThrottle
-        pulse('left', 0.45, 30)
-      } else if (grabbingThrottle && !lGrip) {
-        grabbingThrottle = false
+    const lGripVisible = Boolean(leftTracked && lGripObj?.visible)
+    if (!leftPad || !lRawActive) {
+      leftGripOwner = 'none'
+      grab.throttleActive = false
+      grab.throttleTarget = 0
+    } else if ((leftStaleButtons & (1 << 1)) !== 0 || !leftTracked) {
+      leftGripOwner = 'muted'
+      grab.throttleActive = false
+      grab.throttleTarget = 0
+    } else if (leftGripOwner === 'muted') {
+      grab.throttleActive = false
+      grab.throttleTarget = 0
+    } else if (leftGripOwner === 'none') {
+      if (inMenu) {
+        leftGripOwner = 'muted'
+        grab.throttleActive = false
+        grab.throttleTarget = 0
+      } else if (lSqueezed) {
+        let nearThrottle = false
+        if (throttle && lGripVisible && lGripObj) {
+          lGripObj.updateWorldMatrix(true, false)
+          lGripObj.getWorldPosition(tmpB)
+          cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpB))
+          throttleAnchor.set(0.06, 0.14, 0).add(throttle.position)
+          nearThrottle = handLocal.distanceTo(throttleAnchor) < 0.22
+        }
+        if (nearThrottle) {
+          leftGripOwner = 'grab'
+          throttleGrabOriginZ = handLocal.z
+          throttleGrabStart = cfg.currentThrottle
+          pulse('left', 0.45, 30)
+          grab.throttleActive = true
+          grab.throttleTarget = cfg.currentThrottle
+        } else {
+          leftGripOwner = 'pad'
+          grab.throttleActive = false
+          grab.throttleTarget = 0
+        }
       }
-      if (grabbingThrottle) {
+    } else if (leftGripOwner === 'grab') {
+      if (throttle && lGripVisible && lGripObj && lSqueezed) {
+        lGripObj.updateWorldMatrix(true, false)
+        lGripObj.getWorldPosition(tmpB)
+        cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpB))
         const delta = (throttleGrabOriginZ - handLocal.z) / 0.16
         grab.throttleActive = true
         grab.throttleTarget = clamp(throttleGrabStart + delta, 0, 1)
       } else {
+        leftGripOwner = 'muted'
         grab.throttleActive = false
+        grab.throttleTarget = 0
       }
     } else {
-      if (leftPad && lGripObj && !lGripObj.visible && lGrip) leftStaleButtons |= 1 << 1
-      grabbingThrottle = false
+      if (inMenu) leftGripOwner = 'muted'
       grab.throttleActive = false
       grab.throttleTarget = 0
     }
   }
 
-  function stepHandTrigger(
+  function stepTriggerGesture(
     gp: XRControllerGamepad | undefined,
     tracked: boolean,
-    rearm: boolean,
+    staleBit: boolean,
+    inMenu: boolean,
+    suppressToPointer: boolean,
+    owner: TriggerOwner,
     prevDown: boolean,
     out: { down: boolean; pressed: boolean; released: boolean; value: number },
-  ): { rearm: boolean; down: boolean } {
+  ): { owner: TriggerOwner; down: boolean } {
     if (!gp) {
       out.down = out.pressed = out.released = false
       out.value = 0
-      return { rearm: false, down: false }
+      return { owner: 'none', down: false }
     }
     const btn = gp.buttons[0]
     const rawVal = btn?.value ?? 0
-    const rawActive = Boolean(btn?.pressed || rawVal > 0.15)
-    if (!tracked) {
+    // Match Xbox's 0.04 trigger deadzone so no analog trigger pull can slip past ownership.
+    const rawActive = Boolean(btn?.pressed || rawVal > 0.04)
+    if (!rawActive) {
+      out.down = false
+      out.pressed = false
+      out.released = owner === 'pointer' && prevDown
+      out.value = 0
+      return { owner: 'none', down: false }
+    }
+    if (staleBit || !tracked) {
       out.down = out.pressed = out.released = false
       out.value = 0
-      return { rearm: rearm || rawActive, down: false }
+      return { owner: 'muted', down: false }
     }
-    if (rearm) {
+    if (owner === 'muted') {
       out.down = out.pressed = out.released = false
       out.value = 0
-      return { rearm: rawActive, down: false }
+      return { owner: 'muted', down: false }
     }
-    const down = Boolean(btn?.pressed || rawVal > 0.55)
-    out.down = down
-    out.pressed = down && !prevDown
-    out.released = !down && prevDown
-    out.value = rawVal
-    return { rearm: false, down }
+    let nextOwner: TriggerOwner = owner
+    if (nextOwner === 'none') {
+      nextOwner = inMenu || suppressToPointer ? 'pointer' : 'throttle'
+    } else if (nextOwner === 'throttle' && inMenu) {
+      // Entering a menu while squeezing throttle mutes that squeeze until neutral.
+      nextOwner = 'muted'
+    }
+    if (nextOwner === 'pointer') {
+      const down = Boolean(btn?.pressed || rawVal > 0.55)
+      out.down = down
+      out.pressed = down && !prevDown
+      out.released = !down && prevDown
+      out.value = rawVal
+      return { owner: 'pointer', down }
+    }
+    out.down = out.pressed = out.released = false
+    out.value = 0
+    return { owner: nextOwner, down: false }
   }
 
   function update(session: XRSession | null, cfg: VRInputConfig): SyntheticPad | null {
@@ -694,26 +799,54 @@ export function createVRInput(
     rightStaleButtons &= rawButtonMask(rightPad)
 
     // Three.js WebXRController sets targetRay.visible = false whenever getPose() returns null
-    // or visibilityState is 'visible-blurred'. Cancel active holds on tracking loss and
-    // require neutral rearm before trigger/ray actions can resume.
-    const leftTracked = Boolean(leftPad && slotObj(leftSlot)?.visible)
-    const rightTracked = Boolean(rightPad && slotObj(rightSlot)?.visible)
+    // or visibilityState is 'visible-blurred'. Cancel active holds BEFORE masking so lost
+    // tracking never triggers a synthetic release tap or leaks consumed triggers into throttle.
+    const leftTracked = Boolean(sessionVisible && leftPad && slotObj(leftSlot)?.visible)
+    const rightTracked = Boolean(sessionVisible && rightPad && slotObj(rightSlot)?.visible)
     if (leftTrackedPrev && !leftTracked) callbacks.onHandLost?.('left')
     if (rightTrackedPrev && !rightTracked) callbacks.onHandLost?.('right')
+    if (leftPad && !leftTracked) leftStaleButtons |= rawButtonMask(leftPad)
+    if (rightPad && !rightTracked) rightStaleButtons |= rawButtonMask(rightPad)
     leftTrackedPrev = leftTracked
     rightTrackedPrev = rightTracked
 
-    // Independent per-hand triggers with neutral rearm on connect/reconnect/tracking loss.
-    const lRes = stepHandTrigger(leftPad, leftTracked, leftRearmTrigger, prevLeftTrig, leftTrigger)
-    leftRearmTrigger = lRes.rearm
+    const inMenu = cfg.modal || cfg.mode === 'home'
+    const suppressLeftPointer = Boolean(
+      cfg.uiHover || cfg.suppressLeftTrigger || (cfg.cockpitHover && activeHand === 'left'),
+    )
+    const suppressRightPointer = Boolean(
+      cfg.uiHover || cfg.suppressRightTrigger || (cfg.cockpitHover && activeHand === 'right'),
+    )
+
+    // Independent per-hand triggers bound to one gesture owner until physical release.
+    const lRes = stepTriggerGesture(
+      leftPad,
+      leftTracked,
+      (leftStaleButtons & 1) !== 0,
+      inMenu,
+      suppressLeftPointer,
+      leftTriggerOwner,
+      prevLeftTrig,
+      leftTrigger,
+    )
+    leftTriggerOwner = lRes.owner
     prevLeftTrig = lRes.down
 
-    const rRes = stepHandTrigger(rightPad, rightTracked, rightRearmTrigger, prevRightTrig, rightTrigger)
-    rightRearmTrigger = rRes.rearm
+    const rRes = stepTriggerGesture(
+      rightPad,
+      rightTracked,
+      (rightStaleButtons & 1) !== 0,
+      inMenu,
+      suppressRightPointer,
+      rightTriggerOwner,
+      prevRightTrig,
+      rightTrigger,
+    )
+    rightTriggerOwner = rRes.owner
     prevRightTrig = rRes.down
 
     // Keep activeHand pointed at whichever tracked hand is in use (or the only tracked hand).
-    if (cfg.modal || cfg.mode === 'home') {
+    if (inMenu) {
       if (rightTrigger.pressed && rightTracked) activeHand = 'right'
       else if (leftTrigger.pressed && leftTracked) activeHand = 'left'
       else if (activeHand === 'right' && !rightTracked && leftTracked) activeHand = 'left'
@@ -764,23 +897,17 @@ export function createVRInput(
       analogRudder = deadzone(rx, 0.18)
     }
 
-    updateVirtualGrabs(cfg)
+    updateGripGestures(cfg, leftTracked, rightTracked)
 
     if (!leftPad && !rightPad) return null
-    const suppressLeftTrigger = Boolean(
-      cfg.uiHover || cfg.suppressLeftTrigger || (cfg.cockpitHover && activeHand === 'left'),
-    )
-    const suppressRightTrigger = Boolean(
-      cfg.uiHover || cfg.suppressRightTrigger || (cfg.cockpitHover && activeHand === 'right'),
-    )
     writeStandardPad(padButtons, padAxes, leftPad, rightPad, leftStaleButtons, rightStaleButtons, {
       mode: cfg.mode,
       modal: cfg.modal,
       cockpit: cfg.cockpit,
-      suppressLeftTrigger,
-      suppressRightTrigger,
-      suppressLeftGrip: grab.throttleActive,
-      suppressRightGrip: grab.stickActive,
+      suppressLeftTrigger: leftTriggerOwner !== 'throttle',
+      suppressRightTrigger: rightTriggerOwner !== 'throttle',
+      suppressLeftGrip: leftGripOwner !== 'pad',
+      suppressRightGrip: rightGripOwner !== 'pad',
       suppressRightStickY: cfg.uiHover,
       smoothTurn: cfg.turnMode === 'Smooth',
     })
@@ -835,8 +962,10 @@ export function createVRInput(
       rightSource = null
       leftStaleButtons = 0
       rightStaleButtons = 0
-      leftRearmTrigger = false
-      rightRearmTrigger = false
+      leftTriggerOwner = 'none'
+      rightTriggerOwner = 'none'
+      leftGripOwner = 'none'
+      rightGripOwner = 'none'
     } else {
       // Preserve and re-sample neutral-rearm masks for controllers that connected
       // during renderer.xr.setSession() before sessionstart / onStart ran.
@@ -848,27 +977,32 @@ export function createVRInput(
           sawLeft = true
           const mask = rawButtonMask(src.gamepad as unknown as XRControllerGamepad | undefined)
           leftStaleButtons |= mask
-          leftRearmTrigger = leftRearmTrigger || (mask & 1) !== 0
+          leftTriggerOwner = (leftStaleButtons & 1) !== 0 ? 'muted' : 'none'
+          leftGripOwner = (leftStaleButtons & (1 << 1)) !== 0 ? 'muted' : 'none'
         } else if (src?.handedness === 'right') {
           sawRight = true
           const mask = rawButtonMask(src.gamepad as unknown as XRControllerGamepad | undefined)
           rightStaleButtons |= mask
-          rightRearmTrigger = rightRearmTrigger || (mask & 1) !== 0
+          rightTriggerOwner = (rightStaleButtons & 1) !== 0 ? 'muted' : 'none'
+          rightGripOwner = (rightStaleButtons & (1 << 1)) !== 0 ? 'muted' : 'none'
         }
       }
       if (!sawLeft) {
         leftStaleButtons = 0
-        leftRearmTrigger = false
+        leftTriggerOwner = 'none'
+        leftGripOwner = 'none'
       }
       if (!sawRight) {
         rightStaleButtons = 0
-        rightRearmTrigger = false
+        rightTriggerOwner = 'none'
+        rightGripOwner = 'none'
       }
     }
     leftPad = undefined
     rightPad = undefined
     leftTrackedPrev = false
     rightTrackedPrev = false
+    sessionVisible = true
     activeHand = 'right'
     prevRightTrig = false
     prevLeftTrig = false
@@ -879,8 +1013,6 @@ export function createVRInput(
     rightStickHeldSec = 0
     rightStickRecentered = false
     snapArmed = true
-    grabbingStick = false
-    grabbingThrottle = false
     grab.stickActive = false
     grab.pitch = 0
     grab.roll = 0

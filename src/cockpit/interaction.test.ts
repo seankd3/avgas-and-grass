@@ -158,3 +158,46 @@ it('steps the flap lever a notch either way without aiming at it, and sends the 
   expect(reached.every((key) => key === 'flaps')).toBe(true)
   expect(reached).toHaveLength(9)
 })
+
+it('scopes gamepad disconnect cancellation to pad holds without cancelling VR, mouse, or keyboard holds', () => {
+  const controls = new CockpitControls()
+  const camera = new T.PerspectiveCamera()
+  const pad = new Xbox()
+  const key = new T.Group()
+  key.position.set(0, 0, -1)
+  controls.bind('mags', key, [0, 0, 0], 0.02)
+  controls.look(camera)
+  controls.state.mags = 'BOTH'
+
+  // Pair a physical Xbox at index 3, then hold ignition starter via VR trigger.
+  const activeXbox = {
+    index: 3,
+    connected: true,
+    mapping: 'standard' as const,
+    axes: [0.7, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+  }
+  pad.read([null, null, null, activeXbox])
+  expect(controls.press('vr')).toBe(true)
+  for (let i = 0; i < 30; i++) controls.update(true, pad, 1 / 60)
+  expect(controls.state.mags).toBe('START')
+
+  // Disconnecting the unrelated Xbox must not spring START back or drop the VR hold.
+  pad.read([])
+  expect(pad.disconnected).toBe(true)
+  controls.update(true, pad, 1 / 60)
+  expect(controls.heldContact?.key).toBe('mags')
+  expect(controls.state.mags).toBe('START')
+
+  // A short VR tap also survives an unrelated Xbox disconnect and toggles on release.
+  controls.release('vr', true)
+  controls.state.mags = 'BOTH'
+  pad.read([null, null, null, activeXbox])
+  expect(controls.press('vr')).toBe(true)
+  controls.update(true, pad, 1 / 60)
+  pad.read([])
+  controls.update(true, pad, 1 / 60)
+  expect(controls.heldContact?.key).toBe('mags')
+  controls.release('vr', false)
+  expect(controls.state.mags).toBe('OFF')
+})

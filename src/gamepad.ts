@@ -1,8 +1,11 @@
 import type { WheelContact } from './flight'
 
 type Pad = Pick<Gamepad, 'index' | 'connected' | 'mapping' | 'axes' | 'buttons'> & {
+  readonly source?: unknown
   vibrationActuator?: Pick<GamepadHapticActuator, 'playEffect'>
 }
+
+const padKey = (pad: Pad): unknown => pad.source ?? pad.index
 
 // Browser standard layout, named for the labels on an Xbox controller.
 export const button = {
@@ -78,6 +81,8 @@ export function controllers() {
 
 export class Xbox {
   private index?: number
+  private activeKey?: unknown
+  private activeSource?: unknown
   private held = 0
   private tapped = 0
   private lifted = 0
@@ -86,7 +91,8 @@ export class Xbox {
   // The player's layout (src/ui/bindings.ts): the real button that works each of the ones above.
   private order: readonly number[] = Object.values(button)
   private physical = 0
-  private present = 0 // pads (by index) there at the last read
+  private present = new Set<unknown>() // pads (by source identity or index) there at the last read
+  private nextPresent = new Set<unknown>()
   private dropped = false // a pad has gone away this session
   // Real buttons down since before the layout changed or their pad came back: not presses, until let go.
   private stale = 0
@@ -109,6 +115,15 @@ export class Xbox {
     this.held = 0
   }
 
+  get deviceIndex() {
+    return this.index
+  }
+  isOwnedBy(source: unknown) {
+    return this.activeKey !== undefined && this.activeSource === source
+  }
+  physicalButton(id: number) {
+    return this.order[id] ?? id
+  }
   down(id: number) {
     return !!(this.held & (1 << id))
   }
@@ -180,7 +195,7 @@ export class Xbox {
     // An idle controller (including a virtual pad) must not claim the pilot seat.
     const pad = pads.find((p) => {
       if (!p?.connected || p.mapping !== 'standard') return false
-      if (this.index !== undefined) return p.index === this.index
+      if (this.activeKey !== undefined) return padKey(p) === this.activeKey
       return (
         p.buttons.some((b) => b.pressed) ||
         p.axes.some((v) => axis(v) !== 0) ||
@@ -188,11 +203,17 @@ export class Xbox {
         axis(p.buttons[button.rt]?.value ?? 0, 0.04) !== 0
       )
     })
-    this.disconnected = this.index !== undefined && !pad
+    this.disconnected = this.activeKey !== undefined && !pad
     if (this.disconnected) this.dropped = true
-    const back = !!pad && this.dropped && !(this.present & (1 << pad.index))
-    this.present = 0
-    for (const p of pads) if (p?.connected) this.present |= 1 << p.index
+    const key = pad ? padKey(pad) : undefined
+    const back = key !== undefined && this.dropped && !this.present.has(key)
+    this.nextPresent.clear()
+    for (const p of pads) if (p?.connected) this.nextPresent.add(padKey(p))
+    const prevPresent = this.present
+    this.present = this.nextPresent
+    this.nextPresent = prevPresent
+    this.activeKey = key
+    this.activeSource = pad?.source
     this.index = pad?.index
     this.actuator = pad?.vibrationActuator
     let physical = 0

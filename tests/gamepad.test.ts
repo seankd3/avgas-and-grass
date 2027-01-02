@@ -153,3 +153,28 @@ describe('Y with the D-pad', () => {
     expect(pad.released(button.y)).toBe(false)
   })
 })
+
+describe('source identity isolation', () => {
+  it('distinguishes a synthetic source from a physical gamepad sharing index 3', () => {
+    const pad = new Xbox()
+    const syntheticSource = Symbol('vr-pad')
+    const physicalIdle = { ...standard(), index: 3 }
+    const physicalHeld = { ...standard(undefined, { [button.a]: 1 }), index: 3 }
+    const syntheticHeld = { ...standard(undefined, { [button.a]: 1 }), index: 3, source: syntheticSource }
+
+    // Frame 1 & 2: idle physical pad at index 3 must never steal ownership from active synthetic pad.
+    pad.read([null, null, null, physicalIdle, syntheticHeld])
+    expect(pad.isOwnedBy(syntheticSource)).toBe(true)
+    expect(pad.down(button.a)).toBe(true)
+    pad.read([null, null, null, physicalIdle, syntheticHeld])
+    expect(pad.isOwnedBy(syntheticSource)).toBe(true)
+    expect(pad.down(button.a)).toBe(true)
+
+    // Physical pad at index 3 owning Xbox is never mistaken for synthetic source.
+    const pad2 = new Xbox()
+    pad2.read([null, null, null, physicalHeld, { ...standard(), index: 3, source: syntheticSource }])
+    expect(pad2.deviceIndex).toBe(3)
+    expect(pad2.isOwnedBy(syntheticSource)).toBe(false)
+    expect(pad2.down(button.a)).toBe(true)
+  })
+})

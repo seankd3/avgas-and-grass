@@ -235,6 +235,14 @@ footer b {
   color: var(--brass);
   border-color: var(--brass);
 }
+#tools #vr {
+  width: auto;
+  padding: 0 0.7em;
+  color: var(--brass);
+  border-color: #d9bb8366;
+  font: 600 0.78rem/1 var(--technical);
+  letter-spacing: 0.1em;
+}
 
 /* Flight desk. The article stays the scroll owner for stick and D-pad input. */
 #overlay {

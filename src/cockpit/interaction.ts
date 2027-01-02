@@ -39,7 +39,7 @@ type State = CockpitState
 type Key = keyof State
 type Navigation = ReturnType<typeof createNavigation>
 type NavigationKey = 'PAGE' | 'WPT' | 'ENT' | 'QUIT' | '▲' | '▼' | 'kneeboard' | 'stow'
-type Source = 'key' | 'mouse' | 'stick' | 'a'
+type Source = 'key' | 'mouse' | 'stick' | 'a' | 'vr'
 const actions: Record<Key, (s: State) => void> = {
   flaps: (s) => (s.flaps = Math.min(3, Math.round(s.flaps * 3) + 1) / 3),
   mixture: (s) => (s.mixture = s.mixture <= 0 ? 1 : Math.max(0, s.mixture - 0.25)),
@@ -123,6 +123,9 @@ export class CockpitControls {
   private stowBox = new T.Box3()
   private offset = new T.Vector3()
   private eye = new T.Vector3()
+  private rayLocal = new T.Vector3()
+  readonly hitPoint = new T.Vector3()
+  hitDistance = Infinity
 
   get heldContact(): Contact | undefined {
     return this.held?.target
@@ -343,6 +346,61 @@ export class CockpitControls {
     this.select(next)
   }
 
+  private resolveRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4): {
+    target: Target
+    distance: number
+    point: T.Vector3
+  } | undefined {
+    this.eye.copy(origin)
+    this.ray.copy(direction).normalize()
+    if (this.aimed(this.stow, this.stowBox)) {
+      this.stow!.part.localToWorld(this.hitPoint.copy(this.stow!.center))
+      return { target: this.stow!, distance: this.eye.distanceTo(this.hitPoint), point: this.hitPoint }
+    }
+    if (this.aimed(this.chart, this.chartBox)) {
+      this.chart!.part.localToWorld(this.hitPoint.copy(this.chart!.center))
+      return { target: this.chart!, distance: this.eye.distanceTo(this.hitPoint), point: this.hitPoint }
+    }
+    let best = Infinity
+    let next: Target | undefined
+    let bestDist = Infinity
+    for (const t of this.targets) {
+      if (t.part.parent?.visible === false) continue
+      const worldCenter = t.part.localToWorld(this.offset.copy(t.center))
+      const rel = this.rayLocal.subVectors(worldCenter, this.eye)
+      const along = rel.dot(this.ray)
+      if (along <= 0.02 || along > maxDistance) continue
+      const perpSq = Math.max(0, rel.lengthSq() - along * along)
+      const perp = Math.sqrt(perpSq)
+      const reach = Math.max(0.032, t.radius * 1.45) + along * 0.045
+      if (perp < reach) {
+        const score = perp / reach
+        if (score < best) {
+          best = score
+          next = t
+          bestDist = along
+          this.hitPoint.copy(worldCenter)
+        }
+      }
+    }
+    return next ? { target: next, distance: bestDist, point: this.hitPoint } : undefined
+  }
+
+  /** Side-effect-free query of which cockpit control a world-space ray hits, without changing selection. */
+  pickRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
+    const hit = this.resolveRay(origin, direction, maxDistance)
+    return hit ? { key: hit.target.key, distance: hit.distance } : undefined
+  }
+
+  /** Select a cockpit control along an arbitrary world-space 6DOF hand ray (VR). */
+  lookRay(origin: T.Vector3, direction: T.Vector3, maxDistance = 1.4) {
+    if (this.held) return
+    for (const t of this.targets) t.aim.set(Infinity, Infinity)
+    const hit = this.resolveRay(origin, direction, maxDistance)
+    this.hitDistance = hit ? hit.distance : Infinity
+    this.select(hit?.target)
+  }
+
   private aimed(target: Target | undefined, box: T.Box3) {
     if (!target) return false
     target.part.updateWorldMatrix(true, false)
@@ -425,7 +483,7 @@ export class CockpitControls {
   // Called once per frame, including the release frame when the pad is idle.
   // Return true only while the pilot is using stick Y to adjust a lever.
   update(enabled: boolean, pad: Xbox, dt: number) {
-    if (!enabled || pad.disconnected) {
+    if (!enabled) {
       this.held = undefined
       this.springBack()
       this.speed = 1
@@ -438,11 +496,18 @@ export class CockpitControls {
       glow.value = T.MathUtils.damp(glow.value, 0.9, 22, dt)
       if (this.navigationRim) this.navigationRim.opacity = glow.value
     }
-    if (pad.pressed(button.leftStick)) this.press('stick')
-    if (!pad.down(button.leftStick)) this.release('stick')
-    // A works the highlighted control too, the natural "select" button; it then isn't a brake.
-    if (pad.pressed(button.a) && this.press('a')) pad.consumeSelect()
-    if (!pad.down(button.a)) this.release('a')
+    // Scope gamepad disconnect strictly to gamepad-owned holds so an unrelated
+    // Xbox drop never cancels an active VR trigger, mouse, or keyboard hold.
+    if (pad.disconnected) {
+      this.release('a', true)
+      this.release('stick', true)
+    } else {
+      if (pad.pressed(button.leftStick)) this.press('stick')
+      if (!pad.down(button.leftStick)) this.release('stick')
+      // A works the highlighted control too, the natural "select" button; it then isn't a brake.
+      if (pad.pressed(button.a) && this.press('a')) pad.consumeSelect()
+      if (!pad.down(button.a)) this.release('a')
+    }
     const grip = this.held
     if (!grip) return false
     grip.seconds += dt

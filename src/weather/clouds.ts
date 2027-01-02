@@ -90,7 +90,7 @@ export function cloudVolume() {
 // density from either side of the deck. The sun probe gives the lobes
 // self-shadow and warm, translucent rims against the cool undersides.
 export const cumulus = /* glsl */ `
-  uniform float wxJitter;
+  uniform float wxJitter, wxCloudBudget;
   float grain(vec2 pixel){
     // Non-periodic integer hash avoids horizontal/diagonal beat stripes in grazing clouds.
     uint h=uint(pixel.x)+8192u*uint(pixel.y);
@@ -117,6 +117,7 @@ export const cumulus = /* glsl */ `
     // when the eye is close to the deck. A pilot in cloud has to see the cloud they are in.
     // Most samples meet open air, which costs two reads, so steps are cheap.
     float steps=mix(22.,60.,smoothstep(660.,6500.,spanLen));
+    if(wxCloudBudget>0. && wxCloudBudget<1.) steps=max(8.,steps*wxCloudBudget);
     float crowd=max(0.,log(spanLen/(steps*max(36.,.018*start))));
     float bend=max(.01,crowd*(2.-.17*crowd));
     float reachOut=spanLen/(exp(bend)-1.);

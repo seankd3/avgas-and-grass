@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import * as T from 'three'
+import { casterLayer } from '../render/shadows'
 import { box, group } from '../shapes'
 import { batchMovingParts } from './batch'
 
@@ -46,7 +47,7 @@ it('shares static colour geometry but leaves depth proxies and deforming rubber 
   const moving = box(pivot, paint, 0, 0, 0, 1, 1, 1)
   stationary.castShadow = moving.castShadow = false
   const proxy = box(fixed, paint, 0, 0, 0, 1, 1, 1)
-  proxy.layers.set(2)
+  proxy.layers.set(casterLayer)
   proxy.castShadow = false
   const tire = box(pivot, paint, 0, 0, 0, 1, 1, 1)
   tire.castShadow = false
@@ -72,7 +73,7 @@ it('combines mixed paint while only the moving caster enters the shadow layer', 
   const update = batchMovingParts(root, body)
   const batches = root.children.filter((o) => o instanceof T.BatchedMesh)
   const colour = batches.find((o) => o.layers.isEnabled(0))!
-  const depth = batches.find((o) => o.layers.isEnabled(2))!
+  const depth = batches.find((o) => o.layers.isEnabled(casterLayer))!
   expect(colour.castShadow).toBe(false)
   expect(colour.instanceCount).toBe(2)
   expect(depth.castShadow).toBe(true)

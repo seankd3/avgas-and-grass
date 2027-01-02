@@ -84,6 +84,7 @@ export type Deps = {
   floats?: () => boolean // whether the career owns a set of floats
   skis?: () => boolean // and a pair of skis
   moved?: () => void // the airplane was towed somewhere else: put its model there
+  vr?: () => boolean // true while presenting in immersive WebXR
 }
 
 const stuck = 0.1 // skis frozen down harder than this are worth a kick
@@ -428,8 +429,18 @@ export async function onFoot(d: Deps) {
     const used = new Set([...items.values()].filter((it) => it.place === 'cargo' && it.kind !== 'freight').map((it) => it.slot))
     return slotsFor(kind).find((i) => !used.has(i)) ?? -1
   }
-  const forward = (out: T.Vector3) => out.set(Math.sin(yaw), 0, -Math.cos(yaw))
-  const eyePos = (out: T.Vector3) => out.set(drawnAt.x, drawnAt.y + drawnAt.eye, drawnAt.z)
+  const forward = (out: T.Vector3) => {
+    if (d.vr?.()) {
+      d.camera.getWorldDirection(out)
+      out.y = 0
+      if (out.lengthSq() > 1e-6) return out.normalize()
+    }
+    return out.set(Math.sin(yaw), 0, -Math.cos(yaw))
+  }
+  const eyePos = (out: T.Vector3) => {
+    if (d.vr?.()) return out.copy(d.camera.position)
+    return out.set(drawnAt.x, drawnAt.y + drawnAt.eye, drawnAt.z)
+  }
   // Puts the body somewhere at once, and the eye with it.
   function stand(at: T.Vector3) {
     phys.place(at)
@@ -437,6 +448,7 @@ export async function onFoot(d: Deps) {
     walked.at(1, drawnAt)
   }
   function lookDir(out: T.Vector3) {
+    if (d.vr?.()) return d.camera.getWorldDirection(out)
     return lookForward(out, yaw + kickYaw, pitch + kickPitch)
   }
   // Sets something down in front of the feet, or throws it.
@@ -972,6 +984,14 @@ export async function onFoot(d: Deps) {
     }
     dig.release()
     inv = { ...inv, held: null }
+    if (d.vr?.()) {
+      // Comfort: skip rolling climb camera animation in VR and place directly in the seat.
+      setDoor(false)
+      sfx.door(false)
+      d.cabin(true)
+      d.board()
+      return
+    }
     const cam = eyePos(new T.Vector3())
     const start = localPose(cam, new T.Quaternion().setFromEuler(new T.Euler(pitch, -yaw, 0, 'YXZ')))
     transition = { dir: 'in', t: 0, keys: inKeys(start, groundBelowDoor(), standingEye), cabin: false }
@@ -1500,7 +1520,7 @@ export async function onFoot(d: Deps) {
     const run = move.walk + (move.sprint - move.walk) * cue.sprint
     const top = (crouched ? move.crouch : sprinting ? run : move.walk) * cue.pace * b.speed * (grounded ? tread?.pace ?? 1 : 1) * (shod() ? (tread?.on === 'snow' ? 0.9 : 0.65) : 1) * (1 - 0.45 * aim)
     const f = forward(tmp)
-    const r = tmp2.set(Math.cos(yaw), 0, Math.sin(yaw))
+    const r = tmp2.set(-f.z, 0, f.x)
     const wish = wishScratch.set(0, 0, 0).addScaledVector(f, i.moveY).addScaledVector(r, i.moveX)
     const amount = Math.min(1, wish.length())
     if (amount > 0) wish.normalize()
@@ -1726,6 +1746,14 @@ export async function onFoot(d: Deps) {
       }
       vel.set(0, 0, 0)
       vy = 0
+      if (d.vr?.()) {
+        // Comfort: skip rolling climb-out animation in VR and stand directly beside the door.
+        yaw = Math.atan2(d.root.position.x - phys.feet.x, -(d.root.position.z - phys.feet.z))
+        pitch = 0
+        transition = null
+        d.cabin(false)
+        return
+      }
       const keys = outKeys(localPose(from, fromQ), groundBelowDoor(), standingEye)
       // Walking stands upright in world space. End at that eye and bank so
       // the steeper three-point attitude doesn't cause a jump on handoff.
@@ -1757,6 +1785,18 @@ export async function onFoot(d: Deps) {
     },
     feet: () => phys.feet,
     yaw: () => yaw,
+    turnYaw(delta: number) {
+      yaw += delta
+    },
+    vrEye(out: T.Vector3) {
+      return out.set(drawnAt.x, drawnAt.y + drawnAt.eye, drawnAt.z)
+    },
+    syncViewRig(camera: T.Camera) {
+      cameraProxy.position.copy(camera.position)
+      cameraProxy.quaternion.copy(camera.quaternion)
+      view.rig.position.copy(camera.position)
+      view.rig.quaternion.copy(camera.quaternion)
+    },
     // What the pilot has built: solid to walk into.
     solids: (list: Parameters<typeof phys.solids>[0]) => phys.solids(list),
     cargoThud: (loud = 1) => sfx.thud(loud),

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { expect, it } from 'vitest'
-import { createPipeline, defaultQuality, quality } from './index'
+import { cabinLayer, createPipeline, defaultQuality, quality } from './index'
 import { depthRow } from './reflection'
 import { batchCasters, casterLayer, configureShadow, snapSun } from './shadows'
 import { plotCache, treeIndex } from './plots'
@@ -132,7 +132,7 @@ it('uses the current local cabin transform at altitude, restoring world space on
     autoClearColor: true,
     render() {
       if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld()
-      if (!camera.layers.isEnabled(1)) return
+      if (!camera.layers.isEnabled(cabinLayer)) return
       const near = scene.children.find(o => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
       readings.push([panel.matrixWorld.elements[14], camera.position.z, near.target.matrixWorld.elements[14],
         Number(sun.shadow.autoUpdate), sun.shadow.intensity])
@@ -230,7 +230,7 @@ it('caches stationary world and cockpit shadow maps across frames and invalidate
     render(_s: T.Scene, cam: T.PerspectiveCamera) {
       const near = scene.children.find(o => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
       if (!near.shadow.map) near.shadow.map = nearMap
-      if (cam.layers.isEnabled(1)) nearUpdates.push(near.shadow.autoUpdate)
+      if (cam.layers.isEnabled(cabinLayer)) nearUpdates.push(near.shadow.autoUpdate)
       else worldUpdates.push(sun.shadow.autoUpdate)
     },
   }
@@ -341,11 +341,12 @@ it('precompile warms world, cabin, and hands shader passes and restores all stat
   const origMask = camera.layers.mask
   const origSunMask = sun.layers.mask
   await pipeline.precompile(camera)
+  const cabinMask = 1 << cabinLayer
   expect(calls).toEqual([
     'scene:layer=1:tgt=self:rt=null',
-    'aircraft:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
-    'rig:layer=2:tgt=scene:rt=null',
+    `aircraft:layer=${cabinMask}:tgt=scene:rt=null`,
+    `rig:layer=${cabinMask}:tgt=scene:rt=null`,
+    `rig:layer=${cabinMask}:tgt=scene:rt=null`,
   ])
   expect(camera.layers.mask).toBe(origMask)
   expect(sun.layers.mask).toBe(origSunMask)
@@ -403,15 +404,17 @@ it('keeps a lower resolution only where it made the frame cheaper', () => {
 it('shares shadowLayer and reflectLayer even on lights that already enable cabin, and preserves cabin on dispose', async () => {
   const scene = new T.Scene(), root = new T.Group(), sun = new T.DirectionalLight()
   const beam = new T.SpotLight()
-  beam.layers.enable(1) // cabin already enabled before createPipeline (as in systems/lights.ts)
+  beam.layers.enable(cabinLayer) // cabin already enabled before createPipeline (as in systems/lights.ts)
   const porch = new T.PointLight()
-  porch.layers.enable(1) // cabin already enabled (as in career/office.ts)
+  porch.layers.enable(cabinLayer)
   const hemi = new T.HemisphereLight()
   scene.add(root, sun, sun.target, beam, porch, hemi)
   const renderer = { autoClearColor: true, render() {} }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, root, sun)
   for (const l of [beam, porch, hemi]) {
-    expect(l.layers.isEnabled(1)).toBe(true) // cabin
+    expect(l.layers.isEnabled(cabinLayer)).toBe(true) // cabin
+    expect(l.layers.isEnabled(1)).toBe(false) // WebXR left eye reserved
+    expect(l.layers.isEnabled(2)).toBe(false) // WebXR right eye reserved
     expect(l.layers.isEnabled(3)).toBe(true) // reflectLayer
     expect(l.layers.isEnabled(4)).toBe(true) // shadowLayer
   }
@@ -422,10 +425,10 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
   pipeline.dispose()
   await Promise.resolve()
   expect(lateLight.layers.mask).toBe(1)
-  expect(beam.layers.isEnabled(1)).toBe(true)
+  expect(beam.layers.isEnabled(cabinLayer)).toBe(true)
   expect(beam.layers.isEnabled(3)).toBe(false)
   expect(beam.layers.isEnabled(4)).toBe(false)
-  expect(porch.layers.isEnabled(1)).toBe(true)
+  expect(porch.layers.isEnabled(cabinLayer)).toBe(true)
   expect(porch.layers.isEnabled(3)).toBe(false)
   expect(porch.layers.isEnabled(4)).toBe(false)
   expect(hemi.layers.mask).toBe(1)
@@ -434,7 +437,7 @@ it('shares shadowLayer and reflectLayer even on lights that already enable cabin
 it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes and restores scene.children on throw', () => {
   const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
   const world = new T.Group(), office = new T.Group(), porch = new T.PointLight(), hemi = new T.HemisphereLight()
-  porch.layers.enable(1)
+  porch.layers.enable(cabinLayer)
   office.add(porch)
   scene.add(world, office, plane, sun, sun.target, hemi)
   sun.position.set(0, 80, 40)
@@ -456,13 +459,13 @@ it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes
       if (obj !== scene) return
       seen.push({
         isShadow: Boolean(cam?.layers.isEnabled(4)),
-        isCabin: Boolean(cam?.layers.isEnabled(1)),
+        isCabin: Boolean(cam?.layers.isEnabled(cabinLayer)),
         hasWorld: scene.children.includes(world),
         hasPlane: scene.children.includes(plane),
         hasOffice: scene.children.includes(office),
         hasHemi: scene.children.includes(hemi),
       })
-      if (fail && cam?.layers.isEnabled(1)) throw new Error('cabin boom')
+      if (fail && cam?.layers.isEnabled(cabinLayer)) throw new Error('cabin boom')
     },
   }
   const pipeline = createPipeline(renderer as unknown as T.WebGLRenderer, scene, plane, sun)
@@ -488,4 +491,152 @@ it('prunes unrelated world roots during cabin and airborne cockpit-shadow passes
   expect(() => pipeline.render(camera, true)).toThrow('cabin boom')
   expect(scene.children.includes(world)).toBe(true)
   pipeline.dispose()
+})
+
+it('renders stereo XR directly to the XR target, disables xr for prep, keeps near/far fixed, and rebases xrRig airborne', () => {
+  const scene = new T.Scene(), plane = new T.Group(), panel = new T.Mesh(), sun = new T.DirectionalLight(0xffffff, 4)
+  plane.add(panel)
+  panel.position.set(0, 0.5, -0.5)
+  plane.position.set(0, 4000, -19500)
+  const xrRig = new T.Group()
+  xrRig.position.copy(plane.position)
+  const xrCamera = new T.PerspectiveCamera(90, 1, 0.045, 26000)
+  xrRig.add(xrCamera)
+  scene.add(plane, sun, sun.target, xrRig)
+  const worldCamera = new T.PerspectiveCamera(72, 1.6, 0.045, 26000)
+  worldCamera.position.copy(plane.position)
+  const xrTarget = Object.assign(new T.WebGLRenderTarget(1, 1), { isXRRenderTarget: true })
+  let bound: T.WebGLRenderTarget | null = xrTarget
+  const events: string[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    xr: { enabled: false, isPresenting: true },
+    extensions: { get: () => true },
+    getContext: () => ({ getInternalformatParameter: () => new Int32Array([4, 2]) }),
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    render(obj: T.Object3D, cam: T.PerspectiveCamera) {
+      if (obj !== scene) {
+        events.push('post')
+        return
+      }
+      events.push(
+        `scene:xr=${renderer.xr.enabled}:rt=${bound === xrTarget ? 'xr' : 'other'}:near=${cam.near}:far=${cam.far}:cabin=${cam.layers.isEnabled(cabinLayer)}:rigZ=${Math.round(xrRig.position.z)}:panelZ=${panel.matrixWorld.elements[14]}`,
+      )
+    },
+  }
+  let reflectionXrEnabled: boolean | undefined
+  const prepareReflection = (r: T.WebGLRenderer) => {
+    reflectionXrEnabled = r.xr.enabled
+    r.setRenderTarget(null) // Simulate an offscreen pass unbinding the XR target
+  }
+  const pipeline = createPipeline(
+    renderer as unknown as T.WebGLRenderer,
+    scene,
+    plane,
+    sun,
+    defaultQuality,
+    prepareReflection,
+  )
+  pipeline.resize(1)
+  pipeline.render(worldCamera, true, undefined, { rig: xrRig, camera: xrCamera })
+  expect(reflectionXrEnabled).toBe(false)
+  expect(events).toEqual([
+    'scene:xr=true:rt=xr:near=0.045:far=26000:cabin=false:rigZ=-19500:panelZ=-19500.5',
+    'scene:xr=true:rt=xr:near=0.045:far=26000:cabin=true:rigZ=0:panelZ=-0.5',
+  ])
+  expect(xrRig.position.z).toBe(-19500)
+  expect(panel.matrixWorld.elements[14]).toBe(-19500.5)
+  expect(bound).toBe(xrTarget)
+  expect(renderer.xr.enabled).toBe(false)
+  pipeline.dispose()
+  xrTarget.dispose()
+})
+
+it('refreshes water reflections on a bounded cadence in continuous low-altitude XR flight without clumping shadows', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  const xrRig = new T.Group()
+  const xrCamera = new T.PerspectiveCamera(90, 1, 0.045, 24000)
+  xrRig.add(xrCamera)
+  scene.add(plane, sun, sun.target, xrRig)
+  const worldCamera = new T.PerspectiveCamera(72, 1.6, 0.045, 24000)
+  const xrTarget = Object.assign(new T.WebGLRenderTarget(1, 1), { isXRRenderTarget: true })
+  const worldMap = new T.WebGLRenderTarget(1, 1)
+  const nearMap = new T.WebGLRenderTarget(1, 1)
+  let bound: T.WebGLRenderTarget | null = null
+  let frameIndex = -1
+  const worldFrames: number[] = []
+  const nearFrames: number[] = []
+  const reflectionFrames: number[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    xr: { enabled: false, isPresenting: false },
+    shadowMap: { enabled: true, autoUpdate: true },
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1280, 720),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    render(_obj: T.Object3D, cam: T.PerspectiveCamera) {
+      const near = scene.children.find((o) => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
+      if (cam.layers.isEnabled(cabinLayer)) {
+        if (near.shadow.autoUpdate) {
+          nearFrames.push(frameIndex)
+          near.shadow.map = nearMap
+        }
+      } else if (sun.shadow.autoUpdate) {
+        worldFrames.push(frameIndex)
+        sun.shadow.map = worldMap
+      }
+    },
+  }
+  const pipeline = createPipeline(
+    renderer as unknown as T.WebGLRenderer,
+    scene,
+    plane,
+    sun,
+    quality.low,
+    (r) => {
+      expect(r.xr.enabled).toBe(false)
+      reflectionFrames.push(frameIndex)
+    },
+  )
+
+  // Warm flat pass creates shadow maps and runs initial reflection.
+  plane.position.set(0, 20, 0)
+  sun.target.position.copy(plane.position)
+  sun.position.copy(plane.position).add(new T.Vector3(20, 90, 30))
+  pipeline.render(worldCamera, true)
+  expect(reflectionFrames).toEqual([-1])
+  worldFrames.length = nearFrames.length = reflectionFrames.length = 0
+
+  // Continuous low-altitude XR motion (12-20 m AGL) with shadowStride = 2, reflectionCadence = 18.
+  renderer.xr.isPresenting = true
+  bound = xrTarget
+  for (frameIndex = 0; frameIndex < 120; frameIndex++) {
+    plane.position.set(frameIndex * 0.25, 20, 0)
+    sun.target.position.copy(plane.position)
+    sun.position.copy(plane.position).add(new T.Vector3(20, 90, 30))
+    pipeline.render(worldCamera, true, undefined, {
+      rig: xrRig,
+      camera: xrCamera,
+      shadowStride: 2,
+      reflectionCadence: 18,
+    })
+  }
+
+  // Water refreshes on a bounded cadence (never starved) and never clumps with either shadow pass.
+  expect(reflectionFrames.length).toBeGreaterThanOrEqual(6)
+  const worldSet = new Set(worldFrames)
+  const nearSet = new Set(nearFrames)
+  expect(worldFrames.filter((f) => nearSet.has(f))).toEqual([])
+  expect(reflectionFrames.filter((f) => worldSet.has(f) || nearSet.has(f))).toEqual([])
+
+  pipeline.dispose()
+  xrTarget.dispose()
+  worldMap.dispose()
+  nearMap.dispose()
 })

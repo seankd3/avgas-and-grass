@@ -5,7 +5,9 @@ import { createPost, type PostQuality } from './post'
 import { screen } from './detail'
 import { reflectLayer } from './reflection'
 import { reconstruction } from './upscale'
-import { casterLayer, configureShadow, snapSun } from './shadows'
+import { cabinLayer, casterLayer, configureShadow, snapSun } from './shadows'
+
+export { cabinLayer }
 
 export const quality = {
   low: { post: 'low', world: 768, cockpit: 1024, reflection: 320, highDetailCrowns: false },
@@ -17,8 +19,17 @@ export const defaultQuality = quality.medium
 
 // Use a separate view layer only during rendering. Camera picking, external
 // views and reflections keep their normal world-space depth and layers.
-const cabin = 1
+// Layer indices 1 and 2 are reserved by Three.js WebXR for stereo eyes.
+const cabin = cabinLayer
 const shadowLayer = 4
+
+export type XRRenderContext = {
+  readonly rig: T.Object3D
+  readonly camera: T.PerspectiveCamera
+  readonly overlay?: T.Object3D
+  readonly reflectionCadence?: number
+  readonly shadowStride?: number
+}
 
 export type QualitySettings = {
   readonly temporal?: boolean
@@ -155,6 +166,8 @@ export function createPipeline(
   const lastNearDir = new T.Vector3()
   const lastNearQuat = new T.Quaternion()
   let lastNearAirborne: boolean | undefined, nearShadowAge = 0
+  let xrReflectionAge = Infinity
+  let xrFrameCount = 0
   function moveToCabin(o: T.Object3D) {
     masks.push(o.layers.mask)
     nodes.push(o)
@@ -187,10 +200,15 @@ export function createPipeline(
   // Cabin and airborne cockpit-shadow passes draw only the target rig plus cabin
   // lights. Temporarily scoping scene.children skips walking unrelated world
   // subtrees in Three.js projectObject (which cannot prune by layer).
-  function isolatedChildren(target: T.Object3D | undefined, includeSun: boolean) {
+  function isolatedChildren(
+    target: T.Object3D | undefined,
+    includeSun: boolean,
+    extra?: readonly (T.Object3D | undefined)[],
+  ) {
     cabinRoots.clear()
     cabinChildren.length = 0
     includeRoot(target)
+    if (extra) for (const o of extra) includeRoot(o)
     includeRoot(nearSun)
     includeRoot(nearSun.target)
     if (includeSun) {
@@ -214,7 +232,14 @@ export function createPipeline(
     camera: T.PerspectiveCamera,
     cockpit: boolean,
     onPhase?: (name: 'reflection' | 'world' | 'postAo' | 'postBloom' | 'postFinish' | 'cockpit') => void,
+    xr?: XRRenderContext,
   ) {
+    const presenting = Boolean(xr && renderer.xr?.isPresenting)
+    const activePost = presenting ? undefined : post
+    const activeFrame = presenting ? undefined : frame
+    const drawCamera = presenting ? xr!.camera : camera
+    const xrTarget = presenting ? renderer.getRenderTarget() : null
+    const prevXrEnabled = renderer.xr?.enabled
     screen.pixelsPerMetre = (camera.projectionMatrix.elements[5] * worldInfo().height) / 2
     direction.subVectors(sun.position, sun.target.position).normalize()
     snapSun(sun, direction, texel)
@@ -225,6 +250,20 @@ export function createPipeline(
     const strength = cockpit ? 1 - smooth(48, 80, height) : 1
     const shadow = sun.shadow
     shadow.intensity = strength
+    const reflectionCadence = presenting ? Math.max(1, Math.round(xr!.reflectionCadence ?? 16)) : 1
+    const hasInitialShadowMaps = Boolean(shadow.map) && (!cockpit || Boolean(nearSun.shadow.map))
+    const xrReflectionDue =
+      presenting &&
+      Boolean(prepareReflection) &&
+      (xrReflectionAge === Infinity || (hasInitialShadowMaps && xrReflectionAge >= reflectionCadence))
+    // When water reflection is due in XR after initial shadow maps exist, dedicate
+    // this frame exclusively to reflection so water stays bounded even in continuous
+    // low flight without clumping shadow and reflection passes onto the same frame.
+    const yieldForReflection = xrReflectionDue && hasInitialShadowMaps
+    const xrStride = presenting ? Math.max(1, Math.round(xr!.shadowStride ?? 2)) : 1
+    const xrSlot = presenting ? (yieldForReflection ? -1 : xrFrameCount++ % xrStride) : 0
+    const worldShadowPeriod = presenting ? 8 : 4
+    const nearShadowPeriod = presenting ? 5 : 3
     const worldDirty =
       !shadow.map ||
       lastWorldFocus.distanceToSquared(sun.target.position) > 1e-4 ||
@@ -232,21 +271,26 @@ export function createPipeline(
       lastWorldPos.distanceToSquared(aircraft.position) > 1e-4 ||
       Math.abs(lastWorldQuat.dot(aircraft.quaternion)) < 0.999998 ||
       Math.abs(lastWorldStrength - strength) > 0.01 ||
-      worldShadowAge >= 4
-    const updateWorldShadow = !shadow.map || (strength > 0 && worldDirty)
+      worldShadowAge >= worldShadowPeriod
+    // In XR, stagger world and cockpit shadow updates across alternating frames so
+    // a single stereo frame never pays for both shadow maps plus reflections at once.
+    const worldSlotReady = !presenting || !shadow.map || xrSlot === 0
+    const updateWorldShadow = !shadow.map || (!yieldForReflection && strength > 0 && worldDirty && worldSlotReady)
     shadow.autoUpdate = updateWorldShadow
     const hands = !cockpit && foreground?.visible
     const lightMask = sun.layers.mask
     const airborne = cockpit && strength === 0
     let shifted = false
     let cameraShifted = false
+    let rigShifted = false
+    let overlayShifted = false
     let cockpitShadowDone = false
     const shadowMap = renderer.shadowMap as (T.WebGLShadowMap & {
       render?: (lights: T.Light[], scene: T.Scene, camera: T.Camera) => void
     }) | undefined
     const prevShadowAutoUpdate = shadowMap?.autoUpdate
-    const mask = camera.layers.mask, background = scene.background
-    const near = camera.near, far = camera.far
+    const mask = drawCamera.layers.mask, background = scene.background
+    const near = drawCamera.near, far = drawCamera.far
     const clear = renderer.autoClearColor, update = scene.matrixWorldAutoUpdate
     const info = renderer.info
     const prevAutoReset = info?.autoReset
@@ -254,9 +298,12 @@ export function createPipeline(
       info.autoReset = false
       info.reset()
     }
-    if (frame) renderer.getViewport(viewport)
+    if (activeFrame) renderer.getViewport(viewport)
     try {
-      if (!warmed && !cockpit && renderer.compileAsync) {
+      // Offscreen prep passes (cloud shadows, rain map, water reflections) must
+      // never be hijacked by WebXRManager's stereo ArrayCamera override.
+      if (presenting && renderer.xr) renderer.xr.enabled = false
+      if (!warmed && !cockpit && !presenting && renderer.compileAsync) {
         // The menu sees only one side of the aircraft. Include hidden
         // gauges, weather and wildlife before the pilot turns to face them.
         warmed = true
@@ -264,14 +311,21 @@ export function createPipeline(
       }
       // Carry the first-person layer through the same native-resolution
       // depth clear as the cabin. Reuse the world shadow map on foot.
-      if (hands) foreground!.traverse(moveToCabin)
+      if (hands) {
+        foreground!.traverse(moveToCabin)
+        if (presenting) drawCamera.layers.disable(cabin)
+      }
       nearSun.visible = cockpit
       if (cockpit) {
         // Includes instruments and weather glass attached after construction.
         aircraft.traverse(moveToCabin)
-        camera.layers.disable(cabin)
-        camera.near = 0.45
-        camera.updateProjectionMatrix()
+        drawCamera.layers.disable(cabin)
+        // WebXR applies depthNear/depthFar on the next frame via updateRenderState,
+        // so never mutate near/far mid-frame while presenting in stereo.
+        if (!presenting) {
+          drawCamera.near = 0.45
+          drawCamera.updateProjectionMatrix()
+        }
         nearSun.color.copy(sun.color)
         nearSun.intensity = sun.intensity
         nearSun.shadow.camera.layers.mask = airborne ? (1 << cabin) | (1 << casterLayer) : sun.shadow.camera.layers.mask
@@ -284,30 +338,40 @@ export function createPipeline(
           lastNearPos.distanceToSquared(nearSun.target.position) > 1e-4 ||
           lastNearDir.dot(direction) < 0.9999995 ||
           Math.abs(lastNearQuat.dot(aircraft.quaternion)) < 0.9999995 ||
-          nearShadowAge >= 3
-        nearSun.shadow.autoUpdate = nearDirty
+          nearShadowAge >= nearShadowPeriod
+        const nearSlotReady =
+          !presenting || !nearSun.shadow.map || (!yieldForReflection && (xrStride === 1 || xrSlot === 1))
+        nearSun.shadow.autoUpdate = nearDirty && nearSlotReady
       }
       clouds?.volumetric.renderShadow(renderer, camera)
-      if (prepareReflection) {
+      const allowReflection = !presenting || xrReflectionDue
+      if (prepareReflection && allowReflection) {
         onPhase?.('reflection')
         sun.layers.enable(reflectLayer)
         if (update) scene.updateMatrixWorld()
         camera.updateMatrixWorld()
         scene.matrixWorldAutoUpdate = false
         prepareReflection(renderer, scene, camera)
+        xrReflectionAge = 0
+      } else if (presenting) {
+        xrReflectionAge++
       }
-      if (frame) {
+      if (activeFrame) {
         const ratio = renderer.getPixelRatio()
-        renderer.setViewport(0, 0, frame.image.width / ratio, frame.image.height / ratio)
+        renderer.setViewport(0, 0, activeFrame.image.width / ratio, activeFrame.image.height / ratio)
       }
       onPhase?.('world')
-      if (post && clouds) {
-        clouds.volumetric.renderSky(renderer, camera, post.world.width, post.world.height)
+      if (activePost && clouds) {
+        clouds.volumetric.renderSky(renderer, camera, activePost.world.width, activePost.world.height)
         clouds.setDeferredPrecip(true)
       }
-      if (post) renderer.setRenderTarget(post.world)
-      post?.history?.begin(camera, cockpit)
-      renderer.render(scene, camera)
+      if (activePost) renderer.setRenderTarget(activePost.world)
+      else if (presenting) {
+        renderer.setRenderTarget(xrTarget)
+        if (renderer.xr) renderer.xr.enabled = true
+      }
+      activePost?.history?.begin(camera, cockpit)
+      renderer.render(scene, drawCamera)
       if (strength > 0) {
         if (updateWorldShadow) {
           lastWorldFocus.copy(sun.target.position)
@@ -320,12 +384,12 @@ export function createPipeline(
           worldShadowAge++
         }
       }
-      post?.history?.end()
+      activePost?.history?.end()
       // Render the cockpit shadow map before postFinish binds the native MSAA
       // default framebuffer, using a shadow-only camera on shadowLayer (same light
       // count, zero color draws, autoClear=false). That keeps postFinish and the
       // cabin overlay in one unbroken default-FBO pass (no mid-frame MSAA store/reload).
-      if (cockpit && post && shadowMap?.enabled && nearSun.shadow.autoUpdate) {
+      if (cockpit && activePost && shadowMap?.enabled && nearSun.shadow.autoUpdate) {
         if (airborne) {
           offset.copy(aircraft.position)
           translateCabin(-1)
@@ -351,11 +415,11 @@ export function createPipeline(
         }
         cockpitShadowDone = true
       }
-      post?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
-      if (post && clouds) clouds.renderDeferredPrecip(renderer, camera, post.world.depthTexture!)
-      if (frame) {
+      activePost?.render(camera, cockpit, direction, sun.intensity, clouds?.volumetric, onPhase)
+      if (activePost && clouds) clouds.renderDeferredPrecip(renderer, camera, activePost.world.depthTexture!)
+      if (activeFrame) {
         onPhase?.('postFinish')
-        renderer.copyFramebufferToTexture(frame)
+        renderer.copyFramebufferToTexture(activeFrame)
         renderer.setViewport(viewport)
         output.render(renderer)
       }
@@ -372,14 +436,28 @@ export function createPipeline(
           translateCabin(-1)
           shifted = true
         }
-        eye.copy(camera.position)
-        camera.position.sub(offset)
-        cameraShifted = true
+        if (presenting) {
+          eye.copy(xr!.rig.position)
+          xr!.rig.position.sub(offset)
+          xr!.rig.updateMatrixWorld(true)
+          rigShifted = true
+          if (xr!.overlay) {
+            const oe = xr!.overlay.matrixWorld.elements
+            oe[12] -= offset.x
+            oe[13] -= offset.y
+            oe[14] -= offset.z
+            overlayShifted = true
+          }
+        } else {
+          eye.copy(camera.position)
+          camera.position.sub(offset)
+          cameraShifted = true
+        }
       }
       // Keep the horizon, binocular zoom and post-processing on the world
       // projection. A held gun has its own lens in this existing depth pass.
-      const fov = hands && foreground?.viewFov
-      const close = fov ? lens : camera
+      const fov = !presenting && hands && foreground?.viewFov
+      const close = fov ? lens : drawCamera
       if (fov) {
         lens.position.copy(camera.position)
         lens.quaternion.copy(camera.quaternion)
@@ -387,9 +465,11 @@ export function createPipeline(
         lens.fov = fov
       }
       close.layers.set(cabin)
-      close.near = 0.012
-      close.far = 8
-      close.updateProjectionMatrix()
+      if (!presenting) {
+        close.near = 0.012
+        close.far = 8
+        close.updateProjectionMatrix()
+      }
       renderer.autoClearColor = false
       scene.background = null
       scene.matrixWorldAutoUpdate = false
@@ -402,7 +482,13 @@ export function createPipeline(
         !shadowMap?.enabled ||
         !nearSun.shadow.autoUpdate
       const prevCloseChildren = isolateClose ? scene.children : undefined
-      if (isolateClose) scene.children = isolatedChildren(cockpit ? aircraft : foreground, Boolean(hands))
+      if (isolateClose) {
+        scene.children = isolatedChildren(
+          cockpit ? aircraft : foreground,
+          Boolean(hands),
+          presenting ? [xr!.rig, xr!.overlay] : undefined,
+        )
+      }
       try {
         renderer.render(scene, close)
       } finally {
@@ -422,16 +508,28 @@ export function createPipeline(
     } finally {
       clouds?.volumetric.resetFlags()
       clouds?.setDeferredPrecip(false)
-      post?.history?.end()
+      activePost?.history?.end()
       if (shadowMap && prevShadowAutoUpdate !== undefined) shadowMap.autoUpdate = prevShadowAutoUpdate
       if (info && prevAutoReset !== undefined) info.autoReset = prevAutoReset
-      if (post && renderer.getRenderTarget()) renderer.setRenderTarget(null)
-      if (frame) renderer.setViewport(viewport)
+      if (presenting && renderer.xr && prevXrEnabled !== undefined) renderer.xr.enabled = prevXrEnabled
+      if (presenting) renderer.setRenderTarget(xrTarget)
+      else if (activePost && renderer.getRenderTarget()) renderer.setRenderTarget(null)
+      if (activeFrame) renderer.setViewport(viewport)
       scene.matrixWorldAutoUpdate = update
       sun.layers.mask = lightMask
       if (cockpit || hands) {
         if (hands) shadow.autoUpdate = true
         if (shifted) translateCabin(1)
+        if (rigShifted) {
+          xr!.rig.position.copy(eye)
+          xr!.rig.updateMatrixWorld(true)
+        }
+        if (overlayShifted && xr?.overlay) {
+          const oe = xr.overlay.matrixWorld.elements
+          oe[12] += offset.x
+          oe[13] += offset.y
+          oe[14] += offset.z
+        }
         if (cameraShifted) {
           camera.position.copy(eye)
           camera.updateMatrixWorld()
@@ -441,10 +539,12 @@ export function createPipeline(
         nearSun.visible = false
         renderer.autoClearColor = clear
         scene.background = background
-        camera.layers.mask = mask
-        camera.near = near
-        camera.far = far
-        camera.updateProjectionMatrix()
+        drawCamera.layers.mask = mask
+        if (!presenting) {
+          drawCamera.near = near
+          drawCamera.far = far
+          drawCamera.updateProjectionMatrix()
+        }
       }
     }
   }

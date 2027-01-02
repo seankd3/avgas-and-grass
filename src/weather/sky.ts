@@ -303,6 +303,7 @@ export function skyDome(
     wxLandMiddle: { value: new T.Vector2() },
     wxShadowOrigin: { value: new T.Vector4() },
     wxJitter: { value: 0 },
+    wxCloudBudget: { value: 1 },
     wxPostCloud: { value: 0 },
     wxUseCloudMap: { value: 0 },
     wxSkyCloud: { value: null as T.Texture | null },
@@ -466,5 +467,8 @@ export function skyDome(
     await rainMap.precompile(renderer)
     await volumetric.precompile(renderer)
   }
-  return { sky, update, volumetric, precompile, incident: uniforms.wxLight.value }
+  function setCloudBudget(scale: number) {
+    uniforms.wxCloudBudget.value = Math.max(0.2, Math.min(1, scale))
+  }
+  return { sky, update, volumetric, precompile, setCloudBudget, incident: uniforms.wxLight.value }
 }

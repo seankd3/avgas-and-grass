@@ -48,8 +48,9 @@ export function solidScene() {
   const quad = new FullScreenQuad(material)
   /** The copy, or nothing when the picture is drawn straight to the canvas and has no depth to read. */
   function take(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera): T.Texture | undefined {
-    const world = renderer.getRenderTarget() as T.WebGLRenderTarget | null
-    if (!world?.depthTexture) return
+    if (renderer.xr?.isPresenting) return
+    const world = renderer.getRenderTarget() as (T.WebGLRenderTarget & { isXRRenderTarget?: boolean }) | null
+    if (!world?.depthTexture || world.isXRRenderTarget) return
     if (world.samples > 0) {
       // The resolve three.js makes at the end of the pass, made early. The
       // pass goes on in the multisampled buffers and is resolved again.

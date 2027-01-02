@@ -36,7 +36,11 @@ export function snapSun(sun: T.DirectionalLight, direction: T.Vector3, texel: nu
 
 // Static parts are batched by paint for the colour pass. Depth only needs
 // position and winding, so the same parts can cast in at most two draws.
-export const casterLayer = 2
+// Three.js WebXR reserves layers 1 (left eye) and 2 (right eye) on the stereo
+// ArrayCamera. Keep cabin and depth-caster layers outside 1..2 so stereo views
+// never drop the cabin from the right eye or draw black depth proxies into it.
+export const cabinLayer = 5
+export const casterLayer = 6
 export function batchCasters(body: T.Group) {
   const groups = new Map<T.Side, T.Mesh[]>()
   for (const mesh of body.children) {

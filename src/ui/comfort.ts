@@ -7,6 +7,10 @@ import { browserStore, type Store } from './store'
 
 export const textSizes = { Normal: 1, Large: 1.25, Largest: 1.5 } as const
 export type TextSize = keyof typeof textSizes
+export const vrTurnModes = ['Snap', 'Smooth'] as const
+export type VRTurnMode = (typeof vrTurnModes)[number]
+export const vrScales = [0.7, 0.85, 1] as const
+export type VRScale = (typeof vrScales)[number]
 export const volumes = ['engine', 'world'] as const
 export type Volume = (typeof volumes)[number]
 export type Levels = Record<Volume, number> // each 0..1
@@ -17,6 +21,9 @@ const defaults = {
   reducedFlashing: false,
   engine: 1, // engine and propeller
   world: 1, // everything else: wind, weather, animals, guns, footsteps, the tape player
+  vrTurn: 'Snap' as VRTurnMode,
+  vrScale: 0.85 as VRScale,
+  vrVignette: true,
 }
 export type Comfort = typeof defaults
 const KEY = 'gg-comfort'
@@ -27,7 +34,12 @@ export function createComfort(store?: Store, calmSystem = false) {
   const heard = new Set<(c: Readonly<Comfort>) => void>()
   function take(from: Partial<Record<keyof Comfort, unknown>>) {
     if (typeof from.text === 'string' && Object.hasOwn(textSizes, from.text)) now.text = from.text as TextSize
-    for (const k of ['reducedMotion', 'reducedFlashing'] as const) if (typeof from[k] === 'boolean') now[k] = from[k]
+    if (typeof from.vrTurn === 'string' && (vrTurnModes as readonly string[]).includes(from.vrTurn))
+      now.vrTurn = from.vrTurn as VRTurnMode
+    if (typeof from.vrScale === 'number' && (vrScales as readonly number[]).includes(from.vrScale))
+      now.vrScale = from.vrScale as VRScale
+    for (const k of ['reducedMotion', 'reducedFlashing', 'vrVignette'] as const)
+      if (typeof from[k] === 'boolean') now[k] = from[k]
     for (const k of volumes) {
       const v = from[k]
       if (typeof v === 'number' && Number.isFinite(v)) now[k] = Math.min(1, Math.max(0, v))

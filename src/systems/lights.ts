@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { cabinLayer } from '../render/shadows'
 import { anchors } from '../airframe/lights'
 
 export type Lamps = { nav: number; strobe: number; landing: number }
@@ -67,7 +68,7 @@ export function exteriorLights(root: T.Object3D, scene: T.Object3D) {
   // Wingtip strobes use their bright additive glow sprites + shells without adding two scene-wide
   // PointLight shader loops to every terrain, tree and cockpit fragment.
   const beam = new T.SpotLight(0xfff0d4, 0, 420, 0.26, 0.45, 1.6)
-  beam.layers.enable(1)
+  beam.layers.enable(cabinLayer)
   const aim = new T.Object3D()
   beam.target = aim
   scene.add(beam, aim)

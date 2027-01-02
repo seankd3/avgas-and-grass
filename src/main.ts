@@ -9,9 +9,7 @@ import {
   createVRUI,
   isStandaloneVR,
   readDomMenu,
-  VR_PAD_INDEX,
   type Handedness,
-  type VRHoldSource,
 } from './vr'
 import { createQualityGovernor } from './render/qualityGovernor'
 import { temporalAA } from './render/post/surface'
@@ -748,32 +746,35 @@ function resize() {
 // ── WebXR / Quest 3 standalone VR subsystem (src/vr) ──
 const vrBtn = document.getElementById('vr') as HTMLButtonElement | null
 let vrHeldHand: Handedness | null = null
-function cancelVROwnedHold(source: VRHoldSource, hand?: Handedness) {
-  if (source === 'vr') {
-    if (hand !== undefined && vrHeldHand !== hand) return
+function cancelVROwnedHolds(hand?: Handedness) {
+  if (hand === undefined || vrHeldHand === hand) {
     vrHeldHand = null
     cockpitControls.release('vr', true)
-    return
   }
   // Cancel synthetic VR pad holds ('a' / 'stick') ONLY when Xbox is currently
-  // driven by our synthetic VR pad, preserving real Xbox, mouse, and keyboard holds.
-  if (pad.deviceIndex === VR_PAD_INDEX) cockpitControls.release(source, true)
+  // owned by our synthetic VR pad (by identity, never slot index) and only for
+  // actions bound to the lost hand under the active player layout.
+  if (!pad.isOwnedBy(vrInput.padSource)) return
+  if (hand === undefined || vrInput.handForButton(pad.physicalButton(button.a)) === hand) {
+    cockpitControls.release('a', true)
+  }
+  if (hand === undefined || vrInput.handForButton(pad.physicalButton(button.leftStick)) === hand) {
+    cockpitControls.release('stick', true)
+  }
 }
 const vr = createVRSession(renderer, scene, {
   getScale: () => comfort.vrScale,
   onSupportChange(supported) {
     if (vrBtn) vrBtn.hidden = !supported
   },
+  onFrameRateChange(hz) {
+    vrPacer.setTargetHz(hz)
+  },
   onStart() {
     sound.start()
     vrInput.reset(false)
     vrUI.hide()
-    vrHeldHand = null
-    cockpitControls.release('vr', true)
-    if (pad.deviceIndex === VR_PAD_INDEX) {
-      cockpitControls.release('a', true)
-      cockpitControls.release('stick', true)
-    }
+    cancelVROwnedHolds()
     vrPacer.reset(vr.frameRate)
     vr.setFoveation(vrPacer.tier.foveation)
     fires.marching = false
@@ -797,16 +798,14 @@ const vr = createVRSession(renderer, scene, {
     world.weather.setCloudBudget(1)
     vrInput.reset(true)
     vrUI.hide()
-    vrHeldHand = null
-    cockpitControls.release('vr', true)
-    if (pad.deviceIndex === VR_PAD_INDEX) {
-      cockpitControls.release('a', true)
-      cockpitControls.release('stick', true)
+    const wasVrPad = pad.isOwnedBy(vrInput.padSource)
+    cancelVROwnedHolds()
+    if (wasVrPad) {
+      // Clear synthetic VR gamepad ownership without disturbing a real Xbox controller
+      // or triggering a spurious disconnect pause on desktop.
+      pad.read(controllers())
+      if (pad.disconnected && usingPad) inputDevice(false)
     }
-    // Clear synthetic VR gamepad ownership without disturbing a real Xbox controller
-    // or triggering a spurious disconnect pause on desktop.
-    pad.read(controllers())
-    if (pad.disconnected && usingPad) inputDevice(false)
     if (vrBtn) {
       vrBtn.title = 'Enter VR'
       vrBtn.setAttribute('aria-label', 'Enter VR')
@@ -816,7 +815,7 @@ const vr = createVRSession(renderer, scene, {
 })
 const vrPacer = createVRPacer(vr.standalone, vr.profile.targetFrameRate)
 const vrInput = createVRInput(vr.controllers, vr.grips, vr.rig, {
-  onCancelHold: (source, hand) => cancelVROwnedHold(source, hand),
+  onHandLost: (hand) => cancelVROwnedHolds(hand),
 })
 const vrUI = createVRUI(scene, vr.camera, {
   recenter: () => vr.recenter(),
@@ -1304,8 +1303,12 @@ function pollController(dt: number, xrFrame?: XRFrame) {
     // 3. Apply per-hand cockpit trigger ownership against this frame's current target.
     if (allowCockpit && !uiHoverNow) {
       if (vrHeldHand !== null) {
+        const heldRay = vrHeldHand === 'left' ? leftRay : rightRay
         const heldTrig = vrHeldHand === 'left' ? vrInput.leftTrigger : vrInput.rightTrigger
-        if (heldTrig.released) {
+        if (!heldRay.active) {
+          vrHeldHand = null
+          cockpitControls.release('vr', true)
+        } else if (heldTrig.released) {
           vrHeldHand = null
           cockpitControls.release('vr', false)
         } else if (!heldTrig.down) {

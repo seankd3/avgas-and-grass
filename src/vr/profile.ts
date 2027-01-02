@@ -100,7 +100,7 @@ const DESKTOP_XR_TIERS: readonly VRPacingTier[] = [
 export function createVRPacer(standalone: boolean, targetHz: number) {
   const tiers = standalone ? STANDALONE_TIERS : DESKTOP_XR_TIERS
   let index = standalone ? 1 : 0
-  let hz = Math.max(60, targetHz)
+  let hz = Number.isFinite(targetHz) && targetHz > 0 ? Math.max(45, Math.min(240, targetHz)) : 72
   let emaFrameMs = 1000 / hz
   let emaCpuMs = 4
   let overBudgetFrames = 0
@@ -108,9 +108,13 @@ export function createVRPacer(standalone: boolean, targetHz: number) {
   let cooldownFrames = 30
 
   function setTargetHz(nextHz: number) {
-    if (!Number.isFinite(nextHz) || nextHz < 60) return
-    hz = nextHz
+    if (!Number.isFinite(nextHz) || nextHz <= 0) return
+    const clamped = Math.max(45, Math.min(240, nextHz))
+    if (clamped === hz) return
+    hz = clamped
     emaFrameMs = 1000 / hz
+    overBudgetFrames = 0
+    underBudgetFrames = 0
   }
 
   function reset(nextHz?: number) {

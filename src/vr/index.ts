@@ -11,9 +11,10 @@ export { createVRSession, extractYaw, type VRSessionCallbacks } from './session'
 export {
   createVRInput,
   synthesizeStandardPad,
+  vrHandForPhysicalButton,
   VR_PAD_INDEX,
+  VR_PAD_SOURCE,
   type Handedness,
-  type VRHoldSource,
   type VRInputConfig,
   type VRGrabState,
   type VRPointerRay,

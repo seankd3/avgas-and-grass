@@ -27,6 +27,7 @@ export type VRSessionCallbacks = {
   readonly onSupportChange?: (supported: boolean) => void
   readonly onStart?: (profile: VRProfile) => void
   readonly onEnd?: () => void
+  readonly onFrameRateChange?: (frameRate: number) => void
 }
 
 export function createVRSession(
@@ -126,8 +127,25 @@ export function createVRSession(
   }
   void probeSupport()
 
+  function readSessionFrameRate(s: XRSession | null): number | undefined {
+    const hz = (s as (XRSession & { frameRate?: number }) | null)?.frameRate
+    return typeof hz === 'number' && Number.isFinite(hz) && hz > 0 ? hz : undefined
+  }
+
+  function syncFrameRate(fallback?: number) {
+    const actual = readSessionFrameRate(session) ?? fallback ?? profile.targetFrameRate
+    if (actual === activeFrameRate) return
+    activeFrameRate = actual
+    callbacks.onFrameRateChange?.(activeFrameRate)
+  }
+
+  function onFrameRateChange() {
+    syncFrameRate()
+  }
+
   function onSessionEnd() {
     session?.removeEventListener('end', onSessionEnd)
+    session?.removeEventListener('frameratechange', onFrameRateChange)
     session = null
     calibrated = false
     renderer.xr.enabled = false
@@ -208,19 +226,27 @@ export function createVRSession(
     // Register 'end' AFTER renderer.xr.setSession so Three's WebXRManager
     // onSessionEnd runs first (clearing isPresenting) before our cleanup runs.
     session.addEventListener('end', onSessionEnd)
+    session.addEventListener('frameratechange', onFrameRateChange)
 
-    // Request the highest smooth display refresh rate supported by the headset
-    // (up to the profile target, or max available on Quest 3).
+    // Request the highest smooth display refresh rate supported by the headset,
+    // but always pace against the actual rate the runtime settles on.
     const rateSession = session as XRSession & {
       frameRate?: number
       supportedFrameRates?: Float32Array
       updateTargetFrameRate?: (rate: number) => Promise<void>
     }
+    activeFrameRate = readSessionFrameRate(session) ?? profile.targetFrameRate
     const maxSupported = chooseTargetFrameRate(rateSession.supportedFrameRates, Infinity)
     const rate = maxSupported ?? chooseTargetFrameRate(rateSession.supportedFrameRates, profile.targetFrameRate)
-    activeFrameRate = rate ?? rateSession.frameRate ?? profile.targetFrameRate
     if (rate && typeof rateSession.updateTargetFrameRate === 'function') {
-      void rateSession.updateTargetFrameRate(rate).catch(() => {})
+      try {
+        await rateSession.updateTargetFrameRate(rate)
+        if (session !== nextSession) return false
+        activeFrameRate = readSessionFrameRate(session) ?? rate
+      } catch {
+        if (session !== nextSession) return false
+        activeFrameRate = readSessionFrameRate(session) ?? profile.targetFrameRate
+      }
     }
 
     // Keep xr.enabled false outside stereo scene draws so offscreen passes
@@ -253,6 +279,7 @@ export function createVRSession(
     xrFrame?: XRFrame,
     pivotCurrentXZ = false,
   ) {
+    if (session) syncFrameRate()
     // Sample raw headset local pose from the current XRFrame when available.
     const refSpace = renderer.xr.getReferenceSpace?.()
     const viewerPose = xrFrame && refSpace ? xrFrame.getViewerPose(refSpace) : null
@@ -328,6 +355,7 @@ export function createVRSession(
   function dispose() {
     if (session) {
       session.removeEventListener('end', onSessionEnd)
+      session.removeEventListener('frameratechange', onFrameRateChange)
       void session.end().catch(() => {})
       session = null
     }

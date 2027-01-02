@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { describe, expect, it } from 'vitest'
 import { button, Xbox } from '../gamepad'
+import { Bindings } from '../ui/bindings'
 import { CockpitControls } from '../cockpit/interaction'
 import { cabinLayer } from '../render/shadows'
 import {
@@ -12,7 +13,7 @@ import {
   extractYaw,
   isStandaloneVR,
   synthesizeStandardPad,
-  VR_PAD_INDEX,
+  VR_PAD_SOURCE,
   vrProfile,
 } from './index'
 
@@ -381,11 +382,18 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     controls.bind('mags', magsPart, [0, 0, 0], 0.03)
 
     const xbox = new Xbox()
+    const cancelHand = (hand?: 'left' | 'right') => {
+      controls.release('vr', true)
+      if (!xbox.isOwnedBy(VR_PAD_SOURCE)) return
+      if (hand === undefined || vrInput.handForButton(xbox.physicalButton(button.a)) === hand) {
+        controls.release('a', true)
+      }
+      if (hand === undefined || vrInput.handForButton(xbox.physicalButton(button.leftStick)) === hand) {
+        controls.release('stick', true)
+      }
+    }
     const vrInput = createVRInput([c0, c1], [g0, g1], rig, {
-      onCancelHold: (source) => {
-        if (source === 'vr') controls.release('vr', true)
-        else if (xbox.deviceIndex === VR_PAD_INDEX) controls.release(source, true)
-      },
+      onHandLost: (hand) => cancelHand(hand),
     })
 
     const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
@@ -435,33 +443,33 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
     leftPad.buttons[3] = mkBtn(true, 1)
     for (let i = 0; i < 5; i++) stepVR()
     expect(controls.heldContact?.key).toBe('mags')
-    if (xbox.deviceIndex === VR_PAD_INDEX) {
-      controls.release('a', true)
-      controls.release('stick', true)
-    }
+    cancelHand()
     vrInput.reset(true)
     xbox.read([])
     controls.update(true, xbox, 1 / 60)
     expect(controls.state.mags).toBe('BOTH') // Must NOT tap BOTH -> OFF on exit!
 
-    // Case C: Real physical Xbox controller (index 0) hold is preserved across VR exit/disconnect.
+    // Case C: Real physical Xbox controller (index 3, same numeric slot as VR_PAD_INDEX)
+    // is preserved across VR exit/disconnect and never collides with synthetic VR pad identity.
     const realXboxButtons = Array.from({ length: 16 }, () => mkBtn(false, 0))
-    const realXbox = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: realXboxButtons } as unknown as Gamepad
+    const realXbox = { index: 3, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: realXboxButtons } as unknown as Gamepad
     // Connect real Xbox neutral first (Xbox itself requires neutral rearm after a drop), then press A.
-    xbox.read([realXbox])
+    xbox.read([null, null, null, realXbox])
     controls.update(true, xbox, 1 / 60)
     controls.lookRay(r.origin, r.direction)
     realXboxButtons[button.a] = mkBtn(true, 1)
-    xbox.read([realXbox])
+    xbox.read([null, null, null, realXbox])
     controls.update(true, xbox, 1 / 60)
-    expect(xbox.deviceIndex).toBe(0)
+    expect(xbox.deviceIndex).toBe(3)
+    expect(xbox.isOwnedBy(VR_PAD_SOURCE)).toBe(false)
     expect(controls.heldContact?.key).toBe('mags')
-    // VR disconnect/exit check must NOT cancel real Xbox hold.
-    if (xbox.deviceIndex === VR_PAD_INDEX) controls.release('a', true)
+    // VR disconnect/exit check must NOT cancel real Xbox hold even at index 3.
+    cancelHand('right')
+    cancelHand()
     expect(controls.heldContact?.key).toBe('mags')
     // Normal release on real Xbox still taps BOTH -> OFF.
     realXboxButtons[button.a] = mkBtn(false, 0)
-    xbox.read([realXbox])
+    xbox.read([null, null, null, realXbox])
     controls.update(true, xbox, 1 / 60)
     expect(controls.state.mags).toBe('OFF')
 
@@ -888,6 +896,229 @@ describe('VR review regressions (layers, controller identity, stale state, sessi
       expect(worldCamera.near).toBe(0.045)
       expect(worldCamera.fov).toBe(55)
 
+      vr.dispose()
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav })
+    }
+  })
+
+  it('cancels remapped bindings on the owning hand, drops controls on tracking loss, and preserves pre-start neutral rearm', () => {
+    const rig = new T.Group()
+    const c0 = new T.Group()
+    const c1 = new T.Group()
+    const g0 = new T.Group()
+    const g1 = new T.Group()
+    c0.position.set(0, 0.6, -0.1)
+    c1.position.set(0, 0.6, -0.1)
+    g0.position.set(0, 0.6, -0.1)
+    g1.position.set(0.25, 0.215, -0.088)
+    rig.add(c0, c1, g0, g1)
+    rig.updateMatrixWorld(true)
+
+    const aircraftRoot = new T.Group()
+    const stick = new T.Group()
+    stick.name = 'Stick'
+    stick.position.set(0.25, 0.215 - 0.58, -0.088)
+    aircraftRoot.add(stick)
+
+    const controls = new CockpitControls()
+    const magsPart = new T.Group()
+    magsPart.position.set(0, 0.6, -0.5)
+    magsPart.updateMatrixWorld(true)
+    controls.bind('mags', magsPart, [0, 0, 0], 0.03)
+
+    const bindings = new Bindings()
+    bindings.choose('pad', 'flight', 'a', 'x')
+    const xbox = new Xbox()
+    let vrHeldHand: 'left' | 'right' | null = null
+    const cancelHand = (hand: 'left' | 'right') => {
+      if (vrHeldHand === hand) {
+        vrHeldHand = null
+        controls.release('vr', true)
+      }
+      if (!xbox.isOwnedBy(vrInput.padSource)) return
+      if (vrInput.handForButton(xbox.physicalButton(button.a)) === hand) controls.release('a', true)
+      if (vrInput.handForButton(xbox.physicalButton(button.leftStick)) === hand) controls.release('stick', true)
+    }
+    const vrInput = createVRInput([c0, c1], [g0, g1], rig, { onHandLost: cancelHand })
+
+    const leftPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const rightPad = { axes: [0, 0, 0, 0], buttons: [mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn(), mkBtn()] }
+    const leftSrc = { handedness: 'left', gamepad: leftPad } as unknown as XRInputSource
+    const rightSrc = { handedness: 'right', gamepad: rightPad } as unknown as XRInputSource
+    const sessionState = { inputSources: [leftSrc, rightSrc] }
+    const session = sessionState as unknown as XRSession
+    const cfg = {
+      mode: 'flight' as const,
+      modal: false,
+      cockpit: true,
+      turnMode: 'Snap' as const,
+      uiHover: false,
+      aircraftRoot,
+      currentThrottle: 0,
+      dt: 1 / 72,
+    }
+
+    // 1. Startup pre-held buttons connected BEFORE reset(false) (simulating connected before sessionstart).
+    rightPad.buttons[0] = mkBtn(true, 1)
+    rightPad.buttons[4] = mkBtn(true, 1)
+    leftPad.buttons[3] = mkBtn(true, 1)
+    c0.dispatchEvent({ type: 'connected', data: leftSrc } as never)
+    c1.dispatchEvent({ type: 'connected', data: rightSrc } as never)
+    vrInput.reset(false) // must preserve initial stale masks for already-connected slots!
+
+    xbox.layout = bindings.layout('flight')
+    const pStart = vrInput.update(session, cfg)!
+    expect(vrInput.rightTrigger.pressed).toBe(false)
+    expect(vrInput.rightTrigger.down).toBe(false)
+    expect(pStart.buttons[button.a].pressed).toBe(false)
+    expect(pStart.buttons[button.leftStick].pressed).toBe(false)
+    // Release pre-held controls -> neutral, no tap.
+    rightPad.buttons[0] = mkBtn(false, 0)
+    rightPad.buttons[4] = mkBtn(false, 0)
+    leftPad.buttons[3] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.released).toBe(false)
+    expect(controls.state.mags).toBe('BOTH')
+
+    // 2. Remapped A -> X (on left hand): holding Left X over mags then disconnecting left hand cancels cleanly.
+    const r = vrInput.readHandRay('right')
+    controls.lookRay(r.origin, r.direction)
+    leftPad.buttons[4] = mkBtn(true, 1)
+    for (let i = 0; i < 4; i++) {
+      const p = vrInput.update(session, cfg)!
+      xbox.read([p])
+      controls.update(true, xbox, cfg.dt)
+    }
+    expect(controls.heldContact?.key).toBe('mags')
+    sessionState.inputSources = [rightSrc]
+    c0.dispatchEvent({ type: 'disconnected', data: leftSrc } as never)
+    const pAfterLeftDrop = vrInput.update(session, cfg)!
+    xbox.read([pAfterLeftDrop])
+    controls.update(true, xbox, cfg.dt)
+    expect(controls.state.mags).toBe('BOTH')
+    expect(controls.heldContact).toBeUndefined()
+
+    // 3. Tracking loss (controller & grip hidden by Three.js on null poses):
+    //    clears active ray, releases stick grab, cancels active trigger hold without tapping,
+    //    and suppresses new presses while untracked.
+    rightPad.buttons[1] = mkBtn(true, 1)
+    vrInput.update(session, cfg)
+    expect(vrInput.grab.stickActive).toBe(true)
+    g1.position.x = 0.39
+    rig.updateMatrixWorld(true)
+    vrInput.update(session, cfg)
+    expect(vrInput.grab.roll).toBeGreaterThan(0.95)
+
+    rightPad.buttons[0] = mkBtn(true, 1)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.pressed).toBe(true)
+    expect(controls.press('vr')).toBe(true)
+    vrHeldHand = 'right'
+
+    // Pose returns null -> Three hides controller & grip.
+    c1.visible = false
+    g1.visible = false
+    vrInput.update(session, cfg)
+    expect(vrInput.readHandRay('right').active).toBe(false)
+    expect(vrInput.grab.stickActive).toBe(false)
+    expect(vrInput.grab.roll).toBe(0)
+    expect(controls.heldContact).toBeUndefined()
+    expect(controls.state.mags).toBe('BOTH')
+
+    // Releasing trigger after tracking loss must stay neutral.
+    rightPad.buttons[0] = mkBtn(false, 0)
+    vrInput.update(session, cfg)
+    expect(vrInput.rightTrigger.released).toBe(false)
+    expect(controls.state.mags).toBe('BOTH')
+
+    vrInput.dispose()
+  })
+
+  it('tracks actual XR frameRate when updateTargetFrameRate rejects or runtime changes refresh rate', async () => {
+    const scene = new T.Scene()
+    const listeners = new Map<string, Set<() => void>>()
+    const fakeSession = {
+      frameRate: 72,
+      supportedFrameRates: new Float32Array([72, 90, 120]),
+      addEventListener(type: string, fn: () => void) {
+        let set = listeners.get(type)
+        if (!set) listeners.set(type, (set = new Set()))
+        set.add(fn)
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn)
+      },
+      dispatch(type: string) {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn()
+      },
+      async requestReferenceSpace() {
+        return {} as XRReferenceSpace
+      },
+      async updateTargetFrameRate() {
+        throw new Error('rate unsupported right now')
+      },
+      async end() {
+        this.dispatch('end')
+      },
+    }
+    const fakeRenderer = {
+      getPixelRatio: () => 1,
+      setPixelRatio() {},
+      getSize: (v: T.Vector2) => v.set(1280, 720),
+      setSize() {},
+      xr: {
+        enabled: false,
+        isPresenting: false,
+        setReferenceSpaceType() {},
+        setFramebufferScaleFactor() {},
+        setFoveation() {},
+        getController: () => new T.Group(),
+        getControllerGrip: () => new T.Group(),
+        getReferenceSpace: () => ({} as XRReferenceSpace),
+        async setSession() {
+          fakeRenderer.xr.isPresenting = true
+        },
+        updateCamera() {},
+        getCamera: () => new T.ArrayCamera(),
+      },
+    } as unknown as T.WebGLRenderer
+
+    const origNav = globalThis.navigator
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        userAgent: 'Quest 3 OculusBrowser',
+        xr: {
+          isSessionSupported: async () => true,
+          requestSession: async () => fakeSession,
+        },
+      },
+    })
+
+    try {
+      const pacer = createVRPacer(true, 90)
+      const vr = createVRSession(fakeRenderer, scene, {
+        onStart: () => pacer.reset(vr.frameRate),
+        onFrameRateChange: (hz) => pacer.setTargetHz(hz),
+      })
+
+      // Rejected 120 Hz request keeps actual 72 Hz display cadence with zero false demotions.
+      expect(await vr.enter()).toBe(true)
+      expect(vr.frameRate).toBe(72)
+      expect(pacer.targetHz).toBe(72)
+      for (let i = 0; i < 240; i++) pacer.observe(1000 / 72, 2)
+      expect(pacer.tierIndex).toBe(0)
+
+      // Subsequent runtime frameratechange to 90 Hz updates both vr.frameRate and pacer.targetHz.
+      fakeSession.frameRate = 90
+      fakeSession.dispatch('frameratechange')
+      expect(vr.frameRate).toBe(90)
+      expect(pacer.targetHz).toBe(90)
+      for (let i = 0; i < 240; i++) pacer.observe(1000 / 90, 2)
+      expect(pacer.tierIndex).toBe(0)
+
+      await vr.exit()
       vr.dispose()
     } finally {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav })

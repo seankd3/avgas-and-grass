@@ -6,9 +6,30 @@ import { button } from '../gamepad'
 import { clamp } from '../land'
 
 export const VR_PAD_INDEX = 3
+export const VR_PAD_SOURCE: unique symbol = Symbol('vr-pad')
 
 export type Handedness = 'left' | 'right'
-export type VRHoldSource = 'vr' | 'a' | 'stick'
+
+/** Which VR controller hand physically drives each synthesized standard-gamepad button. */
+export function vrHandForPhysicalButton(btn: number): Handedness | null {
+  switch (btn) {
+    case button.x:
+    case button.y:
+    case button.lb:
+    case button.lt:
+    case button.leftStick:
+      return 'left'
+    case button.a:
+    case button.b:
+    case button.rb:
+    case button.rt:
+    case button.up:
+    case button.down:
+      return 'right'
+    default:
+      return null
+  }
+}
 
 type XRButton = { readonly pressed: boolean; readonly touched?: boolean; readonly value: number }
 type XRHaptic = { pulse?(value: number, duration: number): Promise<boolean> | void }
@@ -56,6 +77,7 @@ export type VRInputConfig = {
 
 type MutableButton = { pressed: boolean; touched: boolean; value: number }
 type SyntheticPad = Pick<Gamepad, 'index' | 'connected' | 'mapping' | 'axes' | 'buttons'> & {
+  readonly source: typeof VR_PAD_SOURCE
   vibrationActuator?: Pick<GamepadHapticActuator, 'playEffect'>
 }
 
@@ -192,6 +214,7 @@ export function synthesizeStandardPad(
   })
   return {
     index: VR_PAD_INDEX,
+    source: VR_PAD_SOURCE,
     connected: true,
     mapping: 'standard',
     axes,
@@ -213,7 +236,7 @@ export function createVRInput(
   rig: T.Group,
   callbacks: {
     readonly onPointerCancel?: () => void
-    readonly onCancelHold?: (source: VRHoldSource, hand: Handedness) => void
+    readonly onHandLost?: (hand: Handedness) => void
   } = {},
 ) {
   // Bind each Three.js controller/grip slot (0 or 1) strictly to the XRInputSource
@@ -293,6 +316,7 @@ export function createVRInput(
   const padAxes = [0, 0, 0, 0]
   const reusablePad: SyntheticPad = {
     index: VR_PAD_INDEX,
+    source: VR_PAD_SOURCE,
     connected: true,
     mapping: 'standard',
     axes: padAxes,
@@ -317,6 +341,8 @@ export function createVRInput(
   let rightStaleButtons = 0
   let leftRearmTrigger = false
   let rightRearmTrigger = false
+  let leftTrackedPrev = false
+  let rightTrackedPrev = false
 
   let prevRightTrig = false
   let prevLeftTrig = false
@@ -391,19 +417,19 @@ export function createVRInput(
       leftSource = null
       leftStaleButtons = 0
       leftRearmTrigger = false
+      leftTrackedPrev = false
       prevLeftTrig = false
       leftTrigger.down = leftTrigger.pressed = leftTrigger.released = false
       leftTrigger.value = 0
       grabbingThrottle = false
       grab.throttleActive = false
       grab.throttleTarget = 0
-      callbacks.onCancelHold?.('stick', 'left')
-      callbacks.onCancelHold?.('vr', 'left')
     } else {
       rightPad = undefined
       rightSource = null
       rightStaleButtons = 0
       rightRearmTrigger = false
+      rightTrackedPrev = false
       prevRightTrig = false
       rightTrigger.down = rightTrigger.pressed = rightTrigger.released = false
       rightTrigger.value = 0
@@ -414,9 +440,8 @@ export function createVRInput(
       grab.stickActive = false
       grab.pitch = 0
       grab.roll = 0
-      callbacks.onCancelHold?.('a', 'right')
-      callbacks.onCancelHold?.('vr', 'right')
     }
+    callbacks.onHandLost?.(hand)
     if (activeHand === hand) callbacks.onPointerCancel?.()
   }
 
@@ -530,7 +555,7 @@ export function createVRInput(
       active: boolean
     }
     const srcObj = slotObj(slot)
-    out.active = Boolean(srcObj && pad)
+    out.active = Boolean(srcObj && srcObj.visible && pad)
     if (srcObj && out.active) {
       srcObj.updateWorldMatrix(true, false)
       srcObj.getWorldPosition(out.origin)
@@ -562,7 +587,7 @@ export function createVRInput(
     // Right hand -> PA-18 control stick grab (within 22 cm of the stick grip).
     const stick = cfg.aircraftRoot.getObjectByName('Stick')
     const rGripObj = slotGripObj(rightSlot)
-    if (stick && rightPad && rGripObj) {
+    if (stick && rightPad && rGripObj && rGripObj.visible) {
       rGripObj.updateWorldMatrix(true, false)
       rGripObj.getWorldPosition(tmpA)
       cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpA))
@@ -586,14 +611,17 @@ export function createVRInput(
         grab.roll = 0
       }
     } else {
+      if (rightPad && rGripObj && !rGripObj.visible && rGrip) rightStaleButtons |= 1 << 1
       grabbingStick = false
       grab.stickActive = false
+      grab.pitch = 0
+      grab.roll = 0
     }
 
     // Left hand -> PA-18 throttle lever grab (within 22 cm of throttle knob).
     const throttle = cfg.aircraftRoot.getObjectByName('Throttle')
     const lGripObj = slotGripObj(leftSlot)
-    if (throttle && leftPad && lGripObj) {
+    if (throttle && leftPad && lGripObj && lGripObj.visible) {
       lGripObj.updateWorldMatrix(true, false)
       lGripObj.getWorldPosition(tmpB)
       cfg.aircraftRoot.worldToLocal(handLocal.copy(tmpB))
@@ -614,13 +642,16 @@ export function createVRInput(
         grab.throttleActive = false
       }
     } else {
+      if (leftPad && lGripObj && !lGripObj.visible && lGrip) leftStaleButtons |= 1 << 1
       grabbingThrottle = false
       grab.throttleActive = false
+      grab.throttleTarget = 0
     }
   }
 
   function stepHandTrigger(
     gp: XRControllerGamepad | undefined,
+    tracked: boolean,
     rearm: boolean,
     prevDown: boolean,
     out: { down: boolean; pressed: boolean; released: boolean; value: number },
@@ -633,6 +664,11 @@ export function createVRInput(
     const btn = gp.buttons[0]
     const rawVal = btn?.value ?? 0
     const rawActive = Boolean(btn?.pressed || rawVal > 0.15)
+    if (!tracked) {
+      out.down = out.pressed = out.released = false
+      out.value = 0
+      return { rearm: rearm || rawActive, down: false }
+    }
     if (rearm) {
       out.down = out.pressed = out.released = false
       out.value = 0
@@ -657,24 +693,34 @@ export function createVRInput(
     leftStaleButtons &= rawButtonMask(leftPad)
     rightStaleButtons &= rawButtonMask(rightPad)
 
-    // Independent per-hand triggers with neutral rearm on connect/reconnect.
-    const lRes = stepHandTrigger(leftPad, leftRearmTrigger, prevLeftTrig, leftTrigger)
+    // Three.js WebXRController sets targetRay.visible = false whenever getPose() returns null
+    // or visibilityState is 'visible-blurred'. Cancel active holds on tracking loss and
+    // require neutral rearm before trigger/ray actions can resume.
+    const leftTracked = Boolean(leftPad && slotObj(leftSlot)?.visible)
+    const rightTracked = Boolean(rightPad && slotObj(rightSlot)?.visible)
+    if (leftTrackedPrev && !leftTracked) callbacks.onHandLost?.('left')
+    if (rightTrackedPrev && !rightTracked) callbacks.onHandLost?.('right')
+    leftTrackedPrev = leftTracked
+    rightTrackedPrev = rightTracked
+
+    // Independent per-hand triggers with neutral rearm on connect/reconnect/tracking loss.
+    const lRes = stepHandTrigger(leftPad, leftTracked, leftRearmTrigger, prevLeftTrig, leftTrigger)
     leftRearmTrigger = lRes.rearm
     prevLeftTrig = lRes.down
 
-    const rRes = stepHandTrigger(rightPad, rightRearmTrigger, prevRightTrig, rightTrigger)
+    const rRes = stepHandTrigger(rightPad, rightTracked, rightRearmTrigger, prevRightTrig, rightTrigger)
     rightRearmTrigger = rRes.rearm
     prevRightTrig = rRes.down
 
-    // Keep activeHand pointed at whichever hand is in use (or the only connected hand).
+    // Keep activeHand pointed at whichever tracked hand is in use (or the only tracked hand).
     if (cfg.modal || cfg.mode === 'home') {
-      if (rightTrigger.pressed && rightPad) activeHand = 'right'
-      else if (leftTrigger.pressed && leftPad) activeHand = 'left'
-      else if (activeHand === 'right' && !rightPad && leftPad) activeHand = 'left'
-      else if (activeHand === 'left' && !leftPad && rightPad) activeHand = 'right'
-    } else if (activeHand === 'right' && !rightPad && leftPad) {
+      if (rightTrigger.pressed && rightTracked) activeHand = 'right'
+      else if (leftTrigger.pressed && leftTracked) activeHand = 'left'
+      else if (activeHand === 'right' && !rightTracked && leftTracked) activeHand = 'left'
+      else if (activeHand === 'left' && !leftTracked && rightTracked) activeHand = 'right'
+    } else if (activeHand === 'right' && !rightTracked && leftTracked) {
       activeHand = 'left'
-    } else if (activeHand === 'left' && !leftPad && rightPad) {
+    } else if (activeHand === 'left' && !leftTracked && rightTracked) {
       activeHand = 'right'
     }
 
@@ -756,7 +802,7 @@ export function createVRInput(
 
     const beamHand = opts.hand ?? activeHand
     const src = slotObj(beamHand === 'right' ? rightSlot : leftSlot)
-    beam.visible = opts.showBeam && Boolean(src && (beamHand === 'right' ? rightPad : leftPad))
+    beam.visible = opts.showBeam && Boolean(src && src.visible && (beamHand === 'right' ? rightPad : leftPad))
     tip.visible = beam.visible
     if (beam.visible && src) {
       const len = clamp(opts.beamLength, 0.08, 4.0)
@@ -768,8 +814,8 @@ export function createVRInput(
 
     const lGrip = slotGripObj(leftSlot)
     const rGrip = slotGripObj(rightSlot)
-    leftMarker.visible = opts.showMarkers && Boolean(leftPad && lGrip)
-    rightMarker.visible = opts.showMarkers && Boolean(rightPad && rGrip)
+    leftMarker.visible = opts.showMarkers && Boolean(leftPad && lGrip && lGrip.visible)
+    rightMarker.visible = opts.showMarkers && Boolean(rightPad && rGrip && rGrip.visible)
     if (leftMarker.visible && lGrip) leftMarker.position.copy(lGrip.position)
     if (rightMarker.visible && rGrip) rightMarker.position.copy(rGrip.position)
   }
@@ -787,13 +833,42 @@ export function createVRInput(
       rightSlot = -1
       leftSource = null
       rightSource = null
+      leftStaleButtons = 0
+      rightStaleButtons = 0
+      leftRearmTrigger = false
+      rightRearmTrigger = false
+    } else {
+      // Preserve and re-sample neutral-rearm masks for controllers that connected
+      // during renderer.xr.setSession() before sessionstart / onStart ran.
+      let sawLeft = false
+      let sawRight = false
+      for (const s of [0, 1] as const) {
+        const src = slotSources[s]
+        if (src?.handedness === 'left') {
+          sawLeft = true
+          const mask = rawButtonMask(src.gamepad as unknown as XRControllerGamepad | undefined)
+          leftStaleButtons |= mask
+          leftRearmTrigger = leftRearmTrigger || (mask & 1) !== 0
+        } else if (src?.handedness === 'right') {
+          sawRight = true
+          const mask = rawButtonMask(src.gamepad as unknown as XRControllerGamepad | undefined)
+          rightStaleButtons |= mask
+          rightRearmTrigger = rightRearmTrigger || (mask & 1) !== 0
+        }
+      }
+      if (!sawLeft) {
+        leftStaleButtons = 0
+        leftRearmTrigger = false
+      }
+      if (!sawRight) {
+        rightStaleButtons = 0
+        rightRearmTrigger = false
+      }
     }
     leftPad = undefined
     rightPad = undefined
-    leftStaleButtons = 0
-    rightStaleButtons = 0
-    leftRearmTrigger = false
-    rightRearmTrigger = false
+    leftTrackedPrev = false
+    rightTrackedPrev = false
     activeHand = 'right'
     prevRightTrig = false
     prevLeftTrig = false
@@ -835,6 +910,8 @@ export function createVRInput(
   }
 
   return {
+    padSource: VR_PAD_SOURCE,
+    handForButton: vrHandForPhysicalButton,
     syncSources,
     update,
     readHandRay,

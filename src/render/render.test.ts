@@ -555,3 +555,88 @@ it('renders stereo XR directly to the XR target, disables xr for prep, keeps nea
   pipeline.dispose()
   xrTarget.dispose()
 })
+
+it('refreshes water reflections on a bounded cadence in continuous low-altitude XR flight without clumping shadows', () => {
+  const scene = new T.Scene(), plane = new T.Group(), sun = new T.DirectionalLight(0xffffff, 4)
+  const xrRig = new T.Group()
+  const xrCamera = new T.PerspectiveCamera(90, 1, 0.045, 24000)
+  xrRig.add(xrCamera)
+  scene.add(plane, sun, sun.target, xrRig)
+  const worldCamera = new T.PerspectiveCamera(72, 1.6, 0.045, 24000)
+  const xrTarget = Object.assign(new T.WebGLRenderTarget(1, 1), { isXRRenderTarget: true })
+  const worldMap = new T.WebGLRenderTarget(1, 1)
+  const nearMap = new T.WebGLRenderTarget(1, 1)
+  let bound: T.WebGLRenderTarget | null = null
+  let frameIndex = -1
+  const worldFrames: number[] = []
+  const nearFrames: number[] = []
+  const reflectionFrames: number[] = []
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    xr: { enabled: false, isPresenting: false },
+    shadowMap: { enabled: true, autoUpdate: true },
+    getDrawingBufferSize: (size: T.Vector2) => size.set(1280, 720),
+    getPixelRatio: () => 1,
+    setRenderTarget: (target: T.WebGLRenderTarget | null) => { bound = target },
+    getRenderTarget: () => bound,
+    render(_obj: T.Object3D, cam: T.PerspectiveCamera) {
+      const near = scene.children.find((o) => o instanceof T.DirectionalLight && o !== sun) as T.DirectionalLight
+      if (cam.layers.isEnabled(cabinLayer)) {
+        if (near.shadow.autoUpdate) {
+          nearFrames.push(frameIndex)
+          near.shadow.map = nearMap
+        }
+      } else if (sun.shadow.autoUpdate) {
+        worldFrames.push(frameIndex)
+        sun.shadow.map = worldMap
+      }
+    },
+  }
+  const pipeline = createPipeline(
+    renderer as unknown as T.WebGLRenderer,
+    scene,
+    plane,
+    sun,
+    quality.low,
+    (r) => {
+      expect(r.xr.enabled).toBe(false)
+      reflectionFrames.push(frameIndex)
+    },
+  )
+
+  // Warm flat pass creates shadow maps and runs initial reflection.
+  plane.position.set(0, 20, 0)
+  sun.target.position.copy(plane.position)
+  sun.position.copy(plane.position).add(new T.Vector3(20, 90, 30))
+  pipeline.render(worldCamera, true)
+  expect(reflectionFrames).toEqual([-1])
+  worldFrames.length = nearFrames.length = reflectionFrames.length = 0
+
+  // Continuous low-altitude XR motion (12-20 m AGL) with shadowStride = 2, reflectionCadence = 18.
+  renderer.xr.isPresenting = true
+  bound = xrTarget
+  for (frameIndex = 0; frameIndex < 120; frameIndex++) {
+    plane.position.set(frameIndex * 0.25, 20, 0)
+    sun.target.position.copy(plane.position)
+    sun.position.copy(plane.position).add(new T.Vector3(20, 90, 30))
+    pipeline.render(worldCamera, true, undefined, {
+      rig: xrRig,
+      camera: xrCamera,
+      shadowStride: 2,
+      reflectionCadence: 18,
+    })
+  }
+
+  // Water refreshes on a bounded cadence (never starved) and never clumps with either shadow pass.
+  expect(reflectionFrames.length).toBeGreaterThanOrEqual(6)
+  const worldSet = new Set(worldFrames)
+  const nearSet = new Set(nearFrames)
+  expect(worldFrames.filter((f) => nearSet.has(f))).toEqual([])
+  expect(reflectionFrames.filter((f) => worldSet.has(f) || nearSet.has(f))).toEqual([])
+
+  pipeline.dispose()
+  xrTarget.dispose()
+  worldMap.dispose()
+  nearMap.dispose()
+})

@@ -93,6 +93,8 @@ it.skipIf(!env.LAND_FLIGHT)('flies a valley, then crosses the ground low and slo
     games.forEach(({ variant }, g) => {
       const pick = (column: number, share: number) => rows[g].map(r => r[column]).sort((p, q) => p - q)[Math.min(updates - 1, Math.floor(updates * share))]
       const mean = (column: number) => rows[g].reduce((n, r) => n + r[column], 0) / updates
+      expect(mean(1)).toBeGreaterThan(0)
+      expect(mean(1)).toBeLessThan(Infinity)
       report.push(`${variant} ${name}, ${updates} updates
   uploaded MB: total ${(mean(0) * updates / 1e6).toFixed(2)}, mean ${(mean(0) / 1e6).toFixed(3)}, p95 ${(pick(0, 0.95) / 1e6).toFixed(3)}, worst ${(pick(0, 1) / 1e6).toFixed(2)}
   triangles: view mean ${Math.round(mean(1))}, shadow mean ${Math.round(mean(2))}, runs ${mean(3).toFixed(0)}

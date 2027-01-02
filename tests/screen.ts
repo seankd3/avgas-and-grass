@@ -48,6 +48,7 @@ export function screen(multiDraw = true) {
   }
   const renderer = {
     getContext: () => gl, extensions: { get: () => multiDraw ? multi : null }, info: { update() {} },
+    getRenderTarget: () => null, // Direct to the canvas, with no depth texture for the river to copy.
     getCurrentViewport: (v: T.Vector4) => v.set(0, 0, 1920, 1080),
   } as unknown as T.WebGLRenderer
   return {
@@ -69,7 +70,12 @@ export function screen(multiDraw = true) {
         current = object
         if (shadow) object.onBeforeShadow(renderer, scene, camera, camera, geometry, null as never, null as never)
         else object.onBeforeRender(renderer, scene, camera, geometry, null as never, null as never)
-        draw(geometry.drawRange.start, geometry.drawRange.count)
+        // Three's default count is Infinity, meaning the rest of the buffer.
+        // A render hook may also have narrowed the range for this camera.
+        const { start, count } = geometry.drawRange
+        const first = Math.max(0, start)
+        const end = Math.min(start + count, geometry.index?.count ?? geometry.attributes.position?.count ?? 0)
+        if (end > first) draw(first, end - first)
         if (shadow) object.onAfterShadow(renderer, scene, camera, camera, geometry, null as never, null as never)
         else object.onAfterRender(renderer, scene, camera, geometry, null as never, null as never)
       }

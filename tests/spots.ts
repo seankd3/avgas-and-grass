@@ -1,4 +1,4 @@
-import { altitude, approach, bank, ice, strips } from '../src/land'
+import { altitude, approach, bank, contactHeight, ice, strips } from '../src/land'
 import { freshwaterKind, inland, region, runoff } from '../src/worldsim'
 
 export type Spot = { x: number; z: number }
@@ -13,6 +13,14 @@ export function nearest(fits: (x: number, z: number) => boolean, step = 40, from
       }
   throw Error('The land has no such place')
 }
+
+/** Level ground east of a steep drop, on a plant wind grid node. */
+export const leeBench = () => nearest((x, z) => {
+  const floor = contactHeight(x, z)
+  return floor > 0 && floor < 650 && contactHeight(x - 220, z) > floor + 170 &&
+    Math.abs(contactHeight(x + 220, z) - floor) < 25 &&
+    [-40, 40].every(d => Math.abs(contactHeight(x + d, z) - floor) < 6)
+})
 
 /** Open salt water, well away from the shore. */
 export const sea = (off = 60) => nearest((x, z) => bank(x, z) < -off, 100)

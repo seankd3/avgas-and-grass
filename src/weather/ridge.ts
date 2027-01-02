@@ -29,6 +29,19 @@ export const windShear = (y: number, h: number, rise = 0) => {
 
 export const flowSample = () => ({ x: 0, y: 0, z: 0, lee: 0, through: 1 })
 
+// A steep drop that levels out can shelter a roll of air. In a section
+// following the terrain use a stream function -A h (1-h/H)^3 per unit
+// incoming speed. It vanishes at both boundaries, so the air carried
+// back towards the wall is returned above, with no net loss of flow.
+const rollCeiling = 180, separationDrop = 60
+function leeRoll(drop: number, nextDrop: number, h: number, component: 'wind' | 'transport') {
+  const depth = Math.min(rollCeiling, .9 * drop)
+  if (drop <= separationDrop || h >= depth) return 0
+  const strength = .56 * smooth(separationDrop, 145, drop) * smooth(20, 115, drop - nextDrop)
+  const q = h / depth, left = 1 - q
+  return strength * left * left * (component === 'transport' ? h * left : 4 * q - 1)
+}
+
 /** Mean airflow over a section parallel to the incoming wind. Wind is
  * in world axes, m/s. The gust field adds its own motion afterwards. */
 export function ridgeFlow(
@@ -61,7 +74,8 @@ export function ridgeFlow(
     const right = height(x - 160 * dz, z + 160 * dx)
     turn = .32 * low * climb * clamp((left - right) / 160, -1, 1)
   }
-  const forward = along / Math.sqrt(1 + turn * turn)
+  const roll = leeRoll(rise, ground - ahead, h, 'wind')
+  const forward = along / Math.sqrt(1 + turn * turn) + roll
   out.x = forward * (wx - turn * wz)
   out.z = forward * (wz + turn * wx)
   const upstream = height(x - 440 * dx, z - 440 * dz)
@@ -75,10 +89,25 @@ export function ridgeFlow(
   // The short section resolves the crest. The broad one carries lift
   // higher. Centred differences put the change from lift to sink over
   // the summit, and integrate to zero across an isolated symmetric hill.
-  const near = (height(x + 90 * dx, z + 90 * dz) - height(x - 90 * dx, z - 90 * dz)) / 180
+  const front = height(x + 90 * dx, z + 90 * dz)
+  const rear = height(x - 90 * dx, z - 90 * dz)
+  const near = (front - rear) / 180
   const broad = (ahead - back) / 440
   const grade = blend(broad, near, .65 * Math.exp(-h / 115))
-  const primary = .65 * clamp(grade, -.7, .7) * Math.exp(-h / 530)
+  // Below separation the air following the slope can itself be going uphill.
+  const primary = .65 * clamp(grade, -.7, .7) * Math.exp(-h / 530) * (1 + Math.min(0, roll) / along)
+
+  // Difference the same transported volume on either side of the plane.
+  // Air rises where the pocket opens and sinks where it closes. Keep the
+  // two 220 m sections centred on the existing probes at -90 and +90 m.
+  let circulation = 0
+  if (h > 0 && h < rollCeiling) {
+    const into = height(x - 310 * dx, z - 310 * dz) - rear
+    const past = height(x - 130 * dx, z - 130 * dz) - front
+    const entering = into > separationDrop ? leeRoll(into, rear - height(x + 130 * dx, z + 130 * dz), h, 'transport') : 0
+    const leaving = past > separationDrop ? leeRoll(past, front - height(x + 310 * dx, z + 310 * dz), h, 'transport') : 0
+    circulation = (leaving - entering) / 180
+  }
 
   // A damped return lobe downstream of the ridge. A second pair of
   // heights samples the displaced slope, so the wake stays over the land
@@ -86,6 +115,6 @@ export function ridgeFlow(
   const distant = height(x - 880 * dx, z - 880 * dz)
   const rebound = .21 * clamp((upstream - distant) / 440, -.7, .7) *
     smooth(2, 9, speed) * smooth(0, 110, h) * Math.exp(-h / 710)
-  out.y = speed * (primary + rebound)
+  out.y = speed * (primary + circulation + rebound)
   return out
 }

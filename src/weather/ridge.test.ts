@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { lake, nearest } from '../../tests/spots'
+import { lake, leeBench, nearest } from '../../tests/spots'
 import { contactHeight, surveyAltitude } from '../land'
 import { sampleFront } from './fronts'
 import { Atmosphere } from './atmosphere'
@@ -83,4 +83,50 @@ it('steers towards the lower shoulder of an oblique climb and relaxes aloft', ()
   expect(Math.hypot(left.x, left.z)).toBeCloseTo(12 * windShear(335, 35), 8)
   expect(Math.abs(climb(.6, 1500).z)).toBeLessThan(.01)
   expect(climb(0, 35).z).toBe(0)
+})
+
+it('turns back under a separated shear layer and carries the displaced air over it', () => {
+  const step = (x: number) => 170 / (1 + Math.exp((x + 110) / 15))
+  const profile = (h: number, speed = 12) => ridgeFlow(0, step(0) + h, 0, step(0), speed, 0, undefined, step)
+  expect(profile(4).x).toBeLessThan(-1)
+  expect(profile(65).x).toBeGreaterThan(12 * windShear(step(0) + 65, 65, step(-220) - step(0)))
+  expect(profile(4, -12).x).toBeLessThan(-5)
+  let net = 0
+  for (let h = .25; h < 240; h += .5) {
+    const base = 12 * windShear(step(0) + h, h, step(-220) - step(0))
+    net += .5 * (profile(h).x - base)
+  }
+  expect(Math.abs(net)).toBeLessThan(.01)
+})
+
+it('lifts the near end of a rotor, sinks at its far end and turns with the wind', () => {
+  // A narrow spine. Both observation points have level ground at the
+  // ordinary slope probes and a light wind keeps the long wave out.
+  const spine = (x: number) => Math.max(0, 170 - 5 * Math.abs(x))
+  const at = (x: number, h: number) => ridgeFlow(x, h, 0, 0, 2, 0, undefined, spine)
+  const entry = at(130, 40), exit = at(310, 40)
+  expect(entry.y).toBeGreaterThan(.05)
+  expect(exit.y).toBeCloseTo(-entry.y, 9)
+  expect(at(130, 0).y).toBe(0)
+  expect(at(130, 180).y).toBe(0)
+  for (const x of [130, 220, 310]) {
+    const across = ridgeFlow(0, 40, -x, 0, 0, -2, undefined, (_, z) => spine(z))
+    expect(across.z).toBeCloseTo(-at(x, 40).x, 9)
+    expect(across.y).toBeCloseTo(at(x, 40).y, 9)
+  }
+  // A continuous descent has no sheltered bench under the flow.
+  const plane = ridgeFlow(0, 504, 0, 500, 12, 0, undefined, x => 500 - .75 * x)
+  expect(plane.x).toBeCloseTo(12 * windShear(504, 4, 165), 9)
+})
+
+it('gives a sheltered mast and the Cub the same reversed wind on surveyed ground', () => {
+  const { x, z } = leeBench()
+  const ground = airFloor(x, z), air = steady()
+  const low = air.windAt(x, ground + 4, z)
+  const high = air.windAt(x, ground + 240, z)
+  const mast = sampleFront(1997, 0, x, z, ground, undefined, air.conditions)
+  console.log('Sheltered bench, x z elevation, winds at 4 and 240 m', x, z, ground, low.x, high.x)
+  expect([low.x, low.z]).toEqual([mast.windX, mast.windZ])
+  expect(low.x).toBeLessThan(0)
+  expect(high.x).toBeGreaterThan(0)
 })

@@ -1,6 +1,7 @@
 import { Data3DTexture, DataUtils } from 'three'
 import { expect, it } from 'vitest'
 import { glsl, matrix } from '../../../tests/glsl'
+import { leeBench } from '../../../tests/spots'
 import { Atmosphere } from '../../weather/atmosphere'
 import { airFloor } from '../../weather/ridge'
 import { localFlow } from '../../weather/woodwind'
@@ -91,6 +92,39 @@ it('shelters the grove and sends the same local wind to crowns, branches and the
   const mesh = shader.treeMotion(pose, [id, 1, 0, 0], root, 14, 4, [0, .85, 0], 1)
   expect(mesh).toEqual([card[0], 0, card[1]])
   expect(Math.hypot(...card)).toBeLessThan(.6 * Math.hypot(...shader.trunkSway(pose, [7, 0], id, root, 14, .85)))
+})
+
+it('bends plants back towards a steep wall in the same return flow felt at the mast', () => {
+  const { air, wind, sample } = setup()
+  const spot = leeBench()
+  wind.update(spot)
+  const { x, z } = spot
+  const mast = air.windAt(x, airFloor(x, z) + 4, z)
+  const [east, south] = sample(x, z)
+  expect(east).toBeLessThan(0)
+  expect(east).toBeCloseTo(mast.x, 1)
+  expect(south).toBeCloseTo(mast.z, 1)
+})
+
+it('carries a gust continuously across the boundary of a pocket of reversed flow', () => {
+  const { air, wind, sample, shader, u } = setup()
+  const { x, z } = leeBench()
+  air.set({ gust: 4 }, 0)
+  wind.update({ x, z })
+  const pose = matrix(u.plantAir.value)
+  const mean = (at: number) => shader.windAtRoot(pose, [at, z])[0]
+  let a = x - 240, b = x
+  expect(mean(a)).toBeGreaterThan(0)
+  expect(mean(b)).toBeLessThan(0)
+  for (let i = 0; i < 24; i++) {
+    const mid = (a + b) / 2
+    if (mean(mid) > 0) a = mid
+    else b = mid
+  }
+  const before = sample(a - .001, z), after = sample(b + .001, z)
+  const change = Math.hypot(before[0] - after[0], before[1] - after[1])
+  console.log('Plant wind change over 2 mm at the reversal (m/s)', change)
+  expect(change).toBeLessThan(.005)
 })
 
 it('keeps world roots fixed across grid shifts and preserves the previous frame through a wind reversal', () => {

@@ -3,6 +3,7 @@ import { Plane, neutral, rad, step } from '../src/flight'
 import { localPoint, setCloseRelief, strips, surveyAltitude } from '../src/land'
 import { Atmosphere } from '../src/weather/atmosphere'
 import { airFloor, ridgeFlow } from '../src/weather/ridge'
+import { leeBench } from './spots'
 
 const still = { x: 0, y: 0, z: 0 }
 function approach(heading = 0) {
@@ -129,6 +130,33 @@ it('loads the two wings differently beside the trees at Loon Lake', () => {
   // The left wing, nearer the trees, enters stronger descending air.
   expect(sheltered.initial).toBeLessThan(open.initial)
   expect(Math.abs(sheltered.bank - open.bank)).toBeGreaterThan(.1)
+})
+
+it('loads the low wing in the returning air below a surveyed cliff', () => {
+  const { x, z } = leeBench(), y = airFloor(x, z) + 8
+  const air = new Atmosphere()
+  air.set({ wx: 12, wz: 0, cover: 0, gust: 0, convection: 0 }, 0)
+  const centre = air.windAt(x, y, z)
+  const roll = (flatten: boolean) => {
+    const p = approach(Math.PI / 2)
+    Object.assign(p, { x, y, z, bank: .5, pitch: .08 })
+    const { left, right } = p.airStations()
+    const high = air.windAt(left.x, left.y, left.z), low = air.windAt(right.x, right.y, right.z)
+    expect(low.x).toBeLessThan(0)
+    expect(low.x).toBeLessThan(high.x)
+    // Keep the vertical and crosswind samples, removing only the
+    // difference in headwind to isolate its rolling moment.
+    p.sampleWind(centre, (a, b, c) => {
+      const wind = air.windAt(a, b, c)
+      if (flatten) wind.x = centre.x
+      return wind
+    })
+    p.tick(neutral)
+    expect(p.crash).toBe('')
+    console.log('Bench wing wind and roll rate', { flatten, high: high.x, low: low.x, roll: p.rollRate / rad })
+    return p.rollRate
+  }
+  expect(roll(false)).toBeLessThan(roll(true))
 })
 
 it('rolls across a surveyed ridge without depending on how often the world draws', () => {

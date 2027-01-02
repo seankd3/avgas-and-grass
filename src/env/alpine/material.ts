@@ -478,4 +478,20 @@ export const highCountry = /* glsl */ `
   }
   if(extent>0.){
 ${iceGround}  }
+  #ifdef TERRAIN_FIELDS
+    // Both old snow on rock and the snow above the glacier's melt line are
+    // fluted. Fade before a neighbouring cell can fall outside the survey.
+    float fluting = snowFluting(snow,slope,max(length(pDx),length(pDy)))
+                  * (1.-smoothstep(21100.,21400.,max(abs(off.x),abs(off.y))));
+    if(kind>0.) fluting *= smoothstep(20.,110.,max(edge.x,edge.y));
+    if(fluting>0.){
+      vec2 snowAt = p+vec2(22.,-18.)*(broad.b-.5)+vec2(5.,4.)*(rough.b-.5);
+      vec3 bank = alignedGrain(snowAt,pDx,pDy,300.,vec2(250.,1700.),normalize(axis.xz)).xyz;
+      fracture.xz += fluting*bank.xy;
+      // The banks screen direct sun. The floor sees mostly blue skylight.
+      float slot = fluting*bank.z;
+      cavity += (1.-cavity)*.83*slot;
+      soil *= 1.-vec3(.34,.24,.15)*slot;
+    }
+  #endif
 `

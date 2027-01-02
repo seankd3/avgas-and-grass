@@ -1,10 +1,30 @@
 import { flowLayer } from './flow'
 
+export const snowRelief = /* glsl */ `
+  // Loose snow runs down the hillside even where glacier ice turns across it.
+  // Stop on level ground or when a pixel spans the whole gully.
+  float snowFluting(float snow, float up, float pixel){
+    return snow*(1.-smoothstep(.73,.985,up))*(1.-smoothstep(12.,36.,pixel));
+  }
+  float slopeMatch(vec2 way, vec2 downhill, float grade){
+    return smoothstep(.08,.32,grade)*smoothstep(.48,.92,dot(way,downhill));
+  }
+  // The field holds increasing height in RG. Banks face back into the slot.
+  // Stretching a channel along its length reduces that part of the gradient.
+  vec3 snowBank(vec4 sampleField, vec2 way, float aspect){
+    vec2 across = vec2(way.y,-way.x);
+    vec2 lean = across*(.5-sampleField.r)+way*(.5-sampleField.g)*aspect;
+    float depth = 1.-smoothstep(.27,.57,sampleField.b);
+    return vec3(lean,depth);
+  }
+`
+
 // The face of a glacier, from the grain underfoot to the moraines seen from the
 // next range. Everything here hangs on the way the ice flows, which flow.ts
 // works out for the land in view. Crevasses are cut into the surface along the
 // sightline, so they have walls and a depth from any side.
 export const iceLib = /* glsl */ `
+  ${snowRelief}
   // Stripe of rock, way of the flow (east, south) and pull, as flow.ts left them.
   vec4 iceFlow(vec2 p, float lod){
     #ifdef TERRAIN_FIELDS
@@ -27,9 +47,9 @@ export const iceLib = /* glsl */ `
   }
   vec2 iceCentre(vec2 cell){ return vec2(cell.x+.5*cell.y,.8660254*cell.y); }
 
-  // Noise drawn out along the flow. One direction holds for a whole cell, and
-  // neighbours melt into each other, so the grain turns with the valley.
-  vec4 iceGrain(vec2 p, vec2 dx, vec2 dy, float size, vec2 stretch){
+  // A fixed direction for each cell keeps the pattern anchored as the slope
+  // turns. On ice follow the flow. On snow sample the hillside at an 80 m scale.
+  vec4 alignedGrain(vec2 p, vec2 dx, vec2 dy, float size, vec2 stretch, vec2 downhill){
     vec2 cell[3];
     vec3 share;
     iceCells(p/size,cell,share);
@@ -38,13 +58,29 @@ export const iceLib = /* glsl */ `
     vec4 sum = vec4(0.);
     for(int k=0;k<3;k++){
       if(share[k]<=0.) continue;
-      vec2 c = iceCentre(cell[k])*size, way = iceFlow(c,2.).yz;
+      vec2 c = iceCentre(cell[k])*size, way;
+      float weight = share[k];
+      bool hillside = dot(downhill,downhill)>.5;
+      #ifdef TERRAIN_FIELDS
+        if(hillside){
+          vec2 fall = textureLod(worldRelief,(c-landMiddle+22005.)/44010.,3.).rg*2.-1.;
+          float grade = length(fall);
+          way = fall/max(.001,grade);
+          weight *= slopeMatch(way,downhill,grade);
+          if(weight<=0.) continue;
+        } else
+      #endif
+        way = iceFlow(c,2.).yz;
       mat2 turn = mat2(way.y,way.x,-way.x,way.y);
       vec4 n = textureGrad(field,turn*(p-c)/stretch+pbrHash(cell[k]).xy,turn*dx/stretch,turn*dy/stretch);
-      n.rg = (n.rg-.5)*turn;
-      sum += share[k]*n;
+      if(hillside) n.xyz = snowBank(n,way,stretch.x/stretch.y);
+      else n.rg = (n.rg-.5)*turn;
+      sum += weight*n;
     }
     return sum;
+  }
+  vec4 iceGrain(vec2 p, vec2 dx, vec2 dy, float size, vec2 stretch){
+    return alignedGrain(p,dx,dy,size,stretch,vec2(0.));
   }
 
   // Crevasses open square to the pull in lens-shaped cuts, and pinch out before
@@ -276,9 +312,12 @@ export const iceGround = /* glsl */ `
     ice = mix(ice,vec3(.40,.405,.395),.45*smoothstep(.35,1.,below)*(1.-.6*blue));
     ice *= .90+.26*(rough.b-.5)+.30*(grain.b-.5)+.3*serac+.22*(flutes.b-.5);
     vec3 firn = mix(vec3(.55,.605,.65),vec3(.60,.655,.715),smoothstep(ela-10.,ela+330.,ground.y));
-    // Each winter ends in a dirty layer, which outcrops along the slope.
-    float winters = .5+.5*sin(.21*ground.y+5.*(rough.b-.5)+3.*(flutes.b-.5));
-    firn *= .97+.22*(rough.b-.5)+.26*(flutes.b-.5)+.20*(grain.b-.5)-.10*smoothstep(.72,1.,winters)*(1.-smoothstep(ela+120.,ela+420.,ground.y));
+    // Fold the outcrops with the flow. Only patches of the dusty layers
+    // emerge near the melt line, and their thin edges vanish at range.
+    float fold = .21*ground.y+24.*(broad.b-.5)+5.*(rough.b-.5)+6.*(flutes.b-.5);
+    float seam = smoothstep(.44,1.,sin(fold+.83*sin(.42*fold)));
+    seam *= smoothstep(.32,.63,flutes.b+.4*(broad.b-.5))*(1.-smoothstep(3.,10.,abs(yDx)+abs(yDy)));
+    firn *= .97+.22*(rough.b-.5)+.26*(flutes.b-.5)+.20*(grain.b-.5)-.10*seam*(1.-smoothstep(ela+120.,ela+420.,ground.y));
     ice = mix(ice,firn,neve);
     ice = mix(ice,mix(vec3(.20,.37,.47),ice,.35+.4*neve),.72*iceCleft);
 
